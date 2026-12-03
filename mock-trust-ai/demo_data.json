@@ -1,0 +1,343 @@
+{
+  "_note": "Made-up demo data for the mock Trust AI. Every name, survey number and record here is fictional. Phone numbers are never stored in this file: set a test number on the mock dashboard (kept in data/state.json, not in git).",
+  "farmers": [
+    {
+      "farmer_id": "TA-F001",
+      "name": "Ravi Kumar Patil",
+      "language": "kn",
+      "consent": true,
+      "active": true,
+      "location": {
+        "state": "Karnataka",
+        "district": "Bidar",
+        "taluk": "Bhalki",
+        "village": "Halbarga",
+        "survey_no": "50"
+      },
+      "land_record": {
+        "source": "Government land record (demo)",
+        "owner_name": "Ravi Kumar Patil",
+        "survey_no": "50",
+        "hissa_no": "2",
+        "recorded_area_acres": 2.5
+      },
+      "farm": {
+        "plot_id": "TA-P001",
+        "area_acres": 2.5,
+        "cultivated_acres": 2.0,
+        "land_type": "Irrigated upland",
+        "soil_type": "Red loam",
+        "lat": 18.0412,
+        "lon": 77.2063
+      },
+      "weather_setup": {
+        "source": "Open-Meteo",
+        "model": "best_match",
+        "radius_km": 2,
+        "weather_station": null
+      },
+      "crop_cycle": {
+        "cycle_id": "TA-C001",
+        "season": "Kharif 2026",
+        "crop": "Ginger",
+        "variety": "Mahima",
+        "establishment_method": "Rhizome planting",
+        "planned_planting_date": "2026-05-20",
+        "actual_planting_date": "2026-05-24",
+        "stage": "Rhizome development"
+      },
+      "basal_inputs": [
+        {
+          "input": "Farmyard manure (FYM)",
+          "quantity": 5,
+          "unit": "tonnes/acre",
+          "applied_on": "2026-05-18"
+        },
+        {
+          "input": "DAP",
+          "quantity": 50,
+          "unit": "kg/acre",
+          "applied_on": "2026-05-23"
+        },
+        {
+          "input": "Potash (MOP)",
+          "quantity": 25,
+          "unit": "kg/acre",
+          "applied_on": "2026-05-23"
+        }
+      ],
+      "seed_treatment": {
+        "done": true,
+        "details": "Seed rhizomes treated before planting (demo record)",
+        "treated_on": "2026-05-23"
+      },
+      "sprays": [
+        {
+          "date": "2026-08-14",
+          "target": "Leaf spot",
+          "product": "Demo fungicide A",
+          "note": "One spray on the whole plot"
+        }
+      ],
+      "irrigation": {
+        "source": "Borewell",
+        "method": "Drip",
+        "notes": "About every 4 to 5 days in dry spells"
+      },
+      "team": {
+        "agronomist": "Chetan Dabke",
+        "fpo_operator": "Hanumanth"
+      },
+      "scenario": {
+        "title": "Leaf spot starting in ginger",
+        "observation": "Small brown spots with yellow edges on lower leaves of about 10% of plants, mostly near the drain. Rhizomes healthy. Soil moist."
+      },
+      "prescription": {
+        "prescription_id": "RX-001",
+        "items": [
+          {
+            "product": "Mancozeb 75% WP",
+            "dose": "2.5 grams per litre of water",
+            "method": "Spray on the leaves, covering both sides",
+            "timing": "Within 2 days, in the morning or evening"
+          },
+          {
+            "product": "Repeat spray",
+            "dose": "same dose",
+            "method": "Spray on the leaves",
+            "timing": "15 days after the first spray, only if new spots appear"
+          }
+        ],
+        "notes": "Clear the drain so water does not stand near the plants.",
+        "status": "approved",
+        "approved_by": "Chetan Dabke",
+        "approved_on": "2026-12-03",
+        "source": "Demo prescription (made up for testing calls, not agronomic advice)"
+      }
+    },
+    {
+      "farmer_id": "TA-F002",
+      "name": "Shankrappa Gowda",
+      "language": "hi",
+      "consent": true,
+      "active": true,
+      "location": {
+        "state": "Karnataka",
+        "district": "Bidar",
+        "taluk": "Humnabad",
+        "village": "Ghatboral",
+        "survey_no": "118"
+      },
+      "land_record": {
+        "source": "Government land record (demo)",
+        "owner_name": "Shankrappa Gowda",
+        "survey_no": "118",
+        "hissa_no": "1",
+        "recorded_area_acres": 4.0
+      },
+      "farm": {
+        "plot_id": "TA-P002",
+        "area_acres": 4.0,
+        "cultivated_acres": 3.0,
+        "land_type": "Rainfed with protective irrigation",
+        "soil_type": "Black clay",
+        "lat": 17.7703,
+        "lon": 77.1305
+      },
+      "weather_setup": {
+        "source": "Open-Meteo",
+        "model": "best_match",
+        "radius_km": 2,
+        "weather_station": {
+          "name": "Farm station (demo)",
+          "id": "WS-DEMO-02"
+        }
+      },
+      "crop_cycle": {
+        "cycle_id": "TA-C002",
+        "season": "Kharif 2026",
+        "crop": "Ginger",
+        "variety": "Varada",
+        "establishment_method": "Rhizome planting",
+        "planned_planting_date": "2026-05-28",
+        "actual_planting_date": "2026-06-02",
+        "stage": "Tillering"
+      },
+      "basal_inputs": [
+        {
+          "input": "Farmyard manure (FYM)",
+          "quantity": 4,
+          "unit": "tonnes/acre",
+          "applied_on": "2026-05-26"
+        },
+        {
+          "input": "Urea",
+          "quantity": 20,
+          "unit": "kg/acre",
+          "applied_on": "2026-06-01"
+        }
+      ],
+      "seed_treatment": {
+        "done": false,
+        "details": "",
+        "treated_on": ""
+      },
+      "sprays": [],
+      "irrigation": {
+        "source": "Open well",
+        "method": "Furrow",
+        "notes": "Only when rain fails"
+      },
+      "team": {
+        "agronomist": "Chetan Dabke",
+        "fpo_operator": "Hanumanth"
+      },
+      "scenario": {
+        "title": "Rhizome rot risk after heavy rain",
+        "observation": "Water stood in two low patches after rain. A few plants yellowing from the lower leaves; one clump soft at the base."
+      },
+      "prescription": {
+        "prescription_id": "RX-002",
+        "items": [
+          {
+            "product": "Metalaxyl 8% + Mancozeb 64% WP",
+            "dose": "2.5 grams per litre of water",
+            "method": "Pour at the base of each plant in the affected patches",
+            "timing": "Within 2 days"
+          },
+          {
+            "product": "Remove affected clumps",
+            "dose": "-",
+            "method": "Pull out soft clumps and keep them away from the field",
+            "timing": "Before the drench"
+          }
+        ],
+        "notes": "Open a small channel so rain water drains out of the low patches.",
+        "status": "approved",
+        "approved_by": "Chetan Dabke",
+        "approved_on": "2026-12-03",
+        "source": "Demo prescription (made up for testing calls, not agronomic advice)"
+      }
+    },
+    {
+      "farmer_id": "TA-F003",
+      "name": "Lakshmi Devi",
+      "language": "te",
+      "consent": true,
+      "active": true,
+      "location": {
+        "state": "Karnataka",
+        "district": "Bidar",
+        "taluk": "Aurad",
+        "village": "Santhpur",
+        "survey_no": "27"
+      },
+      "land_record": {
+        "source": "Government land record (demo)",
+        "owner_name": "Lakshmi Devi",
+        "survey_no": "27",
+        "hissa_no": "3",
+        "recorded_area_acres": 1.5
+      },
+      "farm": {
+        "plot_id": "TA-P003",
+        "area_acres": 1.5,
+        "cultivated_acres": 1.5,
+        "land_type": "Irrigated lowland",
+        "soil_type": "Clay loam",
+        "lat": 18.2569,
+        "lon": 77.3975
+      },
+      "weather_setup": {
+        "source": "Open-Meteo",
+        "model": "best_match",
+        "radius_km": 2,
+        "weather_station": null
+      },
+      "crop_cycle": {
+        "cycle_id": "TA-C003",
+        "season": "Kharif 2026",
+        "crop": "Rice (paddy)",
+        "variety": "BPT 5204 (Sona Masuri)",
+        "establishment_method": "Transplanting",
+        "planned_planting_date": "2026-07-05",
+        "actual_planting_date": "2026-07-09",
+        "stage": "Panicle initiation"
+      },
+      "basal_inputs": [
+        {
+          "input": "DAP",
+          "quantity": 40,
+          "unit": "kg/acre",
+          "applied_on": "2026-07-08"
+        },
+        {
+          "input": "Urea",
+          "quantity": 25,
+          "unit": "kg/acre",
+          "applied_on": "2026-07-08"
+        },
+        {
+          "input": "Potash (MOP)",
+          "quantity": 20,
+          "unit": "kg/acre",
+          "applied_on": "2026-07-08"
+        }
+      ],
+      "seed_treatment": {
+        "done": true,
+        "details": "Seed soaked and treated before nursery sowing (demo record)",
+        "treated_on": "2026-06-10"
+      },
+      "sprays": [
+        {
+          "date": "2026-08-20",
+          "target": "Stem borer",
+          "product": "Demo insecticide B",
+          "note": "Spot treatment on the east side"
+        },
+        {
+          "date": "2026-09-12",
+          "target": "Blast",
+          "product": "Demo fungicide C",
+          "note": "Whole plot"
+        }
+      ],
+      "irrigation": {
+        "source": "Canal",
+        "method": "Flood",
+        "notes": "Standing water kept 2 to 5 cm"
+      },
+      "team": {
+        "agronomist": "Chetan Dabke",
+        "fpo_operator": "Hanumanth"
+      },
+      "scenario": {
+        "title": "Stem borer in transplanted rice",
+        "observation": "Dead hearts in about 5% of hills; egg masses seen on leaf tips. Crop at active tillering."
+      },
+      "prescription": {
+        "prescription_id": "RX-003",
+        "items": [
+          {
+            "product": "Chlorantraniliprole 18.5% SC",
+            "dose": "60 ml per acre in 200 litres of water",
+            "method": "Spray on the crop",
+            "timing": "Within 3 days"
+          },
+          {
+            "product": "Urea top dressing",
+            "dose": "25 kg per acre",
+            "method": "Broadcast evenly",
+            "timing": "After the spray, when the field has a thin layer of water"
+          }
+        ],
+        "notes": "Keep 2 to 3 cm of water in the field for a week.",
+        "status": "approved",
+        "approved_by": "Chetan Dabke",
+        "approved_on": "2026-12-03",
+        "source": "Demo prescription (made up for testing calls, not agronomic advice)"
+      }
+    }
+  ]
+}
