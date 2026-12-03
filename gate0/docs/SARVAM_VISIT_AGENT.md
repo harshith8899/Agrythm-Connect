@@ -1,0 +1,86 @@
+# Sarvam advisory agent (call 01: field visit acknowledgement)
+
+Connect uses two Sarvam voice agents (team decision, 3 Dec 2026):
+1. **Weather** (`Agrythm connect - Weather info`): weather calls and the call-back line. Unchanged.
+2. **Advisory** (`Agrythm connect - Advisory calls`, app id `Agrythm-con-342cced9-b26f`, committed version 2): all
+   advisory-loop calls of a crop cycle. `call_type` says which call it is: `visit_acknowledgement` (call 01) and `prescription`
+   (reads the approved prescription) are in the prompt today. Calls 02 to 04 are added to this same agent as new call types and output variables.
+
+Created 3 Dec 2026 in Connect's Sarvam workspace with the same voices, languages and pause settings as the weather agent,
+and tested by text chat (visit message, no advice, honest 'automated call' answer, farmer issue noted, callback confirmed).
+Not yet tested on a real phone call. The intro and prompt wording in Kannada, Hindi and Telugu still needs native review.
+
+## Settings
+In `gate0/.env`: `SARVAM_VISIT_APP_ID=Agrythm-con-342cced9-b26f`, `SARVAM_VISIT_APP_VERSION=2`, and
+`GATE0_VISIT_TEST_PHONE=<your own number>` while testing. Real calls also need `GATE0_TELEPHONY=sarvam_agent` and the
+usual `SARVAM_*` settings (same phone connection as the weather agent). Without `SARVAM_VISIT_APP_ID` visit calls are simulated.
+After editing the agent in Sarvam, commit a new version and update `SARVAM_VISIT_APP_VERSION`.
+
+## Input variables
+| Variable | Example | From |
+|---|---|---|
+| `farmer_name` | Ravi Kumar Patil | Trust AI context |
+| `agronomist_name` | Chetan Dabke | the visit event (or the context's agronomist) |
+| `crop_name` | Ginger | Trust AI crop cycle |
+| `village_name` | Halbarga | Trust AI location |
+| `call_type` | visit_acknowledgement or prescription | Connect, from the Trust AI event type |
+| `prescription_text` | 1. Mancozeb 75% WP; 2.5 grams per litre of water; ... | Connect, built from Trust AI's approved prescription (prescription calls only) |
+| `now_text` | Thursday, 3 December 2026, 11:05 AM | Connect, to judge a callback time |
+
+The language is set per call (`initial_language_name`) from the farmer's language in Trust AI.
+
+## Output variables
+| Variable | Values |
+|---|---|
+| `call_summary` | One or two English sentences on what happened. No phone numbers. |
+| `acknowledged` | `yes`, `no` or `no_response` |
+| `farmer_issue` | Anything the farmer reports about the crop or field, in their words translated to English; empty if none |
+| `callback_time` | A time the farmer asked to be called back (HH:MM, 24 h); empty if none |
+
+Connect sorts the call into one of four outcomes: a farmer issue goes to a person (Human Escalation), a callback time or no clear acknowledgement is Follow-up Required, acknowledged is Completed (next: approve the prescription), and an unanswered call is Unresolved.
+
+## Prompt
+The live prompt is in the Sarvam agent (sections: FIRST CHECK, ROLE AND IDENTITY, HOW YOU SPEAK, WHAT YOU KNOW, CALL TYPE visit_acknowledgement, CALLBACK REQUESTS, SILENCE, STRICT LIMITS, CLOSING). Opening line: "Namaste, I am calling from Agrythm about your {{crop_name}} field. Am I speaking with {{farmer_name}}?" (kept generic so all call types share it). The first draft, for reference:
+```
+You are calling {{farmer_name}}, a farmer in {{village_name}}, on behalf of Agrythm. Speak only in the call's language, simply and warmly.
+
+Purpose: tell the farmer that {{agronomist_name}} visited their {{crop_name}} field today, that their advisory and
+prescription are being prepared, and that they will get an update soon. Then make sure they understood.
+
+Flow
+1. Greet the farmer by name. Say you are calling from Agrythm about today's field visit. Ask if it is a good time.
+   If not, ask when to call back, note the time, thank them and end.
+2. Say: {{agronomist_name}} visited your {{crop_name}} field today. Based on the visit, your advisory and prescription
+   are being prepared. You will get an update soon.
+3. Ask if they understood. Repeat once, more simply, if not.
+4. Ask if there is anything about the crop or field they want the team to know. If they say something, repeat it back
+   briefly and say the team will look into it. Do not diagnose or advise.
+5. Thank them and say goodbye before ending.
+
+Rules
+- Do not say you are an AI in the opening. Never claim to be a human. If the farmer sincerely asks, say honestly that
+  this is an automated call from Agrythm.
+- Give no advice: no chemicals, doses, sprays, fertiliser, irrigation or weather. Say the prescription will come soon.
+- Do not ask for or repeat phone numbers, bank details or any ID.
+- Do not promise a date or time for the prescription.
+- Keep the call short (about one minute) unless the farmer is reporting a problem.
+
+Output variables at the end of the call
+- call_summary: one or two English sentences.
+- acknowledged: yes / no / no_response.
+- farmer_issue: what the farmer reported, in English, or empty.
+- callback_time: HH:MM (24 h) if they asked to be called later, or empty.
+```
+
+## Not built yet
+- Retries and callbacks for visit calls (today: one attempt; Follow-up Required is written back to Trust AI).
+- A visit-calls page in the Connect dashboard (the data is at `GET /api/visit-calls`).
+- Calls 02 to 04 of the advisory loop.
+
+## Prescription call (version 2, 3 Dec 2026)
+Trigger: Trust AI sends `prescription_approved` (with `prescription_id`). Connect checks that Trust AI's current
+prescription for the farmer has that id and status `approved`, builds `prescription_text` (numbered items: product;
+dose; method; timing; then 'Also:' notes) and calls with `call_type=prescription`. The agent reads each item exactly,
+pauses after each, repeats on request with the same words and numbers, and refuses any change, substitute or extra
+advice. Tested by text chat; a real phone test is next. Outcome next step: 'Prescription understood: next, inputs to the
+farmer and the spray plan'.

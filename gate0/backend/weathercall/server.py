@@ -39,6 +39,7 @@ from .cli import ENV_FILE, load_env_file
 from .db import is_postgres
 from .service import DashboardService
 from .system import SystemChecks
+from .visits import VisitCalls
 
 MAX_BODY = 2 * 1024 * 1024
 DEFAULT_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
@@ -90,9 +91,11 @@ def make_handler(
     admin_user: str | None = None,
     admin_password: str | None = None,
     require_auth: bool | None = None,
+    visits: VisitCalls | None = None,
 ):
     """token: when set, every /api call except /api/health must send it as the X-API-Token header or Bearer token."""
     system = system or SystemChecks(service)
+    visits = visits or VisitCalls(service)               # call 01 of the advisory loop, started by Trust AI events
     effective_admin_user = admin_user if admin_user is not None else os.environ.get("GATE0_ADMIN_USER", "")
     effective_admin_pass = admin_password if admin_password is not None else os.environ.get("GATE0_ADMIN_PASSWORD", "")
     effective_token = token or os.environ.get("GATE0_API_TOKEN", "")
@@ -127,7 +130,7 @@ def make_handler(
 
         def _denied(self, path: str) -> bool:
             """True (after answering 401) when a token is required and the request does not carry it."""
-            if path in ("/api/health", "/api/auth/login"):
+            if path in ("/api/health", "/api/auth/login", "/api/trust-ai/events"):   # Trust AI events carry their own signature
                 return False
             if not require_auth:
                 return False
@@ -168,6 +171,10 @@ def make_handler(
                     # which build is running: Render sets RENDER_GIT_COMMIT on every deploy (a commit id, nothing secret)
                     return self._send(200, {"status": "ok", "service": "Agrythm Connect API",
                                             "version": (os.environ.get("RENDER_GIT_COMMIT") or "")[:7]})
+                if path == "/api/visit-calls":           # call 01 (visit acknowledgement) results, newest first
+                    return self._send(200, visits.calls())
+                if path == "/api/visit-calls/status":
+                    return self._send(200, visits.status())
                 if path == "/api/calls":
                     calls = service.calls()
                     limit = int(q["limit"][0]) if "limit" in q else None
@@ -246,6 +253,15 @@ def make_handler(
             path = urllib.parse.urlparse(self.path).path.rstrip("/")
             if self._denied(path):
                 return
+            if path == "/api/trust-ai/events":           # signed by Trust AI: the signature is checked on the exact bytes sent
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                    if n > MAX_BODY:
+                        return self._send(413, {"error": "request body is too large"})
+                    code, answer = visits.handle_event(self.rfile.read(n) if n else b"", self.headers.get("X-TrustAI-Signature", ""))
+                    return self._send(code, answer)
+                except Exception:
+                    return self._send(500, {"error": "server error"})
             try:
                 body = self._body()
                 if path == "/api/auth/login":

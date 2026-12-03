@@ -1,0 +1,262 @@
+"""Advisory-loop calls (Connect 2.0), triggered by Trust AI events. Two are built:
+- call 01, field visit acknowledgement (event 'visit_completed'), described below;
+- the prescription call (event 'prescription_approved'): the same steps, but the agent reads out the farmer's approved
+  prescription, word for word from Trust AI, and checks it was understood. Only an approved prescription is ever spoken.
+
+Trigger: Trust AI sends a signed 'visit_completed' event when the agronomist completes a field visit. Connect then
+1. records the event once (the event id makes a repeat harmless),
+2. reads the farmer's context from Trust AI and checks it: consent, active, a phone number, and that the event's crop
+   cycle is the farmer's current one (Gate 1: the right farmer and crop cycle),
+3. calls the farmer through the visit agent (Sarvam, its own agent and prompt): "<agronomist> visited your field today;
+   your advisory is being prepared and you will get an update soon". The call does not say the voice is an AI and never
+   claims to be human (decided 2 Nov and 1 Dec 2026). No observations, products or advice are spoken.
+4. turns the result into one of four outcomes (Completed, Follow-up Required, Human Escalation, Unresolved) with a
+   next action, and writes it back to Trust AI.
+
+The weather call (Gate 0) is not touched by any of this.
+
+Settings
+  TRUST_AI_BASE_URL, TRUST_AI_TOKEN   where Trust AI is (adapters/trust_ai_http.py)
+  TRUST_AI_WEBHOOK_SECRET             shared with Trust AI: every event must be signed with it (HMAC-SHA256 of the body)
+  SARVAM_VISIT_APP_ID, SARVAM_VISIT_APP_VERSION   the Sarvam visit agent (adapters/dialers.py, docs/SARVAM_VISIT_AGENT.md)
+  GATE0_VISIT_TEST_PHONE              testing: every visit call goes to this number instead of the farmer's
+
+Not built yet: retries for an unanswered visit call, the requested-time callback for visit calls, recovery of a visit call
+lost to a server restart, and calls 02 to 04.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import threading
+from .script import format_now
+from datetime import datetime
+
+from .adapters.dialers import make_visit_dialler
+from .adapters.sarvam_campaign import scrub
+from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
+from .contracts import AttemptStatus, Language
+
+CALL_TYPE = "visit_acknowledgement"
+PRESCRIPTION = "prescription"
+EVENT_CALLS = {"visit_completed": CALL_TYPE, "prescription_approved": PRESCRIPTION}   # Trust AI event -> call_type
+COMPLETED, FOLLOW_UP, ESCALATION, UNRESOLVED = "Completed", "Follow-up Required", "Human Escalation", "Unresolved"
+_LANG_NAMES = {Language.HI: "Hindi", Language.EN: "English", Language.KN: "Kannada", Language.TE: "Telugu"}
+
+_SCHEMA = """
+-- one row per Trust AI event; the event id stops the same event from causing a second call
+CREATE TABLE IF NOT EXISTS visit_calls(
+  event_id TEXT PRIMARY KEY, received_at TEXT, event_type TEXT, farmer_id TEXT, cycle_id TEXT, visit_id TEXT,
+  agronomist TEXT, farmer_name TEXT, status TEXT, outcome TEXT, acknowledged TEXT, farmer_issue TEXT,
+  callback_time TEXT, summary TEXT, next_action TEXT, call_id TEXT, duration_s INT, transcript TEXT, note TEXT,
+  written_back TEXT, updated_at TEXT);
+"""
+
+
+def sign(secret: str, body: bytes) -> str:
+    return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+def verify_signature(secret: str, body: bytes, header: str) -> bool:
+    return bool(secret) and bool(header) and hmac.compare_digest(sign(secret, body), header.strip())
+
+
+def classify(status: AttemptStatus, out: dict, call_type: str = CALL_TYPE) -> tuple[str, str]:
+    """(outcome, next action) for a placed visit call. A farmer's report always reaches a person, whatever else was said."""
+    if status is not AttemptStatus.ANSWERED:
+        return UNRESOLVED, "Farmer not reached: call again or contact them (visit-call retries are not built yet)"
+    issue = str(out.get("farmer_issue") or "").strip()
+    if issue:
+        return ESCALATION, "Agronomist to review what the farmer reported"
+    callback = str(out.get("callback_time") or "").strip()
+    if callback:
+        return FOLLOW_UP, f"Farmer asked to be called at {callback}"
+    if str(out.get("acknowledged") or "").lower() == "yes":
+        if call_type == PRESCRIPTION:
+            return COMPLETED, "Prescription understood: next, inputs to the farmer and the spray plan"
+        return COMPLETED, "Advisory pending: approve the prescription"
+    return FOLLOW_UP, "Farmer did not confirm: call again"
+
+
+class VisitCalls:
+    def __init__(self, service, env: dict | None = None, dialler=None, trust_ai=None, background: bool = True):
+        e = env if env is not None else os.environ
+        self.db, self.lock, self._now = service.db, service.lock, service._now
+        self._clean_phone = service._clean_phone
+        self.secret = (e.get("TRUST_AI_WEBHOOK_SECRET") or "").strip()
+        try:
+            self.test_phone = self._clean_phone(e.get("GATE0_VISIT_TEST_PHONE", "")) if e.get("GATE0_VISIT_TEST_PHONE") else ""
+        except ValueError:
+            self.test_phone = ""
+        self.dialler, self.note = (dialler, "") if dialler is not None else make_visit_dialler(e)
+        self.trust_ai = trust_ai if trust_ai is not None else make_trust_ai(e)
+        self.background = background
+        with self.lock:
+            self.db.executescript(_SCHEMA)
+            self.db.commit()
+
+    # -- the webhook --------------------------------------------------------------------------------------------------
+    def handle_event(self, body: bytes, signature: str) -> tuple[int, dict]:
+        """Returns (HTTP code, answer). 202: accepted and the call is on its way; 200: a repeat of an event already taken."""
+        if not self.secret:
+            return 503, {"error": "TRUST_AI_WEBHOOK_SECRET is not set"}
+        if not verify_signature(self.secret, body, signature):
+            return 401, {"error": "bad signature"}
+        try:
+            ev = json.loads(body or b"{}")
+        except ValueError:
+            return 400, {"error": "body is not JSON"}
+        if not isinstance(ev, dict):
+            return 400, {"error": "body must be an object"}
+        etype = ev.get("type")
+        if etype not in EVENT_CALLS:
+            return 422, {"error": f"event type {str(etype)[:40]!r} is not handled"}
+        fields = {k: str(ev.get(k) or "").strip()[:80] for k in ("event_id", "farmer_id", "cycle_id", "visit_id", "prescription_id",
+                                                                  "agronomist_name")}
+        if etype == "prescription_approved":
+            fields["visit_id"] = fields["prescription_id"]   # the column keeps the event's reference: visit or prescription id
+        missing = [k for k in ("event_id", "farmer_id", "cycle_id") + (("prescription_id",) if etype == "prescription_approved" else ())
+                   if not fields[k]]
+        if missing:
+            return 400, {"error": f"missing {', '.join(missing)}"}
+        now = self._now().isoformat(timespec="seconds")
+        with self.lock:
+            new = self.db.execute(
+                "INSERT OR IGNORE INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, agronomist, "
+                "status, updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                (fields["event_id"], now, etype, fields["farmer_id"], fields["cycle_id"], fields["visit_id"],
+                 fields["agronomist_name"], "received", now)).rowcount
+            self.db.commit()
+        if new != 1:
+            return 200, {"status": "duplicate", "event_id": fields["event_id"]}
+        if self.background:
+            threading.Thread(target=self.process, args=(fields["event_id"],), daemon=True).start()
+        else:
+            self.process(fields["event_id"])
+        return 202, {"status": "accepted", "event_id": fields["event_id"]}
+
+    # -- the call -----------------------------------------------------------------------------------------------------
+    def _update(self, event_id: str, **cols) -> None:
+        cols["updated_at"] = self._now().isoformat(timespec="seconds")
+        names = ", ".join(f"{k}=?" for k in cols)
+        with self.lock:
+            self.db.execute(f"UPDATE visit_calls SET {names} WHERE event_id=?", (*cols.values(), event_id))
+            self.db.commit()
+
+    def _row(self, event_id: str) -> dict:
+        with self.lock:
+            cur = self.db.execute("SELECT event_id, farmer_id, cycle_id, visit_id, agronomist, event_type FROM visit_calls "
+                                  "WHERE event_id=?", (event_id,))
+            r = cur.fetchone()
+        return dict(zip(("event_id", "farmer_id", "cycle_id", "visit_id", "agronomist", "event_type"), r)) if r else {}
+
+    def process(self, event_id: str) -> str:
+        """Context, checks, call, outcome, write-back. Never raises; returns the final status."""
+        ev = self._row(event_id)
+        if not ev:
+            return "unknown"
+        try:
+            if self.trust_ai is None:
+                return self._finish(ev, "skipped", UNRESOLVED, "Trust AI is not set up (TRUST_AI_BASE_URL)", write_back=False)
+            try:
+                ctx = self.trust_ai.context(ev["farmer_id"])
+            except Exception as exc:
+                return self._finish(ev, "failed", UNRESOLVED, f"Could not read the farmer's context ({getattr(exc, 'safe_text', type(exc).__name__)})",
+                                    write_back=False)
+            self._update(event_id, farmer_name=ctx["name"][:80])
+            reason = self._why_not(ev, ctx)
+            if reason:
+                return self._finish(ev, "skipped", UNRESOLVED, reason)
+            try:
+                language = Language(ctx["language"])
+            except ValueError:
+                language = Language.EN
+            call_type = EVENT_CALLS.get(ev["event_type"], CALL_TYPE)
+            phone = self.test_phone or ctx["phone"]
+            variables = {"farmer_name": ctx["name"], "agronomist_name": ev["agronomist"] or ctx["agronomist"] or "the agronomist",
+                         "crop_name": ctx["crop"] or "crop", "village_name": ctx["village"] or ctx["district"],
+                         "call_type": call_type, "now_text": format_now(self._now()),
+                         "prescription_text": ctx.get("prescription_text", "") if call_type == PRESCRIPTION else ""}
+            self._update(event_id, status="calling", note="test number" if self.test_phone else "")
+            try:
+                res = self.dialler.place(phone, _LANG_NAMES[language], variables)
+            except Exception as exc:
+                return self._finish(ev, "failed", UNRESOLVED, f"The call could not be placed ({type(exc).__name__})")
+            out = {}
+            if res.status is AttemptStatus.ANSWERED and res.provider_call_id:
+                try:
+                    out = self.dialler.outputs(res.provider_call_id) or {}
+                except Exception:
+                    out = {}
+            outcome, next_action = classify(res.status, out, call_type)
+            status = "completed" if res.status is AttemptStatus.ANSWERED else res.status.value
+            transcript = out.get("transcript") or []
+            self._update(event_id, call_id=res.provider_call_id or "", duration_s=int(res.duration_s or 0),
+                         acknowledged=str(out.get("acknowledged") or ""), farmer_issue=scrub(str(out.get("farmer_issue") or ""))[:500],
+                         callback_time=str(out.get("callback_time") or "")[:20], summary=scrub(str(out.get("call_summary") or ""))[:1000],
+                         transcript=json.dumps(transcript, ensure_ascii=False) if transcript else "")
+            return self._finish(ev, status, outcome, next_action, error=res.error)
+        except Exception as exc:                            # a bug must not leave the row stuck at 'calling'
+            return self._finish(ev, "failed", UNRESOLVED, f"Processing failed ({type(exc).__name__})", write_back=False)
+
+    def _why_not(self, ev: dict, ctx: dict) -> str:
+        if ctx["farmer_id"] and ctx["farmer_id"] != ev["farmer_id"]:
+            return "Trust AI returned a different farmer"
+        if not ctx["consent"]:
+            return "No call consent"
+        if not ctx["active"]:
+            return "Farmer is inactive"
+        if ctx["cycle_id"] != ev["cycle_id"]:
+            return "The event's crop cycle is not the farmer's current one"
+        if ev.get("event_type") == "prescription_approved":
+            if ctx.get("prescription_id") != ev["visit_id"]:
+                return "The event's prescription is not the farmer's current one in Trust AI"
+            if ctx.get("prescription_status") != "approved" or not ctx.get("prescription_text"):
+                return "No approved prescription in Trust AI: nothing is read out unless it is approved"
+        if not (self.test_phone or ctx["phone"]):
+            return "No phone number in Trust AI"
+        if not self.test_phone:
+            try:
+                self._clean_phone(ctx["phone"])
+            except ValueError:
+                return "Phone number in Trust AI is not a 10-digit mobile"
+        return ""
+
+    def _finish(self, ev: dict, status: str, outcome: str, next_action: str, error: str = "", write_back: bool = True) -> str:
+        note = (error or "")[:120]
+        self._update(ev["event_id"], status=status, outcome=outcome, next_action=next_action[:300],
+                     **({"note": note} if note else {}))
+        if write_back and self.trust_ai is not None:
+            self._write_back(ev["event_id"])
+        return status
+
+    def _write_back(self, event_id: str) -> None:
+        with self.lock:
+            r = self.db.execute("SELECT event_id, cycle_id, farmer_id, status, outcome, acknowledged, farmer_issue, callback_time, "
+                                "summary, next_action, call_id, updated_at, event_type FROM visit_calls WHERE event_id=?",
+                                (event_id,)).fetchone()
+        keys = ("event_id", "cycle_id", "farmer_id", "status", "outcome", "acknowledged", "farmer_issue", "callback_time",
+                "summary", "next_action", "call_id", "at")
+        payload = {"call_type": EVENT_CALLS.get(r[-1], CALL_TYPE), **{k: (v if v is not None else "") for k, v in zip(keys, r)}}
+        try:
+            self.trust_ai.post_outcome(payload)
+            result = "sent"
+        except Exception as exc:
+            result = f"failed: {getattr(exc, 'safe_text', type(exc).__name__)}"[:80]
+        self._update(event_id, written_back=result)
+
+    # -- what the dashboard reads -------------------------------------------------------------------------------------
+    def calls(self, limit: int = 100) -> list[dict]:
+        cols = ("event_id", "received_at", "event_type", "farmer_id", "farmer_name", "cycle_id", "visit_id", "agronomist", "status", "outcome",
+                "acknowledged", "farmer_issue", "callback_time", "summary", "next_action", "call_id", "duration_s", "note",
+                "written_back", "updated_at")
+        with self.lock:
+            rows = self.db.execute(f"SELECT {', '.join(cols)} FROM visit_calls ORDER BY received_at DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(zip(cols, r)) for r in rows]
+
+    def status(self) -> dict:
+        return {"webhook": bool(self.secret), "trust_ai": repr(self.trust_ai) if self.trust_ai else "",
+                "calls": getattr(self.dialler, "mode", ""), "note": self.note, "test_mode": bool(self.test_phone),
+                "checked_at": datetime.now().isoformat(timespec="seconds")}
