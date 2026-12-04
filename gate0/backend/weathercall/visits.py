@@ -51,7 +51,7 @@ PRESCRIPTION = "prescription"
 EVENT_CALLS = {"visit_completed": CALL_TYPE, "prescription_approved": PRESCRIPTION}   # Trust AI event -> call_type
 EVENT_ALIASES = {"advisory_approved": "prescription_approved"}                     # the same event under the ticket's name
 # FPO events (ACK-74): checked, stored with their source and time, never stored twice; no call yet (calls 02 to 04 are
-# not built), so they stay "stored" and are not listed in Call Logs
+# not built), so they go in their own table, fpo_events, and never into visit_calls or Call Logs
 STORED_ONLY = {"bill_ready": "fpo", "handover_confirmed": "fpo"}
 STORED = "stored"
 COMPLETED, FOLLOW_UP, ESCALATION, UNRESOLVED = (
@@ -71,6 +71,9 @@ CREATE TABLE IF NOT EXISTS visit_calls(
   acknowledged TEXT, farmer_issue TEXT,
   callback_time TEXT, summary TEXT, next_action TEXT, call_id TEXT, duration_s INT, transcript TEXT, note TEXT,
   written_back TEXT, updated_at TEXT, source TEXT);
+-- FPO events (ACK-74): stored once, no call yet; kept apart so nothing that reads visit_calls sees them
+CREATE TABLE IF NOT EXISTS fpo_events(
+  event_id TEXT PRIMARY KEY, received_at TEXT, event_type TEXT, farmer_id TEXT, source TEXT);
 """
 
 
@@ -140,25 +143,30 @@ class VisitCalls:
                                                                   "agronomist_name")}
         if etype == "prescription_approved":
             fields["visit_id"] = fields["prescription_id"]   # the column keeps the event's reference: visit or prescription id
-        needed = ("event_id", "farmer_id") if etype in STORED_ONLY else             ("event_id", "farmer_id", "cycle_id") + (("prescription_id",) if etype == "prescription_approved" else ())
+        needed = ("event_id", "farmer_id") if etype in STORED_ONLY else \
+            ("event_id", "farmer_id", "cycle_id") + (("prescription_id",) if etype == "prescription_approved" else ())
         missing = [k for k in needed if not fields[k]]
         if missing:
             return 400, {"error": f"missing {', '.join(missing)}"}
         now = self._now().isoformat(timespec="seconds")
-        stored_only = etype in STORED_ONLY
+        if etype in STORED_ONLY:
+            with self.lock:
+                new = self.db.execute(
+                    "INSERT OR IGNORE INTO fpo_events(event_id, received_at, event_type, farmer_id, source) VALUES(?,?,?,?,?)",
+                    (fields["event_id"], now, etype, fields["farmer_id"], STORED_ONLY[etype])).rowcount
+                self.db.commit()
+            if new != 1:
+                return 200, {"status": "duplicate", "event_id": fields["event_id"]}
+            return 202, {"status": STORED, "event_id": fields["event_id"]}
         with self.lock:
             new = self.db.execute(
                 "INSERT OR IGNORE INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, agronomist, "
-                "status, note, updated_at, source) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                "status, updated_at, source) VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (fields["event_id"], now, etype, fields["farmer_id"], fields["cycle_id"], fields["visit_id"],
-                 fields["agronomist_name"], STORED if stored_only else "received",
-                 "stored: no call for this event yet" if stored_only else None, now,
-                 STORED_ONLY.get(etype, "trust_ai"))).rowcount
+                 fields["agronomist_name"], "received", now, "trust_ai")).rowcount
             self.db.commit()
         if new != 1:
             return 200, {"status": "duplicate", "event_id": fields["event_id"]}
-        if stored_only:
-            return 202, {"status": STORED, "event_id": fields["event_id"]}
         if self.background:
             threading.Thread(target=self.process, args=(fields["event_id"],), daemon=True).start()
         else:

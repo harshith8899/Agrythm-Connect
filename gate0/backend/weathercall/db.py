@@ -452,7 +452,7 @@ def migrate_call_outcomes(conn) -> dict[str, int]:
             "SELECT event_id, status, outcome, acknowledged, farmer_issue, callback_time FROM visit_calls"
         ).fetchall():
             st_norm = (st or "").strip().lower()
-            if st_norm in ("received", "calling", "stored"):     # stored: an FPO event with no call (ACK-74)
+            if st_norm in ("received", "calling"):
                 continue
             if existing in OUTCOME_VALUES:
                 continue

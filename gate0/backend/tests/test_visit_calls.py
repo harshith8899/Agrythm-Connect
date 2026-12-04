@@ -338,9 +338,6 @@ def test_fpo_events_are_checked_stored_once_and_never_call(tmp_path, etype):
     assert v.handle_event(body, sig) == (202, {"status": "stored", "event_id": "FPO-1"})
     assert v.handle_event(body, sig) == (200, {"status": "duplicate", "event_id": "FPO-1"})
     assert v.handle_event(body, "sha256=bad")[0] == 401
-    row = v.calls()[0]
-    assert dial.placed == [] and row["status"] == "stored" and row["source"] == "fpo" and row["outcome"] is None
-    VisitCalls(v._service, env={"TRUST_AI_WEBHOOK_SECRET": SECRET}, dialler=dial, trust_ai=FakeTrustAI(), background=False)
-    assert v.calls()[0]["outcome"] is None                      # the outcome backfill leaves it alone after a restart
-    from weathercall.server import visit_call_rows
-    assert visit_call_rows(v.calls(), []) == []                 # not a call, so not in Call Logs
+    rows = v.db.execute("SELECT event_id, event_type, farmer_id, source, received_at FROM fpo_events").fetchall()
+    assert len(rows) == 1 and rows[0][:4] == ("FPO-1", etype, "TA-F001", "fpo") and rows[0][4]
+    assert dial.placed == [] and v.calls() == []                # not a call: kept out of visit_calls and Call Logs
