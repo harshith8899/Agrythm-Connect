@@ -5,9 +5,11 @@ import {
   MapPin,
   Languages,
   Filter,
+  UserCheck,
   RotateCcw,
   X as ClearIcon
 } from 'lucide-react';
+import { CALL_STATE_LIST } from '../utils/constants';
 
 const getTodayStr = () => {
   const d = new Date();
@@ -39,13 +41,16 @@ export const TopFilterBar = ({
   setLanguageFilter,
   statusFilter,
   setStatusFilter,
+  ownerFilter = 'all',
+  setOwnerFilter,
   totalCount,
   filteredCount,
   resetFilters,
   availableDistricts = [],
   availableLanguages = [],
+  availableOwners = [],
 }) => {
-  const isFiltered = searchQuery || dateFilter !== 'today' || districtFilter !== 'all' || languageFilter !== 'all' || statusFilter !== 'all';
+  const isFiltered = searchQuery || dateFilter !== 'today' || districtFilter !== 'all' || languageFilter !== 'all' || statusFilter !== 'all' || ownerFilter !== 'all';
 
   const handleDatePresetClick = (presetId) => {
     if (presetId === 'today') {
@@ -169,12 +174,39 @@ export const TopFilterBar = ({
             value={statusFilter === 'all' ? 'All Status' : statusFilter}
             onChange={(e) => setStatusFilter(e.target.value === 'All Status' ? 'all' : e.target.value)}
             className={select}
+            aria-label="Filter by status or call state"
           >
-            {statuses.map((s) => (
-              <option key={s} value={s}>{s}</option>
-            ))}
+            <option value="All Status">All Status / States</option>
+            <optgroup label="Call States (S01–S14)">
+              {CALL_STATE_LIST.map((st) => (
+                <option key={st.id} value={st.id}>{st.id} — {st.label}</option>
+              ))}
+            </optgroup>
+            <optgroup label="Legacy Status Filters">
+              {statuses.filter((s) => s !== 'All Status').map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </optgroup>
           </select>
         </div>
+
+        {setOwnerFilter && (
+          <div className={`${box} col-span-2 sm:col-span-1`}>
+            <UserCheck className="w-3.5 h-3.5 text-slate-400" />
+            <select
+              value={ownerFilter}
+              onChange={(e) => setOwnerFilter(e.target.value)}
+              className={select}
+              aria-label="Filter by assigned owner"
+            >
+              <option value="all">All owners</option>
+              <option value="__unassigned__">Unassigned</option>
+              {availableOwners.map((owner) => (
+                <option key={owner} value={owner}>{owner}</option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <div className="col-span-2 flex items-center justify-between gap-2 sm:contents">
         {isFiltered && (

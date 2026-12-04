@@ -12,9 +12,10 @@ import {
   Calendar,
   RefreshCw,
   PhoneCall,
-  MessageSquare
+  MessageSquare,
+  UserCheck
 } from 'lucide-react';
-import { API_CONFIG } from '../utils/constants';
+import { API_CONFIG, getCallStateBadgeClass, getOutcomeBadgeClass } from '../utils/constants';
 import { maskPhoneNumber, isTodayDateStr, isCallToday, callDirections } from '../utils';
 import { SliderLoader } from './SliderLoader';
 import { CallDirectionBadge } from './CallDirectionBadge';
@@ -375,6 +376,27 @@ export const CallHistoryTable = ({
                 </div>
               </div>
 
+              {(call.call_state || call.outcome || call.assigned_owner) && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {call.call_state && (
+                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${getCallStateBadgeClass(call.call_state)}`}>
+                      {call.call_state_display || call.call_state}
+                    </span>
+                  )}
+                  {call.outcome && (
+                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${getOutcomeBadgeClass(call.outcome)}`}>
+                      Outcome: {call.outcome}
+                    </span>
+                  )}
+                  {call.assigned_owner && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
+                      <UserCheck className="w-2.5 h-2.5 text-slate-500" />
+                      {call.assigned_owner}
+                    </span>
+                  )}
+                </div>
+              )}
+
               <WeatherVisualBadge call={call} compact />
 
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
@@ -415,6 +437,7 @@ export const CallHistoryTable = ({
               <th className="px-3.5 py-3 whitespace-nowrap min-w-[195px]">Weather</th>
               <th className="px-3.5 py-3 whitespace-nowrap text-center min-w-[90px]">Attempts</th>
               <th className="px-3.5 py-3 whitespace-nowrap text-center min-w-[75px]">Duration</th>
+              <th className="px-3.5 py-3 whitespace-nowrap min-w-[235px]">Call State &amp; Outcome</th>
               <th className="px-3.5 py-3 whitespace-nowrap min-w-[245px]">Status & Disposition</th>
               <th className="px-3.5 py-3 whitespace-nowrap text-right min-w-[130px]">Action</th>
             </tr>
@@ -490,6 +513,43 @@ export const CallHistoryTable = ({
                   {/* Dedicated Duration Column */}
                   <td className="px-3.5 py-2.5 whitespace-nowrap text-center align-middle text-slate-600 font-mono text-[11px] font-medium">
                     {formatDuration(call.duration_seconds || call.duration_sec)}
+                  </td>
+
+                  {/* ACK-76 Call State (S01-S14), Separate ACK-75 Outcome & Owner */}
+                  <td className="px-3.5 py-2.5 whitespace-nowrap align-middle min-w-[235px]">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {call.call_state ? (
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${getCallStateBadgeClass(call.call_state)}`}
+                          title={call.state_updated_at ? `Updated ${call.state_updated_at}` : 'Current call state'}
+                        >
+                          {call.call_state_display || call.call_state}
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-50 text-slate-400 border border-slate-200">
+                          State unmigrated
+                        </span>
+                      )}
+                      {call.outcome && (
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${getOutcomeBadgeClass(call.outcome)}`}
+                          title="ACK-75 conversation outcome"
+                        >
+                          {call.outcome}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[10px] text-slate-500 mt-1 flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1 font-medium text-slate-600">
+                        <UserCheck className="w-2.5 h-2.5 text-slate-400 shrink-0" />
+                        {call.assigned_owner ? call.assigned_owner : 'Unassigned'}
+                      </span>
+                      {call.state_updated_at && (
+                        <span className="text-slate-400 font-mono">
+                          {String(call.state_updated_at).slice(11, 16) || String(call.state_updated_at).slice(0, 10)}
+                        </span>
+                      )}
+                    </div>
                   </td>
 
                   {/* Status & Disposition (Uniform 2-line layout with right-aligned SMS Sent in a single straight line) */}

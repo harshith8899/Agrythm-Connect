@@ -2,6 +2,7 @@ import { API_BASE, API_CONFIG } from './constants';
 
 const AUTH_TOKEN_KEY = 'gate0_session_token';
 const AUTH_USER_KEY = 'gate0_admin_user';
+const AUTH_ROLE_KEY = 'gate0_admin_role';
 
 export const getSessionToken = () => {
   try {
@@ -19,10 +20,19 @@ export const getAdminUser = () => {
   }
 };
 
-export const setSessionAuth = (token, username) => {
+export const getAdminRole = () => {
+  try {
+    return sessionStorage.getItem(AUTH_ROLE_KEY) || 'ops_manager';
+  } catch {
+    return 'ops_manager';
+  }
+};
+
+export const setSessionAuth = (token, username, role = 'ops_manager') => {
   try {
     if (token) sessionStorage.setItem(AUTH_TOKEN_KEY, token);
     if (username) sessionStorage.setItem(AUTH_USER_KEY, username);
+    if (role) sessionStorage.setItem(AUTH_ROLE_KEY, role);
     window.dispatchEvent(new Event('gate0-auth-change'));
   } catch {
     // Storage unavailable
@@ -33,6 +43,7 @@ export const clearSessionAuth = () => {
   try {
     sessionStorage.removeItem(AUTH_TOKEN_KEY);
     sessionStorage.removeItem(AUTH_USER_KEY);
+    sessionStorage.removeItem(AUTH_ROLE_KEY);
     window.dispatchEvent(new Event('gate0-auth-change'));
     window.dispatchEvent(new Event('gate0-unauthorized'));
   } catch {
@@ -117,7 +128,7 @@ export const loginAdmin = async (username, password) => {
     throw new Error((body && body.error) || 'Invalid username or password');
   }
   if (body && body.token) {
-    setSessionAuth(body.token, body.username || username);
+    setSessionAuth(body.token, body.username || username, body.role || 'ops_manager');
   }
   return body;
 };
@@ -287,3 +298,61 @@ export const getMessages = () => getJson(`${API_BASE}/api/messages`);
 export const getCallbacks = () => getJson(`${API_BASE}/api/callbacks`);
 
 export const getWeatherParameters = (lat, lon) => getJson(`${API_BASE}/api/weather?lat=${lat}&lon=${lon}`);
+
+// ---- ACK-76 14-state cases & governance actions -------------------------------------------------------
+export const getCases = (params = {}) => {
+  const qs = new URLSearchParams();
+  if (params.state) qs.set('state', params.state);
+  if (params.owner) qs.set('owner', params.owner);
+  if (params.queue) qs.set('queue', params.queue);
+  if (params.unassigned) qs.set('unassigned', '1');
+  if (params.farmerId) qs.set('farmer_id', params.farmerId);
+  const tail = qs.toString() ? `?${qs.toString()}` : '';
+  return getJson(`${API_BASE}/api/cases${tail}`);
+};
+
+export const getCaseDetail = (caseId) => getJson(`${API_BASE}/api/cases/${encodeURIComponent(caseId)}`);
+
+export const getEligibleOwners = () => getJson(`${API_BASE}/api/cases/owners`);
+
+export const assignCase = (caseId, payload) =>
+  postJson(`/api/cases/${encodeURIComponent(caseId)}/assign`, {
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+export const resolveCase = (caseId, payload) =>
+  postJson(`/api/cases/${encodeURIComponent(caseId)}/resolve`, {
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+export const closeCase = (caseId, payload) =>
+  postJson(`/api/cases/${encodeURIComponent(caseId)}/close`, {
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+export const reopenCase = (caseId, payload) =>
+  postJson(`/api/cases/${encodeURIComponent(caseId)}/reopen`, {
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+export const approveStopRequest = (caseId, payload = {}) =>
+  postJson(`/api/cases/${encodeURIComponent(caseId)}/approve-stop`, {
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+export const cancelCallbackCase = (caseId, payload) =>
+  postJson(`/api/cases/${encodeURIComponent(caseId)}/cancel-callback`, {
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+export const resumeFarmerCalls = (farmerId, payload) =>
+  postJson(`/api/farmers/${encodeURIComponent(farmerId)}/resume`, {
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });

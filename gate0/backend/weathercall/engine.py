@@ -7,7 +7,7 @@ from typing import Callable
 
 from .config import Settings
 from .contracts import (
-    AttemptStatus, CallAttempt, CallOutcome, CallRequest, CallStatusView, FarmerContext, FarmerDayResult,
+    AttemptStatus, CallAttempt, CallOutcome, CallRequest, CallState, CallStatusView, FarmerContext, FarmerDayResult,
     FinalResult, ProviderCallResult, SkipReason, WeatherReport,
 )
 from .ports import CallLedger, FarmerSource, TelephonyProvider, VoiceProvider, WeatherProvider
@@ -25,7 +25,7 @@ class Ports:
 
 def _skip(req: CallRequest, reason: SkipReason, ports: Ports) -> FarmerDayResult:
     r = FarmerDayResult(req.farmer_id, req.call_date, FinalResult.SKIPPED, 0, reason,
-                        outcome=CallOutcome.UNRESOLVED)
+                        outcome=CallOutcome.UNRESOLVED, call_state=CallState.CLOSED)
     ports.ledger.record_day_result(r)
     return r
 
@@ -80,7 +80,7 @@ def process_request(req: CallRequest, ports: Ports, settings: Settings,
         audio_ref = ports.voice.synthesize(message, farmer.language)
     except Exception:  # a voice outage fails this farmer for today, never the whole morning run
         result = FarmerDayResult(farmer.farmer_id, req.call_date, FinalResult.FAILED, 0,
-                                 outcome=CallOutcome.UNRESOLVED)
+                                 outcome=CallOutcome.UNRESOLVED, call_state=CallState.PROCESSING_FAILED)
         ports.ledger.record_day_result(result)
         return result
 
@@ -101,8 +101,13 @@ def process_request(req: CallRequest, ports: Ports, settings: Settings,
             wait(settings.retry_gap_minutes)
 
     assert last is not None
+    state = (
+        CallState.COMPLETED if last.status is AttemptStatus.ANSWERED
+        else CallState.PROCESSING_FAILED if last.status is AttemptStatus.FAILED
+        else CallState.NO_ANSWER
+    )
     result = FarmerDayResult(farmer.farmer_id, req.call_date, final_result(last.status), n,
-                             outcome=CallOutcome.UNRESOLVED)
+                             outcome=CallOutcome.UNRESOLVED, call_state=state)
     ports.ledger.record_day_result(result)
     return result
 

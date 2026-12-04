@@ -12,12 +12,14 @@ import sqlite3
 import sys
 
 from .adapters.dialers import MockDialler
+from .call_states import migrate_call_states
 from .db import connect, is_postgres, migrate_call_outcomes, table_columns
 from .service import DashboardService
 
 TABLES = ("dash_farmers", "dash_results", "dash_callbacks", "dash_retries", "dash_settings", "dash_stops", "dash_declines",
-          "dash_paused", "dash_alerts", "dash_tests", "attempts", "day_results", "weather")
-SERIAL = {"dash_alerts": "id", "dash_tests": "id"}      # tables whose id counts up by itself
+          "dash_paused", "dash_alerts", "dash_tests", "attempts", "day_results", "weather",
+          "call_cases", "call_state_history", "case_assignment_history", "stop_call_requests", "processed_call_events")
+SERIAL = {"dash_alerts": "id", "dash_tests": "id", "case_assignment_history": "id"}      # tables whose id counts up by itself
 
 
 def migrate(source: str, target: str, dry_run: bool = False) -> dict[str, tuple[int, int]]:
@@ -53,6 +55,7 @@ def migrate(source: str, target: str, dry_run: bool = False) -> dict[str, tuple[
         result[table] = (len(rows), added)
     if not dry_run and dst is not None:
         migrate_call_outcomes(dst)
+        migrate_call_states(dst)
     return result
 
 

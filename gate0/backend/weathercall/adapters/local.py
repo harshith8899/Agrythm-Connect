@@ -5,8 +5,10 @@ import sqlite3
 from datetime import date
 
 from ..db import connect, ensure_outcome_schema, validate_outcome
+from ..call_states import CALL_STATE_NULLABLE_CHECK, ensure_call_state_schema
 from ..contracts import (
-    CallAttempt, CallOutcome, CallStatusView, FarmerContext, FarmerDayResult, FinalResult, Language, SkipReason,
+    CallAttempt, CallOutcome, CallState, CallStatusView, FarmerContext, FarmerDayResult, FinalResult, Language, SkipReason,
+    parse_call_state,
 )
 
 
@@ -44,6 +46,7 @@ CREATE TABLE IF NOT EXISTS attempts(
 CREATE TABLE IF NOT EXISTS day_results(
   farmer_id TEXT, call_date TEXT, result TEXT, attempts INT, skip_reason TEXT,
   outcome TEXT CHECK (outcome IS NULL OR outcome IN ('Completed', 'Follow-up Required', 'Human Escalation', 'Unresolved')),
+  call_state TEXT CHECK (call_state IS NULL OR call_state IN ('S01', 'S02', 'S03', 'S04', 'S05', 'S06', 'S07', 'S08', 'S09', 'S10', 'S11', 'S12', 'S13', 'S14')),
   PRIMARY KEY(farmer_id, call_date));
 """
 
@@ -53,6 +56,7 @@ class SQLiteLedger:
         self.db = connect(path, check_same_thread=False)     # handed between threads by the service's pool, one at a time
         self.db.executescript(_SCHEMA)
         ensure_outcome_schema(self.db)
+        ensure_call_state_schema(self.db)
 
     def record_attempt(self, a: CallAttempt) -> None:
         self.db.execute("INSERT INTO attempts VALUES(?,?,?,?,?,?,?,?,?,?)", (
@@ -62,10 +66,11 @@ class SQLiteLedger:
 
     def record_day_result(self, r: FarmerDayResult) -> None:
         outcome = validate_outcome(r.outcome)
+        c_state = parse_call_state(r.call_state).value if r.call_state is not None else None
         self.db.execute(
-            "INSERT INTO day_results(farmer_id, call_date, result, attempts, skip_reason, outcome) VALUES(?,?,?,?,?,?)",
+            "INSERT INTO day_results(farmer_id, call_date, result, attempts, skip_reason, outcome, call_state) VALUES(?,?,?,?,?,?,?)",
             (r.farmer_id, r.call_date.isoformat(), r.result.value, r.attempts,
-             r.skip_reason.value if r.skip_reason else None, outcome))
+             r.skip_reason.value if r.skip_reason else None, outcome, c_state))
         self.db.commit()
 
     def has_final_result(self, farmer_id: str, call_date: date) -> bool:
@@ -76,9 +81,9 @@ class SQLiteLedger:
     def status(self, call_date: date) -> CallStatusView:
         rows = tuple(
             FarmerDayResult(fid, call_date, FinalResult(res), n, SkipReason(sr) if sr else None,
-                            CallOutcome(oc) if oc else None)
-            for fid, res, n, sr, oc in self.db.execute(
-                "SELECT farmer_id, result, attempts, skip_reason, outcome FROM day_results WHERE call_date=? ORDER BY farmer_id",
+                            CallOutcome(oc) if oc else None, CallState(cs) if cs else None)
+            for fid, res, n, sr, oc, cs in self.db.execute(
+                "SELECT farmer_id, result, attempts, skip_reason, outcome, call_state FROM day_results WHERE call_date=? ORDER BY farmer_id",
                 (call_date.isoformat(),)))
         count = lambda r: sum(1 for x in rows if x.result is r)  # noqa: E731
         return CallStatusView(call_date, len(rows), count(FinalResult.ANSWERED), count(FinalResult.UNANSWERED),

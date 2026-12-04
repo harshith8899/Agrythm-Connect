@@ -42,7 +42,8 @@ from datetime import datetime
 from .adapters.dialers import ScenarioVisitDialler, make_visit_dialler
 from .adapters.sarvam_campaign import scrub
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
-from .contracts import AttemptStatus, CallOutcome, Language
+from .call_states import CallStateStore, migrate_call_states
+from .contracts import AttemptStatus, CallOutcome, CallState, Language
 from .db import migrate_call_outcomes, validate_outcome
 from .messages import KIND_ADVISORY, KIND_VISIT, trust_ai_whatsapp_values
 
@@ -68,6 +69,7 @@ CREATE TABLE IF NOT EXISTS visit_calls(
   event_id TEXT PRIMARY KEY, received_at TEXT, event_type TEXT, farmer_id TEXT, cycle_id TEXT, visit_id TEXT,
   agronomist TEXT, farmer_name TEXT, status TEXT,
   outcome TEXT CHECK (outcome IS NULL OR outcome IN ('Completed', 'Follow-up Required', 'Human Escalation', 'Unresolved')),
+  call_state TEXT CHECK (call_state IS NULL OR call_state IN ('S01', 'S02', 'S03', 'S04', 'S05', 'S06', 'S07', 'S08', 'S09', 'S10', 'S11', 'S12', 'S13', 'S14')),
   acknowledged TEXT, farmer_issue TEXT,
   callback_time TEXT, summary TEXT, next_action TEXT, call_id TEXT, duration_s INT, transcript TEXT, note TEXT,
   written_back TEXT, updated_at TEXT, source TEXT);
@@ -122,6 +124,8 @@ class VisitCalls:
                 self.db.execute("ALTER TABLE visit_calls ADD COLUMN source TEXT")      # where the event came from
                 self.db.commit()
             migrate_call_outcomes(self.db)
+            self.state_store = getattr(service, "state_store", None) or CallStateStore(self.db, self.lock, now_fn=self._now)
+            migrate_call_states(self.db, now=self._now())
 
     # -- the webhook --------------------------------------------------------------------------------------------------
     def handle_event(self, body: bytes, signature: str) -> tuple[int, dict]:
@@ -161,12 +165,33 @@ class VisitCalls:
         with self.lock:
             new = self.db.execute(
                 "INSERT OR IGNORE INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, agronomist, "
-                "status, updated_at, source) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                "status, call_state, updated_at, source) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (fields["event_id"], now, etype, fields["farmer_id"], fields["cycle_id"], fields["visit_id"],
-                 fields["agronomist_name"], "received", now, "trust_ai")).rowcount
+                 fields["agronomist_name"], "received", CallState.SCHEDULED.value, now, "trust_ai")).rowcount
             self.db.commit()
         if new != 1:
+            self.state_store.record_ignored_event(
+                fields["event_id"],
+                reason="duplicate webhook event",
+                actor_id="system",
+                actor_role="telephony",
+                event_source="trust_ai_webhook",
+                provider_event_id=fields["event_id"],
+            )
             return 200, {"status": "duplicate", "event_id": fields["event_id"]}
+        self.state_store.ensure_case(
+            fields["event_id"],
+            source_table="visit_calls",
+            farmer_id=fields["farmer_id"],
+            call_date=now[:10],
+            record_kind=etype,
+            initial_state=CallState.SCHEDULED,
+            reason=f"trust_ai_event:{etype}",
+            actor_id="system",
+            actor_role="system",
+            event_source="trust_ai_webhook",
+            provider_event_id=fields["event_id"],
+        )
         if self.background:
             threading.Thread(target=self.process, args=(fields["event_id"],), daemon=True).start()
         else:
@@ -232,16 +257,28 @@ class VisitCalls:
         if not ev:
             return "unknown"
         try:
+            self.state_store.ensure_case(
+                event_id, source_table="visit_calls", farmer_id=ev["farmer_id"],
+                call_date="", record_kind=ev["event_type"] or CALL_TYPE,
+                initial_state=CallState.SCHEDULED, reason="visit_process_start",
+            )
             if self.trust_ai is None:
+                self.state_store.transition(event_id, CallState.CLOSED, reason="precheck_skipped: trust_ai_not_set", actor_id="system", actor_role="system")
                 return self._finish(ev, "skipped", UNRESOLVED, "Trust AI is not set up (TRUST_AI_BASE_URL)", write_back=False)
             try:
                 ctx = self.trust_ai.context(ev["farmer_id"])
             except Exception as exc:
+                self.state_store.transition(event_id, CallState.PROCESSING_FAILED, reason="context_fetch_failed", actor_id="system", actor_role="system")
+                self.state_store.route_to_awaiting_human(event_id, escalation_kind="ops", reason=f"Trust AI context failed: {type(exc).__name__}")
                 return self._finish(ev, "failed", UNRESOLVED, f"Could not read the farmer's context ({getattr(exc, 'safe_text', type(exc).__name__)})",
                                     write_back=False)
             self._update(event_id, farmer_name=ctx["name"][:80])
+            if self.state_store.is_suspended(ev["farmer_id"]):
+                self.state_store.transition(event_id, CallState.CLOSED, reason="stop_suppressed: farmer suspended", actor_id="system", actor_role="system")
+                return self._finish(ev, "skipped", UNRESOLVED, "Calls suspended pending stop-call decision")
             reason = self._why_not(ev, ctx)
             if reason:
+                self.state_store.transition(event_id, CallState.CLOSED, reason=f"precheck_skipped: {reason}", actor_id="system", actor_role="system")
                 return self._finish(ev, "skipped", UNRESOLVED, reason)
             try:
                 language = Language(ctx["language"])
@@ -257,11 +294,20 @@ class VisitCalls:
                          "prescription_text": ctx.get("prescription_text", "") if call_type == PRESCRIPTION else ""}
             self._update(event_id, status="calling",
                          note="simulated (demo farmer)" if demo else "test number" if self.test_phone else "")
+            self.state_store.transition(event_id, CallState.CALLING, reason="dialling_begins (visit)", actor_id="system", actor_role="scheduler", event_source="visit_calls", attempt_no=1)
             try:
                 res = dialler.place(phone, _LANG_NAMES[language], variables)
             except Exception as exc:
+                self.state_store.transition(event_id, CallState.PROCESSING_FAILED, reason=f"provider_call_failed: {type(exc).__name__}", actor_id="system", actor_role="telephony")
+                self.state_store.route_to_awaiting_human(event_id, escalation_kind="ops", reason=f"Visit call failed: {type(exc).__name__}")
                 return self._finish(ev, "failed", UNRESOLVED, f"The call could not be placed ({type(exc).__name__})")
             out = {}
+            if res.status is AttemptStatus.ANSWERED:
+                self.state_store.transition(
+                    event_id, CallState.CONNECTED, reason="farmer_answered_visit",
+                    actor_id="system", actor_role="telephony", event_source="telephony",
+                    provider_event_id=res.provider_call_id or f"visit-{event_id}", attempt_no=1, is_provider_event=True,
+                )
             if res.status is AttemptStatus.ANSWERED and res.provider_call_id:
                 try:
                     out = dialler.outputs(res.provider_call_id) or {}
@@ -277,8 +323,62 @@ class VisitCalls:
                          acknowledged=str(out.get("acknowledged") or ""), farmer_issue=scrub(str(out.get("farmer_issue") or ""))[:500],
                          callback_time=str(out.get("callback_time") or "")[:20], summary=scrub(str(out.get("call_summary") or ""))[:1000],
                          transcript=json.dumps(transcript, ensure_ascii=False) if transcript else "")
+            if res.status is AttemptStatus.ANSWERED:
+                if outcome == ESCALATION:
+                    self.state_store.transition(
+                        event_id, CallState.HUMAN_ESCALATION, reason="farmer_issue_reported",
+                        actor_id="system", actor_role="agent", event_source="visit_calls",
+                    )
+                    self.state_store.route_to_awaiting_human(
+                        event_id, escalation_kind="agronomy",
+                        agronomist_hint=ev.get("agronomist") or ctx.get("agronomist") or "",
+                        reason=scrub(str(out.get("farmer_issue") or "Farmer reported crop issue"))[:300],
+                    )
+                elif str(out.get("callback_time") or "").strip():
+                    cb_time = str(out.get("callback_time") or "").strip()[:20]
+                    self.state_store.create_callback_case(
+                        parent_case_id=event_id,
+                        farmer_id=ev["farmer_id"],
+                        source_date=(self._now().date().isoformat()),
+                        due_at=cb_time,
+                        reason=f"farmer_requested_callback: {cb_time}",
+                    )
+                    self.state_store.transition(
+                        event_id, CallState.COMPLETED, reason="visit_completed_callback_requested",
+                        actor_id="system", actor_role="agent", event_source="visit_calls",
+                    )
+                elif str(out.get("acknowledged") or "").lower() == "yes":
+                    self.state_store.transition(
+                        event_id, CallState.COMPLETED, reason="visit_acknowledged",
+                        actor_id="system", actor_role="agent", event_source="visit_calls",
+                    )
+                else:
+                    self.state_store.transition(
+                        event_id, CallState.CLARIFICATION_REQUIRED, reason="visit_acknowledgement_unclear",
+                        actor_id="system", actor_role="agent", event_source="visit_calls",
+                    )
+            elif res.status is AttemptStatus.FAILED:
+                self.state_store.transition(
+                    event_id, CallState.PROCESSING_FAILED, reason=f"visit_failed: {res.error or 'provider_error'}",
+                    actor_id="system", actor_role="telephony", event_source="visit_calls",
+                )
+                self.state_store.route_to_awaiting_human(
+                    event_id, escalation_kind="ops", reason=f"Visit call failed: {res.error or 'provider_error'}",
+                )
+            else:
+                self.state_store.transition(
+                    event_id, CallState.NO_ANSWER, reason=f"visit_{res.status.value}",
+                    actor_id="system", actor_role="telephony", event_source="visit_calls",
+                )
             return self._finish(ev, status, outcome, next_action, error=res.error)
         except Exception as exc:                            # a bug must not leave the row stuck at 'calling'
+            try:
+                c = self.state_store.get_case(event_id)
+                if c and c["call_state"] in (CallState.CALLING.value, CallState.CONNECTED.value, CallState.SCHEDULED.value):
+                    self.state_store.transition(event_id, CallState.PROCESSING_FAILED, reason=f"visit_exception: {type(exc).__name__}", actor_id="system", actor_role="system")
+                    self.state_store.route_to_awaiting_human(event_id, escalation_kind="ops", reason=f"Visit processing error: {type(exc).__name__}")
+            except Exception:
+                pass
             return self._finish(ev, "failed", UNRESOLVED, f"Processing failed ({type(exc).__name__})", write_back=False)
 
     def _whatsapp_after(self, ev: dict, ctx: dict, call_type: str) -> None:
@@ -350,11 +450,23 @@ class VisitCalls:
     # -- what the dashboard reads -------------------------------------------------------------------------------------
     def calls(self, limit: int = 100) -> list[dict]:
         cols = ("event_id", "received_at", "event_type", "farmer_id", "farmer_name", "cycle_id", "visit_id", "agronomist", "status", "outcome",
-                "acknowledged", "farmer_issue", "callback_time", "summary", "next_action", "call_id", "duration_s", "note",
+                "call_state", "acknowledged", "farmer_issue", "callback_time", "summary", "next_action", "call_id", "duration_s", "note",
                 "written_back", "updated_at", "source")
         with self.lock:
             rows = self.db.execute(f"SELECT {', '.join(cols)} FROM visit_calls ORDER BY received_at DESC LIMIT ?", (limit,)).fetchall()
-        return [dict(zip(cols, r)) for r in rows]
+        cases = {c["case_id"]: c for c in self.state_store.list_cases()}
+        out = []
+        for r in rows:
+            item = dict(zip(cols, r))
+            c = cases.get(item["event_id"])
+            if c:
+                item["call_state"] = c["call_state"]
+                item["call_state_label"] = c["call_state_label"]
+                item["call_state_display"] = c["call_state_display"]
+                item["assigned_owner"] = c["assigned_owner"]
+                item["assigned_role"] = c["assigned_role"]
+            out.append(item)
+        return out
 
     def status(self) -> dict:
         return {"webhook": bool(self.secret), "trust_ai": repr(self.trust_ai) if self.trust_ai else "",

@@ -43,6 +43,7 @@ from pathlib import Path
 from .cli import ENV_FILE, load_env_file
 from .db import is_postgres
 from .service import SIM_PHONE, DashboardService
+from .state_machine import ConcurrencyConflictError, InvalidTransitionError, UnauthorizedTransitionError
 from .system import SystemChecks
 from .adapters.farm_data_reader import FarmDataReader
 from .visits import VisitCalls
@@ -60,33 +61,40 @@ def _get_signing_secret() -> bytes:
     return _SIGNING_SECRET
 
 
-def create_session_token(username: str, ttl_seconds: int = 86400 * 7) -> str:
-    """Creates an HMAC-signed session token containing the username and expiration timestamp."""
+def create_session_token(username: str, ttl_seconds: int = 86400 * 7, role: str = "ops_manager") -> str:
+    """Creates an HMAC-signed session token containing username, role, and expiration timestamp."""
     exp = int(time.time()) + ttl_seconds
-    payload = json.dumps({"u": username, "exp": exp}, separators=(",", ":")).encode("utf-8")
+    payload = json.dumps({"u": username, "r": role, "exp": exp}, separators=(",", ":")).encode("utf-8")
     sig = hmac.new(_get_signing_secret(), payload, hashlib.sha256).digest()
     p_b64 = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
     s_b64 = base64.urlsafe_b64encode(sig).decode("ascii").rstrip("=")
     return f"{p_b64}.{s_b64}"
 
 
-def verify_session_token(token_str: str) -> bool:
-    """Verifies that the session token is signed with the server secret and has not expired."""
+def verify_session_claims(token_str: str) -> dict | None:
+    """Verify HMAC signature and expiry, returning {'username', 'role'} or None."""
     try:
         parts = token_str.strip().split(".")
         if len(parts) != 2:
-            return False
+            return None
         p_b64 = parts[0] + "=" * (-len(parts[0]) % 4)
         s_b64 = parts[1] + "=" * (-len(parts[1]) % 4)
         payload = base64.urlsafe_b64decode(p_b64.encode("ascii"))
         sig = base64.urlsafe_b64decode(s_b64.encode("ascii"))
         expected_sig = hmac.new(_get_signing_secret(), payload, hashlib.sha256).digest()
         if not hmac.compare_digest(sig, expected_sig):
-            return False
+            return None
         data = json.loads(payload.decode("utf-8"))
-        return float(data.get("exp", 0)) > time.time()
+        if float(data.get("exp", 0)) <= time.time():
+            return None
+        return {"username": str(data.get("u") or ""), "role": str(data.get("r") or "ops_manager")}
     except Exception:
-        return False
+        return None
+
+
+def verify_session_token(token_str: str) -> bool:
+    """Verifies that the session token is signed with the server secret and has not expired."""
+    return verify_session_claims(token_str) is not None
 
 
 def trust_ai_directory_rows(summaries: list[dict], own_ids: set[str]) -> list[dict]:
@@ -155,6 +163,7 @@ def make_handler(
     require_auth: bool | None = None,
     visits: VisitCalls | None = None,
     farm_target: str | None = None,
+    operators: dict[str, dict] | None = None,
 ):
     """token: when set, every /api call except /api/health must send it as the X-API-Token header or Bearer token."""
     system = system or SystemChecks(service)
@@ -213,8 +222,18 @@ def make_handler(
     effective_admin_user = admin_user if admin_user is not None else os.environ.get("GATE0_ADMIN_USER", "")
     effective_admin_pass = admin_password if admin_password is not None else os.environ.get("GATE0_ADMIN_PASSWORD", "")
     effective_token = token or os.environ.get("GATE0_API_TOKEN", "")
+    op_map: dict[str, dict] = {}
+    if operators:
+        op_map.update(operators)
+    elif os.environ.get("GATE0_OPERATORS"):
+        try:
+            loaded = json.loads(os.environ["GATE0_OPERATORS"])
+            if isinstance(loaded, dict):
+                op_map.update(loaded)
+        except ValueError:
+            pass
     if require_auth is None:
-        require_auth = bool(effective_token or effective_admin_user or effective_admin_pass)
+        require_auth = bool(effective_token or effective_admin_user or effective_admin_pass or op_map)
 
     def is_valid_token(cand: str) -> bool:
         if not cand:
@@ -223,6 +242,16 @@ def make_handler(
         if effective_token and hmac.compare_digest(cand_bytes, effective_token.encode("utf-8")):
             return True
         return verify_session_token(cand)
+
+    def actor_from_request(headers) -> tuple[str, str]:
+        auth = headers.get("Authorization", "").strip()
+        if auth.lower().startswith("bearer "):
+            claims = verify_session_claims(auth[7:].strip())
+            if claims and claims.get("username"):
+                return claims["username"], claims.get("role", "ops_manager")
+        if effective_admin_user.strip():
+            return effective_admin_user.strip(), "ops_manager"
+        return "ops_admin", "ops_manager"
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *a):            # no request logging: URLs and bodies could hold farmer data
@@ -297,6 +326,27 @@ def make_handler(
                     calls.sort(key=lambda c: c.get("created_at") or "", reverse=True)
                     limit = int(q["limit"][0]) if "limit" in q else None
                     return self._send(200, calls[:limit] if limit else calls)
+                if path == "/api/cases":
+                    states = [s for item in q.get("state", []) for s in item.split(",") if s.strip()]
+                    owner = q["owner"][0] if "owner" in q else None
+                    unassigned = str(q.get("unassigned", [""])[0]).lower() in ("1", "true", "yes")
+                    queue = q["queue"][0] if "queue" in q else None
+                    fid = q["farmer_id"][0] if "farmer_id" in q else None
+                    return self._send(200, service.state_store.list_cases(
+                        states=states or None, owner=owner, unassigned_only=unassigned, farmer_id=fid, queue=queue,
+                    ))
+                if path == "/api/cases/owners":
+                    return self._send(200, service.state_store.eligible_owners())
+                if path.startswith("/api/cases/") and path.endswith("/history"):
+                    cid = urllib.parse.unquote(path[len("/api/cases/"):-len("/history")])
+                    c = service.state_store.get_case(cid)
+                    if not c:
+                        return self._send(404, {"error": "Case not found"})
+                    return self._send(200, c.get("history", []))
+                if path.startswith("/api/cases/"):
+                    cid = urllib.parse.unquote(path[len("/api/cases/"):])
+                    c = service.state_store.get_case(cid)
+                    return self._send(200, c) if c else self._send(404, {"error": "Case not found"})
                 if path.startswith("/api/calls/") and path.endswith("/translation"):
                     return self._send(200, service.transcript_english(urllib.parse.unquote(path[len("/api/calls/"):-len("/translation")])))
                 if path.startswith("/api/calls/"):
@@ -345,8 +395,14 @@ def make_handler(
                     if not isinstance(fields, dict):
                         raise ValueError("expected a JSON object")
                     return self._send(200, service.update_farmer(urllib.parse.unquote(path[len("/api/farmers/"):]), fields))
+            except UnauthorizedTransitionError as exc:
+                return self._send(403, {"error": str(exc)})
+            except ConcurrencyConflictError as exc:
+                return self._send(409, {"error": str(exc)})
+            except InvalidTransitionError as exc:
+                return self._send(400, {"error": str(exc)})
             except KeyError:
-                return self._send(404, {"error": "Farmer not found"})
+                return self._send(404, {"error": "Farmer or case not found"})
             except json.JSONDecodeError:
                 return self._send(400, {"error": "invalid JSON"})
             except ValueError as exc:
@@ -364,8 +420,14 @@ def make_handler(
             try:
                 if path.startswith("/api/farmers/") and path != "/api/farmers/import":
                     return self._send(200, service.delete_farmer(urllib.parse.unquote(path[len("/api/farmers/"):])))
+            except UnauthorizedTransitionError as exc:
+                return self._send(403, {"error": str(exc)})
+            except ConcurrencyConflictError as exc:
+                return self._send(409, {"error": str(exc)})
+            except InvalidTransitionError as exc:
+                return self._send(400, {"error": str(exc)})
             except KeyError:
-                return self._send(404, {"error": "Farmer not found"})
+                return self._send(404, {"error": "Farmer or case not found"})
             except ValueError as exc:
                 return self._send(400, {"error": str(exc)})
             except Exception:
@@ -395,11 +457,16 @@ def make_handler(
                     p = str(fields.get("password", "")).strip()
                     admin_u = effective_admin_user.strip()
                     admin_p = effective_admin_pass.strip()
+                    op = op_map.get(u)
+                    if op and str(op.get("password", "")) and hmac.compare_digest(p.encode("utf-8"), str(op["password"]).encode("utf-8")):
+                        role = str(op.get("role") or "operator")
+                        session_token = create_session_token(u, role=role)
+                        return self._send(200, {"token": session_token, "username": u, "role": role})
                     if (admin_u and admin_p and
                             hmac.compare_digest(u.encode("utf-8"), admin_u.encode("utf-8")) and
                             hmac.compare_digest(p.encode("utf-8"), admin_p.encode("utf-8"))):
-                        session_token = create_session_token(admin_u)
-                        return self._send(200, {"token": session_token, "username": admin_u})
+                        session_token = create_session_token(admin_u, role="ops_manager")
+                        return self._send(200, {"token": session_token, "username": admin_u, "role": "ops_manager"})
                     return self._send(401, {"error": "Invalid username or password"})
                 if path.startswith("/api/farmers/") and path.endswith("/trust-ai-call"):
                     fid = urllib.parse.unquote(path[len("/api/farmers/"):-len("/trust-ai-call")])
@@ -407,6 +474,121 @@ def make_handler(
                     if not isinstance(fields, dict):
                         raise ValueError("expected a JSON object")
                     return self._send(202, trust_ai_call(fid, str(fields.get("call_type") or ""), fields.get("again") is True))
+                if path.startswith("/api/cases/"):
+                    actor_id, actor_role = actor_from_request(self.headers)
+                    fields = json.loads(body or "{}")
+                    if not isinstance(fields, dict):
+                        raise ValueError("expected a JSON object")
+                    sub = path[len("/api/cases/"):]
+                    if sub.endswith("/assign"):
+                        cid = urllib.parse.unquote(sub[:-len("/assign")])
+                        return self._send(200, service.state_store.assign_case(
+                            cid,
+                            str(fields.get("owner") or ""),
+                            actor_id=actor_id,
+                            actor_role=actor_role,
+                            reason=str(fields.get("reason") or ""),
+                            new_role=str(fields.get("role") or ""),
+                        ))
+                    if sub.endswith("/resolve"):
+                        cid = urllib.parse.unquote(sub[:-len("/resolve")])
+                        res = service.state_store.resolve_case(
+                            cid,
+                            actor_id=actor_id,
+                            actor_role=actor_role,
+                            resolution_note=str(fields.get("resolution_note") or fields.get("note") or ""),
+                            expected_version=fields.get("expected_version"),
+                        )
+                        return self._send(200, service.state_store.get_case(res.case_id))
+                    if sub.endswith("/close"):
+                        cid = urllib.parse.unquote(sub[:-len("/close")])
+                        c = service.state_store.get_case(cid)
+                        if not c:
+                            return self._send(404, {"error": "Case not found"})
+                        if c["call_state"] == "S09":
+                            res = service.state_store.close_unresolved(
+                                cid, actor_id=actor_id, actor_role=actor_role,
+                                reason=str(fields.get("verification_note") or fields.get("reason") or ""),
+                            )
+                        else:
+                            res = service.state_store.close_case(
+                                cid,
+                                actor_id=actor_id,
+                                actor_role=actor_role,
+                                verified=bool(fields.get("verified")),
+                                verification_note=str(fields.get("verification_note") or fields.get("note") or ""),
+                                expected_version=fields.get("expected_version"),
+                            )
+                        return self._send(200, service.state_store.get_case(res.case_id))
+                    if sub.endswith("/reopen"):
+                        cid = urllib.parse.unquote(sub[:-len("/reopen")])
+                        res = service.state_store.reopen_case(
+                            cid,
+                            actor_id=actor_id,
+                            actor_role=actor_role,
+                            reopen_reason=str(fields.get("reason") or ""),
+                            expected_version=fields.get("expected_version"),
+                        )
+                        return self._send(200, service.state_store.get_case(res.case_id))
+                    if sub.endswith("/approve-stop"):
+                        cid = urllib.parse.unquote(sub[:-len("/approve-stop")])
+                        c = service.state_store.get_case(cid)
+                        if not c:
+                            return self._send(404, {"error": "Case not found"})
+                        ans = service.state_store.approve_stop_request(
+                            c["farmer_id"],
+                            actor_id=actor_id,
+                            actor_role=actor_role,
+                            approval_note=str(fields.get("note") or ""),
+                            case_id=cid,
+                        )
+                        return self._send(200, ans)
+                    if sub.endswith("/cancel-callback"):
+                        cid = urllib.parse.unquote(sub[:-len("/cancel-callback")])
+                        res = service.state_store.cancel_callback(
+                            cid,
+                            actor_id=actor_id,
+                            actor_role=actor_role,
+                            reason=str(fields.get("reason") or ""),
+                        )
+                        return self._send(200, service.state_store.get_case(res.case_id))
+                    if sub.endswith("/transition"):
+                        cid = urllib.parse.unquote(sub[:-len("/transition")])
+                        res = service.state_store.transition(
+                            cid,
+                            str(fields.get("target_state") or ""),
+                            reason=str(fields.get("reason") or ""),
+                            actor_id=actor_id,
+                            actor_role=actor_role,
+                            event_source="api",
+                            expected_version=fields.get("expected_version"),
+                            verified=bool(fields.get("verified")),
+                        )
+                        return self._send(200, service.state_store.get_case(res.case_id))
+                    if sub.endswith("/events"):
+                        cid = urllib.parse.unquote(sub[:-len("/events")])
+                        res = service.state_store.transition(
+                            cid,
+                            str(fields.get("target_state") or ""),
+                            reason=str(fields.get("reason") or "provider_webhook"),
+                            actor_id="system",
+                            actor_role="telephony",
+                            event_source=str(fields.get("event_source") or "provider_webhook"),
+                            provider_event_id=str(fields.get("provider_event_id") or ""),
+                            event_ts=str(fields.get("event_ts") or ""),
+                            attempt_no=fields.get("attempt_no"),
+                            is_provider_event=True,
+                        )
+                        return self._send(200, {"applied": res.applied, "status": res.status, "reason": res.reason, "current_state": res.current_state.value})
+                if path.startswith("/api/farmers/") and path.endswith("/resume"):
+                    actor_id, actor_role = actor_from_request(self.headers)
+                    fid = urllib.parse.unquote(path[len("/api/farmers/"):-len("/resume")])
+                    fields = json.loads(body or "{}")
+                    if not isinstance(fields, dict):
+                        raise ValueError("expected a JSON object")
+                    return self._send(200, service.state_store.resume_calls(
+                        fid, actor_id=actor_id, actor_role=actor_role, reason=str(fields.get("reason") or ""),
+                    ))
                 if path.startswith("/api/farmers/") and path.endswith("/call"):
                     fid = urllib.parse.unquote(path[len("/api/farmers/"):-len("/call")])
                     fields = json.loads(body or "{}")
@@ -468,8 +650,14 @@ def make_handler(
                     if enabled is None:
                         return self._send(400, {"error": 'Field "enabled" (boolean) is required'})
                     return self._send(200, service.set_auto_dispatch(bool(enabled)))
+            except UnauthorizedTransitionError as exc:
+                return self._send(403, {"error": str(exc)})
+            except ConcurrencyConflictError as exc:
+                return self._send(409, {"error": str(exc)})
+            except InvalidTransitionError as exc:
+                return self._send(400, {"error": str(exc)})
             except KeyError:
-                return self._send(404, {"error": "Farmer not found"})
+                return self._send(404, {"error": "Farmer or case not found"})
             except json.JSONDecodeError:
                 return self._send(400, {"error": "invalid JSON"})
             except ValueError as exc:

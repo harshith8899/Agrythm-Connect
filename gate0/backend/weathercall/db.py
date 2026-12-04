@@ -448,8 +448,12 @@ def migrate_call_outcomes(conn) -> dict[str, int]:
 
     migrated_visit = 0
     if _table_exists(conn, "visit_calls"):
+        vcols = table_columns(conn, "visit_calls")
+        ack_sel = "acknowledged" if "acknowledged" in vcols else "''"
+        issue_sel = "farmer_issue" if "farmer_issue" in vcols else "''"
+        cb_sel = "callback_time" if "callback_time" in vcols else "''"
         for eid, st, existing, ack, issue, cb_txt in conn.execute(
-            "SELECT event_id, status, outcome, acknowledged, farmer_issue, callback_time FROM visit_calls"
+            f"SELECT event_id, status, outcome, {ack_sel}, {issue_sel}, {cb_sel} FROM visit_calls"
         ).fetchall():
             st_norm = (st or "").strip().lower()
             if st_norm in ("received", "calling"):
