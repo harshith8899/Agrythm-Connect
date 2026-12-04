@@ -1,4 +1,4 @@
-"""One command for the advisory-call demo: Connect's event handling and the mock Trust AI dashboard together.
+"""One command for the advisory-call demo: Agrythm Connect's event handling and the mock Trust AI dashboard together.
 
     python mock-trust-ai/run_demo.py              real calls through the Sarvam Advisory agent (needs gate0/.env)
     python mock-trust-ai/run_demo.py --simulate   no phone calls, results are simulated
@@ -7,12 +7,13 @@ Then open http://127.0.0.1:8090. Not the final product: a local workflow to try 
 
 What it does
 - Reads gate0/.env (Sarvam settings, SARVAM_VISIT_APP_ID / _VERSION, GATE0_VISIT_TEST_PHONE) and mock-trust-ai/.env.
-- Connect runs on 127.0.0.1:8000 with its own SQLite file (mock-trust-ai/data/connect-demo.db), never the production
+- The mock keeps its farmers in Agrythm Connect's farmer tables (ACK-104), in that same local database file.
+- Agrythm Connect runs on 127.0.0.1:8000 with its own SQLite file (mock-trust-ai/data/connect-demo.db), never the production
   Supabase database, and without the weather scheduler or the inbound-line watcher, so nothing else is called or changed.
   Weather calls stay simulated here; only advisory calls are real.
 - The mock runs on 127.0.0.1:8090 and sends its signed events to that Connect. The shared secret and token come from the
   .env files, or are made up for this run when missing.
-- A farmer is called on the number set for them on the dashboard, only with consent, unless GATE0_VISIT_TEST_PHONE is set
+- A farmer is called on the team test phone set for them on the dashboard (TEAM_TEST_PHONES), only with consent, unless GATE0_VISIT_TEST_PHONE is set
   (then every call goes to that number).
 """
 from __future__ import annotations
@@ -78,14 +79,18 @@ def main(argv: list[str] | None = None) -> None:
                                   make_handler(service, set(DEFAULT_ORIGINS.split(",")), token=env.get("GATE0_API_TOKEN", ""),
                                                require_auth=True, visits=visits))
 
-    mock = MockTrustAI(env={"CONNECT_EVENTS_URL": f"http://127.0.0.1:{args.port}/api/trust-ai/events",
-                            "TRUST_AI_WEBHOOK_SECRET": secret, "TRUST_AI_TOKEN": token, "MOCK_CALL_MODE": mode})
+    mock = MockTrustAI(db_target=service.db_path,       # the same tables Agrythm Connect uses (ACK-105)
+                       env={"CONNECT_EVENTS_URL": f"http://127.0.0.1:{args.port}/api/trust-ai/events",
+                            "TRUST_AI_WEBHOOK_SECRET": secret, "TRUST_AI_TOKEN": token, "MOCK_CALL_MODE": mode,
+                            "TEAM_TEST_PHONES": env.get("TEAM_TEST_PHONES", ""),
+                            "GATE0_VISIT_TEST_PHONE": env.get("GATE0_VISIT_TEST_PHONE", "")})
     dashboard = ThreadingHTTPServer(("127.0.0.1", args.mock_port), mock_server.make_handler(mock))
 
     for srv in (connect, dashboard):
         threading.Thread(target=srv.serve_forever, daemon=True).start()
-    print(f"Connect (demo) on http://127.0.0.1:{args.port}  - database: {service.db_path} (local file, not Supabase)")
-    print(f"Trust AI mock dashboard: http://127.0.0.1:{args.mock_port}")
+    print(f"Agrythm Connect (demo) on http://127.0.0.1:{args.port}  - database: {service.db_path} (local file, not Supabase)")
+    print(f"Trust AI mock dashboard: http://127.0.0.1:{args.mock_port}  - farmer data in the same file;"
+          f" team test phones: {len(mock.team) or 'NONE, set TEAM_TEST_PHONES in mock-trust-ai/.env'}")
     print(mode + (f"  [{note}]" if note else ""))
     print("Press Ctrl+C to stop.", flush=True)
     try:

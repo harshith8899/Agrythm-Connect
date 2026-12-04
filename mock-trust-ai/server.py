@@ -7,13 +7,15 @@
   GET  /api/info                           what happens on a visit (real or simulated call), for the dashboard header
   POST /api/farmers                        {"name", "village", "district", "phone", "language", "consent"}  adds a farmer
   POST /api/farmers/{id}/remove            removes a farmer added on the dashboard (demo farmers stay)
-  POST /api/farmers/{id}/own-data          {"enabled": true|false, "values": {"crop_cycle.crop": "...", ...}}
-  POST /api/farmers/{id}/phone             {"phone": "98xxxxxxxx"}  the farmer's phone ('' removes it)
+  POST /api/farmers/{id}/edit              {"values": {"crop_cycles.crop": "...", ...}}  edits the farmer (Edit farmer form)
+  POST /api/farmers/{id}/phone             {"phone": "98xxxxxxxx"}  a team test phone ('' removes it)
   POST /api/farmers/{id}/visits            {"agronomist": "...", "observations": "..."}  marks a visit complete -> event to Connect
-  POST /api/farmers/{id}/advisory          the approved prescription is ready -> 'prescription_approved' event to Connect
+  POST /api/farmers/{id}/advisory/save     {"items": [{"product", "dose", "method", "timing"}], "notes"}  saves a draft
+  POST /api/farmers/{id}/advisory/approve  {"approved_by": "..."}  approves the advisory
+  POST /api/farmers/{id}/advisory          the approved advisory is ready -> 'prescription_approved' event to Agrythm Connect
   POST /api/events/{event_id}/resend       sends an event to Connect again
-  GET  /api/v1/context/{id}                for Connect (Bearer TRUST_AI_TOKEN when set): the farmer's context, with phone
-  POST /api/v1/outcomes                    for Connect (Bearer TRUST_AI_TOKEN when set): one call's outcome
+  GET  /api/v1/context/{id}                for Agrythm Connect (Bearer TRUST_AI_TOKEN when set): the farmer's context, with phone
+  POST /api/v1/outcomes                    for Agrythm Connect (Bearer TRUST_AI_TOKEN when set): one call's outcome
 
 Listens on 127.0.0.1 only: it is a local demo, not a hosted service.
 """
@@ -79,7 +81,8 @@ def make_handler(app: MockTrustAI):
                     return self._send(200, app.summaries())
                 if path == "/api/info":
                     return self._send(200, {"call_mode": app.call_mode, "events_url_set": bool(app.events_url),
-                                            "signing": bool(app.secret)})
+                                            "signing": bool(app.secret), "team_phones": len(app.team),
+                                            "database": "Supabase" if app.target.startswith("postgres") else "local file"})
                 if len(parts) == 3 and parts[:2] == ["api", "farmers"]:
                     f = app.farmer(parts[2])
                     return self._send(200, f) if f else self._send(404, {"error": "no such farmer"})
@@ -107,10 +110,15 @@ def make_handler(app: MockTrustAI):
                                                           bool(body.get("consent"))))
                 if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "remove":
                     return self._send(200, app.remove_farmer(parts[2]))
-                if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "own-data":
+                if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "edit":
                     values = body.get("values")
-                    return self._send(200, app.set_own_data(parts[2], bool(body.get("enabled")),
-                                                            values if isinstance(values, dict) else None))
+                    return self._send(200, app.update_farmer(parts[2], values if isinstance(values, dict) else {}))
+                if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "save"]:
+                    items = body.get("items")
+                    return self._send(200, app.save_advisory(parts[2], items if isinstance(items, list) else [],
+                                                             str(body.get("notes") or "")))
+                if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "approve"]:
+                    return self._send(200, app.approve_advisory(parts[2], str(body.get("approved_by") or "")))
                 if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "phone":
                     return self._send(200, app.set_phone(parts[2], str(body.get("phone") or "")))
                 if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "visits":
@@ -140,7 +148,8 @@ def main() -> None:
     port = int(os.environ.get("MOCK_TRUST_AI_PORT", 8090))
     app = MockTrustAI()
     server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app))
-    print(f"Mock Trust AI on http://127.0.0.1:{port}  (events to: {app.events_url or 'not set'};"
+    print(f"Mock Trust AI on http://127.0.0.1:{port}  database: {app.target if not app.target.startswith('postgres') else 'Supabase'}"
+          f"  (events to: {app.events_url or 'not set'};"
           f" signing: {'on' if app.secret else 'OFF, set TRUST_AI_WEBHOOK_SECRET'})")
     try:
         server.serve_forever()

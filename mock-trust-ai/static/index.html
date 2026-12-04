@@ -82,7 +82,7 @@
       <select name="language"><option value="kn">Kannada</option><option value="hi">Hindi</option><option value="te">Telugu</option><option value="en">English</option></select>
       <label><input type="checkbox" name="consent"> Farmer agreed to receive calls</label>
       <div class="row"><button type="submit">Add farmer</button><span id="addmsg" class="msg"></span></div>
-      <span class="muted" style="font-size:11px">Other records start from the default demo data. Use "Own data" to change them.</span>
+      <span class="muted" style="font-size:11px">Farm, crop and a draft advisory start from the default demo data. Use "Edit farmer" to change them. Phone: a team test phone only.</span>
     </form>
     <div id="farmers"></div>
   </nav>
@@ -111,7 +111,7 @@ async function loadList() {
       <b>${esc(f.name)}</b>
       <small>${esc(f.village)} · Survey ${esc(f.survey_no)} · ${esc(f.crop)}</small><br>
       <small>${f.has_phone ? 'Phone set' : 'No phone'}${f.last_visit ? ' · visited ' + esc(when(f.last_visit)) : ''}</small>
-      ${f.added ? '<span class="pill info">added</span> ' : ''}${f.own_data ? '<span class="pill warn">own data</span>' : ''}
+      <span class="pill warn">demo</span> ${f.added ? '<span class="pill info">added</span>' : ''}
     </div>`).join('');
   document.querySelectorAll('.farmer').forEach((el) => el.onclick = () => show(el.dataset.id));
   if (!current && list.length) show(list[0].farmer_id);
@@ -124,42 +124,35 @@ async function show(id) {
   const c = f.crop_cycle, farm = f.farm, loc = f.location;
   $('#detail').innerHTML = `
     <div class="title"><h2>${esc(f.name)}</h2><span>${esc(f.farmer_id)} · ${esc(LANG[f.language] || f.language)} · crop cycle ${esc(c.cycle_id)}</span>
-      <span class="pill ${f.own_data.enabled ? 'warn' : 'ok'}">${f.own_data.enabled ? 'Own data' : 'Default data'}</span>
+      <span class="pill warn">Demo farmer</span>
       <div class="toolbar">
-        <button class="ghost" id="owntoggle">${f.own_data.enabled ? 'Edit own data' : 'Own data'}</button>
-        ${f.own_data.enabled ? '<button class="ghost" id="usedefault">Back to default data</button>' : ''}
+        <button class="ghost" id="edittoggle">Edit farmer</button>
         ${f.added ? '<button class="ghost" id="remove">Remove farmer</button>' : ''}
       </div></div>
-    <div class="own" id="ownpanel" style="display:none">
-      <h3>Own data for ${esc(f.name)}</h3>
-      <p class="muted" style="margin:0;font-size:13px">Leave a field empty to keep the default (shown in grey). Language, village, crop and agronomist are what the call uses.</p>
-      <div class="fields">${f.own_data.fields.map((x) => `<label>${esc(x.label)}${x.kind === 'language'
-        ? `<select data-path="${esc(x.path)}"><option value="">Default: ${esc(LANG[x.default] || x.default)}</option>${Object.entries(LANG).map(([k, v]) => `<option value="${k}" ${x.value === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`
-        : `<input data-path="${esc(x.path)}" ${x.kind === 'date' ? 'type="date"' : ''} value="${esc(x.value)}" placeholder="${esc(x.default)}">`}</label>`).join('')}</div>
-      <div class="row"><button id="saveown">Use own data</button><button class="ghost" id="closeown">Cancel</button><span id="ownmsg" class="msg"></span></div>
+    <div class="own" id="editpanel" style="display:none">
+      <h3>Edit ${esc(f.name)}</h3>
+      <p class="muted" style="margin:0;font-size:13px">Saved straight into Agrythm Connect's farmer tables. Language, village, crop and agronomist are what the call uses.</p>
+      <div class="fields">${f.edit_fields.map((x) => `<label>${esc(x.label)}${x.kind === 'language'
+        ? `<select data-path="${esc(x.path)}">${Object.entries(LANG).map(([k, v]) => `<option value="${k}" ${x.value === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`
+        : x.kind === 'bool'
+        ? `<select data-path="${esc(x.path)}"><option value="1" ${x.value ? 'selected' : ''}>Yes</option><option value="0" ${x.value ? '' : 'selected'}>No</option></select>`
+        : `<input data-path="${esc(x.path)}" ${x.kind === 'date' ? 'type="date"' : ''} value="${esc(x.value)}">`}</label>`).join('')}</div>
+      <div class="row"><button id="saveedit">Save</button><button class="ghost" id="closeedit">Cancel</button><span id="editmsg" class="msg"></span></div>
     </div>
     <div class="visit">
       <h3>Field visit → advisory call</h3>
-      <p>Marking the visit done records it and sends a signed <b>visit_completed</b> event to Connect. Connect reads this farmer's details from here and calls them with the <b>Advisory</b> voice agent: who visited, and that the advisory is being prepared.</p>
+      <p>Marking the visit done records it in the visits table and sends a signed <b>visit_completed</b> event to Agrythm Connect. Agrythm Connect reads this farmer's details and calls them with the <b>Advisory</b> voice agent: who visited, and that the advisory is being prepared.</p>
       <div class="row" style="margin-bottom:8px">
         <input id="agro" value="${esc(f.team.agronomist)}" placeholder="Agronomist" style="width:200px">
         <span class="muted" style="font-size:12px">Phone: <b id="phonemask">${esc(f.phone_masked || 'not set')}</b> · consent: <b>${f.consent ? 'yes' : 'no'}</b></span>
-        <input id="phone" placeholder="Set phone (10 digits)" style="width:180px">
+        <input id="phone" placeholder="Team test phone (10 digits)" style="width:200px">
         <button class="ghost" id="savephone">Save phone</button>
       </div>
-      <textarea id="obs" placeholder="Observations (stay in Trust AI; not read out on the call)"></textarea>
+      ${f.team_phones_set ? '' : '<p style="color:var(--amber)">No team test phones are set: add TEAM_TEST_PHONES to mock-trust-ai/.env, then restart.</p>'}
+      <textarea id="obs" placeholder="Observations (stay in Trust AI; not read out on the call)">${esc(f.scenario ? f.scenario.observation : '')}</textarea>
       <div class="row" style="margin-top:8px"><button id="visit">Visit done · call farmer</button><span id="visitmsg" class="msg"></span></div>
     </div>
-    ${f.scenario || f.prescription ? `<div class="visit" style="border-color:var(--blue)">
-      <h3>Demo scenario and prescription → advisory call</h3>
-      ${f.scenario ? `<p style="color:var(--ink);margin-bottom:6px"><b>${esc(f.scenario.title)}.</b> ${esc(f.scenario.observation)}</p>` : ''}
-      ${f.prescription ? `<table><tr><th>What</th><th>How much</th><th>How</th><th>When</th></tr>${f.prescription.items.map((i) =>
-        `<tr><td><b>${esc(i.product)}</b></td><td>${esc(i.dose)}</td><td>${esc(i.method)}</td><td>${esc(i.timing)}</td></tr>`).join('')}</table>
-      ${f.prescription.notes ? `<div style="font-size:13px;margin-top:6px"><b>Also:</b> ${esc(f.prescription.notes)}</div>` : ''}
-      <div class="muted" style="font-size:12px;margin-top:6px">${esc(f.prescription.prescription_id)} · ${esc(f.prescription.status)} by ${esc(f.prescription.approved_by)} on ${esc(f.prescription.approved_on)} · ${esc(f.prescription.source || '')}</div>
-      <div class="row" style="margin-top:8px"><button id="advisory" style="background:var(--blue)">Send advisory call</button><span id="advmsg" class="msg"></span></div>
-      <p style="margin:6px 0 0">Sends a signed <b>prescription_approved</b> event. Connect calls the farmer with the Advisory voice agent, which reads out only this approved prescription.</p>` : ''}
-    </div>` : ''}
+    ${advisoryCard(f)}
     <div class="grid">
       <div class="card"><h3>1 · Farmer and land record</h3>${dl([
         ['Village', loc.village], ['Taluk', loc.taluk], ['District', loc.district], ['State', loc.state],
@@ -180,24 +173,63 @@ async function show(id) {
       <div class="card"><h3>7 · Sprays so far</h3>${f.sprays.length ? `<table><tr><th>Date</th><th>Target</th><th>Product</th></tr>${
         f.sprays.map((s) => `<tr><td>${esc(s.date)}</td><td>${esc(s.target)}</td><td>${esc(s.product)}<br><span class="muted">${esc(s.note)}</span></td></tr>`).join('')}</table>` : '<span class="muted">None yet</span>'}</div>
       <div class="card"><h3>8 · Irrigation</h3>${dl([['Source', f.irrigation.source], ['Method', f.irrigation.method], ['Notes', f.irrigation.notes]])}</div>
-      <div class="card" style="grid-column:1/-1"><h3>Events and Connect calls</h3>${timeline(f)}</div>
+      <div class="card" style="grid-column:1/-1"><h3>Events and Agrythm Connect calls</h3>${timeline(f)}</div>
     </div>`;
   $('#savephone').onclick = savePhone;
   $('#visit').onclick = completeVisit;
-  $('#owntoggle').onclick = () => { $('#ownpanel').style.display = 'block'; };
-  $('#closeown').onclick = () => { $('#ownpanel').style.display = 'none'; };
-  $('#saveown').onclick = saveOwn;
-  if ($('#advisory')) $('#advisory').onclick = sendAdvisory;
-  if ($('#usedefault')) $('#usedefault').onclick = () => setOwn(false);
+  $('#edittoggle').onclick = () => { $('#editpanel').style.display = 'block'; };
+  $('#closeedit').onclick = () => { $('#editpanel').style.display = 'none'; };
+  $('#saveedit').onclick = saveEdit;
+  $('#addstep').onclick = () => $('#steps').insertAdjacentHTML('beforeend', stepRow({}));
+  $('#saverx').onclick = saveAdvisory;
+  $('#approverx').onclick = approveAdvisory;
+  $('#advisory').onclick = sendAdvisory;
   if ($('#remove')) $('#remove').onclick = removeFarmer;
   loadWeather(id);
   clearTimeout(timer);
   if (f.events.some((e) => e.delivery === 'pending') || f.events.some((e) => !f.outcomes.find((o) => o.event_id === e.event_id) && e.delivery === 'delivered')) {
-    timer = setTimeout(() => current === id && refresh(), 4000);       // waiting for Connect: look again shortly
+    timer = setTimeout(() => current === id && refresh(), 4000);       // waiting for Agrythm Connect: look again shortly
   }
 }
 
-const EVENT_LABEL = { visit_completed: 'Visit done', prescription_approved: 'Advisory (prescription) call' };
+const RX_CLASS = { approved: 'ok', draft: 'warn', withdrawn: 'bad' };
+const stepRow = (i) => `<tr class="step">${['product', 'dose', 'method', 'timing'].map((k) =>
+  `<td><input data-k="${k}" value="${esc(i[k] || '')}" style="width:100%"></td>`).join('')}</tr>`;
+function advisoryCard(f) {
+  const rx = f.prescription || { items: [], notes: '', status: 'draft', version: 0 };
+  return `<div class="visit" style="border-color:var(--blue)">
+    <h3>Advisory → advisory call</h3>
+    ${f.scenario ? `<p style="color:var(--ink);margin-bottom:6px"><b>Demo scenario: ${esc(f.scenario.title)}.</b> ${esc(f.scenario.observation)}</p>` : ''}
+    <p>Write the steps, <b>Approve</b>, then <b>Send advisory call</b>. Agrythm Connect reads out only an approved advisory, word for word. Any change makes it a new draft that must be approved again.</p>
+    <div class="row" style="margin-bottom:6px"><span class="pill ${RX_CLASS[rx.status] || 'info'}">${esc(rx.status)}</span>
+      <span class="muted" style="font-size:12px">${esc(rx.prescription_id || 'new')} · version ${esc(rx.version)}${rx.status === 'approved' ? ' · approved by ' + esc(rx.approved_by) + ' on ' + esc(rx.approved_on) : ''}</span></div>
+    <table><thead><tr><th>What</th><th>How much</th><th>How</th><th>When</th></tr></thead><tbody id="steps">${(rx.items.length ? rx.items : [{}]).map(stepRow).join('')}</tbody></table>
+    <textarea id="rxnotes" placeholder="Also (plain words, optional)" style="margin-top:6px">${esc(rx.notes)}</textarea>
+    <div class="row" style="margin-top:8px">
+      <button class="ghost" id="addstep">+ Step</button><button class="ghost" id="saverx">Save draft</button>
+      <input id="approver" value="${esc(f.team.agronomist)}" placeholder="Approved by" style="width:180px">
+      <button id="approverx">Approve</button>
+      <button id="advisory" style="background:var(--blue)" ${rx.status === 'approved' ? '' : 'disabled title="Approve it first"'}>Send advisory call</button>
+      <span id="advmsg" class="msg"></span></div>
+  </div>`;
+}
+const rxSteps = () => [...document.querySelectorAll('#steps .step')].map((tr) =>
+  Object.fromEntries([...tr.querySelectorAll('input')].map((i) => [i.dataset.k, i.value])));
+
+async function saveAdvisory() {
+  try { await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, { items: rxSteps(), notes: $('#rxnotes').value }); refresh(); }
+  catch (e) { $('#advmsg').textContent = e.message; }
+}
+
+async function approveAdvisory() {
+  try {
+    await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, { items: rxSteps(), notes: $('#rxnotes').value });
+    await api(`/api/farmers/${encodeURIComponent(current)}/advisory/approve`, { approved_by: $('#approver').value });
+    refresh();
+  } catch (e) { $('#advmsg').textContent = e.message; }
+}
+
+const EVENT_LABEL ={ visit_completed: 'Visit done', prescription_approved: 'Advisory (prescription) call' };
 function timeline(f) {
   if (!f.events.length) return '<span class="muted">Nothing yet. Press "Visit done · call farmer" or "Send advisory call".</span>';
   return `<ul class="timeline">${f.events.map((ev) => {
@@ -206,10 +238,10 @@ function timeline(f) {
     return `<li>
       <b>${esc(EVENT_LABEL[ev.type] || ev.type)}</b> <span class="muted">${esc(when(ev.occurred_at))} · by ${esc(ev.agronomist_name)} · ${esc(ev.visit_id || ev.prescription_id || '')}</span>
       ${v && v.observations ? `<div class="muted" style="font-size:13px">${esc(v.observations)}</div>` : ''}
-      <div style="margin-top:4px">Event to Connect: <span class="pill ${DELIVERY_CLASS[ev.delivery] || 'info'}">${esc(ev.delivery)}</span>
+      <div style="margin-top:4px">Event to Agrythm Connect: <span class="pill ${DELIVERY_CLASS[ev.delivery] || 'info'}">${esc(ev.delivery)}</span>
         <span class="muted" style="font-size:12px">${esc(ev.delivery_note || '')}</span>
         ${ev.delivery !== 'delivered' && ev.delivery !== 'pending' ? `<button class="ghost" style="margin-left:6px" onclick="resend('${esc(ev.event_id)}')">Send again</button>` : ''}</div>
-      ${o ? `<div style="margin-top:4px">Connect call: <span class="pill ${OUTCOME_CLASS[o.outcome] || 'info'}">${esc(o.outcome || o.status)}</span>
+      ${o ? `<div style="margin-top:4px">Agrythm Connect call: <span class="pill ${OUTCOME_CLASS[o.outcome] || 'info'}">${esc(o.outcome || o.status)}</span>
         <span class="muted" style="font-size:12px">${esc(o.status || '')}${o.acknowledged ? ' · understood: ' + esc(o.acknowledged) : ''}${o.callback_time ? ' · callback ' + esc(o.callback_time) : ''}</span>
         ${o.summary ? `<div style="font-size:13px">${esc(o.summary)}</div>` : ''}
         ${o.farmer_issue ? `<div style="font-size:13px"><b>Farmer reported:</b> ${esc(o.farmer_issue)}</div>` : ''}
@@ -247,7 +279,7 @@ async function completeVisit() {
   $('#visitmsg').textContent = 'Recording…';
   try {
     await api(`/api/farmers/${encodeURIComponent(current)}/visits`, { agronomist: $('#agro').value, observations: $('#obs').value });
-    $('#visitmsg').textContent = 'Visit recorded. Event sent to Connect; the call result shows below when the call ends.';
+    $('#visitmsg').textContent = 'Visit recorded. Event sent to Agrythm Connect; the call result shows below when the call ends.';
     setTimeout(refresh, 1200);
   } catch (e) { $('#visitmsg').textContent = e.message; btn.disabled = false; }
 }
@@ -256,24 +288,20 @@ async function sendAdvisory() {
   const btn = $('#advisory'); btn.disabled = true; $('#advmsg').textContent = 'Sending…';
   try {
     await api(`/api/farmers/${encodeURIComponent(current)}/advisory`, {});
-    $('#advmsg').textContent = 'Sent to Connect; the call result shows below when the call ends.';
+    $('#advmsg').textContent = 'Sent to Agrythm Connect; the call result shows below when the call ends.';
     setTimeout(refresh, 1200);
   } catch (e) { $('#advmsg').textContent = e.message; btn.disabled = false; }
 }
 
-async function saveOwn() {
+async function saveEdit() {
   const values = {};
-  document.querySelectorAll('#ownpanel [data-path]').forEach((el) => { values[el.dataset.path] = el.value; });
-  try { await api(`/api/farmers/${encodeURIComponent(current)}/own-data`, { enabled: true, values }); refresh(); }
-  catch (e) { $('#ownmsg').textContent = e.message; }
-}
-
-async function setOwn(enabled) {
-  try { await api(`/api/farmers/${encodeURIComponent(current)}/own-data`, { enabled }); refresh(); } catch (e) { alert(e.message); }
+  document.querySelectorAll('#editpanel [data-path]').forEach((el) => { values[el.dataset.path] = el.value; });
+  try { await api(`/api/farmers/${encodeURIComponent(current)}/edit`, { values }); refresh(); }
+  catch (e) { $('#editmsg').textContent = e.message; }
 }
 
 async function removeFarmer() {
-  if (!confirm('Remove this farmer from the mock? Their visits stay in the history file.')) return;
+  if (!confirm('Remove this farmer? Their visits and events stay in the history.')) return;
   try { await api(`/api/farmers/${encodeURIComponent(current)}/remove`, {}); current = null; $('#detail').innerHTML = '<div class="empty">Choose a farmer.</div>'; loadList(); }
   catch (e) { alert(e.message); }
 }
@@ -294,7 +322,7 @@ async function loadInfo() {
   try {
     const i = await api('/api/info');
     const m = $('#mode');
-    m.textContent = i.call_mode || 'Calls: depends on how Connect was started';
+    m.textContent = i.call_mode || 'Calls: depends on how Agrythm Connect was started';
     m.classList.toggle('real', /real/i.test(i.call_mode || ''));
   } catch (e) { /* header stays empty */ }
 }
