@@ -1,17 +1,19 @@
-# WhatsApp and SMS: what it costs (MSG91 vs Exotel)
+# WhatsApp and SMS: what it costs (Meta directly, MSG91, Exotel)
 
 Checked on the companies' own price pages on 4 Dec 2026. All prices are in rupees.
 **GST of 18% is added on top of every price** (the totals below include it).
 
 ## The short answer
-- **MSG91 is cheaper for us.** It passes on WhatsApp's own price with nothing added, plus ₹500 a month.
+- **Decision (4 Dec 2026): we send WhatsApp straight through Meta.** Same price per message as MSG91 (₹0.115), but no
+  monthly fee, so it is the cheapest.
+- For **1,000 farmers** getting **8 WhatsApp messages a month**: Meta about **₹1,086 a month** (₹1.09 per farmer),
+  MSG91 about **₹1,676** (₹1.68), Exotel about **₹4,012** (₹4.01).
+- **MSG91** passes on WhatsApp's own price with nothing added, plus ₹500 a month. It stays a second option.
 - **Exotel** adds 6 paise to every WhatsApp message and needs a plan (the smallest is ₹9,999 for 5 months).
-- For **1,000 farmers** getting **8 WhatsApp messages a month**, MSG91 costs about **₹1,676 a month** (₹1.68 per
-  farmer). Exotel costs about **₹4,012 a month** (₹4.01 per farmer).
-- **Free credits:** MSG91 gives startups up to 10,000 WhatsApp messages a month for 6 months (we need an incubator or
-  investor from their list). Exotel gives ₹6,000 of SMS and call credit for 6 months (not WhatsApp).
+- **Free credits:** only MSG91 offers WhatsApp credits for startups (up to 10,000 messages a month for 6 months, with a
+  partner incubator or investor). Meta has none. Exotel gives ₹6,000 of SMS and call credit for 6 months.
 
-## Update, 4 Dec 2026: we go with Meta directly
+## Meta directly vs MSG91 vs Exotel, per month
 We will send WhatsApp **straight through Meta's WhatsApp Cloud API**. The price per message is the same as MSG91
 (₹0.115 utility), but there is **no ₹500 monthly fee**, so it is the cheapest (GST included):
 
@@ -89,10 +91,11 @@ WhatsApp messages for 6 months**.
 5. **GST (18%)** is on everything; a GST-registered company can claim it back.
 
 ## 6. Recommendation
-1. **Use MSG91** for WhatsApp, and **apply for the MSG91 startup program** right away.
-2. Submit our **6 templates** as **Utility** (texts in `MSG91_WHATSAPP_SETUP.md`).
+1. **Use Meta directly** for WhatsApp (decided 4 Dec 2026). MSG91 stays a second option, for example if its startup
+   credits are approved later.
+2. Submit our **6 templates** as **Utility** (steps in `META_WHATSAPP_SETUP.md`).
 3. Apply for **Exotel for Startups** too if we qualify: its free credit helps with SMS and calls.
 4. Start the **DLT registration** only when we decide to add SMS.
 
-Sources: msg91.com/in/pricing/whatsapp · msg91.com/in/pricing/sms · msg91.com/startups ·
+Sources: developers.facebook.com/docs/whatsapp/pricing · msg91.com/in/pricing/whatsapp · msg91.com/in/pricing/sms · msg91.com/startups ·
 exotel.com/pricing/business-phone-system · exotel.com/exotel-for-startups · developers.facebook.com/docs/whatsapp/pricing

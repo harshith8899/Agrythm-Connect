@@ -1,6 +1,6 @@
 # Extra (no Jira task yet) · Calling Trust AI farmers from Agrythm Connect, and seeing those calls
 
-**Sprint 1 · 4 Dec 2026 · Harshith · Status: done on the laptop, waiting for approval**
+**Sprint 1 · 4 Dec 2026 · Harshith · Status: done, pushed to the branch (PR #87), not merged to main**
 Closest Jira task: ACK-74 (Trust AI events start the same calls). Make a small task for this, or add it to ACK-74.
 
 ## In one line
@@ -29,8 +29,8 @@ Staff can call any Trust AI farmer from Agrythm Connect, choose which call, and 
 | Human Escalation | the farmer reported a problem: a person must look | Needs Attention |
 | Unresolved | the farmer was not reached | Unanswered / Failed |
 
-The full 14-step call tracking (ACK-76) and storing these 4 results in their own fields (ACK-75) are separate Sprint 1
-tasks (Neha). This work is ready for them.
+Storing these 4 results with every call (ACK-75, Neha) is now on the same branch. The full 14-step call tracking
+(ACK-76) comes later.
 
 ## How to try it
 Run `python mock-trust-ai/run_demo.py --dashboard`, open http://127.0.0.1:5174 and sign in with the login it prints.

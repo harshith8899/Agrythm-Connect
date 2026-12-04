@@ -52,8 +52,28 @@ Template names to copy exactly:
 - agrythm_visit_acknowledgement
 - agrythm_crop_advisory
 
-The texts and sample values are the same as in "MSG91_WhatsApp_Setup", Part C (one table with all 6). Copy them from
-there.
+The texts (type them exactly):
+
+| Template name | Sent after | Text |
+|---|---|---|
+| agrythm_weather_update | a weather call the farmer understood | Hello {{1}}, thank you for speaking with us today. Today's weather for {{2}}: temperature {{3}} to {{4}} degrees Celsius, wind up to {{5}} km/h, chance of rain {{6}} percent, humidity {{7}} percent. Team Agrythm |
+| agrythm_weather_missed_call | weather calls nobody answered | Hello {{1}}, we tried to call you today but could not reach you. Today's weather for {{2}}: temperature {{3}} to {{4}} degrees Celsius, wind up to {{5}} km/h, chance of rain {{6}} percent, humidity {{7}} percent. Team Agrythm |
+| agrythm_weather_callback | the callback the farmer asked for | Hello {{1}}, thank you for speaking with us at {{8}}. Today's weather for {{2}}: temperature {{3}} to {{4}} degrees Celsius, wind up to {{5}} km/h, chance of rain {{6}} percent, humidity {{7}} percent. Team Agrythm |
+| agrythm_weather_callback_missed | a callback nobody answered | Hello {{1}}, we called you back at {{8}} as you asked, but could not reach you. Today's weather for {{2}}: temperature {{3}} to {{4}} degrees Celsius, wind up to {{5}} km/h, chance of rain {{6}} percent, humidity {{7}} percent. Team Agrythm |
+| agrythm_visit_acknowledgement | a visit acknowledgement call | Hello {{1}}, {{2}} from Agrythm visited your {{3}} field on {{4}}. Your crop advisory is being prepared and we will send it to you soon. Team Agrythm |
+| agrythm_crop_advisory | an advisory call | Hello {{1}}, here is the advisory for your {{2}} crop, approved by {{3}}: {{4}} Please follow it as advised. For any doubt, please contact your agronomist. Team Agrythm |
+
+What fills the blanks:
+- Weather: {{1}} farmer's name, {{2}} village, {{3}} lowest and {{4}} highest temperature, {{5}} wind, {{6}} rain
+  chance, {{7}} humidity, {{8}} the time of the callback.
+- Visit: {{1}} name, {{2}} agronomist, {{3}} crop, {{4}} visit date.
+- Advisory: {{1}} name, {{2}} crop, {{3}} agronomist who approved it, {{4}} the approved steps in short, e.g.
+  "1. Mancozeb 75% WP; 2.5 g per litre of water; spray on the leaves; within 2 days." Only an **approved** advisory is
+  ever sent.
+
+When Meta asks for **sample values**, use: Ravi, Halbarga, 21, 32, 14, 30, 65, 5:00 PM (weather); Ravi, Chetan Dabke,
+Ginger, 04 Dec 2026 (visit); Ravi, Ginger, Chetan Dabke, "1. Mancozeb 75% WP; 2.5 g per litre of water; spray on the
+leaves; within 2 days." (advisory).
 
 If Meta changes a template to **Marketing**, tell the developer: we reword it (marketing costs about 7 times more).
 

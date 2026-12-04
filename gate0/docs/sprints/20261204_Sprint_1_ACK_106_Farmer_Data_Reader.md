@@ -1,6 +1,6 @@
 # ACK-106 · Agrythm Connect reads the farmer details (and shows them)
 
-**Sprint 1 · 4 Dec 2026 · Harshith · Status: done and pushed**
+**Sprint 1 · 4 Dec 2026 · Harshith · Status: done, pushed to the branch (PR #87), not merged to main**
 
 ## In one line
 Agrythm Connect reads farmers from the farmer tables in one single place, and shows them in its **Farmer Directory**.

@@ -1,4 +1,7 @@
-# How to set up WhatsApp messages with MSG91
+# How to set up WhatsApp messages with MSG91 (second option)
+
+> **We use Meta directly** (decided 4 Dec 2026): see "META_WhatsApp_Setup". This guide is kept in case we move to
+> MSG91 later, for example if its startup credits are approved.
 
 After a call, Agrythm Connect can send the farmer a **WhatsApp message**. The code is ready and switched off. It
 switches on when the steps below are done. Until then, nothing changes (the weather message still goes by email).

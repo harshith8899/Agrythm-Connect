@@ -1,6 +1,6 @@
 # ACK-104 · Where Agrythm Connect keeps farmer details
 
-**Sprint 1 · 4 Dec 2026 · Harshith · Status: done and pushed**
+**Sprint 1 · 4 Dec 2026 · Harshith · Status: done, pushed to the branch (PR #87), not merged to main**
 
 ## In one line
 Agrythm Connect now has its own place to store farmers and their farms, crops, field visits and advisories.

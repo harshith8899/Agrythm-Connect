@@ -1,6 +1,6 @@
 # ACK-71 · WhatsApp messages after calls (Meta WhatsApp Cloud API)
 
-**Sprint 1 · 4 Dec 2026 · Harshith · Status: code ready and switched off; waiting for the Meta WhatsApp setup**
+**Sprint 1 · 4 Dec 2026 · Harshith · Status: code ready, pushed to the branch (PR #87); paused until the details are ready**
 
 ## In one line
 After a call, the farmer can get the same information **in writing on WhatsApp**, sent straight through Meta. Ready to
@@ -15,7 +15,10 @@ switch on once the Meta account, number and templates are set up.
 
 - **Demo (test) farmers never get a message.** Only real farmers who agreed to be contacted.
 - If WhatsApp fails for a weather message, the email is sent instead (as today).
-- While testing, every message can go to **one team phone only**.
+- While testing, every message can go to **one team phone only**. While visit calls are in test mode, their
+  WhatsApp also goes to the test phone, never to the farmer.
+- After a visit or advisory call: sent whether the farmer answered or not, but **not when the call failed on our side**.
+  The visit message gives the **day of the visit**.
 
 ## Why Meta directly (decided 4 Dec 2026)
 Same price per message as MSG91 (₹0.115 plus GST) but **no ₹500 monthly fee** and no company in between. For 1,000

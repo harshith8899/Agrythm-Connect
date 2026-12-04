@@ -1,6 +1,6 @@
 # ACK-105 · Test farmers and an "Add farmer" form (in the Trust AI stand-in)
 
-**Sprint 1 · 4 Dec 2026 · Harshith · Status: done and pushed (updated 4 Dec)**
+**Sprint 1 · 4 Dec 2026 · Harshith · Status: done, pushed to the branch (PR #87), not merged to main**
 
 ## In one line
 The Trust AI stand-in ("mock", http://127.0.0.1:8090) keeps its farmers in Agrythm Connect's farmer tables, and
