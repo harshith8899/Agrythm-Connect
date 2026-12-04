@@ -12,7 +12,7 @@ import sqlite3
 import sys
 
 from .adapters.dialers import MockDialler
-from .db import connect, is_postgres, table_columns
+from .db import connect, is_postgres, migrate_call_outcomes, table_columns
 from .service import DashboardService
 
 TABLES = ("dash_farmers", "dash_results", "dash_callbacks", "dash_retries", "dash_settings", "dash_stops", "dash_declines",
@@ -51,6 +51,8 @@ def migrate(source: str, target: str, dry_run: bool = False) -> dict[str, tuple[
                 dst.execute(f"SELECT setval(pg_get_serial_sequence('{table}', '{col}'), "
                             f"COALESCE((SELECT MAX({col}) FROM {table}), 1))")
         result[table] = (len(rows), added)
+    if not dry_run and dst is not None:
+        migrate_call_outcomes(dst)
     return result
 
 

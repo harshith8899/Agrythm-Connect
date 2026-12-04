@@ -37,19 +37,26 @@ from datetime import datetime
 from .adapters.dialers import make_visit_dialler
 from .adapters.sarvam_campaign import scrub
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
-from .contracts import AttemptStatus, Language
+from .contracts import AttemptStatus, CallOutcome, Language
 
 CALL_TYPE = "visit_acknowledgement"
 PRESCRIPTION = "prescription"
 EVENT_CALLS = {"visit_completed": CALL_TYPE, "prescription_approved": PRESCRIPTION}   # Trust AI event -> call_type
-COMPLETED, FOLLOW_UP, ESCALATION, UNRESOLVED = "Completed", "Follow-up Required", "Human Escalation", "Unresolved"
+COMPLETED, FOLLOW_UP, ESCALATION, UNRESOLVED = (
+    CallOutcome.COMPLETED.value,
+    CallOutcome.FOLLOW_UP_REQUIRED.value,
+    CallOutcome.HUMAN_ESCALATION.value,
+    CallOutcome.UNRESOLVED.value,
+)
 _LANG_NAMES = {Language.HI: "Hindi", Language.EN: "English", Language.KN: "Kannada", Language.TE: "Telugu"}
 
 _SCHEMA = """
 -- one row per Trust AI event; the event id stops the same event from causing a second call
 CREATE TABLE IF NOT EXISTS visit_calls(
   event_id TEXT PRIMARY KEY, received_at TEXT, event_type TEXT, farmer_id TEXT, cycle_id TEXT, visit_id TEXT,
-  agronomist TEXT, farmer_name TEXT, status TEXT, outcome TEXT, acknowledged TEXT, farmer_issue TEXT,
+  agronomist TEXT, farmer_name TEXT, status TEXT,
+  outcome TEXT CHECK (outcome IS NULL OR outcome IN ('Completed', 'Follow-up Required', 'Human Escalation', 'Unresolved')),
+  acknowledged TEXT, farmer_issue TEXT,
   callback_time TEXT, summary TEXT, next_action TEXT, call_id TEXT, duration_s INT, transcript TEXT, note TEXT,
   written_back TEXT, updated_at TEXT);
 """

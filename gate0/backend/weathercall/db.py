@@ -22,6 +22,8 @@ import threading
 import uuid
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
+from .contracts import CallOutcome, parse_call_outcome
+
 try:                                    # only needed when a postgres:// URL is used
     import psycopg
 except ImportError:                     # pragma: no cover
@@ -226,7 +228,14 @@ def connect(target, check_same_thread: bool = True):
         return _postgres(test_url, schema, fresh=target == ":memory:")
     if is_postgres(target):
         return _postgres(target)
-    return sqlite3.connect(target, check_same_thread=check_same_thread)
+    conn = sqlite3.connect(target, timeout=30.0, check_same_thread=check_same_thread)
+    if target != ":memory:":
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+        except sqlite3.OperationalError:
+            pass
+    return conn
 
 
 def drop_test_schemas() -> None:
@@ -239,3 +248,145 @@ def drop_test_schemas() -> None:
         except Exception:
             pass
     test_schemas.clear()
+
+
+# ---- Standard call outcomes (ACK-75): exactly one outcome per finished conversation ------------------------------------
+OUTCOME_VALUES = tuple(o.value for o in CallOutcome)
+OUTCOME_SQL_LIST = ", ".join(f"'{v}'" for v in OUTCOME_VALUES)
+OUTCOME_CHECK = f"CHECK (outcome IS NULL OR outcome IN ({OUTCOME_SQL_LIST}))"
+
+
+def _table_exists(conn, table: str) -> bool:
+    if isinstance(conn, PgConnection):
+        return conn._run(
+            "SELECT 1 FROM information_schema.tables WHERE table_schema=current_schema() AND table_name=%s",
+            (table,),
+        ).fetchone() is not None
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone() is not None
+
+
+def validate_outcome(outcome: CallOutcome | str | None) -> str | None:
+    """Validate that a stored outcome is NULL (open) or one of the four CallOutcome values."""
+    if outcome is None or outcome == "":
+        return None
+    return parse_call_outcome(outcome).value
+
+
+def classify_call_outcome(
+    status: str,
+    understood_weather: str = "",
+    stop_calls_requested: str = "",
+    callback_time: str = "",
+    *,
+    has_callback: bool = False,
+    follow_up_action: str = "",
+    escalation_requested: bool = False,
+    retry_pending: bool = False,
+    live: bool = False,
+) -> CallOutcome | None:
+    """Shared outcome mapping for new writes and historical migration.
+
+    Returns None while a conversation is still open (in flight or automatic retry pending).
+    """
+    if live or retry_pending:
+        return None
+    if escalation_requested or (stop_calls_requested or "").strip().lower() == "yes":
+        return CallOutcome.HUMAN_ESCALATION
+    if (callback_time or "").strip() or has_callback or (follow_up_action or "").strip():
+        return CallOutcome.FOLLOW_UP_REQUIRED
+    if (status or "").strip().lower() == "answered" and (understood_weather or "").strip().lower() == "yes":
+        return CallOutcome.COMPLETED
+    return CallOutcome.UNRESOLVED
+
+
+def ensure_outcome_schema(conn) -> None:
+    """Add constrained `outcome` columns to conversation tables if missing."""
+    for table in ("day_results", "dash_results"):
+        if _table_exists(conn, table) and "outcome" not in table_columns(conn, table):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN outcome TEXT {OUTCOME_CHECK}")
+    conn.commit()
+
+
+def migrate_call_outcomes(conn) -> dict[str, int]:
+    """Backfill `outcome` for existing finished conversations; preserve valid outcomes and leave open ones empty."""
+    ensure_outcome_schema(conn)
+
+    active_retries: set[tuple[str, str]] = set()
+    if _table_exists(conn, "dash_retries"):
+        active_retries = {
+            (r[0], r[1])
+            for r in conn.execute(
+                "SELECT farmer_id, call_date FROM dash_retries WHERE status IN ('pending', 'calling')"
+            ).fetchall()
+        }
+
+    active_live: set[tuple[str, str]] = set()
+    if _table_exists(conn, "dash_live"):
+        active_live = {
+            (r[0], r[1])
+            for r in conn.execute("SELECT farmer_id, call_date FROM dash_live WHERE kind <> 'test'").fetchall()
+        }
+
+    callbacks: set[tuple[str, str]] = set()
+    if _table_exists(conn, "dash_callbacks"):
+        callbacks = {
+            (r[0], r[1])
+            for r in conn.execute("SELECT farmer_id, source_date FROM dash_callbacks").fetchall()
+        }
+
+    stops: set[tuple[str, str]] = set()
+    if _table_exists(conn, "dash_stops"):
+        stops = {
+            (r[0], r[1])
+            for r in conn.execute("SELECT farmer_id, call_date FROM dash_stops").fetchall()
+        }
+
+    migrated_dash = 0
+    dash_outcomes: dict[tuple[str, str], str] = {}
+    if _table_exists(conn, "dash_results"):
+        for fid, day, st, und, stop, cb_txt, existing in conn.execute(
+            "SELECT farmer_id, call_date, status, understood_weather, stop_calls_requested, callback_time, outcome "
+            "FROM dash_results"
+        ).fetchall():
+            if existing in OUTCOME_VALUES:
+                dash_outcomes[(fid, day)] = existing
+                continue
+            key = (fid, day)
+            oc = classify_call_outcome(
+                st or "",
+                understood_weather=und or "",
+                stop_calls_requested=stop or "",
+                callback_time=cb_txt or "",
+                has_callback=key in callbacks,
+                escalation_requested=key in stops,
+                retry_pending=key in active_retries,
+                live=key in active_live,
+            )
+            if oc is not None:
+                conn.execute(
+                    "UPDATE dash_results SET outcome=? WHERE farmer_id=? AND call_date=?",
+                    (oc.value, fid, day),
+                )
+                dash_outcomes[key] = oc.value
+                migrated_dash += 1
+
+    migrated_day = 0
+    if _table_exists(conn, "day_results"):
+        for fid, day, existing in conn.execute(
+            "SELECT farmer_id, call_date, outcome FROM day_results"
+        ).fetchall():
+            if existing in OUTCOME_VALUES:
+                continue
+            key = (fid, day)
+            if key in active_retries or key in active_live:
+                continue
+            # A standalone day_results row with no dash_results confirmation evidence has no completion evidence -> Unresolved
+            oc_val = dash_outcomes.get(key, CallOutcome.UNRESOLVED.value)
+            conn.execute(
+                "UPDATE day_results SET outcome=? WHERE farmer_id=? AND call_date=?",
+                (oc_val, fid, day),
+            )
+            migrated_day += 1
+
+    conn.commit()
+    return {"dash_results": migrated_dash, "day_results": migrated_day}

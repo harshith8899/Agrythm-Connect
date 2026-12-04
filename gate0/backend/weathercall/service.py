@@ -36,9 +36,14 @@ from .adapters.sarvam_campaign import IST, scrub
 from .adapters.sheet import _ALIASES, _LANG, _key, _read_rows, load_farmers
 from .adapters.weather_store import StoredWeather
 from .config import Settings
-from .db import IntegrityError, OperationalError, connect, table_columns
-from .contracts import (AttemptStatus, CallAttempt, CallRequest, FarmerContext, FarmerDayResult, Language,
-                        ProviderCallResult)
+from .db import (
+    IntegrityError, OperationalError, classify_call_outcome, connect, migrate_call_outcomes,
+    table_columns, validate_outcome,
+)
+from .contracts import (
+    AttemptStatus, CallAttempt, CallOutcome, CallRequest, FarmerContext, FarmerDayResult,
+    Language, ProviderCallResult,
+)
 from .engine import Ports, final_result, prepare_call
 from .messages import (KIND_CALLBACK_MISSED, KIND_CALLBACK_WEATHER, KIND_MISSED, KIND_WEATHER, build_email,
                        has_full_weather)
@@ -67,7 +72,9 @@ CREATE TABLE IF NOT EXISTS dash_farmers(
 CREATE TABLE IF NOT EXISTS dash_results(
   farmer_id TEXT, call_date TEXT, status TEXT, note TEXT, weather TEXT, attempt_id TEXT, mode TEXT, language TEXT,
   duration_s INT, call_summary TEXT, callback_time TEXT, understood_weather TEXT, stop_calls_requested TEXT,
-  transcript TEXT, updated_at TEXT, PRIMARY KEY(farmer_id, call_date));
+  transcript TEXT, updated_at TEXT,
+  outcome TEXT CHECK (outcome IS NULL OR outcome IN ('Completed', 'Follow-up Required', 'Human Escalation', 'Unresolved')),
+  PRIMARY KEY(farmer_id, call_date));
 CREATE TABLE IF NOT EXISTS dash_callbacks(
   farmer_id TEXT, due_at TEXT, source_date TEXT, status TEXT, note TEXT, attempt_id TEXT, call_summary TEXT,
   understood_weather TEXT, requested_text TEXT, updated_at TEXT, reschedules INT DEFAULT 0, PRIMARY KEY(farmer_id, due_at));
@@ -222,6 +229,7 @@ class DashboardService:
         self.db = connect(db_path, check_same_thread=False)
         self.lock = threading.Lock()
         self.db.executescript(_SCHEMA)
+        migrate_call_outcomes(self.db)
         if "reschedules" not in table_columns(self.db, "dash_callbacks"):      # databases made before the reschedule limit
             self.db.execute("ALTER TABLE dash_callbacks ADD COLUMN reschedules INT DEFAULT 0")
         if "hidden" not in table_columns(self.db, "dash_messages"):             # email log rows can be removed from the list
@@ -679,15 +687,72 @@ class DashboardService:
             "next_attempt_at": None, "scheduled_callback_time": None, "callback_status": None, "callback_requested_text": "",
             "summary": "", "understood_weather": "", "stop_calls_requested": "", "transcript": [], "attempts_log": [],
             "direction": "outgoing", "has_inbound_callback": False, "is_today": True,
-            "call_mode": self.dialler.mode, "attempt_id": ""}
+            "outcome": "", "call_mode": self.dialler.mode, "attempt_id": ""}
+
+    # -- conversation outcomes (ACK-75) ------------------------------------------------------------------------
+    def _set_outcome(self, fid: str, day: date | str, outcome: CallOutcome | None) -> None:
+        day_iso = day.isoformat() if isinstance(day, date) else day
+        val = validate_outcome(outcome)
+        with self.lock:
+            self.db.execute("UPDATE dash_results SET outcome=? WHERE farmer_id=? AND call_date=?", (val, fid, day_iso))
+            try:
+                self.db.execute("UPDATE day_results SET outcome=? WHERE farmer_id=? AND call_date=?", (val, fid, day_iso))
+            except OperationalError:
+                pass
+            self.db.commit()
+
+    def _finalize_outcome(self, fid: str, day: date | str) -> None:
+        """Compute and persist outcome for a stored conversation when no retry or live call remains active."""
+        day_iso = day.isoformat() if isinstance(day, date) else day
+        with self.lock:
+            row = self.db.execute(
+                "SELECT status, understood_weather, stop_calls_requested, callback_time FROM dash_results "
+                "WHERE farmer_id=? AND call_date=?",
+                (fid, day_iso),
+            ).fetchone()
+            if not row:
+                return
+            retry_pending = self.db.execute(
+                "SELECT 1 FROM dash_retries WHERE farmer_id=? AND call_date=? AND status IN ('pending', 'calling')",
+                (fid, day_iso),
+            ).fetchone() is not None
+            live = self.db.execute(
+                "SELECT 1 FROM dash_live WHERE farmer_id=? AND call_date=? AND kind<>'test'",
+                (fid, day_iso),
+            ).fetchone() is not None
+            has_cb = self.db.execute(
+                "SELECT 1 FROM dash_callbacks WHERE farmer_id=? AND source_date=?",
+                (fid, day_iso),
+            ).fetchone() is not None
+            stopped = self.db.execute(
+                "SELECT 1 FROM dash_stops WHERE farmer_id=? AND call_date=?",
+                (fid, day_iso),
+            ).fetchone() is not None
+        oc = classify_call_outcome(
+            row[0] or "",
+            understood_weather=row[1] or "",
+            stop_calls_requested=row[2] or "",
+            callback_time=row[3] or "",
+            has_callback=has_cb,
+            escalation_requested=stopped,
+            retry_pending=retry_pending,
+            live=live,
+        )
+        self._set_outcome(fid, day_iso, oc)
 
     # -- sending the day's calls ---------------------------------------------------------------------------------
     def _save(self, fid: str, day: date, **kw) -> None:
-        cols = ["status", "note", "weather", "attempt_id", "mode", "language", "duration_s", *OUTPUT_VARS, "transcript"]
-        vals = [kw.get(c) if c == "duration_s" else kw.get(c, "") for c in cols]      # a number column gets a number or NULL
+        cols = ["status", "note", "weather", "attempt_id", "mode", "language", "duration_s", *OUTPUT_VARS, "transcript", "outcome"]
+        vals = [
+            kw.get(c) if c == "duration_s"
+            else (validate_outcome(kw.get(c)) if c == "outcome" else kw.get(c, ""))
+            for c in cols
+        ]      # a number column gets a number or NULL
+        all_cols = ["farmer_id", "call_date", *cols, "updated_at"]
         with self.lock:
-            self.db.execute(f"INSERT OR REPLACE INTO dash_results VALUES(?,?,{','.join('?' * len(cols))},?)",
-                            (fid, day.isoformat(), *vals, self._now().isoformat(timespec="seconds")))
+            self.db.execute(
+                f"INSERT OR REPLACE INTO dash_results({', '.join(all_cols)}) VALUES({','.join('?' * len(all_cols))})",
+                (fid, day.isoformat(), *vals, self._now().isoformat(timespec="seconds")))
             self.db.commit()
 
     def _variables(self, farmer: FarmerContext, w) -> dict:
@@ -711,7 +776,8 @@ class DashboardService:
                                     (ALREADY_NOTE, fid, day.isoformat()))
                     self.db.commit()
             else:
-                self._save(fid, day, status="skipped", note=reason, mode=self.dialler.mode)
+                self._save(fid, day, status="skipped", note=reason, mode=self.dialler.mode,
+                           outcome=CallOutcome.UNRESOLVED.value)
                 if reason == "weather_unavailable":
                     self._alert("weather_unavailable", fid, "No weather for this farmer today, so no call was made.")
             return reason
@@ -762,7 +828,8 @@ class DashboardService:
             out["call_summary"] = scrub(out["call_summary"])            # free text: phone-like numbers masked
         self._save(fid, day, status=res.status.value, note=res.error, weather=json.dumps(weather),
                    attempt_id=res.provider_call_id, mode=self.dialler.mode, language=farmer.language.value,
-                   duration_s=res.duration_s, transcript=json.dumps(transcript) if transcript else "", **out)
+                   duration_s=res.duration_s, transcript=json.dumps(transcript) if transcript else "",
+                   outcome=None, **out)
         if out.get("stop_calls_requested") == "yes":
             self._note_stop(fid, day)
         if out.get("understood_weather") == "declined":
@@ -770,6 +837,18 @@ class DashboardService:
         if out.get("callback_time") and out.get("stop_calls_requested") != "yes":
             self._schedule_callback(fid, day, out["callback_time"], now=at)
         planned = self._plan_retry(fid, day, attempt_no, res.status, out, res.error, at)
+        if planned:
+            self._set_outcome(fid, day, None)
+        else:
+            oc = classify_call_outcome(
+                res.status.value,
+                understood_weather=out.get("understood_weather", ""),
+                stop_calls_requested=out.get("stop_calls_requested", ""),
+                callback_time=out.get("callback_time", ""),
+                has_callback=self._has_callback(fid, day),
+                retry_pending=False,
+            )
+            self._set_outcome(fid, day, oc)
         if not planned and res.status is AttemptStatus.FAILED:
             self._alert("provider_failure", fid,
                         f"The call failed and will not be retried ({scrub(res.error or 'provider error')[:80]}).")
@@ -851,6 +930,7 @@ class DashboardService:
             for fid, day, attempt_no, due_at in due:
                 if datetime.fromisoformat(due_at) < now - timedelta(minutes=GRACE_MINUTES):
                     self._retry_update(fid, day, attempt_no, "missed", f"not placed within {GRACE_MINUTES} min")
+                    self._finalize_outcome(fid, day)
                     continue
                 self._retry_update(fid, day, attempt_no, "calling", now.isoformat(timespec="seconds"))   # claimed at
                 jobs.append((fid, day, attempt_no))
@@ -865,6 +945,8 @@ class DashboardService:
                 finally:
                     self._live_clear(fid)
                 self._retry_update(fid, day, attempt_no, "done" if outcome == "placed" else "dropped", "" if outcome == "placed" else outcome)
+                if outcome != "placed":
+                    self._finalize_outcome(fid, day)
                 return int(outcome == "placed")
 
             placed = sum(self._run_parallel(jobs, work))
@@ -910,7 +992,8 @@ class DashboardService:
                 try:
                     return self.fire_one(fid, day)
                 except Exception as exc:                    # one farmer never stops the others
-                    self._save(fid, day, status="error", note=type(exc).__name__, mode=self.dialler.mode)
+                    self._save(fid, day, status="error", note=type(exc).__name__, mode=self.dialler.mode,
+                               outcome=CallOutcome.UNRESOLVED.value)
                     return "error"
                 finally:
                     self._live_clear(fid)                   # a farmer who was not started never reaches here (they stay In Queue)
@@ -1013,6 +1096,8 @@ class DashboardService:
                 pass
             finally:
                 self._live_clear(fid)
+                if mode == "retry":
+                    self._finalize_outcome(fid, day)
                 with self.lock:
                     self._manual.discard(fid)
         threading.Thread(target=work, daemon=True).start()
@@ -1214,7 +1299,14 @@ class DashboardService:
                     message_text="(callback)", provider_call_id=res.provider_call_id, duration_s=res.duration_s,
                     error=res.error, weather_source=weather_source))
                 if due_day != source_day:                   # a new day: this call is that day's one call
-                    ports.ledger.record_day_result(FarmerDayResult(fid, due_day, final_result(res.status), 1))
+                    cb_oc = classify_call_outcome(
+                        res.status.value,
+                        understood_weather=out.get("understood_weather", ""),
+                        stop_calls_requested=out.get("stop_calls_requested", ""),
+                        callback_time=out.get("callback_time", ""),
+                        retry_pending=False,
+                    )
+                    ports.ledger.record_day_result(FarmerDayResult(fid, due_day, final_result(res.status), 1, outcome=cb_oc))
                 break
             except IntegrityError:
                 ports.ledger.db.rollback()
@@ -1300,6 +1392,7 @@ class DashboardService:
                 found = self._find_call(ports, fid, self._claimed_at(note, due_at))
                 if found is None:
                     self._retry_update(fid, day, attempt_no, "dropped", "interrupted: no call found")
+                    self._finalize_outcome(fid, day)
                     self._alert("interrupted_call", fid, "A retry call was interrupted and no call was found at the provider. "
                                                          "Use the Call button if the farmer still needs one.")
                     continue
@@ -1933,13 +2026,19 @@ class DashboardService:
                     if kind == "daily":
                         unsent.append(fid)
                     self._live_clear(fid)
+                    if kind != "test":
+                        self._finalize_outcome(fid, day)
                     continue
                 ports = ports or self._make_ports()
+                got = 0
                 try:
-                    recovered += self._recover_call(ports, fid, day, kind, int(attempt or 1), since)
+                    got = self._recover_call(ports, fid, day, kind, int(attempt or 1), since)
+                    recovered += got
                 except Exception:
                     pass                                     # never stops the others; the row is dropped below
                 self._live_clear(fid)
+                if kind != "test" and not got:
+                    self._finalize_outcome(fid, day)
         if unsent:
             self._alert("send_interrupted", "", f"Today's send was interrupted by a restart: {len(unsent)} farmers in the queue were "
                                                 "not called. Press Send now to call them; farmers already called are skipped.")
@@ -2061,7 +2160,7 @@ class DashboardService:
             rows = self.db.execute(
                 "SELECT r.farmer_id, r.call_date, r.status, r.note, r.weather, r.attempt_id, r.mode, r.language, "
                 "r.duration_s, r.call_summary, r.callback_time, r.understood_weather, r.stop_calls_requested, "
-                "r.transcript, r.updated_at, f.name, f.phone, f.village, f.district "
+                "r.transcript, r.updated_at, r.outcome, f.name, f.phone, f.village, f.district "
                 "FROM dash_results r LEFT JOIN dash_farmers f ON f.farmer_id=r.farmer_id "
                 "ORDER BY r.updated_at DESC").fetchall()
             cbs = self.db.execute("SELECT farmer_id, source_date, due_at, status FROM dash_callbacks").fetchall()
@@ -2077,7 +2176,7 @@ class DashboardService:
             by_day[(fid, src)] = (due, st)
         out = []
         for (fid, day, status, note, weather, attempt_id, mode, lang, dur, summary, cb_text, understood, stop,
-             transcript, updated, name, phone, village, district) in rows:
+             transcript, updated, stored_outcome, name, phone, village, district) in rows:
             cb = by_day.get((fid, day))
             retry_at = retry_due.get((fid, day))
             dash_status, disposition = self._status_for(status, understood or "", cb is not None, retry_at is not None,
@@ -2107,6 +2206,7 @@ class DashboardService:
                 "summary": summary or "", "understood_weather": understood or "", "stop_calls_requested": stop or "",
                 "transcript": json.loads(transcript) if transcript else [], "attempts_log": attempts,
                 "call_mode": mode or "", "attempt_id": attempt_id or "", "messages_sent": sms_sent.get((fid, day), 0),
+                "outcome": "" if retry_at is not None else (stored_outcome or ""),
                 "direction": "incoming" if attempts and attempts[-1].get("incoming") else "outgoing",
                 "has_inbound_callback": any(a.get("incoming") for a in attempts), "is_today": day == self._now().date().isoformat()})
         out += self._test_rows()
@@ -2117,7 +2217,7 @@ class DashboardService:
             lv = live.get(c["farmer_id"])
             if lv and not c.get("is_test") and lv[2] != "test" and lv[1] == c["call_date"]:
                 c["status"], c["disposition"] = self._live_label(lv)
-                c.update(created_at=lv[5], next_attempt_at=None, live=True)
+                c.update(created_at=lv[5], next_attempt_at=None, live=True, outcome="")
                 shown.add(c["farmer_id"])
         out += [self._live_row(lv) for fid, lv in live.items() if fid not in shown]
         out.sort(key=lambda c: c["created_at"] or "", reverse=True)

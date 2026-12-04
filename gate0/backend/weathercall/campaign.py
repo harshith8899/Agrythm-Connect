@@ -21,7 +21,7 @@ from .adapters.sarvam_agent import _LANG_NAMES
 from .adapters.sarvam_campaign import IST, CampaignStore, QueuedCall, SarvamCampaigns, outcome, scrub
 from .cli import ENV_FILE, load_env_file
 from .config import Settings
-from .contracts import AttemptStatus, CallAttempt, CallRequest, FarmerDayResult, FinalResult, Language
+from .contracts import AttemptStatus, CallAttempt, CallOutcome, CallRequest, FarmerDayResult, FinalResult, Language
 from .engine import Ports, final_result, prepare_call
 from .script import format_now, weather_variables
 
@@ -73,7 +73,8 @@ def sync(day: date, ports: Ports, store: CampaignStore, api: SarvamCampaigns, no
             settled = settled[:answered + 1]
         elif not settled or settled[-1].get("next_action_status") == "retry":
             if window_over and not settled:      # Sarvam never dialled within the window
-                ports.ledger.record_day_result(FarmerDayResult(fid, day, FinalResult.FAILED, 0))
+                ports.ledger.record_day_result(FarmerDayResult(fid, day, FinalResult.FAILED, 0,
+                                                               outcome=CallOutcome.UNRESOLVED))
                 done += 1
             else:
                 pending += 1
@@ -95,7 +96,8 @@ def sync(day: date, ports: Ports, store: CampaignStore, api: SarvamCampaigns, no
             store.save_detail(fid, day, i.get("attempt_id") or f"attempt-{n}", i.get("interaction_id"),
                               i.get("ended_by"), reason, i.get("call_summary"), transcript)
             detail_rows += 1
-        ports.ledger.record_day_result(FarmerDayResult(fid, day, final_result(outcome(settled[-1])), len(settled)))
+        ports.ledger.record_day_result(FarmerDayResult(fid, day, final_result(outcome(settled[-1])), len(settled),
+                                                       outcome=CallOutcome.UNRESOLVED))
         done += 1
     return [f"{day}: synced {done} result(s) from Sarvam; still in progress {pending}; "
             f"details {detail_rows}; transcript errors {transcript_errors}"]

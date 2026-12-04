@@ -43,6 +43,27 @@ class SkipReason(str, Enum):
     NO_PHONE = "no_phone"
 
 
+class CallOutcome(str, Enum):
+    """Exactly one outcome per finished conversation, separate from call/attempt status."""
+    COMPLETED = "Completed"
+    FOLLOW_UP_REQUIRED = "Follow-up Required"
+    HUMAN_ESCALATION = "Human Escalation"
+    UNRESOLVED = "Unresolved"
+
+
+def parse_call_outcome(value: CallOutcome | str) -> CallOutcome:
+    """Validate and return one CallOutcome; rejects empty, unknown, or multiple outcomes."""
+    if isinstance(value, CallOutcome):
+        return value
+    if not isinstance(value, str):
+        raise ValueError(f"Invalid call outcome: {value!r}")
+    cleaned = value.strip()
+    try:
+        return CallOutcome(cleaned)
+    except ValueError as exc:
+        raise ValueError(f"Invalid call outcome: {value!r}") from exc
+
+
 @dataclass(frozen=True)
 class CallRequest:                      # contract 1
     farmer_id: str
@@ -167,6 +188,11 @@ class FarmerDayResult:
     result: FinalResult
     attempts: int
     skip_reason: SkipReason | None = None
+    outcome: CallOutcome | None = None
+
+    def __post_init__(self) -> None:
+        if self.outcome is not None and not isinstance(self.outcome, CallOutcome):
+            object.__setattr__(self, "outcome", parse_call_outcome(self.outcome))
 
 
 @dataclass(frozen=True)
