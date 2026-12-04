@@ -112,6 +112,8 @@ def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
     who = {f["farmer_id"]: f for f in summaries}
     out = []
     for c in calls:
+        if c.get("status") == "stored":                  # an FPO event with no call yet (ACK-74): not a call
+            continue
         f = who.get(c["farmer_id"], {})
         st, outcome = c.get("status") or "", c.get("outcome") or ""
         if st in ("received", "calling"):

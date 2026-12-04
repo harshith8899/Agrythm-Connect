@@ -49,6 +49,11 @@ from .messages import KIND_ADVISORY, KIND_VISIT, trust_ai_whatsapp_values
 CALL_TYPE = "visit_acknowledgement"
 PRESCRIPTION = "prescription"
 EVENT_CALLS = {"visit_completed": CALL_TYPE, "prescription_approved": PRESCRIPTION}   # Trust AI event -> call_type
+EVENT_ALIASES = {"advisory_approved": "prescription_approved"}                     # the same event under the ticket's name
+# FPO events (ACK-74): checked, stored with their source and time, never stored twice; no call yet (calls 02 to 04 are
+# not built), so they stay "stored" and are not listed in Call Logs
+STORED_ONLY = {"bill_ready": "fpo", "handover_confirmed": "fpo"}
+STORED = "stored"
 COMPLETED, FOLLOW_UP, ESCALATION, UNRESOLVED = (
     CallOutcome.COMPLETED.value,
     CallOutcome.FOLLOW_UP_REQUIRED.value,
@@ -65,7 +70,7 @@ CREATE TABLE IF NOT EXISTS visit_calls(
   outcome TEXT CHECK (outcome IS NULL OR outcome IN ('Completed', 'Follow-up Required', 'Human Escalation', 'Unresolved')),
   acknowledged TEXT, farmer_issue TEXT,
   callback_time TEXT, summary TEXT, next_action TEXT, call_id TEXT, duration_s INT, transcript TEXT, note TEXT,
-  written_back TEXT, updated_at TEXT);
+  written_back TEXT, updated_at TEXT, source TEXT);
 """
 
 
@@ -110,6 +115,9 @@ class VisitCalls:
         self.background = background
         with self.lock:
             self.db.executescript(_SCHEMA)
+            if "source" not in {r[1] for r in self.db.execute("PRAGMA table_info(visit_calls)").fetchall()}:
+                self.db.execute("ALTER TABLE visit_calls ADD COLUMN source TEXT")      # where the event came from
+                self.db.commit()
             migrate_call_outcomes(self.db)
 
     # -- the webhook --------------------------------------------------------------------------------------------------
@@ -125,27 +133,32 @@ class VisitCalls:
             return 400, {"error": "body is not JSON"}
         if not isinstance(ev, dict):
             return 400, {"error": "body must be an object"}
-        etype = ev.get("type")
-        if etype not in EVENT_CALLS:
+        etype = EVENT_ALIASES.get(ev.get("type"), ev.get("type"))
+        if etype not in EVENT_CALLS and etype not in STORED_ONLY:
             return 422, {"error": f"event type {str(etype)[:40]!r} is not handled"}
         fields = {k: str(ev.get(k) or "").strip()[:80] for k in ("event_id", "farmer_id", "cycle_id", "visit_id", "prescription_id",
                                                                   "agronomist_name")}
         if etype == "prescription_approved":
             fields["visit_id"] = fields["prescription_id"]   # the column keeps the event's reference: visit or prescription id
-        missing = [k for k in ("event_id", "farmer_id", "cycle_id") + (("prescription_id",) if etype == "prescription_approved" else ())
-                   if not fields[k]]
+        needed = ("event_id", "farmer_id") if etype in STORED_ONLY else             ("event_id", "farmer_id", "cycle_id") + (("prescription_id",) if etype == "prescription_approved" else ())
+        missing = [k for k in needed if not fields[k]]
         if missing:
             return 400, {"error": f"missing {', '.join(missing)}"}
         now = self._now().isoformat(timespec="seconds")
+        stored_only = etype in STORED_ONLY
         with self.lock:
             new = self.db.execute(
                 "INSERT OR IGNORE INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, agronomist, "
-                "status, updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                "status, note, updated_at, source) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (fields["event_id"], now, etype, fields["farmer_id"], fields["cycle_id"], fields["visit_id"],
-                 fields["agronomist_name"], "received", now)).rowcount
+                 fields["agronomist_name"], STORED if stored_only else "received",
+                 "stored: no call for this event yet" if stored_only else None, now,
+                 STORED_ONLY.get(etype, "trust_ai"))).rowcount
             self.db.commit()
         if new != 1:
             return 200, {"status": "duplicate", "event_id": fields["event_id"]}
+        if stored_only:
+            return 202, {"status": STORED, "event_id": fields["event_id"]}
         if self.background:
             threading.Thread(target=self.process, args=(fields["event_id"],), daemon=True).start()
         else:
@@ -246,7 +259,8 @@ class VisitCalls:
                     out = dialler.outputs(res.provider_call_id) or {}
                 except Exception:
                     out = {}
-            if not demo:                                    # the written copy: a real farmer only, answered or not
+            if not demo and res.status is not AttemptStatus.FAILED:
+                # the written copy: a real farmer only, answered or not; none after a provider failure (as for weather)
                 self._whatsapp_after(ev, ctx, call_type)
             outcome, next_action = classify(res.status, out, call_type)
             status = "completed" if res.status is AttemptStatus.ANSWERED else res.status.value
@@ -264,11 +278,15 @@ class VisitCalls:
         steps in writing. Off until WhatsApp is set up; a message problem never disturbs the call."""
         try:
             kind = KIND_ADVISORY if call_type == PRESCRIPTION else KIND_VISIT
+            try:
+                visit_day = datetime.fromisoformat(ctx.get("visit_date") or "").strftime("%d %b %Y")
+            except ValueError:
+                visit_day = self._now().strftime("%d %b %Y")        # Trust AI gave no visit date: the event is the visit
             values = trust_ai_whatsapp_values(kind, ctx["name"], ctx.get("crop", ""), ev.get("agronomist") or ctx.get("agronomist", ""),
-                                              visit_date=self._now().strftime("%d %b %Y"),
+                                              visit_date=visit_day,
                                               advisory_text=ctx.get("prescription_text", "") if kind == KIND_ADVISORY else "")
             self._service.send_whatsapp_once(ev["farmer_id"], self._now().date().isoformat(), f"{kind}:{ev['event_id']}", kind,
-                                             values, ctx.get("phone", ""))
+                                             values, self.test_phone or ctx.get("phone", ""))   # test mode: never the farmer
         except Exception:
             pass
 
@@ -325,7 +343,7 @@ class VisitCalls:
     def calls(self, limit: int = 100) -> list[dict]:
         cols = ("event_id", "received_at", "event_type", "farmer_id", "farmer_name", "cycle_id", "visit_id", "agronomist", "status", "outcome",
                 "acknowledged", "farmer_issue", "callback_time", "summary", "next_action", "call_id", "duration_s", "note",
-                "written_back", "updated_at")
+                "written_back", "updated_at", "source")
         with self.lock:
             rows = self.db.execute(f"SELECT {', '.join(cols)} FROM visit_calls ORDER BY received_at DESC LIMIT ?", (limit,)).fetchall()
         return [dict(zip(cols, r)) for r in rows]

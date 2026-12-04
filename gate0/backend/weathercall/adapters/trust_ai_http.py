@@ -76,6 +76,7 @@ def to_context(raw: dict) -> dict:
     """Trust AI's answer -> the flat context Connect's visit call uses. The one place that knows Trust AI's field names."""
     f, loc, crop, team = raw.get("farmer") or {}, raw.get("location") or {}, raw.get("crop_cycle") or {}, raw.get("team") or {}
     rx = raw.get("prescription") or {}
+    last_visit = raw.get("last_visit") or {}
     return {"farmer_id": str(f.get("farmer_id") or ""), "name": str(f.get("name") or ""), "language": str(f.get("language") or "en"),
             "phone": str(f.get("phone") or ""), "consent": bool(f.get("consent")), "active": bool(f.get("active")),
             # a demo (test) farmer is never really called: its call is simulated with the given result
@@ -85,7 +86,9 @@ def to_context(raw: dict) -> dict:
             "stage": str(crop.get("stage") or ""), "agronomist": str(team.get("agronomist") or ""),
             "fpo_operator": str(team.get("fpo_operator") or ""), "context_version": str(raw.get("context_version") or ""),
             "prescription_id": str(rx.get("prescription_id") or ""), "prescription_status": str(rx.get("status") or ""),
-            "prescription_text": prescription_text(rx.get("items") or [], str(rx.get("notes") or ""))}
+            "prescription_text": prescription_text(rx.get("items") or [], str(rx.get("notes") or "")),
+            # when the agronomist finished the last visit (ISO time), for the WhatsApp after a visit call
+            "visit_date": str(last_visit.get("completed_at") or "")[:10]}
 
 
 def make_trust_ai(env: dict | None = None):

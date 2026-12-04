@@ -90,7 +90,7 @@ def test_events_are_refused_without_a_secret_or_with_a_bad_signature_or_shape(tm
     assert VisitCalls(s, env={}, dialler=Dial(), trust_ai=FakeTrustAI(), background=False).handle_event(body, sig)[0] == 503
     v = make(tmp_path)
     assert v.handle_event(body, sign("other", body))[0] == 401
-    b2, s2 = event(type="advisory_approved")
+    b2, s2 = event(type="harvest_done")      # a type nobody sends: refused
     assert v.handle_event(b2, s2)[0] == 422
     b3, s3 = event(cycle_id="")
     assert v.handle_event(b3, s3) == (400, {"error": "missing cycle_id"})
@@ -311,3 +311,36 @@ def test_a_prescription_event_needs_its_prescription_id(tmp_path):
 def test_the_trust_ai_context_carries_the_prescription():
     c = to_context({"prescription": {"prescription_id": "RX-1", "status": "approved", "items": RX_ITEMS, "notes": "n"}})
     assert c["prescription_id"] == "RX-1" and c["prescription_status"] == "approved" and c["prescription_text"].endswith("Also: n")
+
+
+# ---- ACK-74: every event type the ticket names is received; FPO events are stored, not called ----------------------
+def test_the_same_event_sent_three_times_is_stored_once_and_calls_once(tmp_path):
+    dial = Dial()
+    v = make(tmp_path, dial)
+    body, sig = event()
+    answers = [v.handle_event(body, sig)[0] for _ in range(3)]
+    assert answers == [202, 200, 200] and len(dial.placed) == 1 and len(v.calls()) == 1
+    assert v.calls()[0]["source"] == "trust_ai" and v.calls()[0]["received_at"]
+
+
+def test_advisory_approved_is_the_same_as_prescription_approved(tmp_path):
+    v = make(tmp_path)
+    body, sig = event(type="advisory_approved", prescription_id="RX-1")
+    assert v.handle_event(body, sig)[0] == 202
+    assert v.calls()[0]["event_type"] == "prescription_approved"
+
+
+@pytest.mark.parametrize("etype", ["bill_ready", "handover_confirmed"])
+def test_fpo_events_are_checked_stored_once_and_never_call(tmp_path, etype):
+    dial = Dial()
+    v = make(tmp_path, dial)
+    body, sig = event(event_id="FPO-1", type=etype, cycle_id="")
+    assert v.handle_event(body, sig) == (202, {"status": "stored", "event_id": "FPO-1"})
+    assert v.handle_event(body, sig) == (200, {"status": "duplicate", "event_id": "FPO-1"})
+    assert v.handle_event(body, "sha256=bad")[0] == 401
+    row = v.calls()[0]
+    assert dial.placed == [] and row["status"] == "stored" and row["source"] == "fpo" and row["outcome"] is None
+    VisitCalls(v._service, env={"TRUST_AI_WEBHOOK_SECRET": SECRET}, dialler=dial, trust_ai=FakeTrustAI(), background=False)
+    assert v.calls()[0]["outcome"] is None                      # the outcome backfill leaves it alone after a restart
+    from weathercall.server import visit_call_rows
+    assert visit_call_rows(v.calls(), []) == []                 # not a call, so not in Call Logs

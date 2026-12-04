@@ -154,3 +154,38 @@ def test_a_demo_farmer_never_gets_a_whatsapp(tmp_path):
                    trust_ai=FakeTrustAI(context(phone="", is_demo=True, call_scenario="completed")), background=False)
     v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1")
     assert wa.sent == []
+
+
+def _visit_setup(tmp_path, dial, env=None, **ctx):
+    from test_visit_calls import FakeTrustAI, context
+    from weathercall.visits import VisitCalls
+    wa = RecordingWhatsApp()
+    s = DashboardService(str(tmp_path / "t.db"), dialler=MockDialler(), whatsapp=wa, env={"GATE0_WEATHER": "mock"}, now=lambda: T0)
+    v = VisitCalls(s, env={"TRUST_AI_WEBHOOK_SECRET": "x", **(env or {})}, dialler=dial,
+                   trust_ai=FakeTrustAI(context(**ctx)), background=False)
+    return v, wa
+
+
+def test_the_visit_message_gives_the_day_of_the_visit_not_of_the_call(tmp_path):
+    from test_visit_calls import Dial
+    v, wa = _visit_setup(tmp_path, Dial(), visit_date="2026-12-01")
+    v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1", "Chetan Dabke")
+    assert wa.sent[0][2][3] == "01 Dec 2026"
+
+
+def test_in_test_mode_the_whatsapp_goes_to_the_test_phone_never_the_farmer(tmp_path):
+    from test_visit_calls import Dial
+    v, wa = _visit_setup(tmp_path, Dial(), env={"GATE0_VISIT_TEST_PHONE": "9000000009"})
+    v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1")
+    assert [to for to, _, _ in wa.sent] == ["9000000009"]
+
+
+def test_no_whatsapp_after_a_provider_failure_but_one_after_no_answer(tmp_path):
+    from test_visit_calls import A, Dial
+    v, wa = _visit_setup(tmp_path, Dial(status=A.FAILED))
+    v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1")
+    assert wa.sent == []
+    (tmp_path / "b").mkdir()
+    v2, wa2 = _visit_setup(tmp_path / "b", Dial(status=A.NO_ANSWER))
+    v2.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1")
+    assert [k for _, k, _ in wa2.sent] == ["visit_acknowledgement"]
