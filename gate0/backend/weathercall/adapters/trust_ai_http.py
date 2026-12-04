@@ -78,6 +78,8 @@ def to_context(raw: dict) -> dict:
     rx = raw.get("prescription") or {}
     return {"farmer_id": str(f.get("farmer_id") or ""), "name": str(f.get("name") or ""), "language": str(f.get("language") or "en"),
             "phone": str(f.get("phone") or ""), "consent": bool(f.get("consent")), "active": bool(f.get("active")),
+            # a demo (test) farmer is never really called: its call is simulated with the given result
+            "is_demo": bool(f.get("is_demo")), "call_scenario": str(f.get("call_scenario") or ""),
             "village": str(loc.get("village") or ""), "district": str(loc.get("district") or ""),
             "cycle_id": str(crop.get("cycle_id") or ""), "crop": str(crop.get("crop") or ""), "variety": str(crop.get("variety") or ""),
             "stage": str(crop.get("stage") or ""), "agronomist": str(team.get("agronomist") or ""),

@@ -234,6 +234,13 @@ export const batchDeleteFarmers = (farmerIds) =>
 export const callFarmer = (farmerId, mode = 'retry') =>
   postJson(`/api/farmers/${encodeURIComponent(farmerId)}/call`, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }) });
 
+/** A Trust AI farmer: which visit acknowledgement and advisory (prescription) calls can be placed, and when each was last done. */
+export const getCallOptions = (farmerId) => getJson(`${API_BASE}/api/farmers/${encodeURIComponent(farmerId)}/call-options`);
+
+/** Places a visit acknowledgement or advisory call for a Trust AI farmer; again=true calls again after one already done. */
+export const callTrustAI = (farmerId, callType, again = false) =>
+  postJson(`/api/farmers/${encodeURIComponent(farmerId)}/trust-ai-call`, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ call_type: callType, again }) });
+
 /** Schedules a callback for a farmer at a specific or relative time (e.g. 'in 2 hours', 'at 4 PM'). */
 export const scheduleCallback = (farmerId, time = 'in 2 hours') =>
   postJson(`/api/farmers/${encodeURIComponent(farmerId)}/callback`, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ time }) });

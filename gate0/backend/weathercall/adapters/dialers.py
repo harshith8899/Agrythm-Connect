@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from ..contracts import ProviderCallResult
+from ..contracts import AttemptStatus, ProviderCallResult
 from .mock import MockTelephony
 from .sarvam_agent import BASE, SarvamAgentTelephony, _result_from, to_e164
 from .sarvam_campaign import scrub
@@ -246,6 +246,32 @@ class MockVisitDialler(MockDialler):
         return {"call_summary": "(simulated) the farmer heard the message of this advisory call and said they understood.",
                 "acknowledged": "yes", "farmer_issue": "", "callback_time": "",
                 "transcript": [{"speaker": "Agent", "text": "(simulated call, no real conversation)"}]}
+
+
+class ScenarioVisitDialler(MockVisitDialler):
+    """A demo (test) farmer's visit or advisory call: never a real call. Each demo farmer gives one of the four standard
+    outcomes, chosen in Trust AI (demo_data.json call_scenario), so every outcome can be tried without a phone ringing."""
+    SCENARIOS = {
+        "completed": (AttemptStatus.ANSWERED, {"acknowledged": "yes", "call_summary": "(simulated) The farmer heard the message and understood."}),
+        "no_answer": (AttemptStatus.NO_ANSWER, {}),
+        "farmer_issue": (AttemptStatus.ANSWERED, {"acknowledged": "yes", "farmer_issue": "(simulated) Leaves are turning yellow in one corner.",
+                                                  "call_summary": "(simulated) The farmer reported a new problem in the field."}),
+        "callback": (AttemptStatus.ANSWERED, {"acknowledged": "", "callback_time": "17:00",
+                                              "call_summary": "(simulated) The farmer was busy and asked to be called at 5 PM."}),
+    }
+
+    def __init__(self, scenario: str = "completed"):
+        super().__init__()
+        self.scenario = scenario if scenario in self.SCENARIOS else "completed"
+
+    def place(self, phone: str, language_name: str, variables: dict):
+        status = self.SCENARIOS[self.scenario][0]
+        return ProviderCallResult(status, provider_call_id="SIM-" + self.scenario, duration_s=30 if status is AttemptStatus.ANSWERED else 0)
+
+    def outputs(self, attempt_id: str) -> dict:
+        out = {"acknowledged": "", "farmer_issue": "", "callback_time": "", "call_summary": "",
+               "transcript": [{"speaker": "Agent", "text": "(simulated call for a demo farmer, no real conversation)"}]}
+        return {**out, **self.SCENARIOS[self.scenario][1]}
 
 
 class SarvamVisitDialler(SarvamDialler):

@@ -15,7 +15,8 @@ Where the data lives (ACK-105)
 
 What it does
 - Shows each farmer's records (farmer and land record, farm, weather at the farm, crop cycle, inputs, sprays, irrigation).
-- Add or edit a farmer, set their phone (team test phones only), mark a field visit done (sends a signed
+- Add or edit a farmer (an added farmer is real: real calls, any mobile number, consent needed; the demo
+  farmers are simulated and never get a phone), mark a field visit done (sends a signed
   'visit_completed' event to Agrythm Connect), and write, approve and send the advisory ('prescription_approved').
 - Gives Agrythm Connect the farmer's context (GET /api/v1/context/{farmer_id}) and receives the call outcome.
 
@@ -25,7 +26,7 @@ Settings (environment, or mock-trust-ai/.env which git ignores)
   CONNECT_EVENTS_URL       where events go, e.g. http://127.0.0.1:8000/api/trust-ai/events
   TRUST_AI_WEBHOOK_SECRET  shared with Agrythm Connect: events are signed with it (HMAC-SHA256 of the body)
   TRUST_AI_TOKEN           shared with Agrythm Connect: sent as a Bearer token on /api/v1/ calls (optional locally)
-  TEAM_TEST_PHONES         the team's test phone numbers, comma separated. Demo farmers may only have one of these.
+  TEAM_TEST_PHONES         no longer used for farmer phones (4 Dec 2026): demo farmers are simulated, added ones are real
                            GATE0_VISIT_TEST_PHONE counts as one too.
 """
 from __future__ import annotations
@@ -179,6 +180,13 @@ class MockTrustAI:
             for fid in self.demo:
                 if not self._one("SELECT farmer_id FROM farmers WHERE farmer_id=?", (fid,)):
                     self._seed(self.demo[fid])
+            # the demo farmers (demo_data.json) are simulated test farmers and never get a phone; a farmer added in the
+            # form is a real farmer (4 Dec 2026): real calls, any valid mobile number, only with consent
+            for r in self._rows("SELECT farmer_id, is_demo, phone FROM farmers"):
+                if r["farmer_id"] in self.demo and (r["phone"] or "") != "":
+                    self._upsert("farmers", {"farmer_id": r["farmer_id"], "phone": ""})
+                elif r["farmer_id"] not in self.demo and r["is_demo"]:
+                    self._upsert("farmers", {"farmer_id": r["farmer_id"], "is_demo": 0})
             self._import_state(Path(state_path))
 
     # -- database --------------------------------------------------------------------------------------------------------
@@ -215,7 +223,8 @@ class MockTrustAI:
     # -- seed and one-time import ----------------------------------------------------------------------------------------
     def _seed(self, f: dict, farmer_id: str | None = None, name: str | None = None, place: dict | None = None,
               ids: tuple[str, str, str] | None = None, phone: str = "", language: str | None = None,
-              consent: bool | None = None, advisory_status: str | None = None, gps: tuple | None = None) -> None:
+              consent: bool | None = None, advisory_status: str | None = None, gps: tuple | None = None,
+              is_demo: bool = True) -> None:
         """Writes one farmer's records (shaped like demo_data.json) into the farmer tables, marked as demo."""
         fid = farmer_id or f["farmer_id"]
         loc, farm, cyc, team = {**f["location"], **(place or {})}, f["farm"], f["crop_cycle"], f["team"]
@@ -227,7 +236,7 @@ class MockTrustAI:
         station = (f.get("weather_setup") or {}).get("weather_station")
         self._upsert("farmers", {
             "farmer_id": fid, "name": name or f["name"], "phone": phone, "language": language or f["language"],
-            "consent": int(f["consent"] if consent is None else consent), "active": int(f.get("active", True)), "is_demo": 1,
+            "consent": int(f["consent"] if consent is None else consent), "active": int(f.get("active", True)), "is_demo": int(is_demo),
             "state": loc.get("state"), "district": loc.get("district"), "taluk": loc.get("taluk"), "village": loc.get("village"),
             "agronomist": team.get("agronomist"), "fpo_operator": team.get("fpo_operator"), "source": "connect",
             "source_id": None if farmer_id else f["farmer_id"]})          # an added farmer is not a copy of a demo one
@@ -273,7 +282,7 @@ class MockTrustAI:
                 digits = clean_phone(phone)
             except ValueError:
                 continue
-            if digits in self.team and self._one("SELECT farmer_id FROM farmers WHERE farmer_id=?", (fid,)):
+            if fid not in self.demo and self._one("SELECT farmer_id FROM farmers WHERE farmer_id=?", (fid,)):
                 self._upsert("farmers", {"farmer_id": fid, "phone": digits})
         for v in s.get("visits") or []:
             if v.get("visit_id") and not self._one("SELECT visit_id FROM visits WHERE visit_id=?", (v["visit_id"],)):
@@ -333,9 +342,8 @@ class MockTrustAI:
         }
 
     def _phone_for_call(self, rec: dict) -> str:
-        """A demo farmer's phone is given out only while it is still one of the team's test phones."""
-        p = rec["_phone"]
-        return p if (p in self.team or not rec["is_demo"]) else ""
+        """Only a real farmer's phone is given out: demo farmers are simulated and never really called."""
+        return "" if rec["is_demo"] else rec["_phone"]
 
     @property
     def farmers(self) -> list[str]:
@@ -355,12 +363,12 @@ class MockTrustAI:
                    (ev["event_id"], ev["farmer_id"], ev.get("occurred_at") or "", json.dumps(ev, ensure_ascii=False)))
 
     # -- add, edit, remove -------------------------------------------------------------------------------------------------
-    def _team_phone(self, phone: str) -> str:
+    @staticmethod
+    def _mobile(phone: str) -> str:
+        """A real farmer's number: an Indian mobile, 10 digits starting 6 to 9 (empty is allowed: then no call)."""
         digits = clean_phone(phone)
-        if digits and not self.team:
-            raise ValueError("set TEAM_TEST_PHONES in mock-trust-ai/.env first: demo farmers use team test phones only")
-        if digits and digits not in self.team:
-            raise ValueError("not a team test phone: demo farmers use team test phones only (TEAM_TEST_PHONES)")
+        if digits and digits[0] not in "6789":
+            raise ValueError("phone number must be an Indian mobile (10 digits starting with 6, 7, 8 or 9)")
         return digits
 
     def add_farmer(self, name: str, village: str, district: str = "", phone: str = "", language: str = "kn",
@@ -374,7 +382,7 @@ class MockTrustAI:
             raise ValueError("a name must not contain digits")
         if language not in LANGUAGES:
             raise ValueError("language must be one of kn, hi, te, en")
-        digits = self._team_phone(phone)
+        digits = self._mobile(phone)
         with self.lock:                     # never reuse an id: a removed farmer's history must not carry over
             used = set(self.farmers) | {r["farmer_id"] for r in self._rows("SELECT DISTINCT farmer_id FROM visits")} \
                 | {r["farmer_id"] for r in self._rows("SELECT DISTINCT farmer_id FROM mock_trust_ai_events")}
@@ -385,7 +393,7 @@ class MockTrustAI:
             base = next(iter(self.demo.values()))
             gps = self._geocode(village, district)
             self._seed(base, farmer_id=fid, name=name, ids=(f"TA-P{n:03d}", f"TA-C{n:03d}", f"RX-{n:03d}"), phone=digits,
-                       language=language, consent=consent, advisory_status="draft",
+                       language=language, consent=consent, advisory_status="draft", is_demo=False,
                        place={"village": village, "district": district or base["location"]["district"], "taluk": ""}, gps=gps)
         return {"farmer_id": fid, "name": name}
 
@@ -425,7 +433,9 @@ class MockTrustAI:
     def set_phone(self, fid: str, phone: str) -> dict:
         if not self._record(fid):
             raise KeyError(fid)
-        digits = self._team_phone(phone)
+        if fid in self.demo:
+            raise ValueError("demo farmers are only simulated and never get a phone: add a real farmer instead")
+        digits = self._mobile(phone)
         self._upsert("farmers", {"farmer_id": fid, "phone": digits})
         return {"farmer_id": fid, "phone_masked": mask_phone(digits)}
 
@@ -476,7 +486,8 @@ class MockTrustAI:
         phone = self._phone_for_call(rec)
         rec.pop("_phone")
         return {**rec, "phone_masked": mask_phone(phone), "days_after_planting": self._days_after_planting(rec),
-                "edit_fields": fields, "team_phones_set": bool(self.team), "visits": self._visits(fid)[::-1],
+                "edit_fields": fields, "visits": self._visits(fid)[::-1],
+                "call_scenario": (self.demo.get(fid) or {}).get("call_scenario", "") if rec["is_demo"] else "",
                 "events": self._logged("mock_trust_ai_events", fid)[::-1],
                 "outcomes": self._logged("mock_trust_ai_outcomes", fid)[::-1]}
 
@@ -641,7 +652,9 @@ class MockTrustAI:
             return None
         visits = self._visits(fid)
         return {"farmer": {"farmer_id": fid, "name": rec["name"], "language": rec["language"], "phone": self._phone_for_call(rec),
-                           "consent": rec["consent"], "active": rec["active"]},
+                           "consent": rec["consent"], "active": rec["active"], "is_demo": rec["is_demo"],
+                           # demo farmers only: which result their simulated call gives (demo_data.json call_scenario)
+                           "call_scenario": (self.demo.get(fid) or {}).get("call_scenario", "") if rec["is_demo"] else ""},
                 "location": rec["location"], "farm": rec["farm"], "crop_cycle": rec["crop_cycle"], "team": rec["team"],
                 "prescription": rec["prescription"], "last_visit": visits[-1] if visits else None,
                 "context_version": self._stamp()}

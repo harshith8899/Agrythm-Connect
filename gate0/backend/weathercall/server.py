@@ -15,6 +15,9 @@
     GET  /api/callbacks                      GET  /api/weather?lat=..&lon=..
     GET  /api/farm-data/farmers  farmers from the farmer tables (ACK-106 reader), demo ones marked, phones masked
     GET  /api/farmers also lists the farmers from the farmer tables (source "Trust AI"), after the dashboard's own
+    GET  /api/farmers/<id>/call-options  a Trust AI farmer: which visit acknowledgement / advisory call can be placed, done when
+    POST /api/farmers/<id>/trust-ai-call {"call_type": "visit_acknowledgement" | "prescription", "again": false}
+    POST /api/farmers/<id>/call also works for a Trust AI farmer (a weather call, kept like any other)
     GET  /api/system/checks                  connection checks: backend, database, weather API, Sarvam, phone line
     GET  /api/usage   POST /api/usage        calls, billed minutes and an estimated amount from Sarvam's records; POST sets the
                                              per-minute rate {"sarvam_rate": 3.5}, or the Credits Left from Sarvam's Billing page {"sarvam_balance": 500}
@@ -39,7 +42,7 @@ from pathlib import Path
 
 from .cli import ENV_FILE, load_env_file
 from .db import is_postgres
-from .service import DashboardService
+from .service import SIM_PHONE, DashboardService
 from .system import SystemChecks
 from .adapters.farm_data_reader import FarmDataReader
 from .visits import VisitCalls
@@ -88,8 +91,9 @@ def verify_session_token(token_str: str) -> bool:
 
 def trust_ai_directory_rows(summaries: list[dict], own_ids: set[str]) -> list[dict]:
     """Farmers from the farmer tables (Trust AI) shaped like the Farmer Directory's rows, so they show as cards with the
-    rest. Marked source "Trust AI": they are changed in Trust AI, and called from its visit events, not the daily weather
-    run, so the dashboard offers no edit, delete or call for them. A farmer already in the directory is not repeated."""
+    rest. Marked source "Trust AI": they are changed in Trust AI (no edit or delete here) and never in the daily weather
+    run. Their Call button offers a weather, visit acknowledgement or advisory call. A farmer already in the directory is
+    not repeated."""
     return [{"farmer_id": s["farmer_id"], "farmer_name": s["name"], "phone_number": s["phone"],
              "preferred_language": s["language"], "village": s["village"], "district": s["district"],
              "state": s.get("state", ""), "located": bool(s.get("located")),
@@ -97,6 +101,48 @@ def trust_ai_directory_rows(summaries: list[dict], own_ids: set[str]) -> list[di
              "source": "Trust AI", "is_demo": bool(s["is_demo"]), "crop": s.get("crop", ""),
              "advisory_status": s.get("advisory_status", "")}
             for s in summaries if s["farmer_id"] not in own_ids]
+
+
+_VISIT_LABEL = {"visit_completed": "Visit acknowledgement call", "prescription_approved": "Advisory call"}
+
+
+def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
+    """The visit acknowledgement and advisory calls (Trust AI loop) as Call Logs rows, next to the weather calls. The
+    status is the dashboard's usual word; the disposition shows the standard outcome and the next action. Phone masked."""
+    who = {f["farmer_id"]: f for f in summaries}
+    out = []
+    for c in calls:
+        f = who.get(c["farmer_id"], {})
+        st, outcome = c.get("status") or "", c.get("outcome") or ""
+        if st in ("received", "calling"):
+            status = "In Queue" if st == "received" else "In Call"
+        elif st == "skipped":
+            status = "Skipped"
+        elif st in ("no_answer", "busy"):
+            status = "Unanswered"
+        elif st == "failed":
+            status = "Failed"
+        elif outcome == "Completed":
+            status = "Completed"
+        elif outcome == "Follow-up Required":
+            status = "Callback Requested"
+        else:
+            status = "Needs Attention"                  # Human Escalation, or answered but not confirmed
+        disposition = f"{outcome}: {c.get('next_action') or ''}".strip(": ") if outcome else (c.get("note") or st)
+        day = (c.get("received_at") or "")[:10]
+        out.append({
+            "call_id": c["event_id"], "call_type": _VISIT_LABEL.get(c.get("event_type"), "Trust AI call"),
+            "outcome": outcome, "farmer_id": c["farmer_id"], "farmer_name": c.get("farmer_name") or f.get("name") or c["farmer_id"],
+            "phone_number": f.get("phone", ""), "village": f.get("village", ""), "district": f.get("district", ""),
+            "location": ", ".join(x for x in (f.get("village"), f.get("district")) if x), "language": f.get("language", ""),
+            "call_date": day, "created_at": c.get("updated_at") or c.get("received_at"), "status": status,
+            "disposition": disposition, "note": c.get("note") or "", "summary": c.get("summary") or "",
+            "duration_seconds": c.get("duration_s") or 0, "attempts_used": 1, "max_attempts": 1, "retry_count": 0,
+            "weather_temp": None, "callback_requested_text": c.get("callback_time") or "", "transcript": [],
+            "attempts_log": [], "is_test": False, "direction": "outgoing", "agronomist": c.get("agronomist") or "",
+            "farmer_issue": c.get("farmer_issue") or "", "written_back": c.get("written_back") or "",
+            "is_today": False, "messages_sent": 0})
+    return out
 
 
 def make_handler(
@@ -117,6 +163,53 @@ def make_handler(
     # not in the dashboard's own database (run_demo keeps its call records in a local file, the farmer tables in Supabase)
     farm_reader = FarmDataReader(farm_target or service.db_path, include_demo=True)
     farm_reader.prepare()                                # creates any missing farmer table (ACK-104)
+    def trust_ai_options(fid: str) -> dict:
+        """What the Call chooser offers a Trust AI farmer besides the weather call: each call, why it cannot be placed
+        (if so), what it is about, and when it was last completed for that same visit or prescription."""
+        p = farm_reader.get_profile(fid)
+        if p is None:
+            raise KeyError(fid)
+        base = "" if p.consent else "No call consent"
+        base = base or ("" if p.active else "Farmer is inactive")
+        cycle = p.crop_cycle.cycle_id if p.crop_cycle else ""
+        v, a = p.last_visit, p.advisory
+        ack_ref, rx_ref = (v.visit_id if v else ""), (a.advisory_id if a else "")
+        return {
+            "farmer_id": fid,
+            "trust_ai_calls_live": bool(getattr(visits.dialler, "live", False)),   # real visit/advisory calls, or simulated
+            "visit_acknowledgement": {
+                "why": base or ("" if v and cycle else "No field visit recorded yet"),
+                "detail": (f"Visit on {v.done_at[:10]} by {v.visited_by or p.agronomist or 'the agronomist'}" if v else ""),
+                "done_at": visits.last_completed(fid, "visit_acknowledgement", ack_ref) if ack_ref else ""},
+            "prescription": {
+                "why": base or ("" if a and a.status == "approved" and cycle else
+                                "The advisory is not approved yet" if a else "No advisory yet"),
+                "detail": (f"Advisory version {a.version} ({a.status})" if a else ""),
+                "done_at": visits.last_completed(fid, "prescription", rx_ref) if rx_ref else ""},
+        }
+
+    def trust_ai_call(fid: str, call_type: str, again: bool) -> dict:
+        p = farm_reader.get_profile(fid)
+        if p is None:
+            raise KeyError(fid)
+        why = trust_ai_options(fid).get(call_type, {}).get("why") if call_type in ("visit_acknowledgement", "prescription") else ""
+        if why:
+            raise ValueError(why)
+        ref = (p.last_visit.visit_id if p.last_visit else "") if call_type == "visit_acknowledgement" else               (p.advisory.advisory_id if p.advisory else "")
+        agronomist = (p.last_visit.visited_by if p.last_visit else "") or p.agronomist
+        return visits.place_by_hand(fid, call_type, p.crop_cycle.cycle_id if p.crop_cycle else "", ref, agronomist, again)
+
+    def keep_trust_ai_copy(fid: str) -> None:
+        """Before a weather call by hand: a Trust AI farmer gets (or refreshes) its copy among the dashboard's farmers."""
+        if any(f["farmer_id"] == fid for f in service.farmers()):
+            return
+        p, ctx = farm_reader.get_profile(fid), farm_reader.get_context(fid)
+        if p is not None and ctx is not None and p.is_demo and not ctx.phone:   # a demo farmer has no phone: placeholder
+            from dataclasses import replace
+            ctx = replace(ctx, phone=SIM_PHONE)
+        if p is not None and ctx is not None:
+            service.keep_trust_ai_farmer(ctx, p.village, p.district, p.state, simulated=p.is_demo)
+
     effective_admin_user = admin_user if admin_user is not None else os.environ.get("GATE0_ADMIN_USER", "")
     effective_admin_pass = admin_password if admin_password is not None else os.environ.get("GATE0_ADMIN_PASSWORD", "")
     effective_token = token or os.environ.get("GATE0_API_TOKEN", "")
@@ -200,14 +293,19 @@ def make_handler(
                 if path == "/api/visit-calls/status":
                     return self._send(200, visits.status())
                 if path == "/api/calls":
-                    calls = service.calls()
+                    calls = service.calls() + visit_call_rows(visits.calls(500), farm_reader.summaries())
+                    calls.sort(key=lambda c: c.get("created_at") or "", reverse=True)
                     limit = int(q["limit"][0]) if "limit" in q else None
                     return self._send(200, calls[:limit] if limit else calls)
                 if path.startswith("/api/calls/") and path.endswith("/translation"):
                     return self._send(200, service.transcript_english(urllib.parse.unquote(path[len("/api/calls/"):-len("/translation")])))
                 if path.startswith("/api/calls/"):
-                    call = service.call(urllib.parse.unquote(path[len("/api/calls/"):]))
+                    cid = urllib.parse.unquote(path[len("/api/calls/"):])
+                    call = service.call(cid) or next((c for c in visit_call_rows(visits.calls(500), farm_reader.summaries())
+                                                      if c["call_id"] == cid), None)
                     return self._send(200, call) if call else self._send(404, {"error": "Call not found"})
+                if path.startswith("/api/farmers/") and path.endswith("/call-options"):
+                    return self._send(200, trust_ai_options(urllib.parse.unquote(path[len("/api/farmers/"):-len("/call-options")])))
                 if path == "/api/farmers":
                     own = service.farmers()
                     return self._send(200, own + trust_ai_directory_rows(farm_reader.summaries(), {f["farmer_id"] for f in own}))
@@ -303,10 +401,17 @@ def make_handler(
                         session_token = create_session_token(admin_u)
                         return self._send(200, {"token": session_token, "username": admin_u})
                     return self._send(401, {"error": "Invalid username or password"})
+                if path.startswith("/api/farmers/") and path.endswith("/trust-ai-call"):
+                    fid = urllib.parse.unquote(path[len("/api/farmers/"):-len("/trust-ai-call")])
+                    fields = json.loads(body or "{}")
+                    if not isinstance(fields, dict):
+                        raise ValueError("expected a JSON object")
+                    return self._send(202, trust_ai_call(fid, str(fields.get("call_type") or ""), fields.get("again") is True))
                 if path.startswith("/api/farmers/") and path.endswith("/call"):
                     fid = urllib.parse.unquote(path[len("/api/farmers/"):-len("/call")])
                     fields = json.loads(body or "{}")
                     mode = fields.get("mode", "retry") if isinstance(fields, dict) else "retry"
+                    keep_trust_ai_copy(fid)
                     return self._send(202, service.manual_call(fid, mode))
                 if path == "/api/mail/test":            # sends one sample email to the test address and reports what happened
                     return self._send(200, service.send_test_email())

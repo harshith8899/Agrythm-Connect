@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Search, MapPin, Phone, PhoneCall, Upload, Users, Plus, Pencil, Trash2, X, Phone as PhoneIcon, Loader2, ChevronDown, Check, UserCheck } from 'lucide-react';
-import { isCallToday, didFarmerPickUpAndTalk, getCallTimestamp, maskPhoneNumber, normalizeLanguage, importFarmersCsv, addFarmer, updateFarmer, deleteFarmer, batchDeleteFarmers, callFarmer, confirmDialog, INDIAN_STATES, getDistrictsForState, ALL_INDIAN_DISTRICTS, getStateForDistrict, getHeadPincodeForDistrict, fetchPincodeForLocation } from '../utils';
+import { isCallToday, didFarmerPickUpAndTalk, getCallTimestamp, maskPhoneNumber, normalizeLanguage, importFarmersCsv, addFarmer, updateFarmer, deleteFarmer, batchDeleteFarmers, callFarmer, getCallOptions, callTrustAI, confirmDialog, INDIAN_STATES, getDistrictsForState, ALL_INDIAN_DISTRICTS, getStateForDistrict, getHeadPincodeForDistrict, fetchPincodeForLocation } from '../utils';
 
 // Upload a farmers CSV; the backend saves it (same Farmer ID updates the farmer) and the list reloads.
 const ImportCsvButton = ({ onImported }) => {
@@ -49,7 +49,6 @@ const todayStr = () => {
 const RETRYABLE = ['Retrying', 'Unanswered', 'Not Confirmed', 'Failed'];
 const fromTrustAI = (farmer) => farmer.source === 'Trust AI';
 const callAction = (farmer, todayCall) => {
-  if (fromTrustAI(farmer)) return { disabled: true, label: 'Call', why: 'Called after Trust AI visits, not in the weather run' };
   if (farmer.active === 'No') return { disabled: true, label: 'Call', why: 'Inactive farmer' };
   if (farmer.call_consent === 'No') return { disabled: true, label: 'Call', why: 'No call consent' };
   if (farmer.located === false) return { disabled: true, label: 'Call', why: 'No weather location: edit the village or district' };
@@ -763,6 +762,68 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
     }
   };
 
+  // A Trust AI farmer: choose the call (weather, visit acknowledgement or advisory). A call already done is placed again
+  // only after a second yes (the weather call then as a test call, which never changes today's result).
+  const TRUST_AI_CALLS = { visit_acknowledgement: 'Visit acknowledgement call', prescription: 'Advisory call' };
+  const placeTrustAICall = async (farmer, action) => {
+    setCallNote((n) => ({ ...n, [farmer.farmer_id]: null }));
+    let opts;
+    try {
+      opts = await getCallOptions(farmer.farmer_id);
+    } catch (err) {
+      setCallNote((n) => ({ ...n, [farmer.farmer_id]: { ok: false, text: err.message } }));
+      return;
+    }
+    const doneText = (o) => (o.done_at ? ` Already done on ${o.done_at.slice(0, 16).replace('T', ' ')}.` : '');
+    const weatherBlocked = action.disabled && action.why;
+    const choice = await confirmDialog({
+      title: `Call ${farmer.farmer_name} now?`,
+      message: `Weather call: ${isLive ? 'real' : 'simulated'}. Visit and advisory calls: ${opts.trust_ai_calls_live ? 'real' : 'simulated'}. Real calls use Sarvam credits. Which call?`,
+      confirmLabel: 'Next',
+      tone: isLive || opts.trust_ai_calls_live ? 'danger' : 'default',
+      choices: [
+        {
+          value: 'weather',
+          label: 'Weather call',
+          description: `Today's weather, like every other farmer. ${action.retryWhy ? `${action.retryWhy}` : action.hint || ''}`.trim(),
+          disabledReason: weatherBlocked || undefined,
+        },
+        ...Object.entries(TRUST_AI_CALLS).map(([value, label]) => ({
+          value,
+          label,
+          description: `${opts[value].detail}.${doneText(opts[value])}`,
+          disabledReason: opts[value].why || undefined,
+        })),
+      ],
+    });
+    if (!choice) return;
+    const label = choice === 'weather' ? 'Weather call' : TRUST_AI_CALLS[choice];
+    const done = choice === 'weather' ? action.retryWhy : (opts[choice].done_at && doneText(opts[choice]).trim());
+    let again = false;
+    if (done) {
+      again = await confirmDialog({
+        title: `${label} already done. Call again?`,
+        message: choice === 'weather'
+          ? `${done} It is placed as a test call: it does not change today's result, retries or callbacks.`
+          : `${done} The farmer gets the same call again.`,
+        confirmLabel: 'Call again',
+        tone: 'danger',
+      });
+      if (!again) return;
+    }
+    setCalling((c) => ({ ...c, [farmer.farmer_id]: true }));
+    try {
+      if (choice === 'weather') await callFarmer(farmer.farmer_id, again ? 'test' : 'retry');
+      else await callTrustAI(farmer.farmer_id, choice, again);
+      setCallNote((n) => ({ ...n, [farmer.farmer_id]: { ok: true, text: `${label} started. ${choice === 'weather' ? 'The result appears in Call Logs.' : 'The result goes back to Trust AI.'}` } }));
+      [3000, 10000, 25000].forEach((ms) => setTimeout(() => onImported && onImported(), ms));
+    } catch (err) {
+      setCallNote((n) => ({ ...n, [farmer.farmer_id]: { ok: false, text: err.message } }));
+    } finally {
+      setTimeout(() => setCalling((c) => ({ ...c, [farmer.farmer_id]: false })), 4000);
+    }
+  };
+
   const toggleActive = async (farmer) => {
     setToggleError('');
     try {
@@ -1353,15 +1414,17 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
 
             <div className="space-y-1">
               <button
-                onClick={() => placeCall(farmer, farmer.action)}
-                disabled={farmer.action.disabled || calling[farmer.farmer_id]}
-                title={farmer.action.why || 'Place a call now'}
+                onClick={() => (fromTrustAI(farmer) ? placeTrustAICall(farmer, farmer.action) : placeCall(farmer, farmer.action))}
+                disabled={(!fromTrustAI(farmer) && farmer.action.disabled) || calling[farmer.farmer_id]}
+                title={fromTrustAI(farmer) ? 'Choose: weather, visit acknowledgement or advisory call' : farmer.action.why || 'Place a call now'}
                 className="h-9 px-3.5 rounded-xl whitespace-nowrap w-full inline-flex items-center justify-center gap-1.5 bg-trust-navy text-white text-xs font-semibold hover:bg-slate-800 transition-colors cursor-pointer disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
               >
                 <PhoneIcon className="w-3.5 h-3.5" />
                 <span>{calling[farmer.farmer_id] ? 'Calling...' : farmer.action.label}</span>
               </button>
-              {(farmer.action.why || farmer.action.hint) && <p className="text-[11px] text-slate-500 text-center">{farmer.action.why || farmer.action.hint}</p>}
+              {fromTrustAI(farmer)
+                ? <p className="text-[11px] text-slate-500 text-center">Weather, visit acknowledgement or advisory call</p>
+                : (farmer.action.why || farmer.action.hint) && <p className="text-[11px] text-slate-500 text-center">{farmer.action.why || farmer.action.hint}</p>}
               {callNote[farmer.farmer_id] && (
                 <p className={`text-[11px] font-semibold text-center ${callNote[farmer.farmer_id].ok ? 'text-emerald-700' : 'text-rose-700'}`}>
                   {callNote[farmer.farmer_id].text}

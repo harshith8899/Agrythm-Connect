@@ -53,12 +53,17 @@ def make_handler(app: MockTrustAI):
 
         def _send(self, code: int, body, ctype: str = "application/json") -> None:
             data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
-            self.send_response(code)
-            self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith(("text/", "application/json")) else ""))
-            self.send_header("Content-Length", str(len(data)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(data)
+            try:
+                self.send_response(code)
+                self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith(("text/", "application/json")) else ""))
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(data)
+            except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+                # the browser left before the answer (e.g. a slow weather lookup and another farmer opened): nothing to
+                # send it to, and not an error of ours. Without this the server printed two tracebacks in the terminal.
+                self.close_connection = True
 
         def _body(self) -> dict:
             n = int(self.headers.get("Content-Length") or 0)

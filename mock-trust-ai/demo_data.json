@@ -113,7 +113,8 @@
         "approved_by": "Chetan Dabke",
         "approved_on": "2026-12-03",
         "source": "Demo prescription (made up for testing calls, not agronomic advice)"
-      }
+      },
+      "call_scenario": "completed"
     },
     {
       "farmer_id": "TA-F002",
@@ -217,7 +218,8 @@
         "approved_by": "Chetan Dabke",
         "approved_on": "2026-12-03",
         "source": "Demo prescription (made up for testing calls, not agronomic advice)"
-      }
+      },
+      "call_scenario": "no_answer"
     },
     {
       "farmer_id": "TA-F003",
@@ -337,7 +339,8 @@
         "approved_by": "Chetan Dabke",
         "approved_on": "2026-12-03",
         "source": "Demo prescription (made up for testing calls, not agronomic advice)"
-      }
+      },
+      "call_scenario": "farmer_issue"
     }
   ]
 }

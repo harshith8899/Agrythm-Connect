@@ -82,13 +82,16 @@
       <select name="language"><option value="kn">Kannada</option><option value="hi">Hindi</option><option value="te">Telugu</option><option value="en">English</option></select>
       <label><input type="checkbox" name="consent"> Farmer agreed to receive calls</label>
       <div class="row"><button type="submit">Add farmer</button><span id="addmsg" class="msg"></span></div>
-      <span class="muted" style="font-size:11px">Farm, crop and a draft advisory start from the default demo data. Use "Edit farmer" to change them. Phone: a team test phone only.</span>
+      <span class="muted" style="font-size:11px">Farm, crop and a draft advisory start from the default demo data. Use "Edit farmer" to change them. A farmer you add is a <b>real farmer</b>: real calls to their phone, only if they agreed to calls.</span>
     </form>
     <div id="farmers"></div>
   </nav>
   <section id="detail"><div class="empty">Choose a farmer.</div></section>
 </main>
 <script>
+// what a demo farmer's simulated call gives (demo_data.json call_scenario): one of the 4 standard outcomes each
+const SCENARIO_LABEL = {completed: 'Completed (farmer understood)', no_answer: 'Unresolved (no answer)',
+                        farmer_issue: 'Human Escalation (farmer reports a problem)', callback: 'Follow-up Required (asks for a callback)'};
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const api = async (path, body) => {
@@ -144,11 +147,12 @@ async function show(id) {
       <p>Marking the visit done records it in the visits table and sends a signed <b>visit_completed</b> event to Agrythm Connect. Agrythm Connect reads this farmer's details and calls them with the <b>Advisory</b> voice agent: who visited, and that the advisory is being prepared.</p>
       <div class="row" style="margin-bottom:8px">
         <input id="agro" value="${esc(f.team.agronomist)}" placeholder="Agronomist" style="width:200px">
-        <span class="muted" style="font-size:12px">Phone: <b id="phonemask">${esc(f.phone_masked || 'not set')}</b> · consent: <b>${f.consent ? 'yes' : 'no'}</b></span>
-        <input id="phone" placeholder="Team test phone (10 digits)" style="width:200px">
-        <button class="ghost" id="savephone">Save phone</button>
+        ${f.is_demo
+          ? `<span class="muted" style="font-size:12px"><b>Demo farmer: calls are simulated, no phone rings.</b> Test result: <b>${esc(SCENARIO_LABEL[f.call_scenario] || f.call_scenario || 'Completed')}</b></span>`
+          : `<span class="muted" style="font-size:12px">Real farmer. Phone: <b id="phonemask">${esc(f.phone_masked || 'not set')}</b> · consent: <b>${f.consent ? 'yes' : 'no'}</b></span>
+        <input id="phone" placeholder="Mobile number (10 digits)" style="width:200px">
+        <button class="ghost" id="savephone">Save phone</button>`}
       </div>
-      ${f.team_phones_set ? '' : '<p style="color:var(--amber)">No team test phones are set: add TEAM_TEST_PHONES to mock-trust-ai/.env, then restart.</p>'}
       <textarea id="obs" placeholder="Observations (stay in Trust AI; not read out on the call)">${esc(f.scenario ? f.scenario.observation : '')}</textarea>
       <div class="row" style="margin-top:8px"><button id="visit">Visit done · call farmer</button><span id="visitmsg" class="msg"></span></div>
     </div>
@@ -175,7 +179,7 @@ async function show(id) {
       <div class="card"><h3>8 · Irrigation</h3>${dl([['Source', f.irrigation.source], ['Method', f.irrigation.method], ['Notes', f.irrigation.notes]])}</div>
       <div class="card" style="grid-column:1/-1"><h3>Events and Agrythm Connect calls</h3>${timeline(f)}</div>
     </div>`;
-  $('#savephone').onclick = savePhone;
+  if ($('#savephone')) $('#savephone').onclick = savePhone;
   $('#visit').onclick = completeVisit;
   $('#edittoggle').onclick = () => { $('#editpanel').style.display = 'block'; };
   $('#closeedit').onclick = () => { $('#editpanel').style.display = 'none'; };

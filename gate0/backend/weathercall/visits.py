@@ -21,6 +21,10 @@ Settings
   SARVAM_VISIT_APP_ID, SARVAM_VISIT_APP_VERSION   the Sarvam visit agent (adapters/dialers.py, docs/SARVAM_VISIT_AGENT.md)
   GATE0_VISIT_TEST_PHONE              testing: every visit call goes to this number instead of the farmer's
 
+Calls placed by hand: the Farmer Directory's Call button can place either call for a Trust AI farmer
+(place_by_hand). It is kept like an event (id AC-..., same checks, same outcome written back to Trust AI). A call of the
+same kind already completed for the same visit or prescription is placed again only when asked (again=True).
+
 Not built yet: retries for an unanswered visit call, the requested-time callback for visit calls, recovery of a visit call
 lost to a server restart, and calls 02 to 04.
 """
@@ -31,14 +35,16 @@ import hmac
 import json
 import os
 import threading
+import uuid
 from .script import format_now
 from datetime import datetime
 
-from .adapters.dialers import make_visit_dialler
+from .adapters.dialers import ScenarioVisitDialler, make_visit_dialler
 from .adapters.sarvam_campaign import scrub
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .contracts import AttemptStatus, CallOutcome, Language
 from .db import migrate_call_outcomes, validate_outcome
+from .messages import KIND_ADVISORY, KIND_VISIT, trust_ai_whatsapp_values
 
 CALL_TYPE = "visit_acknowledgement"
 PRESCRIPTION = "prescription"
@@ -92,6 +98,7 @@ class VisitCalls:
     def __init__(self, service, env: dict | None = None, dialler=None, trust_ai=None, background: bool = True):
         e = env if env is not None else os.environ
         self.db, self.lock, self._now = service.db, service.lock, service._now
+        self._service = service                            # for the WhatsApp after the call (ACK-71)
         self._clean_phone = service._clean_phone
         self.secret = (e.get("TRUST_AI_WEBHOOK_SECRET") or "").strip()
         try:
@@ -145,6 +152,44 @@ class VisitCalls:
             self.process(fields["event_id"])
         return 202, {"status": "accepted", "event_id": fields["event_id"]}
 
+    # -- placed by hand from the Farmer Directory ----------------------------------------------------------------------
+    def last_completed(self, farmer_id: str, call_type: str, ref_id: str) -> str:
+        """When a call of this kind was last completed for this visit (or prescription) of the farmer; "" if never."""
+        etype = {v: k for k, v in EVENT_CALLS.items()}[call_type]
+        with self.lock:
+            r = self.db.execute("SELECT MAX(updated_at) FROM visit_calls WHERE farmer_id=? AND event_type=? AND visit_id=? "
+                                "AND status='completed'", (farmer_id, etype, ref_id)).fetchone()
+        return (r[0] or "") if r else ""
+
+    def place_by_hand(self, farmer_id: str, call_type: str, cycle_id: str, ref_id: str, agronomist: str = "",
+                      again: bool = False) -> dict:
+        """One visit acknowledgement (ref_id: the visit) or prescription call (ref_id: the prescription), placed from the
+        dashboard. Refused (ValueError) when the same call is already done for that visit or prescription, unless again."""
+        if call_type not in EVENT_CALLS.values():
+            raise ValueError("call type must be visit_acknowledgement or prescription")
+        if not (farmer_id and cycle_id and ref_id):
+            raise ValueError("no visit to acknowledge" if call_type == CALL_TYPE else "no prescription to read out")
+        if not again and self.last_completed(farmer_id, call_type, ref_id):
+            raise ValueError("this call is already done; confirm to call again")
+        with self.lock:
+            busy = self.db.execute("SELECT 1 FROM visit_calls WHERE farmer_id=? AND status IN ('received','calling')",
+                                   (farmer_id,)).fetchone()
+        if busy:
+            raise ValueError("a call to this farmer is already in progress")
+        etype = {v: k for k, v in EVENT_CALLS.items()}[call_type]
+        event_id = "AC-" + uuid.uuid4().hex[:12].upper()            # AC: placed from Agrythm Connect, not sent by Trust AI
+        now = self._now().isoformat(timespec="seconds")
+        with self.lock:
+            self.db.execute("INSERT INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, agronomist, "
+                            "status, note, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                            (event_id, now, etype, farmer_id, cycle_id, ref_id, agronomist[:80], "received", "placed by hand", now))
+            self.db.commit()
+        if self.background:
+            threading.Thread(target=self.process, args=(event_id,), daemon=True).start()
+        else:
+            self.process(event_id)
+        return {"started": True, "event_id": event_id, "call_type": call_type}
+
     # -- the call -----------------------------------------------------------------------------------------------------
     def _update(self, event_id: str, **cols) -> None:
         cols["updated_at"] = self._now().isoformat(timespec="seconds")
@@ -182,22 +227,27 @@ class VisitCalls:
             except ValueError:
                 language = Language.EN
             call_type = EVENT_CALLS.get(ev["event_type"], CALL_TYPE)
-            phone = self.test_phone or ctx["phone"]
+            demo = bool(ctx.get("is_demo"))                 # a demo (test) farmer is never really called: simulated result
+            dialler = ScenarioVisitDialler(ctx.get("call_scenario") or "completed") if demo else self.dialler
+            phone = "" if demo else (self.test_phone or ctx["phone"])
             variables = {"farmer_name": ctx["name"], "agronomist_name": ev["agronomist"] or ctx["agronomist"] or "the agronomist",
                          "crop_name": ctx["crop"] or "crop", "village_name": ctx["village"] or ctx["district"],
                          "call_type": call_type, "now_text": format_now(self._now()),
                          "prescription_text": ctx.get("prescription_text", "") if call_type == PRESCRIPTION else ""}
-            self._update(event_id, status="calling", note="test number" if self.test_phone else "")
+            self._update(event_id, status="calling",
+                         note="simulated (demo farmer)" if demo else "test number" if self.test_phone else "")
             try:
-                res = self.dialler.place(phone, _LANG_NAMES[language], variables)
+                res = dialler.place(phone, _LANG_NAMES[language], variables)
             except Exception as exc:
                 return self._finish(ev, "failed", UNRESOLVED, f"The call could not be placed ({type(exc).__name__})")
             out = {}
             if res.status is AttemptStatus.ANSWERED and res.provider_call_id:
                 try:
-                    out = self.dialler.outputs(res.provider_call_id) or {}
+                    out = dialler.outputs(res.provider_call_id) or {}
                 except Exception:
                     out = {}
+            if not demo:                                    # the written copy: a real farmer only, answered or not
+                self._whatsapp_after(ev, ctx, call_type)
             outcome, next_action = classify(res.status, out, call_type)
             status = "completed" if res.status is AttemptStatus.ANSWERED else res.status.value
             transcript = out.get("transcript") or []
@@ -208,6 +258,19 @@ class VisitCalls:
             return self._finish(ev, status, outcome, next_action, error=res.error)
         except Exception as exc:                            # a bug must not leave the row stuck at 'calling'
             return self._finish(ev, "failed", UNRESOLVED, f"Processing failed ({type(exc).__name__})", write_back=False)
+
+    def _whatsapp_after(self, ev: dict, ctx: dict, call_type: str) -> None:
+        """After a visit call: 'the agronomist visited, the advisory is coming'. After an advisory call: the approved
+        steps in writing. Off until WhatsApp is set up; a message problem never disturbs the call."""
+        try:
+            kind = KIND_ADVISORY if call_type == PRESCRIPTION else KIND_VISIT
+            values = trust_ai_whatsapp_values(kind, ctx["name"], ctx.get("crop", ""), ev.get("agronomist") or ctx.get("agronomist", ""),
+                                              visit_date=self._now().strftime("%d %b %Y"),
+                                              advisory_text=ctx.get("prescription_text", "") if kind == KIND_ADVISORY else "")
+            self._service.send_whatsapp_once(ev["farmer_id"], self._now().date().isoformat(), f"{kind}:{ev['event_id']}", kind,
+                                             values, ctx.get("phone", ""))
+        except Exception:
+            pass
 
     def _why_not(self, ev: dict, ctx: dict) -> str:
         if ctx["farmer_id"] and ctx["farmer_id"] != ev["farmer_id"]:
@@ -223,6 +286,8 @@ class VisitCalls:
                 return "The event's prescription is not the farmer's current one in Trust AI"
             if ctx.get("prescription_status") != "approved" or not ctx.get("prescription_text"):
                 return "No approved prescription in Trust AI: nothing is read out unless it is approved"
+        if ctx.get("is_demo"):
+            return ""                                       # simulated: no phone needed, none is ever dialled
         if not (self.test_phone or ctx["phone"]):
             return "No phone number in Trust AI"
         if not self.test_phone:

@@ -96,61 +96,67 @@ def test_an_old_state_file_is_imported_once(tmp_path):
         "outcomes": [{"event_id": "EV-OLD", "farmer_id": "TA-F001", "outcome": "Completed"}]}), encoding="utf-8")
     a = app(tmp_path)
     f = a.farmer("TA-F001")
-    assert f["phone_masked"] == "******0001" and [v["visit_id"] for v in f["visits"]] == ["V-OLD"]
+    assert f["phone_masked"] == "" and [v["visit_id"] for v in f["visits"]] == ["V-OLD"]   # demo farmers get no phone
     assert [e["event_id"] for e in f["events"]] == ["EV-OLD"] and f["outcomes"][0]["outcome"] == "Completed"
-    assert a.farmer("TA-F002")["phone_masked"] == ""            # not a team test phone: not carried over
+    assert a.farmer("TA-F002")["phone_masked"] == ""
     assert not (tmp_path / "state.json").exists() and (tmp_path / "state.json.imported").exists()
 
 
-# ---- team test phones only -------------------------------------------------------------------------------------------
-def test_only_team_test_phones_can_be_saved_and_they_stay_masked(tmp_path):
+# ---- demo farmers are simulated, added farmers are real (4 Dec 2026) ----------------------------------------------------
+def test_demo_farmers_never_get_a_phone_and_carry_their_test_result(tmp_path):
     a = app(tmp_path)
-    assert a.set_phone("TA-F001", "+91 90000 00001")["phone_masked"] == "******0001"
-    assert "9000000001" not in json.dumps(a.farmer("TA-F001")) and "9000000001" not in json.dumps(a.summaries())
-    assert a.context("TA-F001")["farmer"]["phone"] == "9000000001"          # only Agrythm Connect's context carries it
-    with pytest.raises(ValueError, match="team test"):
-        a.set_phone("TA-F001", "9876543210")
-    with pytest.raises(ValueError):
-        a.set_phone("TA-F001", "12345")
-    assert a.set_phone("TA-F001", "")["phone_masked"] == ""
+    with pytest.raises(ValueError, match="simulated"):
+        a.set_phone("TA-F001", "9000000001")
+    results = {fid: a.context(fid)["farmer"] for fid in ("TA-F001", "TA-F002", "TA-F003")}
+    assert {fid: (c["phone"], c["is_demo"], c["call_scenario"]) for fid, c in results.items()} == {
+        "TA-F001": ("", True, "completed"), "TA-F002": ("", True, "no_answer"), "TA-F003": ("", True, "farmer_issue")}
+    assert a.farmer("TA-F002")["call_scenario"] == "no_answer"
+
+
+def test_a_real_farmer_takes_any_indian_mobile_and_it_stays_masked(tmp_path):
+    a = app(tmp_path, opener=Geo())
+    fid = a.add_farmer("Real Farmer", "Bhalki", "Bidar", consent=True)["farmer_id"]
+    assert a.set_phone(fid, "+91 98765 43210")["phone_masked"] == "******3210"
+    assert "9876543210" not in json.dumps(a.farmer(fid)) and "9876543210" not in json.dumps(a.summaries())
+    c = a.context(fid)["farmer"]
+    assert c["phone"] == "9876543210" and c["is_demo"] is False and c["call_scenario"] == ""   # only Connect's context
+    for bad in ("12345", "5876543210"):
+        with pytest.raises(ValueError):
+            a.set_phone(fid, bad)
+    assert a.set_phone(fid, "")["phone_masked"] == ""
     assert clean_phone("09876543210") == "9876543210" and mask_phone("") == ""
 
 
-def test_no_phone_can_be_saved_until_team_phones_are_set(tmp_path):
-    a = app(tmp_path, env={k: v for k, v in ENV.items() if k != "TEAM_TEST_PHONES"})
-    with pytest.raises(ValueError, match="TEAM_TEST_PHONES"):
-        a.set_phone("TA-F001", "9000000001")
-
-
-def test_the_visit_test_phone_counts_as_a_team_phone(tmp_path):
-    a = app(tmp_path, env={**ENV, "TEAM_TEST_PHONES": "", "GATE0_VISIT_TEST_PHONE": "9000000009"})
-    assert a.set_phone("TA-F002", "9000000009")["phone_masked"] == "******0009"
-
-
-def test_a_phone_taken_off_the_team_list_is_no_longer_given_out(tmp_path):
-    app(tmp_path).set_phone("TA-F001", "9000000002")
-    later = app(tmp_path, env={**ENV, "TEAM_TEST_PHONES": "9000000001"})
-    assert later.context("TA-F001")["farmer"]["phone"] == ""
+def test_a_farmer_added_before_this_change_becomes_a_real_farmer(tmp_path):
+    a = app(tmp_path, opener=Geo())
+    fid = a.add_farmer("Earlier Farmer", "Bhalki", "Bidar", "9876543210", consent=True)["farmer_id"]
+    conn = db.connect(tmp_path / "connect.db")
+    conn.execute("UPDATE farmers SET is_demo=1 WHERE farmer_id=?", (fid,))
+    conn.execute("UPDATE farmers SET phone='9000000001' WHERE farmer_id='TA-F001'")
+    conn.commit()
+    app(tmp_path, opener=Geo())                                   # the next start fixes both
+    assert conn.execute("SELECT is_demo FROM farmers WHERE farmer_id=?", (fid,)).fetchone()[0] == 0
+    assert conn.execute("SELECT phone FROM farmers WHERE farmer_id='TA-F001'").fetchone()[0] == ""
 
 
 # ---- add, edit and remove a farmer ------------------------------------------------------------------------------------
 def test_a_farmer_added_in_the_form_is_stored_in_the_tables_with_their_own_place(tmp_path):
     a = app(tmp_path, opener=Geo())
-    r = a.add_farmer("Demo Tester", "Bhalki", "Bidar", "+91 90000 00002", "hi", consent=True)
+    r = a.add_farmer("Demo Tester", "Bhalki", "Bidar", "+91 98765 43210", "hi", consent=True)
     assert r["farmer_id"] == "TA-F004"
     f = a.farmer("TA-F004")
     assert f["added"] and f["language"] == "hi" and f["consent"] and f["location"]["village"] == "Bhalki"
     assert (f["farm"]["lat"], f["farm"]["lon"]) == (18.0435, 77.206) and f["crop_cycle"]["cycle_id"] == "TA-C004"
-    assert f["basal_inputs"] and f["phone_masked"] == "******0002"
+    assert f["basal_inputs"] and f["phone_masked"] == "******3210"
     assert f["prescription"]["prescription_id"] == "RX-004" and f["prescription"]["status"] == "draft"   # must be approved first
     assert f["scenario"] is None                              # the first demo farmer's scenario is not theirs
     conn = db.connect(tmp_path / "connect.db")
-    assert conn.execute("SELECT is_demo FROM farmers WHERE farmer_id='TA-F004'").fetchone()[0] == 1
+    assert conn.execute("SELECT is_demo FROM farmers WHERE farmer_id='TA-F004'").fetchone()[0] == 0   # a real farmer
     for bad in [("", "Bhalki"), ("Ravi 9876543210", "Bhalki"), ("Ravi", "")]:
         with pytest.raises(ValueError):
             a.add_farmer(*bad)
-    with pytest.raises(ValueError, match="team test"):
-        a.add_farmer("Ravi", "Bhalki", phone="9876543210")
+    with pytest.raises(ValueError, match="Indian mobile"):
+        a.add_farmer("Ravi", "Bhalki", phone="1234567890")
 
 
 def test_edit_changes_what_the_call_uses_and_refuses_bad_values(tmp_path):
@@ -314,3 +320,19 @@ def test_a_farmer_added_in_the_form_gets_the_visit_acknowledgement_call(tmp_path
     a.complete_visit(fid, "Chetan Dabke", "Leaf spots near the drain")
     assert dial.calls == [("9000000002", "Kannada", "visit_acknowledgement", "Demo Tester")]
     assert a.farmer(fid)["outcomes"][0]["outcome"] == COMPLETED
+
+
+def test_a_browser_that_leaves_before_the_answer_is_not_an_error():
+    """WinError 10053 in the demo terminal: the page closed the request while the weather was still being looked up."""
+    import server as mock_server
+
+    class Gone:
+        def write(self, data):
+            raise ConnectionAbortedError(10053, "aborted")
+
+    handler_cls = mock_server.make_handler(type("App", (), {})())
+    h = object.__new__(handler_cls)
+    h.wfile, h.request_version, h.requestline, h.command = Gone(), "HTTP/1.1", "GET / HTTP/1.1", "GET"
+    h._headers_buffer = []
+    h._send(200, {"ok": True})                          # no exception
+    assert h.close_connection is True

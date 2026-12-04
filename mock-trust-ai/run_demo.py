@@ -14,7 +14,8 @@ What it does
 - Agrythm Connect runs on 127.0.0.1:8000. Its call records stay in a local SQLite file (mock-trust-ai/data/connect-demo.db),
   never the production call tables, and it runs without the weather scheduler or the inbound-line watcher, so nothing
   else is called or changed.
-  Weather calls stay simulated here; only advisory calls are real.
+  Demo farmers (demo_data.json) are always simulated; farmers added in the mock are real farmers and get real calls
+  (weather, visit and advisory), unless --simulate.
 - The mock runs on 127.0.0.1:8090 and sends its signed events to that Connect. The shared secret and token come from the
   .env files, or are made up for this run when missing.
 - --dashboard starts the Agrythm Connect dashboard (gate0/frontend, Vite) on port 5174 and points it at this demo:
@@ -86,7 +87,9 @@ def main(argv: list[str] | None = None) -> None:
         mode += f" - all calls to the test number {mask(test_phone)}"
 
     (HERE / "data").mkdir(exist_ok=True)
-    service = DashboardService(str(HERE / "data" / "connect-demo.db"), env={**env, "GATE0_TELEPHONY": "mock"})
+    # weather calls follow the same mode as the visit calls: real for real farmers (unless --simulate); a demo (test)
+    # farmer's calls are always simulated, whatever the mode
+    service = DashboardService(str(HERE / "data" / "connect-demo.db"), env=env)
     supabase = (env.get("GATE0_DATABASE_URL") or "").strip()
     on_supabase = db.is_postgres(supabase) and not args.local_farm_data
     farm_target = supabase if on_supabase else service.db_path      # where the farmer tables are
@@ -114,7 +117,7 @@ def main(argv: list[str] | None = None) -> None:
     print("Farmer tables: " + ("Agrythm Connect Supabase (shown in the Farmer Directory)" if on_supabase
                                else "the same local file"))
     print(f"Trust AI mock dashboard: http://127.0.0.1:{args.mock_port}  -"
-          f" team test phones: {len(mock.team) or 'NONE, set TEAM_TEST_PHONES in mock-trust-ai/.env'}")
+          " demo farmers (TA-F001..TA-F003): simulated calls; farmers you add: real calls")
     print(mode + (f"  [{note}]" if note else ""))
     web = start_dashboard(args.port, args.dashboard_port) if args.dashboard else None
     if web:

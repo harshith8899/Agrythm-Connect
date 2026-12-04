@@ -31,10 +31,12 @@ planned and actual planting date), basal inputs (DAP, Urea, Potash, FYM), seed t
 - **Edit farmer**: change any farmer, farm or crop field; saved straight into the tables.
 - **Advisory**: write the steps, **Approve**, then **Send advisory call**. A changed advisory becomes a new draft version
   and must be approved again, so an old version is never read out.
-- **Phones: team test phones only.** Put the team's numbers in `mock-trust-ai/.env` as `TEAM_TEST_PHONES=` (comma
-  separated); `GATE0_VISIT_TEST_PHONE` counts too. Any other number is refused, and a number taken off the list is no
-  longer given to Agrythm Connect.
-- A `data/state.json` from before ACK-105 is imported once (team phones, visits, events, outcomes) and renamed
+- **Demo farmers vs real farmers (4 Dec 2026).** The 3 demo farmers (TA-F001 to TA-F003) are for testing: they have
+  no phone, their calls are always **simulated**, and each always gives the same test result (TA-F001 Completed,
+  TA-F002 no answer / Unresolved, TA-F003 Human Escalation). They never get a WhatsApp or email. Every farmer you add
+  with **+ Add farmer** is a **real farmer**: give any Indian mobile (starting 6 to 9) and real calls go to it, only
+  with the farmer's consent.
+- A `data/state.json` from before ACK-105 is imported once (phones of added farmers, visits, events, outcomes) and renamed
   `state.json.imported`.
 
 ## Run it (one command)
@@ -50,11 +52,13 @@ python mock-trust-ai/run_demo.py --simulate --dashboard
 It also starts the Agrythm Connect dashboard on http://127.0.0.1:5174, pointed at this demo (not the hosted backend: the
 address and token in `gate0/frontend/.env.local` are overridden for that run). Sign in with the demo login it prints
 (port 5173 is the normal dashboard; that login does not work there). The **Farmer Directory** lists the mock's farmers
-as cards with the others, tagged **Trust AI**: they are changed in the mock (Trust AI), so the dashboard offers no edit,
-delete or call for them; their calls come from visit events.
+as cards with the others, tagged **Trust AI**: they are changed in the mock (Trust AI), so Edit and Delete are off
+there. Their **Call** button asks which call: weather, visit acknowledgement or advisory (approved only), and asks again
+before repeating a call already done. Demo farmers' calls are simulated; real farmers' calls follow the call mode
+below. The **Call Logs** page lists every call: weather calls, and visit and advisory calls with their outcome.
 - Calls are **real** when `gate0/.env` has `GATE0_TELEPHONY=sarvam_agent` and `SARVAM_VISIT_APP_ID`: the farmer's phone
   rings, from the same number as the weather calls. The header says which mode is on.
-- `python mock-trust-ai/run_demo.py --simulate` places no calls.
+- `python mock-trust-ai/run_demo.py --simulate` places no calls at all (also no real weather calls).
 - `GATE0_VISIT_TEST_PHONE` in `gate0/.env` sends every call to that one number instead.
 - Agrythm Connect keeps its call records in its own local file (`mock-trust-ai/data/connect-demo.db`), never the
   production call tables, and the weather scheduler and call-back line watcher do not run, so nothing else is called or
