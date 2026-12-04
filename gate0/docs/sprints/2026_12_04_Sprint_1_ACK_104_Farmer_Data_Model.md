@@ -3,7 +3,7 @@
 **Owner:** Harshith  **Branch:** feat/mock-trust-ai  **Status:** Done locally, approved, pushed
 
 ## What
-Agrythm Connect's own tables for farmer data, so Connect can run before the Trust AI API is available.
+Agrythm Connect's own tables for farmer data, so Agrythm Connect can run before the Trust AI API is available.
 
 ## Tables
 farmers, farms (with GPS), crop_cycles, crop_inputs, visits, advisories.

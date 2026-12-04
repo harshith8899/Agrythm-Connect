@@ -2,9 +2,9 @@
 
 Agrythm Connect's own tables for farmers, farms, crop cycles, crop inputs, visits and advisories.
 
-**Why Connect has its own copy.** The Trust AI API is not available yet. With these tables Connect can run now. When Trust
+**Why Agrythm Connect has its own copy.** The Trust AI API is not available yet. With these tables Agrythm Connect can run now. When Trust
 AI connects, a migration script maps Trust AI's Supabase tables onto these, and the farmer data reader (ACK-106) switches
-its source. Nothing else in Connect reads these tables directly.
+its source. Nothing else in Agrythm Connect reads these tables directly.
 
 **Where they live.** Code: `backend/weathercall/adapters/farm_data.py`. The same tables are created in SQLite (local work
 and tests) and in the Agrythm Connect Supabase, in the `agrythm` schema with row level security on, like every other table
@@ -19,14 +19,14 @@ and tests) and in the Agrythm Connect Supabase, in the `agrythm` schema with row
 
 **Conventions.** Times are India time as text (`YYYY-MM-DD HH:MM:SS`), dates as `YYYY-MM-DD`. Flags are integers, 1 for
 yes and 0 for no. Rows point at each other by id (a farm's `farmer_id` and so on). These are not enforced as foreign keys,
-so a record from Trust AI can arrive before its parent. Every table has `created_at` (when Connect first stored the row)
-and `updated_at` (when Connect last changed it).
+so a record from Trust AI can arrive before its parent. Every table has `created_at` (when Agrythm Connect first stored the row)
+and `updated_at` (when Agrythm Connect last changed it).
 
 Tables that can come from Trust AI also have `source` and `source_id`:
 
 | Column | Meaning |
 |---|---|
-| `source` | Where the row came from: `connect` (entered in Connect or the demo tools) or `trust_ai` (copied from Trust AI). |
+| `source` | Where the row came from: `connect` (entered in Agrythm Connect or the demo tools) or `trust_ai` (copied from Trust AI). |
 | `source_id` | The row's id in that source, so a later sync updates the same row instead of adding another. |
 
 ## How the tables fit together
@@ -45,7 +45,7 @@ One row per farmer.
 
 | Column | Meaning |
 |---|---|
-| `farmer_id` | Connect's id for the farmer (key). |
+| `farmer_id` | Agrythm Connect's id for the farmer (key). |
 | `name` | Name, as the agent says it. |
 | `phone` | Number to call. Sensitive: never shown in full, logged or put in git. |
 | `language` | Call language: `hi`, `kn`, `te` or `en`. |
@@ -175,4 +175,4 @@ The advice for a farmer after a visit. The agent reads out only an `approved` ad
 
 Field names follow the mock Trust AI (`mock-trust-ai/demo_data.json`), which mirrors what we expect from Trust AI. When
 the real API contract is agreed (task A1), its field names are mapped here, in the migration script and in the reader,
-not in the rest of Connect.
+not in the rest of Agrythm Connect.
