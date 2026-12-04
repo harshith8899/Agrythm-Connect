@@ -1,30 +1,30 @@
-# 2026_12_04 · Sprint 1 · ACK-104 · Farmer data model
+# ACK-104 · Where Agrythm Connect keeps farmer details
 
-**Owner:** Harshith  **Branch:** feat/mock-trust-ai  **Status:** Done locally, approved, pushed
+**Sprint 1 · 4 Dec 2026 · Harshith · Status: done and pushed**
 
-## What
-Agrythm Connect's own tables for farmer data, so Agrythm Connect can run before the Trust AI API is available.
+## In one line
+Agrythm Connect now has its own place to store farmers and their farms, crops, field visits and advisories.
 
-## Tables
-farmers, farms (with GPS), crop_cycles, crop_inputs, visits, advisories.
+## Why
+The real Trust AI system is not connected yet. So Agrythm Connect keeps the same kind of farmer details itself, and
+can already work with them. When Trust AI is connected, the details will come from there instead.
 
-## Files
-- `backend/weathercall/adapters/farm_data.py`: the tables and the demo-farmer guard
-- `docs/FARMER_DATA_MODEL.md`: every table and field explained
-- `backend/tests/test_farm_data.py`: 11 tests
+## What is stored (6 tables)
+| Table | Holds |
+|---|---|
+| Farmers | name, phone, language, village, district, agreed to calls (yes/no), active, demo or real |
+| Farms | size, soil, land type, irrigation, GPS location (for the weather) |
+| Crop cycles | which crop, variety, season, planting date, growth stage |
+| Crop inputs | fertiliser, sprays, irrigation notes |
+| Visits | which agronomist visited, when, what they saw |
+| Advisories | the advice for the farmer (draft or approved), its version |
 
-## Safety
-- New farmers are demo farmers until marked real. A real calling run never calls them.
-- Only consented, active farmers with a phone are callable.
-- No phone numbers in summaries or git.
+## Safety rules
+- Only farmers who **agreed to calls** and are **active** can be called.
+- **Demo (test) farmers are never really called.**
+- Phone numbers are never shown in full on screens or saved in the code.
 
-## Check it
-```
-cd gate0/backend
-python -m pytest -q tests/test_farm_data.py
-python -m weathercall.adapters.farm_data
-```
+## What is left
+- The field names may change when Trust AI shares its real structure.
 
-## Still open
-- Tables are created in local SQLite only. They are created in Supabase when the team approves it.
-- Field names may change once the real Trust AI schema is shared (task A1).
+For developers: `backend/weathercall/adapters/farm_data.py`, `docs/FARMER_DATA_MODEL.md`, `tests/test_farm_data.py`.
