@@ -66,6 +66,67 @@ class FarmerContext:                    # contract 2
 
 
 @dataclass(frozen=True)
+class FarmRecord:
+    farm_id: str
+    latitude: float | None = None
+    longitude: float | None = None
+    area_acres: float | None = None
+    land_type: str = ""
+    soil_type: str = ""
+    weather_station_id: str = ""
+
+
+@dataclass(frozen=True)
+class CropCycleRecord:
+    cycle_id: str
+    crop: str = ""
+    variety: str = ""
+    season: str = ""
+    stage: str = ""
+    actual_planting_date: str = ""
+
+
+@dataclass(frozen=True)
+class VisitRecord:
+    visit_id: str
+    visited_by: str = ""
+    done_at: str = ""
+    observation: str = ""
+
+
+@dataclass(frozen=True)
+class AdvisoryRecord:
+    advisory_id: str
+    status: str                         # draft | approved | withdrawn: only approved is ever spoken
+    version: int = 1
+    items: tuple = ()                   # each a dict: product, dose, method, timing
+    notes: str = ""
+    approved_by: str = ""
+    approved_on: str = ""
+
+
+@dataclass(frozen=True)
+class FarmerProfile:
+    """One farmer with their farm, current crop cycle, last visit and latest advisory (ACK-106 reader)."""
+    farmer_id: str
+    display_name: str
+    language: Language
+    village: str
+    district: str
+    state: str
+    consent: bool
+    active: bool
+    is_demo: bool
+    agronomist: str = ""
+    fpo_operator: str = ""
+    farm: FarmRecord | None = None
+    crop_cycle: CropCycleRecord | None = None
+    last_visit: VisitRecord | None = None
+    advisory: AdvisoryRecord | None = None
+    phone: str = field(default="", repr=False)   # sensitive: never print or log
+
+
+@dataclass(frozen=True)
 class WeatherReport:
     place_name: str
     summary: str            # short plain words, e.g. "partly cloudy"

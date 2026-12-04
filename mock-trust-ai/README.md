@@ -21,7 +21,10 @@ planned and actual planting date), basal inputs (DAP, Urea, Potash, FYM), seed t
 
 ## Farmers and data (ACK-105)
 - The farmers live in **Agrythm Connect's farmer tables** (ACK-104: farmers, farms, crop_cycles, crop_inputs, visits,
-  advisories), in the same local database file Agrythm Connect uses (`mock-trust-ai/data/connect-demo.db`, not in git).
+  advisories), in the **Agrythm Connect Supabase database** (schema `agrythm`, from `GATE0_DATABASE_URL` in `gate0/.env`).
+  `run_demo.py --local-farm-data` keeps them in the local file `mock-trust-ai/data/connect-demo.db` (not in git) instead;
+  so does a run without `GATE0_DATABASE_URL`. The mock's own record of events and outcomes is in `mock_trust_ai_events`
+  and `mock_trust_ai_outcomes` next to them (mock only: drop both when the real Trust AI comes).
   `demo_data.json` is only the seed: a missing demo farmer is added once, marked as demo. Edits are never overwritten.
 - **+ Add farmer**: name, village, district, phone, call language and consent. Farm, crop and a **draft** advisory start
   from the default demo data; the village is looked up on Open-Meteo for the farm GPS.
@@ -39,12 +42,23 @@ planned and actual planting date), basal inputs (DAP, Urea, Potash, FYM), seed t
 python mock-trust-ai/run_demo.py
 ```
 Open http://127.0.0.1:8090. This starts Agrythm Connect's event handling on port 8000 and the dashboard on 8090 together.
+
+**See it in the Agrythm Connect dashboard too:** add `--dashboard`
+```
+python mock-trust-ai/run_demo.py --simulate --dashboard
+```
+It also starts the Agrythm Connect dashboard on http://127.0.0.1:5174, pointed at this demo (not the hosted backend: the
+address and token in `gate0/frontend/.env.local` are overridden for that run). Sign in with the demo login it prints
+(port 5173 is the normal dashboard; that login does not work there). The **Farmer Directory** lists the mock's farmers
+as cards with the others, tagged **Trust AI**: they are changed in the mock (Trust AI), so the dashboard offers no edit,
+delete or call for them; their calls come from visit events.
 - Calls are **real** when `gate0/.env` has `GATE0_TELEPHONY=sarvam_agent` and `SARVAM_VISIT_APP_ID`: the farmer's phone
   rings, from the same number as the weather calls. The header says which mode is on.
 - `python mock-trust-ai/run_demo.py --simulate` places no calls.
 - `GATE0_VISIT_TEST_PHONE` in `gate0/.env` sends every call to that one number instead.
-- Agrythm Connect uses its own local database file (`mock-trust-ai/data/connect-demo.db`), never production Supabase, and the
-  weather scheduler and call-back line watcher do not run, so nothing else is called or changed.
+- Agrythm Connect keeps its call records in its own local file (`mock-trust-ai/data/connect-demo.db`), never the
+  production call tables, and the weather scheduler and call-back line watcher do not run, so nothing else is called or
+  changed.
 - A real call takes as long as the conversation; the result appears on the timeline about a minute after it ends.
 
 Not the final product: a local workflow to try the advisory calls on real phones.

@@ -13,6 +13,8 @@
     DELETE /api/farmers/<id>   remove one farmer and all their records, permanently
     POST /api/farmers/import   (CSV text)    POST /api/calls/send-now               (same; /trigger-demo kept as alias)
     GET  /api/callbacks                      GET  /api/weather?lat=..&lon=..
+    GET  /api/farm-data/farmers  farmers from the farmer tables (ACK-106 reader), demo ones marked, phones masked
+    GET  /api/farmers also lists the farmers from the farmer tables (source "Trust AI"), after the dashboard's own
     GET  /api/system/checks                  connection checks: backend, database, weather API, Sarvam, phone line
     GET  /api/usage   POST /api/usage        calls, billed minutes and an estimated amount from Sarvam's records; POST sets the
                                              per-minute rate {"sarvam_rate": 3.5}, or the Credits Left from Sarvam's Billing page {"sarvam_balance": 500}
@@ -39,6 +41,7 @@ from .cli import ENV_FILE, load_env_file
 from .db import is_postgres
 from .service import DashboardService
 from .system import SystemChecks
+from .adapters.farm_data_reader import FarmDataReader
 from .visits import VisitCalls
 
 MAX_BODY = 2 * 1024 * 1024
@@ -83,6 +86,19 @@ def verify_session_token(token_str: str) -> bool:
         return False
 
 
+def trust_ai_directory_rows(summaries: list[dict], own_ids: set[str]) -> list[dict]:
+    """Farmers from the farmer tables (Trust AI) shaped like the Farmer Directory's rows, so they show as cards with the
+    rest. Marked source "Trust AI": they are changed in Trust AI, and called from its visit events, not the daily weather
+    run, so the dashboard offers no edit, delete or call for them. A farmer already in the directory is not repeated."""
+    return [{"farmer_id": s["farmer_id"], "farmer_name": s["name"], "phone_number": s["phone"],
+             "preferred_language": s["language"], "village": s["village"], "district": s["district"],
+             "state": s.get("state", ""), "located": bool(s.get("located")),
+             "call_consent": "Yes" if s["consent"] else "No", "active": "Yes" if s["active"] else "No", "email": "",
+             "source": "Trust AI", "is_demo": bool(s["is_demo"]), "crop": s.get("crop", ""),
+             "advisory_status": s.get("advisory_status", "")}
+            for s in summaries if s["farmer_id"] not in own_ids]
+
+
 def make_handler(
     service: DashboardService,
     origins: set[str],
@@ -92,10 +108,15 @@ def make_handler(
     admin_password: str | None = None,
     require_auth: bool | None = None,
     visits: VisitCalls | None = None,
+    farm_target: str | None = None,
 ):
     """token: when set, every /api call except /api/health must send it as the X-API-Token header or Bearer token."""
     system = system or SystemChecks(service)
     visits = visits or VisitCalls(service)               # call 01 of the advisory loop, started by Trust AI events
+    # ACK-106: farmers from the farmer tables (read only, phones masked); farm_target: where those tables are, when
+    # not in the dashboard's own database (run_demo keeps its call records in a local file, the farmer tables in Supabase)
+    farm_reader = FarmDataReader(farm_target or service.db_path, include_demo=True)
+    farm_reader.prepare()                                # creates any missing farmer table (ACK-104)
     effective_admin_user = admin_user if admin_user is not None else os.environ.get("GATE0_ADMIN_USER", "")
     effective_admin_pass = admin_password if admin_password is not None else os.environ.get("GATE0_ADMIN_PASSWORD", "")
     effective_token = token or os.environ.get("GATE0_API_TOKEN", "")
@@ -171,6 +192,9 @@ def make_handler(
                     # which build is running: Render sets RENDER_GIT_COMMIT on every deploy (a commit id, nothing secret)
                     return self._send(200, {"status": "ok", "service": "Agrythm Connect API",
                                             "version": (os.environ.get("RENDER_GIT_COMMIT") or "")[:7]})
+                if path == "/api/farm-data/farmers":     # ACK-106: farmers from the farmer tables, demo ones marked
+                    rows = farm_reader.summaries()
+                    return self._send(200, {"farmers": rows, "error": farm_reader.last_error})
                 if path == "/api/visit-calls":           # call 01 (visit acknowledgement) results, newest first
                     return self._send(200, visits.calls())
                 if path == "/api/visit-calls/status":
@@ -185,7 +209,8 @@ def make_handler(
                     call = service.call(urllib.parse.unquote(path[len("/api/calls/"):]))
                     return self._send(200, call) if call else self._send(404, {"error": "Call not found"})
                 if path == "/api/farmers":
-                    return self._send(200, service.farmers())
+                    own = service.farmers()
+                    return self._send(200, own + trust_ai_directory_rows(farm_reader.summaries(), {f["farmer_id"] for f in own}))
                 if path == "/api/callbacks":
                     return self._send(200, service.callbacks())
                 if path == "/api/alerts":

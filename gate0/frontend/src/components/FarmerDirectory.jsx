@@ -47,7 +47,9 @@ const todayStr = () => {
 
 // What the Call button does for a farmer, from today's call record: the day's first call, the next retry, or nothing (with the reason).
 const RETRYABLE = ['Retrying', 'Unanswered', 'Not Confirmed', 'Failed'];
+const fromTrustAI = (farmer) => farmer.source === 'Trust AI';
 const callAction = (farmer, todayCall) => {
+  if (fromTrustAI(farmer)) return { disabled: true, label: 'Call', why: 'Called after Trust AI visits, not in the weather run' };
   if (farmer.active === 'No') return { disabled: true, label: 'Call', why: 'Inactive farmer' };
   if (farmer.call_consent === 'No') return { disabled: true, label: 'Call', why: 'No call consent' };
   if (farmer.located === false) return { disabled: true, label: 'Call', why: 'No weather location: edit the village or district' };
@@ -813,7 +815,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
     return true;
   });
 
-  const visibleFarmerIds = filtered.map((f) => f.farmer_id);
+  const visibleFarmerIds = filtered.filter((f) => !fromTrustAI(f)).map((f) => f.farmer_id);
   const isAllVisibleSelected = visibleFarmerIds.length > 0 && visibleFarmerIds.every((id) => selectedIds.has(id));
   const isSomeVisibleSelected = visibleFarmerIds.some((id) => selectedIds.has(id));
 
@@ -1248,6 +1250,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
                 <input
                   type="checkbox"
                   checked={isSelected}
+                  disabled={fromTrustAI(farmer)}
                   onChange={() => toggleSelectFarmer(farmer.farmer_id)}
                   className="w-4 h-4 rounded-md border-slate-300 text-trust-navy focus:ring-trust-navy/20 cursor-pointer"
                   aria-label={`Select ${farmer.farmer_name}`}
@@ -1266,6 +1269,11 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
               </div>
 
               <div className="flex flex-col items-end gap-1">
+                {fromTrustAI(farmer) && (
+                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200" title="From the farmer tables, sent by Trust AI. Change this farmer in Trust AI.">
+                    Trust AI{farmer.is_demo ? ' · Demo' : ''}
+                  </span>
+                )}
                 {farmer.active === 'No' && (
                   <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
                     Inactive
@@ -1303,6 +1311,12 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
                 <MapPin className="w-3.5 h-3.5 text-slate-400" />
                 <span>{farmer.village || 'N/A'}, {farmer.district || 'N/A'}</span>
               </div>
+              {fromTrustAI(farmer) && farmer.crop && (
+                <p className="text-[11px] text-slate-500">
+                  Crop: <strong className="text-slate-700">{farmer.crop}</strong>
+                  {farmer.advisory_status ? <> · Advisory: <strong className="text-slate-700">{farmer.advisory_status}</strong></> : null}
+                </p>
+              )}
               {farmer.located === false && (
                 <p className="text-[11px] font-semibold text-amber-700">No weather location found for this place, so no call. Edit the village or district.</p>
               )}
@@ -1310,14 +1324,16 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
 
             <div className="flex items-center justify-between text-xs">
               <label className="inline-flex items-center gap-2 cursor-pointer text-slate-600 font-semibold">
-                <input type="checkbox" checked={farmer.active !== 'No'} onChange={() => toggleActive(farmer)} />
+                <input type="checkbox" checked={farmer.active !== 'No'} disabled={fromTrustAI(farmer)} onChange={() => toggleActive(farmer)} />
                 <span>{farmer.active === 'No' ? 'Inactive' : 'Active'}</span>
               </label>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => setEditing(farmer)}
-                  className="h-9 px-3 rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+                  disabled={fromTrustAI(farmer)}
+                  title={fromTrustAI(farmer) ? 'Change this farmer in Trust AI' : `Edit ${farmer.farmer_name}`}
+                  className="h-9 px-3 rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Pencil className="w-3 h-3" />
                   <span>Edit</span>
@@ -1325,8 +1341,9 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
                 <button
                   type="button"
                   onClick={() => handleDeleteFarmer(farmer)}
-                  className="h-9 px-3 rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition-colors cursor-pointer"
-                  title={`Delete ${farmer.farmer_name}`}
+                  disabled={fromTrustAI(farmer)}
+                  className="h-9 px-3 rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  title={fromTrustAI(farmer) ? 'Remove this farmer in Trust AI' : `Delete ${farmer.farmer_name}`}
                 >
                   <Trash2 className="w-3 h-3" />
                   <span>Delete</span>

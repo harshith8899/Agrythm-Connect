@@ -2,17 +2,25 @@
 
     python mock-trust-ai/run_demo.py              real calls through the Sarvam Advisory agent (needs gate0/.env)
     python mock-trust-ai/run_demo.py --simulate   no phone calls, results are simulated
+    add --dashboard to also open the Agrythm Connect dashboard on http://localhost:5174, showing this demo (not production)
 
 Then open http://127.0.0.1:8090. Not the final product: a local workflow to try calls on real phones.
 
 What it does
 - Reads gate0/.env (Sarvam settings, SARVAM_VISIT_APP_ID / _VERSION, GATE0_VISIT_TEST_PHONE) and mock-trust-ai/.env.
-- The mock keeps its farmers in Agrythm Connect's farmer tables (ACK-104), in that same local database file.
-- Agrythm Connect runs on 127.0.0.1:8000 with its own SQLite file (mock-trust-ai/data/connect-demo.db), never the production
-  Supabase database, and without the weather scheduler or the inbound-line watcher, so nothing else is called or changed.
+- The mock keeps its farmers in Agrythm Connect's farmer tables (ACK-104) in the Agrythm Connect Supabase database
+  (GATE0_DATABASE_URL from gate0/.env), where the Farmer Directory lists them. --local-farm-data keeps them in the local
+  file instead (also used when GATE0_DATABASE_URL is not set).
+- Agrythm Connect runs on 127.0.0.1:8000. Its call records stay in a local SQLite file (mock-trust-ai/data/connect-demo.db),
+  never the production call tables, and it runs without the weather scheduler or the inbound-line watcher, so nothing
+  else is called or changed.
   Weather calls stay simulated here; only advisory calls are real.
 - The mock runs on 127.0.0.1:8090 and sends its signed events to that Connect. The shared secret and token come from the
   .env files, or are made up for this run when missing.
+- --dashboard starts the Agrythm Connect dashboard (gate0/frontend, Vite) on port 5174 and points it at this demo:
+  GATE0_PROXY_TARGET and GATE0_API_TOKEN from frontend/.env.local (the hosted backend) are overridden for that run only,
+  so the production token never reaches the demo and production data never shows. Sign in with the demo login printed
+  at start: DEMO_ADMIN_USER / DEMO_ADMIN_PASSWORD from mock-trust-ai/.env, or user "demo" and a new password each run.
 - A farmer is called on the team test phone set for them on the dashboard (TEAM_TEST_PHONES), only with consent, unless GATE0_VISIT_TEST_PHONE is set
   (then every call goes to that number).
 """
@@ -21,6 +29,8 @@ from __future__ import annotations
 import argparse
 import os
 import secrets
+import shutil
+import subprocess
 import sys
 import threading
 from http.server import ThreadingHTTPServer
@@ -32,6 +42,7 @@ sys.path[:0] = [str(BACKEND), str(HERE)]
 
 import server as mock_server                                              # noqa: E402
 from mock_trust_ai import MockTrustAI                                     # noqa: E402
+from weathercall import db                                                # noqa: E402
 from weathercall.adapters.dialers import make_visit_dialler               # noqa: E402
 from weathercall.adapters.trust_ai_http import TrustAIHttp                # noqa: E402
 from weathercall.cli import load_env_file                                 # noqa: E402
@@ -49,7 +60,10 @@ def main(argv: list[str] | None = None) -> None:
     a = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     a.add_argument("--simulate", action="store_true", help="no phone calls: simulated results")
     a.add_argument("--port", type=int, default=8000, help="Connect's port (default 8000)")
-    a.add_argument("--mock-port", type=int, default=8090, help="the dashboard's port (default 8090)")
+    a.add_argument("--mock-port", type=int, default=8090, help="the mock dashboard's port (default 8090)")
+    a.add_argument("--dashboard", action="store_true", help="also start the Agrythm Connect dashboard on this demo")
+    a.add_argument("--dashboard-port", type=int, default=5174, help="the Agrythm Connect dashboard's port (default 5174)")
+    a.add_argument("--local-farm-data", action="store_true", help="farmer tables in the local file, not Supabase")
     args = a.parse_args(argv)
 
     mock_server.load_env(HERE / ".env")
@@ -73,13 +87,21 @@ def main(argv: list[str] | None = None) -> None:
 
     (HERE / "data").mkdir(exist_ok=True)
     service = DashboardService(str(HERE / "data" / "connect-demo.db"), env={**env, "GATE0_TELEPHONY": "mock"})
+    supabase = (env.get("GATE0_DATABASE_URL") or "").strip()
+    on_supabase = db.is_postgres(supabase) and not args.local_farm_data
+    farm_target = supabase if on_supabase else service.db_path      # where the farmer tables are
     trust = TrustAIHttp(f"http://127.0.0.1:{args.mock_port}", token)
     visits = VisitCalls(service, env=env, dialler=dialler, trust_ai=trust)
+    demo_user = (env.get("DEMO_ADMIN_USER") or "demo").strip()
+    readable = "abcdefghjkmnpqrstuvwxyz23456789"             # no look-alikes (0/O, 1/l/I): easy to type from the terminal
+    demo_password = (env.get("DEMO_ADMIN_PASSWORD") or "").strip() or "".join(secrets.choice(readable) for _ in range(10))
+    origins = set(DEFAULT_ORIGINS.split(",")) | {f"http://localhost:{args.dashboard_port}", f"http://127.0.0.1:{args.dashboard_port}"}
     connect = ThreadingHTTPServer(("127.0.0.1", args.port),
-                                  make_handler(service, set(DEFAULT_ORIGINS.split(",")), token=env.get("GATE0_API_TOKEN", ""),
-                                               require_auth=True, visits=visits))
+                                  make_handler(service, origins, token=env.get("GATE0_API_TOKEN", ""), admin_user=demo_user,
+                                               admin_password=demo_password, require_auth=True, visits=visits,
+                                               farm_target=farm_target))
 
-    mock = MockTrustAI(db_target=service.db_path,       # the same tables Agrythm Connect uses (ACK-105)
+    mock = MockTrustAI(db_target=farm_target,           # the same tables Agrythm Connect uses (ACK-105)
                        env={"CONNECT_EVENTS_URL": f"http://127.0.0.1:{args.port}/api/trust-ai/events",
                             "TRUST_AI_WEBHOOK_SECRET": secret, "TRUST_AI_TOKEN": token, "MOCK_CALL_MODE": mode,
                             "TEAM_TEST_PHONES": env.get("TEAM_TEST_PHONES", ""),
@@ -88,10 +110,17 @@ def main(argv: list[str] | None = None) -> None:
 
     for srv in (connect, dashboard):
         threading.Thread(target=srv.serve_forever, daemon=True).start()
-    print(f"Agrythm Connect (demo) on http://127.0.0.1:{args.port}  - database: {service.db_path} (local file, not Supabase)")
-    print(f"Trust AI mock dashboard: http://127.0.0.1:{args.mock_port}  - farmer data in the same file;"
+    print(f"Agrythm Connect (demo) on http://127.0.0.1:{args.port}  - call records: {service.db_path} (local file)")
+    print("Farmer tables: " + ("Agrythm Connect Supabase (shown in the Farmer Directory)" if on_supabase
+                               else "the same local file"))
+    print(f"Trust AI mock dashboard: http://127.0.0.1:{args.mock_port}  -"
           f" team test phones: {len(mock.team) or 'NONE, set TEAM_TEST_PHONES in mock-trust-ai/.env'}")
     print(mode + (f"  [{note}]" if note else ""))
+    web = start_dashboard(args.port, args.dashboard_port) if args.dashboard else None
+    if web:
+        print(f"Agrythm Connect dashboard (this demo, not production): http://127.0.0.1:{args.dashboard_port}")
+        print(f"   sign in with  username: {demo_user}   password: {demo_password}")
+        print("   (port 5173 is the normal dashboard, which shows production: this login does not work there)")
     print("Press Ctrl+C to stop.", flush=True)
     try:
         threading.Event().wait()
@@ -101,6 +130,30 @@ def main(argv: list[str] | None = None) -> None:
         for srv in (connect, dashboard):
             srv.shutdown()
             srv.server_close()
+        if web:
+            stop_dashboard(web)
+
+
+def stop_dashboard(proc) -> None:
+    """npm starts node under it: on Windows the whole tree must be stopped, or the dashboard keeps running."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        proc.terminate()
+
+
+def start_dashboard(api_port: int, port: int):
+    """Starts the Agrythm Connect dashboard (Vite dev server) pointed at this demo. Returns the process, or None."""
+    frontend = BACKEND.parent / "frontend"
+    npm = shutil.which("npm")
+    if not npm or not (frontend / "node_modules").is_dir():
+        print("Dashboard not started: needs Node.js and 'npm install' in gate0/frontend first.")
+        return None
+    env = {**os.environ, "GATE0_PROXY_TARGET": f"http://127.0.0.1:{api_port}", "GATE0_API_TOKEN": "", "VITE_API_URL": ""}
+    # 127.0.0.1 explicitly: then both http://127.0.0.1:<port> and http://localhost:<port> open it
+    return subprocess.Popen([npm, "run", "dev", "--", "--host", "127.0.0.1", "--port", str(port), "--strictPort"],
+                            cwd=str(frontend), env=env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
 
 
 if __name__ == "__main__":

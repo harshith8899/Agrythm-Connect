@@ -173,7 +173,7 @@ class PgConnection:
             if not stmt:
                 continue
             statements.append(translate_ddl(stmt))
-            m = re.match(r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(\w+)", stmt, re.I)
+            m = re.search(r"^\s*CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(\w+)", stmt, re.I | re.M)   # also after a -- comment
             if m:
                 tables.append(m.group(1))
         # Supabase serves tables through its REST API: lock them down. All in one round trip (the server is far away).

@@ -74,3 +74,13 @@ def test_migration_turns_empty_text_in_number_columns_into_null(tmp_path):
     conn.commit()
     conn.close()
     assert migrate(str(path), "postgresql://u:p@localhost/x", dry_run=True) == {"dash_results": (1, 0)}      # counts only, no database touched
+
+
+def test_row_level_security_is_switched_on_for_every_table_even_after_a_comment():
+    """Supabase serves tables through its REST API: each new table gets row level security, also one whose CREATE
+    follows a -- comment line (missed before 4 Dec 2026)."""
+    sent = []
+    conn = object.__new__(db.PgConnection)                 # no server: only what executescript would send
+    conn.url, conn.schema, conn._run = "postgresql://test/rls", "rls_test", sent.append
+    conn.executescript("CREATE TABLE IF NOT EXISTS a(x TEXT);\n-- a comment\nCREATE TABLE IF NOT EXISTS b(y TEXT);")
+    assert 'ALTER TABLE "a" ENABLE ROW LEVEL SECURITY' in sent[0] and 'ALTER TABLE "b" ENABLE ROW LEVEL SECURITY' in sent[0]
