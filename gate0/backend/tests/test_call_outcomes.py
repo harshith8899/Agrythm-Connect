@@ -285,7 +285,7 @@ def test_migration_on_pre_change_db_and_idempotent_rerun(tmp_path):
     conn.commit()
 
     first = migrate_call_outcomes(conn)
-    assert first == {"dash_results": 5, "day_results": 3}
+    assert first == {"dash_results": 5, "day_results": 3, "visit_calls": 0}
 
     dash = dict(conn.execute("SELECT farmer_id, outcome FROM dash_results").fetchall())
     assert dash == {
@@ -307,7 +307,7 @@ def test_migration_on_pre_change_db_and_idempotent_rerun(tmp_path):
 
     # Rerun must be a no-op and preserve every outcome
     second = migrate_call_outcomes(conn)
-    assert second == {"dash_results": 0, "day_results": 0}
+    assert second == {"dash_results": 0, "day_results": 0, "visit_calls": 0}
     assert dict(conn.execute("SELECT farmer_id, outcome FROM dash_results").fetchall()) == dash
     assert dict(conn.execute("SELECT farmer_id, outcome FROM day_results").fetchall()) == days
 
@@ -337,4 +337,87 @@ def test_migration_on_pre_change_db_and_idempotent_rerun(tmp_path):
         AND (d.outcome IS NULL OR d.outcome NOT IN ('Completed', 'Follow-up Required', 'Human Escalation', 'Unresolved'))
     """).fetchone()[0]
     assert bad_dash == 0 and bad_day == 0
+    conn.close()
+
+
+def test_migration_repairs_historical_visit_calls_and_enforces_check_constraint(tmp_path):
+    db_path = tmp_path / "pre_visit.db"
+    conn = sqlite3.connect(db_path)
+    # Exact pre-cba8896 visit_calls schema (no CHECK constraint) plus an index to verify preservation
+    conn.executescript("""
+        CREATE TABLE visit_calls(
+          event_id TEXT PRIMARY KEY, received_at TEXT, event_type TEXT, farmer_id TEXT, cycle_id TEXT, visit_id TEXT,
+          agronomist TEXT, farmer_name TEXT, status TEXT, outcome TEXT, acknowledged TEXT, farmer_issue TEXT,
+          callback_time TEXT, summary TEXT, next_action TEXT, call_id TEXT, duration_s INT, transcript TEXT, note TEXT,
+          written_back TEXT, updated_at TEXT);
+        CREATE INDEX idx_visit_calls_farmer_status ON visit_calls(farmer_id, status);
+    """)
+    before_cols = [r[1] for r in conn.execute("PRAGMA table_info(visit_calls)").fetchall()]
+    rows = [
+        ("EV-01", "completed", "Completed", "yes", "", ""),
+        ("EV-02", "completed", "Follow-up Required", "", "", "17:30"),
+        ("EV-03", "completed", "Human Escalation", "yes", "Yellow leaves", "17:30"),
+        ("EV-04", "no_answer", "Unresolved", "", "", ""),
+        ("EV-05", "skipped", "Unresolved", "", "", ""),
+        ("EV-06", "calling", None, "", "", ""),
+        ("EV-07", "received", None, "", "", ""),
+        # Four malformed/missing finished rows + escalation precedence case
+        ("EV-08", "completed", None, "yes", "", ""),
+        ("EV-09", "completed", "", "", "", "18:00"),
+        ("EV-10", "failed", "BadOutcome", "", "", ""),
+        ("EV-11", "completed", None, "", "", ""),
+        ("EV-12", "completed", None, "", "Root rot near bund", "19:00"),
+    ]
+    for eid, st, oc, ack, issue, cb in rows:
+        conn.execute(
+            "INSERT INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, "
+            "agronomist, farmer_name, status, outcome, acknowledged, farmer_issue, callback_time, updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (eid, "2026-12-01T10:00:00+05:30", "visit_completed", "TA-F001", "TA-C001", "V-1",
+             "Chetan Dabke", "Ravi", st, oc, ack, issue, cb, "2026-12-01T10:05:00+05:30"),
+        )
+    conn.commit()
+
+    first = migrate_call_outcomes(conn)
+    assert first == {"dash_results": 0, "day_results": 0, "visit_calls": 5}
+
+    outcomes = dict(conn.execute("SELECT event_id, outcome FROM visit_calls").fetchall())
+    assert outcomes == {
+        "EV-01": "Completed",
+        "EV-02": "Follow-up Required",
+        "EV-03": "Human Escalation",
+        "EV-04": "Unresolved",
+        "EV-05": "Unresolved",
+        "EV-06": None,
+        "EV-07": None,
+        "EV-08": "Completed",
+        "EV-09": "Follow-up Required",
+        "EV-10": "Unresolved",
+        "EV-11": "Unresolved",
+        "EV-12": "Human Escalation",
+    }
+
+    # Idempotent second run
+    second = migrate_call_outcomes(conn)
+    assert second == {"dash_results": 0, "day_results": 0, "visit_calls": 0}
+    assert dict(conn.execute("SELECT event_id, outcome FROM visit_calls").fetchall()) == outcomes
+
+    # Columns and indexes preserved
+    assert [r[1] for r in conn.execute("PRAGMA table_info(visit_calls)").fetchall()] == before_cols
+    indexes = [
+        r[0] for r in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='visit_calls' AND sql IS NOT NULL"
+        ).fetchall()
+    ]
+    assert "idx_visit_calls_farmer_status" in indexes
+
+    # Upgraded DB enforces same CHECK constraint as newly created DB while allowing NULL on open rows
+    for bad in ("BadOutcome", "Completed, Unresolved", ""):
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO visit_calls(event_id, status, outcome) VALUES(?, 'completed', ?)",
+                (f"EV-BAD-{bad}", bad),
+            )
+    conn.execute("INSERT INTO visit_calls(event_id, status, outcome) VALUES('EV-OPEN-NEW', 'received', NULL)")
+    conn.commit()
     conn.close()

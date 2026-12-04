@@ -299,9 +299,67 @@ def classify_call_outcome(
     return CallOutcome.UNRESOLVED
 
 
+def _has_outcome_check(conn, table: str) -> bool:
+    if isinstance(conn, PgConnection):
+        return conn._run(
+            "SELECT 1 FROM pg_constraint c JOIN pg_class t ON c.conrelid=t.oid "
+            "JOIN pg_namespace n ON t.relnamespace=n.oid "
+            "WHERE n.nspname=current_schema() AND t.relname=%s AND c.contype='c' "
+            "AND pg_get_constraintdef(c.oid) LIKE %s",
+            (table, "%Human Escalation%"),
+        ).fetchone() is not None
+    row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
+    return bool(row and row[0] and "Human Escalation" in row[0] and "CHECK" in row[0].upper())
+
+
+def _enforce_outcome_check(conn, table: str) -> None:
+    """Ensure an existing conversation table enforces OUTCOME_CHECK, preserving rows, columns, and indexes."""
+    if not _table_exists(conn, table) or "outcome" not in table_columns(conn, table) or _has_outcome_check(conn, table):
+        return
+    if isinstance(conn, PgConnection):
+        conn.execute(f"ALTER TABLE {table} ADD CONSTRAINT {table}_outcome_check {OUTCOME_CHECK}")
+        return
+    ddl_row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
+    if not ddl_row or not ddl_row[0]:
+        return
+    orig_ddl = ddl_row[0]
+    tmp_table = f"_ack75_mig_{table}"
+    new_ddl = re.sub(
+        rf'(CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?)"?{re.escape(table)}"?\b',
+        rf"\1{tmp_table}",
+        orig_ddl,
+        count=1,
+        flags=re.I,
+    )
+    patched = re.sub(r"\b(outcome\s+TEXT)\b", rf"\1 {OUTCOME_CHECK}", new_ddl, count=1, flags=re.I)
+    if patched == new_ddl:
+        idx = new_ddl.rfind(")")
+        if idx == -1:
+            return
+        patched = f"{new_ddl[:idx]}, {OUTCOME_CHECK}{new_ddl[idx:]}"
+    indexes = [
+        r[0]
+        for r in conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql IS NOT NULL",
+            (table,),
+        ).fetchall()
+    ]
+    cols = [f'"{r[1]}"' for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
+    col_list = ", ".join(cols)
+    conn.commit()
+    conn.execute(f"DROP TABLE IF EXISTS {tmp_table}")
+    conn.execute(patched)
+    conn.execute(f"INSERT INTO {tmp_table}({col_list}) SELECT {col_list} FROM {table}")
+    conn.execute(f"DROP TABLE {table}")
+    conn.execute(f"ALTER TABLE {tmp_table} RENAME TO {table}")
+    for idx_sql in indexes:
+        conn.execute(idx_sql)
+    conn.commit()
+
+
 def ensure_outcome_schema(conn) -> None:
     """Add constrained `outcome` columns to conversation tables if missing."""
-    for table in ("day_results", "dash_results"):
+    for table in ("day_results", "dash_results", "visit_calls"):
         if _table_exists(conn, table) and "outcome" not in table_columns(conn, table):
             conn.execute(f"ALTER TABLE {table} ADD COLUMN outcome TEXT {OUTCOME_CHECK}")
     conn.commit()
@@ -388,5 +446,28 @@ def migrate_call_outcomes(conn) -> dict[str, int]:
             )
             migrated_day += 1
 
+    migrated_visit = 0
+    if _table_exists(conn, "visit_calls"):
+        for eid, st, existing, ack, issue, cb_txt in conn.execute(
+            "SELECT event_id, status, outcome, acknowledged, farmer_issue, callback_time FROM visit_calls"
+        ).fetchall():
+            st_norm = (st or "").strip().lower()
+            if st_norm in ("received", "calling"):
+                continue
+            if existing in OUTCOME_VALUES:
+                continue
+            oc = classify_call_outcome(
+                "answered" if st_norm == "completed" else st_norm,
+                understood_weather="yes" if (ack or "").strip().lower() == "yes" else "",
+                callback_time=cb_txt or "",
+                escalation_requested=bool((issue or "").strip()),
+                live=False,
+            )
+            if oc is not None:
+                conn.execute("UPDATE visit_calls SET outcome=? WHERE event_id=?", (oc.value, eid))
+                migrated_visit += 1
+
     conn.commit()
-    return {"dash_results": migrated_dash, "day_results": migrated_day}
+    for table in ("day_results", "dash_results", "visit_calls"):
+        _enforce_outcome_check(conn, table)
+    return {"dash_results": migrated_dash, "day_results": migrated_day, "visit_calls": migrated_visit}

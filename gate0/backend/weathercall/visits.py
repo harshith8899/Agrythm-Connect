@@ -38,6 +38,7 @@ from .adapters.dialers import make_visit_dialler
 from .adapters.sarvam_campaign import scrub
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .contracts import AttemptStatus, CallOutcome, Language
+from .db import migrate_call_outcomes, validate_outcome
 
 CALL_TYPE = "visit_acknowledgement"
 PRESCRIPTION = "prescription"
@@ -102,7 +103,7 @@ class VisitCalls:
         self.background = background
         with self.lock:
             self.db.executescript(_SCHEMA)
-            self.db.commit()
+            migrate_call_outcomes(self.db)
 
     # -- the webhook --------------------------------------------------------------------------------------------------
     def handle_event(self, body: bytes, signature: str) -> tuple[int, dict]:
@@ -233,7 +234,8 @@ class VisitCalls:
 
     def _finish(self, ev: dict, status: str, outcome: str, next_action: str, error: str = "", write_back: bool = True) -> str:
         note = (error or "")[:120]
-        self._update(ev["event_id"], status=status, outcome=outcome, next_action=next_action[:300],
+        checked_outcome = validate_outcome(outcome) or UNRESOLVED
+        self._update(ev["event_id"], status=status, outcome=checked_outcome, next_action=next_action[:300],
                      **({"note": note} if note else {}))
         if write_back and self.trust_ai is not None:
             self._write_back(ev["event_id"])
