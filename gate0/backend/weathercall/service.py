@@ -24,9 +24,10 @@ from datetime import date, datetime, time as dtime, timedelta
 from pathlib import Path
 from typing import Callable
 
-from .adapters.dialers import OUTPUT_VARS, make_dialler
+from .adapters.dialers import OUTPUT_VARS, MockDialler, make_dialler
 from .adapters.local import SQLiteLedger
 from .adapters.mailer import MailNotConfigured, make_mailer
+from .adapters.msg91_whatsapp import make_whatsapp, to_msisdn
 from .adapters.translate import TranslateError, make_translator, script_language
 from .adapters.mock import MockVoice, MockWeather
 from .adapters.weatherapi import geocode, make_weather
@@ -46,7 +47,7 @@ from .contracts import (
 )
 from .engine import Ports, final_result, prepare_call
 from .messages import (KIND_CALLBACK_MISSED, KIND_CALLBACK_WEATHER, KIND_MISSED, KIND_WEATHER, build_email,
-                       has_full_weather)
+                       has_full_weather, whatsapp_values)
 from .script import format_now, weather_variables
 
 CALL_FROM, CALL_TO = dtime(5, 0), dtime(22, 0)   # callbacks only inside these hours (IST), set by the team on 5 Nov
@@ -200,6 +201,10 @@ def _error_detail(exc: BaseException) -> str:
     return f"{name} (errno {errno})" if isinstance(errno, int) else name
 
 
+SIM_PHONE = "0000000000"     # placeholder number of a demo (test) farmer's copy: never dialled, see DashboardService._place
+SIMULATED = "trust_ai_demo"  # dash_farmers.source of a demo Trust AI farmer: every call to them is simulated
+
+
 class DBFarmers:
     """FarmerSource over the imported farmers: the shape a real backend adapter would have."""
 
@@ -208,8 +213,9 @@ class DBFarmers:
 
     def list_callable_ids(self, call_date: date) -> list[str]:
         with self.lock:
-            return [r[0] for r in self.db.execute("SELECT farmer_id FROM dash_farmers WHERE farmer_id NOT IN "
-                                                  "(SELECT farmer_id FROM dash_paused) ORDER BY farmer_id")]
+            # a Trust AI farmer's copy (source 'trust_ai') is only for calls placed by hand: never in the daily run
+            return [r[0] for r in self.db.execute("SELECT farmer_id FROM dash_farmers WHERE COALESCE(source,'') NOT LIKE 'trust_ai%' "
+                                                  "AND farmer_id NOT IN (SELECT farmer_id FROM dash_paused) ORDER BY farmer_id")]
 
     def get_context(self, farmer_id: str) -> FarmerContext | None:
         with self.lock:
@@ -222,7 +228,7 @@ class DBFarmers:
 
 class DashboardService:
     def __init__(self, db_path: str, weather=None, dialler=None, note: str = "", env: dict | None = None,
-                 now: Callable[[], datetime] | None = None, mailer=None, translator=None):
+                 now: Callable[[], datetime] | None = None, mailer=None, translator=None, whatsapp=None):
         import os
         self.db_path = db_path
         self._now = now or (lambda: datetime.now(IST))
@@ -236,6 +242,8 @@ class DashboardService:
             self.db.execute("ALTER TABLE dash_messages ADD COLUMN hidden INT DEFAULT 0")
         if "email" not in table_columns(self.db, "dash_farmers"):               # databases made before email messages
             self.db.execute("ALTER TABLE dash_farmers ADD COLUMN email TEXT DEFAULT ''")
+        if "source" not in table_columns(self.db, "dash_farmers"):              # 'trust_ai': a copy kept for calls by hand
+            self.db.execute("ALTER TABLE dash_farmers ADD COLUMN source TEXT DEFAULT ''")
         # clean up any outbound calls mistakenly recorded in dash_incoming
         try:
             self.db.execute("DELETE FROM dash_incoming WHERE attempt_id IN (SELECT attempt_id FROM dash_results WHERE attempt_id IS NOT NULL AND attempt_id <> '') OR attempt_id IN (SELECT attempt_id FROM dash_tests WHERE attempt_id IS NOT NULL AND attempt_id <> '')")
@@ -245,9 +253,16 @@ class DashboardService:
         self.settings = Settings.from_env()
         self.dialler, self.note = (dialler, note) if dialler else make_dialler(env)
         self.mailer = mailer or make_mailer(env)
+        self._sim_dialler = MockDialler()                 # demo (test) farmers: their calls are always simulated
         self.translator = translator if translator is not None else make_translator(env)
         # testing: every farmer's message goes to this one address (as if it were that farmer's), with the farmer named in the subject
         self.mail_test_to = _clean_email((env if env is not None else os.environ).get("GATE0_MAIL_TEST_TO", ""))
+        # ACK-71: the message goes by WhatsApp first (MSG91), email if WhatsApp is off or fails. Testing: one number for all
+        self.whatsapp = whatsapp if whatsapp is not None else make_whatsapp(env)
+        try:
+            self.whatsapp_test_to = to_msisdn((env if env is not None else os.environ).get("GATE0_WHATSAPP_TEST_TO", ""))[2:]
+        except ValueError:
+            self.whatsapp_test_to = ""
         e = env if env is not None else os.environ
         self.real_weather = e.get("GATE0_WEATHER", "open_meteo") != "mock"
         self._weather = weather or (make_weather(e) if self.real_weather else MockWeather())
@@ -447,8 +462,28 @@ class DashboardService:
 
     def farmers(self) -> list[dict]:
         with self.lock:
-            rows = self.db.execute(f"SELECT {self._FARMER_COLS} FROM dash_farmers ORDER BY farmer_id").fetchall()
+            rows = self.db.execute(f"SELECT {self._FARMER_COLS} FROM dash_farmers WHERE COALESCE(source,'') NOT LIKE 'trust_ai%' "
+                                   "ORDER BY farmer_id").fetchall()
         return [self._farmer_dict(r) for r in rows]
+
+    def keep_trust_ai_farmer(self, farmer: FarmerContext, village: str, district: str, state: str,
+                             simulated: bool = False) -> None:
+        """Keeps a copy of a Trust AI farmer (from the farmer tables) so a call placed by hand from the Farmer Directory
+        works like any other: call logs, retries and callbacks. Marked source 'trust_ai': not listed among the
+        dashboard's own farmers (the directory shows the Trust AI card) and never in the daily weather run. Refreshed
+        before every such call, so Trust AI's latest phone, consent and place are used. Never overwrites an own farmer.
+        simulated: a demo (test) farmer: kept with a placeholder number, and every call to them is simulated."""
+        with self.lock:
+            own = self.db.execute("SELECT 1 FROM dash_farmers WHERE farmer_id=? AND COALESCE(source,'') NOT LIKE 'trust_ai%'",
+                                  (farmer.farmer_id,)).fetchone()
+            if own:
+                return
+            self.db.execute("INSERT OR REPLACE INTO dash_farmers(farmer_id,name,phone,language,village,district,state,lat,lon,"
+                            "consent,active,email,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (farmer.farmer_id, farmer.display_name, SIM_PHONE if simulated else farmer.phone,
+                             farmer.language.value, village, district, state, farmer.latitude, farmer.longitude,
+                             int(farmer.consent), int(farmer.active), farmer.email or "", SIMULATED if simulated else "trust_ai"))
+            self.db.commit()
 
     # -- adding and editing farmers by hand (an admin) ---------------------------------------------------------------
     @staticmethod
@@ -793,17 +828,26 @@ class DashboardService:
         self._store_outcome(fid, day, farmer, w, 1, res, out)
         return "called"
 
+    def _simulated(self, fid: str) -> bool:
+        with self.lock:
+            r = self.db.execute("SELECT source FROM dash_farmers WHERE farmer_id=?", (fid,)).fetchone()
+        return bool(r) and r[0] == SIMULATED
+
     def _place(self, farmer: FarmerContext, w) -> tuple[ProviderCallResult, dict]:
-        """One call and, if it was answered, what the agent recorded. Provider errors never stop the run (type only)."""
+        """One call and, if it was answered, what the agent recorded. Provider errors never stop the run (type only).
+        A demo (test) farmer's call is always simulated; the placeholder number is never dialled for real."""
+        dialler = self._sim_dialler if self._simulated(farmer.farmer_id) else self.dialler
+        if dialler is self.dialler and re.sub(r"\D", "", farmer.phone or "")[-10:] == SIM_PHONE:
+            return ProviderCallResult(AttemptStatus.FAILED, error="placeholder number of a demo farmer"), {}
         try:
-            res = self.dialler.place(farmer.phone, _LANG_NAMES[farmer.language], self._variables(farmer, w))
+            res = dialler.place(farmer.phone, _LANG_NAMES[farmer.language], self._variables(farmer, w))
         except Exception as exc:
             res = ProviderCallResult(AttemptStatus.FAILED, error=type(exc).__name__)
         out: dict = {}
         if res.status is AttemptStatus.ANSWERED:
             self._live_reading(farmer.farmer_id)                 # the log says the call ended while the agent's notes are read
             try:
-                out = self.dialler.outputs(res.provider_call_id)
+                out = dialler.outputs(res.provider_call_id)
             except Exception:
                 out = {}
         return res, out
@@ -1798,14 +1842,19 @@ class DashboardService:
         """Emails the farmer, once per farmer, day and kind. Never raises. Returns what happened, for the tests and the log."""
         try:
             with self.lock:
-                r = self.db.execute("SELECT name,language,village,district,email,consent,active FROM dash_farmers "
+                r = self.db.execute("SELECT name,language,village,district,email,consent,active,phone FROM dash_farmers "
                                     "WHERE farmer_id=?", (fid,)).fetchone()
             if not r or not r[5] or not r[6] or self._is_paused(fid):
                 return "not sent: farmer not callable"
+            if self._simulated(fid):
+                return "not sent: demo farmer (simulated calls, no messages)"
             rk = record_kind or kind                       # the key a message is recorded under (a test call has its own)
-            if rk.startswith("test:") and not self.mail_test_to:
-                return "not sent: a test call only emails the test address"
+            whatsapp_on = bool(getattr(self.whatsapp, "live", False))
+            if rk.startswith("test:") and not self.mail_test_to and not (whatsapp_on and self.whatsapp_test_to):
+                return "not sent: a test call only messages the test address or number"
             name, village, district, email = r[0], r[2], r[3], r[4] or ""
+            # a test call never messages the farmer: only the test number (or the test email below)
+            wa_to = self.whatsapp_test_to or ("" if rk.startswith("test:") else (r[7] or "")) if whatsapp_on else ""
             weather = weather or self._saved_weather(fid, day.isoformat())
             now = self._now().isoformat(timespec="seconds")
             with self.lock:                                 # claim first: the primary key stops a second message
@@ -1814,26 +1863,70 @@ class DashboardService:
                 self.db.commit()
             if claimed != 1:
                 return "not sent: already sent"
-            status, note = "sent", ""
+            status, note, channel = "sent", "", "email"
             test_to = self.mail_test_to
-            if not (email or test_to):
-                status, note = "skipped", "no email address for this farmer"
+            wa_failed = ""
+            if wa_to and has_full_weather(weather):
+                channel = "whatsapp"
+                try:
+                    self.whatsapp.send(wa_to, kind, whatsapp_values(name, village or district, weather, kind, callback_time))
+                except Exception as exc:                    # never the number: the type, HTTP code and MSG91's error only
+                    wa_failed = _error_detail(exc)
+            if channel == "whatsapp" and not wa_failed:
+                pass                                        # delivered to MSG91; email not needed
+            elif not (email or test_to):
+                status, note = ("failed", f"WhatsApp: {wa_failed}; no email address to fall back to") if wa_failed else \
+                               ("skipped", "no email address for this farmer")
             elif not has_full_weather(weather):
                 status, note = "skipped", "weather facts missing"
             else:
+                if wa_failed:
+                    channel, note = "whatsapp, then email", f"WhatsApp: {wa_failed}"
                 subject, body, html = build_email(name, village or district, weather, kind, callback_time)
                 if test_to:
                     subject = f"[Test: {name}, {fid}] {subject}"
                 try:
                     self.mailer.send(test_to or email, subject, body, html)
                 except MailNotConfigured:
-                    status, note = "skipped", "email is not set up (no SMTP settings)"
+                    status, note = "skipped", "; ".join(x for x in (note, "email is not set up (no SMTP settings)") if x)
                 except Exception as exc:                    # type only: an error text could quote the address
-                    status, note = "failed", _error_detail(exc)
+                    status, note = "failed", "; ".join(x for x in (note, _error_detail(exc)) if x)
                     self._alert("message_failed", fid, f"The {kind} email could not be sent ({note}).")
+            if wa_failed and status != "sent":
+                self._alert("message_failed", fid, f"The {kind} WhatsApp could not be sent ({wa_failed}).")
+            with self.lock:
+                self.db.execute("UPDATE dash_messages SET status=?, note=?, channel=?, at=? WHERE farmer_id=? AND call_date=? AND kind=?",
+                                (status, note, channel, self._now().isoformat(timespec="seconds"), fid, day.isoformat(), rk))
+                self.db.commit()
+            return status
+        except Exception as exc:
+            return f"error: {type(exc).__name__}"
+
+    def send_whatsapp_once(self, fid: str, day: str, record_kind: str, kind: str, values: list[str], phone: str) -> str:
+        """One WhatsApp for a Trust AI call (visit acknowledgement or advisory), recorded in the message log under
+        record_kind so it is never sent twice. To the test number while testing. Never raises; returns what happened."""
+        try:
+            if not getattr(self.whatsapp, "live", False):
+                return "not sent: WhatsApp is not set up"
+            to = self.whatsapp_test_to or phone
+            if not to:
+                return "not sent: no phone number"
+            now = self._now().isoformat(timespec="seconds")
+            with self.lock:
+                claimed = self.db.execute("INSERT OR IGNORE INTO dash_messages(farmer_id, call_date, kind, channel, status, note, at) "
+                                          "VALUES(?,?,?,?,?,?,?)", (fid, day, record_kind, "whatsapp", "sending", "", now)).rowcount
+                self.db.commit()
+            if claimed != 1:
+                return "not sent: already sent"
+            status, note = "sent", ""
+            try:
+                self.whatsapp.send(to, kind, values)
+            except Exception as exc:                        # never the number: type, HTTP code and MSG91's error only
+                status, note = "failed", _error_detail(exc)
+                self._alert("message_failed", fid, f"The {kind.replace('_', ' ')} WhatsApp could not be sent ({note}).")
             with self.lock:
                 self.db.execute("UPDATE dash_messages SET status=?, note=?, at=? WHERE farmer_id=? AND call_date=? AND kind=?",
-                                (status, note, self._now().isoformat(timespec="seconds"), fid, day.isoformat(), rk))
+                                (status, note, self._now().isoformat(timespec="seconds"), fid, day, record_kind))
                 self.db.commit()
             return status
         except Exception as exc:
@@ -1843,7 +1936,11 @@ class DashboardService:
         """How email is set up, for System Status (never the key, never a full address)."""
         label = getattr(self.mailer, "label", "not configured")
         return {"provider": label, "live": bool(getattr(self.mailer, "live", False)),
-                "test_to": mask_email(self.mail_test_to), "test_mode": bool(self.mail_test_to)}
+                "test_to": mask_email(self.mail_test_to), "test_mode": bool(self.mail_test_to),
+                "whatsapp": {"provider": getattr(self.whatsapp, "label", "not configured"),
+                             "live": bool(getattr(self.whatsapp, "live", False)),
+                             "test_to": mask_phone(self.whatsapp_test_to) if self.whatsapp_test_to else "",
+                             "test_mode": bool(self.whatsapp_test_to)}}
 
     def send_test_email(self) -> dict:
         """Sends a sample weather email to the test address (GATE0_MAIL_TEST_TO) right now and says what happened, so the
