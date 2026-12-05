@@ -157,6 +157,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
   const [translation, setTranslation] = useState({ key: '', turns: null, error: '' });   // the English of one call's turns
   const [caseDetail, setCaseDetail] = useState(null);
   const [eligibleOwners, setEligibleOwners] = useState([]);
+  const [assignOpen, setAssignOpen] = useState(false);
   const [ownerInput, setOwnerInput] = useState('');
   const [assignReason, setAssignReason] = useState('');
   const [resolutionNote, setResolutionNote] = useState('');
@@ -206,7 +207,20 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
   const currentStateName = caseDetail?.call_state_label || caseDetail?.call_state_name || call.call_state_name || '';
   const currentOutcome = caseDetail?.outcome ?? call.outcome ?? null;
   const assignedOwner = caseDetail?.assigned_owner ?? call.assigned_owner ?? '';
-  const assignedRole = caseDetail?.assigned_role ?? call.assigned_role ?? '';
+  const ownerOptions = React.useMemo(() => {
+    const opts = [...eligibleOwners];
+    if (currentActor && !opts.some((o) => o.owner === currentActor)) {
+      opts.push({ owner: currentActor, role: currentRole });
+    }
+    return opts;
+  }, [eligibleOwners, currentActor, currentRole]);
+  const selectedNewOwner = ownerInput.trim();
+  const isEligibleNewOwner = Boolean(
+    selectedNewOwner &&
+    selectedNewOwner !== assignedOwner &&
+    ownerOptions.some((o) => o.owner === selectedNewOwner)
+  );
+  const canSaveAssign = !actionBusy && isEligibleNewOwner && Boolean(assignReason.trim());
   const stateUpdatedAt = caseDetail?.updated_at || caseDetail?.state_updated_at || call.state_updated_at || '';
   const fallbackStatus = caseDetail?.fallback_status || call.fallback_status || '';
   const fallbackError = caseDetail?.fallback_error || call.fallback_error || '';
@@ -435,16 +449,126 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
                 </div>
               </div>
               <div className="text-right text-[11px] text-slate-500">
-                <div className="inline-flex items-center gap-1 font-semibold text-slate-700">
-                  <UserCheck className="w-3.5 h-3.5 text-slate-400" />
-                  <span>{assignedOwner ? `${assignedOwner}${assignedRole ? ` (${assignedRole})` : ''}` : 'Unassigned queue'}</span>
-                </div>
                 {stateUpdatedAt && (
-                  <div className="font-mono text-[10px] text-slate-400 mt-0.5">
+                  <div className="font-mono text-[10px] text-slate-400">
                     Updated: {stateUpdatedAt}
                   </div>
                 )}
               </div>
+            </div>
+
+            {/* Compact Owner Row & Inline Assign / Change Form (Ops Manager only) */}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2 text-xs min-w-0">
+                  <span className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">Owner</span>
+                  <span className="inline-flex items-center gap-1 font-semibold text-slate-800 truncate">
+                    <UserCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span>{assignedOwner || 'Unassigned'}</span>
+                  </span>
+                </div>
+                {caseDetail && isOpsManager && !assignOpen && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionError('');
+                      setActionSuccess('');
+                      setOwnerInput('');
+                      setAssignReason('');
+                      setAssignOpen(true);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-trust-navy text-xs font-semibold hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+                  >
+                    {assignedOwner ? 'Change' : 'Assign'}
+                  </button>
+                )}
+              </div>
+
+              {caseDetail && isOpsManager && assignOpen && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!canSaveAssign) return;
+                    runCaseAction(
+                      () => assignCase(call.call_id, {
+                        owner: selectedNewOwner,
+                        reason: assignReason.trim(),
+                        role: ownerOptions.find((o) => o.owner === selectedNewOwner)?.role || 'ops_manager',
+                      }).then(() => {
+                        setAssignOpen(false);
+                        setOwnerInput('');
+                        setAssignReason('');
+                      }),
+                      `Assigned case to ${selectedNewOwner}`
+                    );
+                  }}
+                  className="space-y-2.5 pt-2 border-t border-slate-200/80"
+                >
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                      <label htmlFor="assign-owner-select" className="block text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                        New Owner
+                      </label>
+                      <select
+                        id="assign-owner-select"
+                        value={ownerInput}
+                        onChange={(e) => setOwnerInput(e.target.value)}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800"
+                        aria-label="Select new case owner"
+                      >
+                        <option value="">Select owner...</option>
+                        {ownerOptions.map((o) => (
+                          <option key={o.owner} value={o.owner} disabled={o.owner === assignedOwner}>
+                            {o.owner} ({o.role}){o.owner === assignedOwner ? ' — current' : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <label htmlFor="assign-reason-input" className="block text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                        Reason <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        id="assign-reason-input"
+                        type="text"
+                        required
+                        value={assignReason}
+                        onChange={(e) => setAssignReason(e.target.value)}
+                        placeholder="Enter assignment reason..."
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800"
+                      />
+                    </div>
+                  </div>
+                  {actionError && (
+                    <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{actionError}</span>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => {
+                        setAssignOpen(false);
+                        setOwnerInput('');
+                        setAssignReason('');
+                        setActionError('');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!canSaveAssign}
+                      className="px-3 py-1.5 rounded-lg bg-trust-navy text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+                    >
+                      Save
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
 
             {(fallbackStatus || fallbackError || linkedCallbackId || parentCaseId || stopRequested || stopApproved) && (
@@ -476,7 +600,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
               </div>
             )}
 
-            {actionError && (
+            {actionError && !assignOpen && (
               <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>{actionError}</span>
@@ -491,53 +615,6 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
             {/* Role- & Ownership-Gated Actions */}
             {caseDetail && (
               <div className="space-y-3 pt-1">
-                {isOpsManager && (
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2">
-                    <div className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-                      Assign / Reassign Owner (Ops Manager)
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                      <select
-                        value={ownerInput}
-                        onChange={(e) => setOwnerInput(e.target.value)}
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800"
-                        aria-label="Select new case owner"
-                      >
-                        <option value="">Select owner...</option>
-                        {eligibleOwners.map((o) => (
-                          <option key={o.owner} value={o.owner}>
-                            {o.owner} ({o.role})
-                          </option>
-                        ))}
-                        {currentActor && !eligibleOwners.some((o) => o.owner === currentActor) && (
-                          <option value={currentActor}>{currentActor} ({currentRole})</option>
-                        )}
-                      </select>
-                      <input
-                        type="text"
-                        value={assignReason}
-                        onChange={(e) => setAssignReason(e.target.value)}
-                        placeholder="Mandatory assignment reason..."
-                        className="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800"
-                      />
-                      <button
-                        type="button"
-                        disabled={actionBusy || !ownerInput.trim() || !assignReason.trim()}
-                        onClick={() => runCaseAction(
-                          () => assignCase(call.call_id, {
-                            owner: ownerInput.trim(),
-                            reason: assignReason.trim(),
-                            role: eligibleOwners.find((o) => o.owner === ownerInput.trim())?.role || 'ops_manager',
-                          }).then(() => { setAssignReason(''); }),
-                          `Assigned case to ${ownerInput.trim()}`
-                        )}
-                        className="px-3 py-1.5 rounded-lg bg-trust-navy text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
-                      >
-                        Assign Owner
-                      </button>
-                    </div>
-                  </div>
-                )}
 
                 {currentState === 'S12' && (
                   <div className="p-3 rounded-xl bg-purple-50/60 border border-purple-200 space-y-2">
