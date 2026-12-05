@@ -9,7 +9,7 @@ from datetime import date
 from typing import Protocol, runtime_checkable
 
 from .contracts import (
-    CallAttempt, CallStatusView, FarmerContext, FarmerDayResult, Language,
+    CallAttempt, CallStatusView, FarmerContext, FarmerDayResult, FarmerProfile, Language,
     ProviderCallResult, WeatherReport,
 )
 
@@ -19,6 +19,14 @@ class FarmerSource(Protocol):
     """Contract 2 provider: who may be called, with approved context."""
     def list_callable_ids(self, call_date: date) -> list[str]: ...
     def get_context(self, farmer_id: str) -> FarmerContext | None: ...
+
+
+@runtime_checkable
+class FarmerDataReader(Protocol):
+    """The one way Agrythm Connect reads farmers, farms, crop cycles, visits and advisories (ACK-106).
+    Today it is backed by Agrythm Connect's own tables; later by Trust AI. Never raises: a failed read gives nothing."""
+    def list_farmer_ids(self, include_demo: bool = False) -> list[str]: ...
+    def get_profile(self, farmer_id: str) -> FarmerProfile | None: ...
 
 
 @runtime_checkable

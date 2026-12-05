@@ -43,6 +43,102 @@ class SkipReason(str, Enum):
     NO_PHONE = "no_phone"
 
 
+class CallOutcome(str, Enum):
+    """Exactly one outcome per finished conversation, separate from call/attempt status."""
+    COMPLETED = "Completed"
+    FOLLOW_UP_REQUIRED = "Follow-up Required"
+    HUMAN_ESCALATION = "Human Escalation"
+    UNRESOLVED = "Unresolved"
+
+
+def parse_call_outcome(value: CallOutcome | str) -> CallOutcome:
+    """Validate and return one CallOutcome; rejects empty, unknown, or multiple outcomes."""
+    if isinstance(value, CallOutcome):
+        return value
+    if not isinstance(value, str):
+        raise ValueError(f"Invalid call outcome: {value!r}")
+    cleaned = value.strip()
+    try:
+        return CallOutcome(cleaned)
+    except ValueError as exc:
+        raise ValueError(f"Invalid call outcome: {value!r}") from exc
+
+
+class CallState(str, Enum):
+    """ACK-76 14-state lifecycle tracking, strictly separate from CallOutcome and AttemptStatus."""
+    SCHEDULED = "S01"
+    CALLING = "S02"
+    CONNECTED = "S03"
+    COMPLETED = "S04"
+    NO_ANSWER = "S05"
+    RETRY_SCHEDULED = "S06"
+    NETWORK_INTERRUPTED = "S07"
+    PROCESSING_FAILED = "S08"
+    FALLBACK_SENT = "S09"
+    CLARIFICATION_REQUIRED = "S10"
+    HUMAN_ESCALATION = "S11"
+    AWAITING_HUMAN = "S12"
+    RESOLVED = "S13"
+    CLOSED = "S14"
+
+    @property
+    def label(self) -> str:
+        return CALL_STATE_LABELS[self]
+
+    @property
+    def display(self) -> str:
+        return f"{self.value} — {self.label}"
+
+
+CALL_STATE_LABELS: dict[CallState, str] = {
+    CallState.SCHEDULED: "Scheduled",
+    CallState.CALLING: "Calling",
+    CallState.CONNECTED: "Connected",
+    CallState.COMPLETED: "Completed",
+    CallState.NO_ANSWER: "No Answer",
+    CallState.RETRY_SCHEDULED: "Retry Scheduled",
+    CallState.NETWORK_INTERRUPTED: "Network Interrupted",
+    CallState.PROCESSING_FAILED: "Processing Failed",
+    CallState.FALLBACK_SENT: "Fallback Sent",
+    CallState.CLARIFICATION_REQUIRED: "Clarification Required",
+    CallState.HUMAN_ESCALATION: "Human Escalation",
+    CallState.AWAITING_HUMAN: "Awaiting Human",
+    CallState.RESOLVED: "Resolved",
+    CallState.CLOSED: "Closed",
+}
+
+_LABEL_TO_STATE: dict[str, CallState] = {
+    lbl.lower(): st for st, lbl in CALL_STATE_LABELS.items()
+}
+
+
+def parse_call_state(value: CallState | str) -> CallState:
+    """Validate and return one CallState (accepts 'S01', 'Scheduled', or 'S01 — Scheduled')."""
+    if isinstance(value, CallState):
+        return value
+    if not isinstance(value, str):
+        raise ValueError(f"Invalid call state: {value!r}")
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError(f"Invalid call state: {value!r}")
+    upper = cleaned.upper()
+    try:
+        return CallState(upper)
+    except ValueError:
+        pass
+    low = cleaned.lower()
+    if low in _LABEL_TO_STATE:
+        return _LABEL_TO_STATE[low]
+    for sep in (" — ", " - ", ": "):
+        if sep in cleaned:
+            head = cleaned.split(sep, 1)[0].strip().upper()
+            try:
+                return CallState(head)
+            except ValueError:
+                pass
+    raise ValueError(f"Invalid call state: {value!r}")
+
+
 @dataclass(frozen=True)
 class CallRequest:                      # contract 1
     farmer_id: str
@@ -63,6 +159,67 @@ class FarmerContext:                    # contract 2
     active: bool = True
     phone: str = field(default="", repr=False)   # sensitive: never print or log
     email: str = field(default="", repr=False)   # sensitive: for the written message after a call
+
+
+@dataclass(frozen=True)
+class FarmRecord:
+    farm_id: str
+    latitude: float | None = None
+    longitude: float | None = None
+    area_acres: float | None = None
+    land_type: str = ""
+    soil_type: str = ""
+    weather_station_id: str = ""
+
+
+@dataclass(frozen=True)
+class CropCycleRecord:
+    cycle_id: str
+    crop: str = ""
+    variety: str = ""
+    season: str = ""
+    stage: str = ""
+    actual_planting_date: str = ""
+
+
+@dataclass(frozen=True)
+class VisitRecord:
+    visit_id: str
+    visited_by: str = ""
+    done_at: str = ""
+    observation: str = ""
+
+
+@dataclass(frozen=True)
+class AdvisoryRecord:
+    advisory_id: str
+    status: str                         # draft | approved | withdrawn: only approved is ever spoken
+    version: int = 1
+    items: tuple = ()                   # each a dict: product, dose, method, timing
+    notes: str = ""
+    approved_by: str = ""
+    approved_on: str = ""
+
+
+@dataclass(frozen=True)
+class FarmerProfile:
+    """One farmer with their farm, current crop cycle, last visit and latest advisory (ACK-106 reader)."""
+    farmer_id: str
+    display_name: str
+    language: Language
+    village: str
+    district: str
+    state: str
+    consent: bool
+    active: bool
+    is_demo: bool
+    agronomist: str = ""
+    fpo_operator: str = ""
+    farm: FarmRecord | None = None
+    crop_cycle: CropCycleRecord | None = None
+    last_visit: VisitRecord | None = None
+    advisory: AdvisoryRecord | None = None
+    phone: str = field(default="", repr=False)   # sensitive: never print or log
 
 
 @dataclass(frozen=True)
@@ -106,6 +263,14 @@ class FarmerDayResult:
     result: FinalResult
     attempts: int
     skip_reason: SkipReason | None = None
+    outcome: CallOutcome | None = None
+    call_state: CallState | None = None
+
+    def __post_init__(self) -> None:
+        if self.outcome is not None and not isinstance(self.outcome, CallOutcome):
+            object.__setattr__(self, "outcome", parse_call_outcome(self.outcome))
+        if self.call_state is not None and not isinstance(self.call_state, CallState):
+            object.__setattr__(self, "call_state", parse_call_state(self.call_state))
 
 
 @dataclass(frozen=True)

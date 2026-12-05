@@ -1,0 +1,675 @@
+"""Mock Trust AI: a stand-in for the real Trust AI application, with made-up demo farmers.
+
+It exists so Agrythm Connect's event handling, context use, Sarvam call routing and outcome write-back can be built and
+tuned before the real Trust AI API is available. When the real API arrives, Agrythm Connect points at it instead
+(TRUST_AI_BASE_URL) and this app is dropped. Nothing here is part of the product.
+
+Where the data lives (ACK-105)
+- In Agrythm Connect's own farmer tables (ACK-104, gate0/backend/weathercall/adapters/farm_data.py): farmers, farms,
+  crop_cycles, crop_inputs, visits and advisories. The mock reads and writes only those, in the database file it is given
+  (run_demo.py gives it the same local file Agrythm Connect uses). Nothing is kept in local JSON files any more.
+- demo_data.json is only the seed: each demo farmer missing from the tables is added once, marked as demo. Edits made on
+  the dashboard are never overwritten by the seed.
+- A data/state.json from before ACK-105 is imported once (team phones, visits, events, outcomes) and renamed.
+- Two mock-only tables keep what only Trust AI itself would hold: the events it sent and the outcomes it received.
+
+What it does
+- Shows each farmer's records (farmer and land record, farm, weather at the farm, crop cycle, inputs, sprays, irrigation).
+- Add or edit a farmer (an added farmer is real: real calls, any mobile number, consent needed; the demo
+  farmers are simulated and never get a phone), mark a field visit done (sends a signed
+  'visit_completed' event to Agrythm Connect), and write, approve and send the advisory ('prescription_approved').
+- Gives Agrythm Connect the farmer's context (GET /api/v1/context/{farmer_id}) and receives the call outcome.
+
+Settings (environment, or mock-trust-ai/.env which git ignores)
+  MOCK_TRUST_AI_PORT       default 8090
+  MOCK_DB                  the database (default mock-trust-ai/data/connect-demo.db, the file run_demo.py uses)
+  CONNECT_EVENTS_URL       where events go, e.g. http://127.0.0.1:8000/api/trust-ai/events
+  TRUST_AI_WEBHOOK_SECRET  shared with Agrythm Connect: events are signed with it (HMAC-SHA256 of the body)
+  TRUST_AI_TOKEN           shared with Agrythm Connect: sent as a Bearer token on /api/v1/ calls (optional locally)
+  TEAM_TEST_PHONES         no longer used for farmer phones (4 Dec 2026): demo farmers are simulated, added ones are real
+                           GATE0_VISIT_TEST_PHONE counts as one too.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import sys
+import threading
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+BACKEND = HERE.parent / "gate0" / "backend"
+if str(BACKEND) not in sys.path:
+    sys.path.insert(0, str(BACKEND))
+
+from weathercall import db  # noqa: E402
+from weathercall.adapters import farm_data as fd  # noqa: E402
+
+IST = timezone(timedelta(hours=5, minutes=30))
+OPEN_METEO = "https://api.open-meteo.com/v1/forecast"
+GEOCODE = "https://geocoding-api.open-meteo.com/v1/search"
+LANGUAGES = ("kn", "hi", "te", "en")
+DEFAULT_DB = HERE / "data" / "connect-demo.db"
+
+# What the Edit farmer form can change: (table.column, label, kind). The call uses language, village, crop and agronomist.
+EDIT_FIELDS = [
+    ("farmers.name", "Name", "name"), ("farmers.language", "Call language", "language"),
+    ("farmers.consent", "Agreed to calls", "bool"), ("farmers.active", "Active", "bool"),
+    ("farmers.village", "Village", "text"), ("farmers.taluk", "Taluk", "text"), ("farmers.district", "District", "text"),
+    ("farmers.state", "State", "text"), ("farmers.agronomist", "Agronomist", "text"),
+    ("farmers.fpo_operator", "FPO operator", "text"),
+    ("farms.survey_no", "Survey no.", "text"), ("farms.hissa_no", "Hissa no.", "text"),
+    ("farms.recorded_area_acres", "Recorded area (acres)", "number"), ("farms.area_acres", "Area (acres)", "number"),
+    ("farms.cultivated_acres", "Cultivated (acres)", "number"), ("farms.land_type", "Land type", "text"),
+    ("farms.soil_type", "Soil", "text"), ("farms.irrigation_source", "Irrigation source", "text"),
+    ("farms.irrigation_method", "Irrigation method", "text"), ("farms.lat", "GPS latitude", "lat"),
+    ("farms.lon", "GPS longitude", "lon"),
+    ("crop_cycles.season", "Season", "text"), ("crop_cycles.crop", "Crop", "text"), ("crop_cycles.variety", "Variety", "text"),
+    ("crop_cycles.establishment_method", "Establishment method", "text"),
+    ("crop_cycles.planned_planting_date", "Planned planting date", "date"),
+    ("crop_cycles.actual_planting_date", "Actual planting date", "date"), ("crop_cycles.stage", "Crop stage", "text"),
+    ("crop_cycles.seed_treatment", "Seed treatment", "text"),
+]
+_EDIT = {p: kind for p, _, kind in EDIT_FIELDS}
+
+_MOCK_SCHEMA = """
+-- mock only (dropped with the mock): what Trust AI itself would hold, the events it sent and the outcomes it received
+CREATE TABLE IF NOT EXISTS mock_trust_ai_events(event_id TEXT PRIMARY KEY, farmer_id TEXT, at TEXT, data TEXT);
+CREATE TABLE IF NOT EXISTS mock_trust_ai_outcomes(event_id TEXT PRIMARY KEY, farmer_id TEXT, at TEXT, data TEXT);
+"""
+_PHONE_IN_TEXT = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)")
+
+
+def _plain(text) -> str:
+    """Lower case without accents: Open-Meteo writes 'Bīdar District', people type 'Bidar'."""
+    return unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().lower().strip()
+
+
+def clean_value(kind: str, value) -> object:
+    """One Edit farmer value, checked. Raises ValueError with a short reason."""
+    if kind == "bool":
+        return 1 if value in (True, 1, "1", "true", "on", "yes") else 0
+    v = str(value if value is not None else "").strip()[:80]
+    if kind == "name":
+        if not v or re.search(r"\d", v):
+            raise ValueError("a name is required and must not contain digits")
+    elif kind == "language":
+        if v not in LANGUAGES:
+            raise ValueError("language must be one of kn, hi, te, en")
+    elif kind in ("number", "lat", "lon"):
+        if v == "":
+            return None
+        try:
+            n = float(v)
+        except ValueError:
+            raise ValueError(f"{kind} must be a number") from None
+        limit = {"number": (0, 10000), "lat": (-90, 90), "lon": (-180, 180)}[kind]
+        if not limit[0] <= n <= limit[1]:
+            raise ValueError(f"{kind} must be between {limit[0]} and {limit[1]}")
+        return n
+    elif kind == "date" and v:
+        datetime.strptime(v, "%Y-%m-%d")                    # raises ValueError for a bad date
+    elif kind == "text" and re.search(r"\d{10}", v):
+        raise ValueError("no phone numbers in farm details")
+    return v
+
+
+def sign(secret: str, body: bytes) -> str:
+    return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+
+
+def mask_phone(phone: str) -> str:
+    return ("******" + phone[-4:]) if phone else ""
+
+
+def clean_phone(value: str) -> str:
+    digits = re.sub(r"\D", "", value or "")
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    if digits and len(digits) != 10:
+        raise ValueError("phone number must have 10 digits")
+    return digits
+
+
+def team_phones(env) -> set[str]:
+    out = set()
+    for raw in re.split(r"[,\s;]+", f"{env.get('TEAM_TEST_PHONES') or ''} {env.get('GATE0_VISIT_TEST_PHONE') or ''}"):
+        try:
+            d = clean_phone(raw)
+        except ValueError:
+            continue
+        if d:
+            out.add(d)
+    return out
+
+
+class MockTrustAI:
+    def __init__(self, db_target=None, data_path: Path = HERE / "demo_data.json",
+                 state_path: Path = HERE / "data" / "state.json", env: dict | None = None,
+                 opener=urllib.request.urlopen, now=None, background: bool = True):
+        e = env if env is not None else os.environ
+        self.demo = {f["farmer_id"]: f for f in json.loads(Path(data_path).read_text(encoding="utf-8"))["farmers"]}
+        self.target = str(db_target or e.get("MOCK_DB") or DEFAULT_DB)
+        if not db.is_postgres(self.target):
+            Path(self.target).parent.mkdir(parents=True, exist_ok=True)
+        self.events_url = (e.get("CONNECT_EVENTS_URL") or "").strip()
+        self.secret = (e.get("TRUST_AI_WEBHOOK_SECRET") or "").strip()
+        self.token = (e.get("TRUST_AI_TOKEN") or "").strip()
+        self.call_mode = (e.get("MOCK_CALL_MODE") or "").strip()     # shown on the dashboard; set by run_demo.py
+        self.team = team_phones(e)
+        self._open, self._now, self.background = opener, now or (lambda: datetime.now(IST)), background
+        self.lock = threading.RLock()
+        self._sqlite = None
+        self._weather_cache: dict[str, tuple[datetime, dict]] = {}
+        with self.lock:
+            conn = self._db()
+            fd.ensure_schema(conn)
+            conn.executescript(_MOCK_SCHEMA)
+            conn.commit()
+            for fid in self.demo:
+                if not self._one("SELECT farmer_id FROM farmers WHERE farmer_id=?", (fid,)):
+                    self._seed(self.demo[fid])
+            # the demo farmers (demo_data.json) are simulated test farmers and never get a phone; a farmer added in the
+            # form is a real farmer (4 Dec 2026): real calls, any valid mobile number, only with consent
+            for r in self._rows("SELECT farmer_id, is_demo, phone FROM farmers"):
+                if r["farmer_id"] in self.demo and (r["phone"] or "") != "":
+                    self._upsert("farmers", {"farmer_id": r["farmer_id"], "phone": ""})
+                elif r["farmer_id"] not in self.demo and r["is_demo"]:
+                    self._upsert("farmers", {"farmer_id": r["farmer_id"], "is_demo": 0})
+            self._import_state(Path(state_path))
+
+    # -- database --------------------------------------------------------------------------------------------------------
+    def _db(self):
+        if db.is_postgres(self.target):
+            return db.connect(self.target)                  # one connection per thread, kept by db.connect
+        if self._sqlite is None:
+            self._sqlite = db.connect(self.target, check_same_thread=False)
+        return self._sqlite
+
+    def _rows(self, sql: str, params=()) -> list[dict]:
+        with self.lock:
+            cur = self._db().execute(sql, params)
+            names = [d[0] for d in cur.description]
+            return [dict(zip(names, r)) for r in cur.fetchall()]
+
+    def _one(self, sql: str, params=()) -> dict | None:
+        rows = self._rows(sql, params)
+        return rows[0] if rows else None
+
+    def _exec(self, sql: str, params=()) -> None:
+        with self.lock:
+            conn = self._db()
+            conn.execute(sql, params)
+            conn.commit()
+
+    def _upsert(self, table: str, row: dict) -> None:
+        with self.lock:
+            fd.upsert(self._db(), table, row)
+
+    def _stamp(self) -> str:
+        return self._now().isoformat(timespec="seconds")
+
+    # -- seed and one-time import ----------------------------------------------------------------------------------------
+    def _seed(self, f: dict, farmer_id: str | None = None, name: str | None = None, place: dict | None = None,
+              ids: tuple[str, str, str] | None = None, phone: str = "", language: str | None = None,
+              consent: bool | None = None, advisory_status: str | None = None, gps: tuple | None = None,
+              is_demo: bool = True) -> None:
+        """Writes one farmer's records (shaped like demo_data.json) into the farmer tables, marked as demo."""
+        fid = farmer_id or f["farmer_id"]
+        loc, farm, cyc, team = {**f["location"], **(place or {})}, f["farm"], f["crop_cycle"], f["team"]
+        plot_id, cycle_id, rx_id = ids or (farm["plot_id"], cyc["cycle_id"], (f.get("prescription") or {}).get("prescription_id"))
+        lat, lon = gps or (farm["lat"], farm["lon"])
+        st = f.get("seed_treatment") or {}
+        seed = (st.get("details") or "") + (f" Treated on {st['treated_on']}." if st.get("treated_on") else "") if st.get("done") else ""
+        irr = f.get("irrigation") or {}
+        station = (f.get("weather_setup") or {}).get("weather_station")
+        self._upsert("farmers", {
+            "farmer_id": fid, "name": name or f["name"], "phone": phone, "language": language or f["language"],
+            "consent": int(f["consent"] if consent is None else consent), "active": int(f.get("active", True)), "is_demo": int(is_demo),
+            "state": loc.get("state"), "district": loc.get("district"), "taluk": loc.get("taluk"), "village": loc.get("village"),
+            "agronomist": team.get("agronomist"), "fpo_operator": team.get("fpo_operator"), "source": "connect",
+            "source_id": None if farmer_id else f["farmer_id"]})          # an added farmer is not a copy of a demo one
+        lr = f.get("land_record") or {}
+        self._upsert("farms", {
+            "farm_id": plot_id, "farmer_id": fid, "survey_no": loc.get("survey_no"), "hissa_no": lr.get("hissa_no"),
+            "recorded_area_acres": lr.get("recorded_area_acres"), "area_acres": farm.get("area_acres"),
+            "cultivated_acres": farm.get("cultivated_acres"), "land_type": farm.get("land_type"), "soil_type": farm.get("soil_type"),
+            "irrigation_source": irr.get("source"), "irrigation_method": irr.get("method"), "lat": lat, "lon": lon,
+            "weather_station_id": (station or {}).get("name") if isinstance(station, dict) else station, "source": "connect"})
+        self._upsert("crop_cycles", {
+            "cycle_id": cycle_id, "farm_id": plot_id, "farmer_id": fid, "season": cyc.get("season"), "crop": cyc.get("crop"),
+            "variety": cyc.get("variety"), "establishment_method": cyc.get("establishment_method"),
+            "planned_planting_date": cyc.get("planned_planting_date"), "actual_planting_date": cyc.get("actual_planting_date"),
+            "stage": cyc.get("stage"), "seed_treatment": seed, "status": "active", "source": "connect"})
+        for i in f.get("basal_inputs") or []:
+            self._upsert("crop_inputs", {"cycle_id": cycle_id, "kind": "basal", "product": i.get("input"),
+                                         "quantity": i.get("quantity"), "unit": i.get("unit"), "applied_on": i.get("applied_on")})
+        for s in f.get("sprays") or []:
+            self._upsert("crop_inputs", {"cycle_id": cycle_id, "kind": "spray", "product": s.get("product"),
+                                         "target": s.get("target"), "applied_on": s.get("date"), "note": s.get("note")})
+        if irr.get("notes"):
+            self._upsert("crop_inputs", {"cycle_id": cycle_id, "kind": "irrigation", "note": irr["notes"]})
+        rx = f.get("prescription")
+        if rx and rx_id:
+            status = advisory_status or rx.get("status", "draft")
+            self._upsert("advisories", {
+                "advisory_id": rx_id, "farmer_id": fid, "cycle_id": cycle_id, "visit_id": "",
+                "items": json.dumps(rx.get("items") or [], ensure_ascii=False), "notes": rx.get("notes") or "",
+                "status": status, "version": 1, "approved_by": rx.get("approved_by") if status == "approved" else "",
+                "approved_on": rx.get("approved_on") if status == "approved" else "", "source": "connect"})
+
+    def _import_state(self, path: Path) -> None:
+        """The pre-ACK-105 state.json: team phones, visits, events and outcomes move into the tables, then it is renamed."""
+        if not path.is_file():
+            return
+        try:
+            s = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            return
+        for fid, phone in (s.get("phones") or {}).items():
+            try:
+                digits = clean_phone(phone)
+            except ValueError:
+                continue
+            if fid not in self.demo and self._one("SELECT farmer_id FROM farmers WHERE farmer_id=?", (fid,)):
+                self._upsert("farmers", {"farmer_id": fid, "phone": digits})
+        for v in s.get("visits") or []:
+            if v.get("visit_id") and not self._one("SELECT visit_id FROM visits WHERE visit_id=?", (v["visit_id"],)):
+                self._upsert("visits", {"visit_id": v["visit_id"], "farmer_id": v.get("farmer_id"), "cycle_id": v.get("cycle_id"),
+                                        "visited_by": v.get("agronomist"), "observation": v.get("observations"),
+                                        "visited_on": str(v.get("completed_at") or "")[:10], "status": "done",
+                                        "done_at": v.get("completed_at")})
+        for table, key in (("mock_trust_ai_events", "events"), ("mock_trust_ai_outcomes", "outcomes")):
+            for item in s.get(key) or []:
+                if item.get("event_id"):
+                    self._exec(f"INSERT OR IGNORE INTO {table}(event_id, farmer_id, at, data) VALUES(?,?,?,?)",
+                               (item["event_id"], item.get("farmer_id"), item.get("occurred_at") or item.get("received_at") or "",
+                                json.dumps(item, ensure_ascii=False)))
+        path.replace(path.with_name(path.name + ".imported"))
+
+    # -- reading one farmer as Trust AI would show them --------------------------------------------------------------------
+    def _record(self, fid: str) -> dict | None:
+        """The farmer's records from the tables, in the shape the dashboard and the context use."""
+        fr = self._one("SELECT * FROM farmers WHERE farmer_id=?", (fid,))
+        if not fr:
+            return None
+        farm = self._one("SELECT * FROM farms WHERE farmer_id=? ORDER BY created_at, farm_id", (fid,)) or {}
+        cyc = self._one("SELECT * FROM crop_cycles WHERE farmer_id=? AND status='active' ORDER BY updated_at DESC", (fid,)) or {}
+        inputs = self._rows("SELECT * FROM crop_inputs WHERE cycle_id=? ORDER BY applied_on, input_id", (cyc.get("cycle_id"),))
+        rx = self._one("SELECT * FROM advisories WHERE farmer_id=? AND cycle_id=? ORDER BY updated_at DESC",
+                       (fid, cyc.get("cycle_id"))) if cyc else None
+        irr_note = next((i["note"] for i in inputs if i["kind"] == "irrigation"), "")
+        seed = cyc.get("seed_treatment") or ""
+        demo = self.demo.get(fr.get("source_id") or fid) or {}
+        return {
+            "farmer_id": fid, "name": fr["name"], "language": fr["language"] or "en", "consent": bool(fr["consent"]),
+            "active": bool(fr["active"]), "is_demo": bool(fr["is_demo"]), "added": fid not in self.demo,
+            "location": {"state": fr["state"] or "", "district": fr["district"] or "", "taluk": fr["taluk"] or "",
+                         "village": fr["village"] or "", "survey_no": farm.get("survey_no") or ""},
+            "land_record": {"owner_name": fr["name"], "survey_no": farm.get("survey_no") or "", "hissa_no": farm.get("hissa_no") or "",
+                            "recorded_area_acres": farm.get("recorded_area_acres"), "source": "Land record (demo)"},
+            "farm": {"plot_id": farm.get("farm_id") or "", "area_acres": farm.get("area_acres"),
+                     "cultivated_acres": farm.get("cultivated_acres"), "land_type": farm.get("land_type") or "",
+                     "soil_type": farm.get("soil_type") or "", "lat": farm.get("lat"), "lon": farm.get("lon")},
+            "weather_setup": {"source": "Open-Meteo", "model": "best_match",
+                              "weather_station": {"name": farm["weather_station_id"]} if farm.get("weather_station_id") else None},
+            "crop_cycle": {k: cyc.get(k) or "" for k in ("cycle_id", "season", "crop", "variety", "establishment_method",
+                                                          "planned_planting_date", "actual_planting_date", "stage")},
+            "basal_inputs": [{"input": i["product"], "quantity": i["quantity"], "unit": i["unit"] or "", "applied_on": i["applied_on"] or ""}
+                             for i in inputs if i["kind"] == "basal"],
+            "seed_treatment": {"done": bool(seed), "details": seed, "treated_on": ""},
+            "sprays": [{"date": i["applied_on"] or "", "target": i["target"] or "", "product": i["product"] or "", "note": i["note"] or ""}
+                       for i in inputs if i["kind"] == "spray"],
+            "irrigation": {"source": farm.get("irrigation_source") or "", "method": farm.get("irrigation_method") or "", "notes": irr_note or ""},
+            "team": {"agronomist": fr["agronomist"] or "", "fpo_operator": fr["fpo_operator"] or ""},
+            "scenario": demo.get("scenario"),
+            "prescription": None if not rx else {
+                "prescription_id": rx["advisory_id"], "items": json.loads(rx["items"] or "[]"), "notes": rx["notes"] or "",
+                "status": rx["status"], "version": rx["version"], "approved_by": rx["approved_by"] or "",
+                "approved_on": rx["approved_on"] or ""},
+            "_phone": fr["phone"] or "",
+        }
+
+    def _phone_for_call(self, rec: dict) -> str:
+        """Only a real farmer's phone is given out: demo farmers are simulated and never really called."""
+        return "" if rec["is_demo"] else rec["_phone"]
+
+    @property
+    def farmers(self) -> list[str]:
+        return [r["farmer_id"] for r in self._rows("SELECT farmer_id FROM farmers ORDER BY farmer_id")]
+
+    def _visits(self, fid: str) -> list[dict]:
+        return [{"visit_id": v["visit_id"], "farmer_id": v["farmer_id"], "cycle_id": v["cycle_id"], "agronomist": v["visited_by"] or "",
+                 "observations": v["observation"] or "", "completed_at": v["done_at"] or ""}
+                for v in self._rows("SELECT * FROM visits WHERE farmer_id=? AND status='done' ORDER BY done_at", (fid,))]
+
+    def _logged(self, table: str, fid: str | None = None, event_id: str | None = None) -> list[dict]:
+        where, params = ("farmer_id=?", (fid,)) if fid else ("event_id=?", (event_id,))
+        return [json.loads(r["data"]) for r in self._rows(f"SELECT data FROM {table} WHERE {where} ORDER BY at, event_id", params)]
+
+    def _log_event(self, ev: dict) -> None:
+        self._exec("INSERT OR REPLACE INTO mock_trust_ai_events(event_id, farmer_id, at, data) VALUES(?,?,?,?)",
+                   (ev["event_id"], ev["farmer_id"], ev.get("occurred_at") or "", json.dumps(ev, ensure_ascii=False)))
+
+    # -- add, edit, remove -------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _mobile(phone: str) -> str:
+        """A real farmer's number: an Indian mobile, 10 digits starting 6 to 9 (empty is allowed: then no call)."""
+        digits = clean_phone(phone)
+        if digits and digits[0] not in "6789":
+            raise ValueError("phone number must be an Indian mobile (10 digits starting with 6, 7, 8 or 9)")
+        return digits
+
+    def add_farmer(self, name: str, village: str, district: str = "", phone: str = "", language: str = "kn",
+                   consent: bool = False) -> dict:
+        """A farmer typed in the form. Their farm, crop and advisory start as a copy of the first demo farmer's; the advisory
+        starts as a draft, so it must be approved before it is ever read out."""
+        name, village, district = (str(x or "").strip()[:60] for x in (name, village, district))
+        if not name or not village:
+            raise ValueError("name and village are required")
+        if re.search(r"\d", name):
+            raise ValueError("a name must not contain digits")
+        if language not in LANGUAGES:
+            raise ValueError("language must be one of kn, hi, te, en")
+        digits = self._mobile(phone)
+        with self.lock:                     # never reuse an id: a removed farmer's history must not carry over
+            used = set(self.farmers) | {r["farmer_id"] for r in self._rows("SELECT DISTINCT farmer_id FROM visits")} \
+                | {r["farmer_id"] for r in self._rows("SELECT DISTINCT farmer_id FROM mock_trust_ai_events")}
+            n = len(self.demo) + 1
+            while f"TA-F{n:03d}" in used:
+                n += 1
+            fid = f"TA-F{n:03d}"
+            base = next(iter(self.demo.values()))
+            gps = self._geocode(village, district)
+            self._seed(base, farmer_id=fid, name=name, ids=(f"TA-P{n:03d}", f"TA-C{n:03d}", f"RX-{n:03d}"), phone=digits,
+                       language=language, consent=consent, advisory_status="draft", is_demo=False,
+                       place={"village": village, "district": district or base["location"]["district"], "taluk": ""}, gps=gps)
+        return {"farmer_id": fid, "name": name}
+
+    def update_farmer(self, fid: str, values: dict) -> dict:
+        rec = self._record(fid)
+        if not rec:
+            raise KeyError(fid)
+        by_table: dict[str, dict] = {}
+        for path, value in (values or {}).items():
+            if path not in _EDIT:
+                raise ValueError(f"{path} cannot be edited here")
+            table, col = path.split(".")
+            by_table.setdefault(table, {})[col] = clean_value(_EDIT[path], value)
+        keys = {"farmers": ("farmer_id", fid), "farms": ("farm_id", rec["farm"]["plot_id"]),
+                "crop_cycles": ("cycle_id", rec["crop_cycle"]["cycle_id"])}
+        for table, row in by_table.items():
+            key, key_value = keys[table]
+            if not key_value:
+                raise ValueError(f"this farmer has no {table[:-1].replace('_', ' ')} to edit")
+            self._upsert(table, {key: key_value, **row})
+        self._weather_cache.pop(fid, None)
+        return {"farmer_id": fid, "saved": sorted(values or {})}
+
+    def remove_farmer(self, fid: str) -> dict:
+        """Removes a farmer added in the form (demo farmers stay). Their visits and events stay in the history."""
+        rec = self._record(fid)
+        if not rec or not rec["added"]:
+            raise KeyError(fid)
+        cycles = [r["cycle_id"] for r in self._rows("SELECT cycle_id FROM crop_cycles WHERE farmer_id=?", (fid,))]
+        with self.lock:
+            for c in cycles:
+                self._exec("DELETE FROM crop_inputs WHERE cycle_id=?", (c,))
+            for table in ("advisories", "crop_cycles", "farms", "farmers"):
+                self._exec(f"DELETE FROM {table} WHERE farmer_id=?", (fid,))
+        return {"removed": fid}
+
+    def set_phone(self, fid: str, phone: str) -> dict:
+        if not self._record(fid):
+            raise KeyError(fid)
+        if fid in self.demo:
+            raise ValueError("demo farmers are only simulated and never get a phone: add a real farmer instead")
+        digits = self._mobile(phone)
+        self._upsert("farmers", {"farmer_id": fid, "phone": digits})
+        return {"farmer_id": fid, "phone_masked": mask_phone(digits)}
+
+    def _geocode(self, village: str, district: str) -> tuple[float, float] | None:
+        q = urllib.parse.urlencode({"name": village, "count": 10, "language": "en", "format": "json", "countryCode": "IN"})
+        try:
+            with self._open(urllib.request.Request(f"{GEOCODE}?{q}", headers={"User-Agent": "mock-trust-ai/1.0"}), timeout=10) as r:
+                results = json.load(r).get("results") or []
+        except Exception:
+            return None
+        d = _plain(district)
+        best = next((x for x in results if d and d in _plain(f"{x.get('admin2', '')} {x.get('admin3', '')}")), None)
+        best = best or (results[0] if results and not d else None)
+        return (round(float(best["latitude"]), 4), round(float(best["longitude"]), 4)) if best else None
+
+    # -- what the dashboard reads ------------------------------------------------------------------------------------------
+    def _days_after_planting(self, rec: dict) -> int | None:
+        try:
+            planted = datetime.fromisoformat(rec["crop_cycle"]["actual_planting_date"]).date()
+        except (KeyError, ValueError, TypeError):
+            return None
+        return (self._now().date() - planted).days
+
+    def summaries(self) -> list[dict]:
+        out = []
+        for fid in self.farmers:
+            rec = self._record(fid)
+            visits = self._visits(fid)
+            out.append({"farmer_id": fid, "name": rec["name"], "village": rec["location"]["village"],
+                        "survey_no": rec["location"]["survey_no"], "crop": rec["crop_cycle"]["crop"],
+                        "cycle_id": rec["crop_cycle"]["cycle_id"], "has_phone": bool(self._phone_for_call(rec)),
+                        "added": rec["added"], "last_visit": visits[-1]["completed_at"] if visits else ""})
+        return out
+
+    def farmer(self, fid: str) -> dict | None:
+        rec = self._record(fid)
+        if not rec:
+            return None
+        flat = {"farmers": {"name": rec["name"], "language": rec["language"], "consent": rec["consent"], "active": rec["active"],
+                            **{k: rec["location"][k] for k in ("village", "taluk", "district", "state")}, **rec["team"]},
+                "farms": self._one("SELECT * FROM farms WHERE farm_id=?", (rec["farm"]["plot_id"],)) or {},
+                "crop_cycles": self._one("SELECT * FROM crop_cycles WHERE cycle_id=?", (rec["crop_cycle"]["cycle_id"],)) or {}}
+        fields = []
+        for path, label, kind in EDIT_FIELDS:
+            table, col = path.split(".")
+            v = flat[table].get(col)
+            fields.append({"path": path, "label": label, "kind": kind, "value": "" if v is None else v})
+        phone = self._phone_for_call(rec)
+        rec.pop("_phone")
+        return {**rec, "phone_masked": mask_phone(phone), "days_after_planting": self._days_after_planting(rec),
+                "edit_fields": fields, "visits": self._visits(fid)[::-1],
+                "call_scenario": (self.demo.get(fid) or {}).get("call_scenario", "") if rec["is_demo"] else "",
+                "events": self._logged("mock_trust_ai_events", fid)[::-1],
+                "outcomes": self._logged("mock_trust_ai_outcomes", fid)[::-1]}
+
+    def weather(self, fid: str) -> dict:
+        """Today and the next 2 days at the farm's GPS point (Open-Meteo, best_match model). Cached for 30 minutes."""
+        rec = self._record(fid)
+        if not rec:
+            raise KeyError(fid)
+        lat, lon = rec["farm"]["lat"], rec["farm"]["lon"]
+        if lat is None or lon is None:
+            return {"available": False, "error": "no GPS for this farm"}
+        cached = self._weather_cache.get(fid)
+        if cached and self._now() - cached[0] < timedelta(minutes=30) and (cached[1].get("lat"), cached[1].get("lon")) == (lat, lon):
+            return cached[1]
+        q = urllib.parse.urlencode({
+            "latitude": lat, "longitude": lon, "timezone": "Asia/Kolkata", "forecast_days": 3, "models": "best_match",
+            "daily": "temperature_2m_min,temperature_2m_max,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,relative_humidity_2m_mean"})
+        try:
+            with self._open(urllib.request.Request(f"{OPEN_METEO}?{q}", headers={"User-Agent": "mock-trust-ai/1.0"}), timeout=15) as r:
+                d = json.load(r).get("daily", {})
+        except Exception as exc:
+            return {"available": False, "error": type(exc).__name__}
+        days = [{"date": d["time"][i], "temp_min": d["temperature_2m_min"][i], "temp_max": d["temperature_2m_max"][i],
+                 "rain_chance": d["precipitation_probability_max"][i], "rain_mm": d["precipitation_sum"][i],
+                 "wind_max": d["wind_speed_10m_max"][i], "humidity": d.get("relative_humidity_2m_mean", [None] * 3)[i]}
+                for i in range(len(d.get("time", [])))]
+        out = {"available": True, "source": "Open-Meteo", "model": "best_match", "fetched_at": self._stamp(), "lat": lat, "lon": lon,
+               "days": days, "weather_station": rec["weather_setup"]["weather_station"]}
+        self._weather_cache[fid] = (self._now(), out)
+        return out
+
+    # -- the triggers: visit done, advisory approved -----------------------------------------------------------------------
+    def complete_visit(self, fid: str, agronomist: str = "", observations: str = "") -> dict:
+        rec = self._record(fid)
+        if not rec:
+            raise KeyError(fid)
+        now = self._stamp()
+        visit = {"visit_id": "V-" + uuid.uuid4().hex[:8].upper(), "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"],
+                 "agronomist": (agronomist or rec["team"]["agronomist"]).strip()[:60], "observations": observations.strip()[:1000],
+                 "completed_at": now}
+        self._upsert("visits", {"visit_id": visit["visit_id"], "farmer_id": fid, "farm_id": rec["farm"]["plot_id"],
+                                "cycle_id": visit["cycle_id"], "visited_by": visit["agronomist"], "visited_on": now[:10],
+                                "observation": visit["observations"], "status": "done", "done_at": now})
+        event = {"event_id": "EV-" + uuid.uuid4().hex[:12].upper(), "type": "visit_completed", "occurred_at": now,
+                 "farmer_id": fid, "cycle_id": visit["cycle_id"], "visit_id": visit["visit_id"],
+                 "agronomist_name": visit["agronomist"], "delivery": "pending", "delivery_note": ""}
+        self._log_event(event)
+        self._deliver_later(event["event_id"])
+        return {"visit": visit, "event": event}
+
+    def save_advisory(self, fid: str, items: list, notes: str = "") -> dict:
+        """The advisory steps as typed. A change makes it a new draft version: it must be approved again before a call."""
+        rec = self._record(fid)
+        if not rec:
+            raise KeyError(fid)
+        clean = []
+        for i in items or []:
+            if not isinstance(i, dict):
+                continue
+            step = {k: str(i.get(k) or "").strip()[:160] for k in ("product", "dose", "method", "timing")}
+            if any(_PHONE_IN_TEXT.search(v) for v in step.values()):
+                raise ValueError("no phone numbers in an advisory")
+            if step["product"]:
+                clean.append(step)
+        if not clean:
+            raise ValueError("an advisory needs at least one step with a product")
+        notes = str(notes or "").strip()[:500]
+        if _PHONE_IN_TEXT.search(notes):
+            raise ValueError("no phone numbers in an advisory")
+        cur = rec["prescription"]
+        if cur and cur["items"] == clean and cur["notes"] == notes:
+            return cur
+        rx_id = cur["prescription_id"] if cur else "RX-" + fid.rsplit("-F", 1)[-1]
+        self._upsert("advisories", {"advisory_id": rx_id, "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"],
+                                    "items": json.dumps(clean, ensure_ascii=False), "notes": notes, "status": "draft",
+                                    "version": (cur["version"] + 1) if cur else 1, "approved_by": "", "approved_on": "",
+                                    "source": "connect"})
+        return self._record(fid)["prescription"]
+
+    def approve_advisory(self, fid: str, approved_by: str = "") -> dict:
+        rec = self._record(fid)
+        if not rec:
+            raise KeyError(fid)
+        rx = rec["prescription"]
+        if not rx or not rx["items"]:
+            raise ValueError("write the advisory steps first")
+        by = str(approved_by or rec["team"]["agronomist"] or "").strip()[:60]
+        if not by:
+            raise ValueError("who approves it? (the agronomist)")
+        self._upsert("advisories", {"advisory_id": rx["prescription_id"], "status": "approved", "approved_by": by,
+                                    "approved_on": self._now().date().isoformat()})
+        return self._record(fid)["prescription"]
+
+    def send_advisory(self, fid: str) -> dict:
+        """The approved advisory is ready: sends a signed 'prescription_approved' event to Agrythm Connect, which calls the
+        farmer with the advisory agent and reads it out."""
+        rec = self._record(fid)
+        if not rec:
+            raise KeyError(fid)
+        rx = rec["prescription"] or {}
+        if rx.get("status") != "approved" or not rx.get("items"):
+            raise ValueError("this farmer has no approved advisory: approve it first")
+        now = self._stamp()
+        event = {"event_id": "EV-" + uuid.uuid4().hex[:12].upper(), "type": "prescription_approved", "occurred_at": now,
+                 "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"], "prescription_id": rx["prescription_id"],
+                 "visit_id": "", "agronomist_name": rx.get("approved_by") or rec["team"]["agronomist"],
+                 "delivery": "pending", "delivery_note": ""}
+        self._log_event(event)
+        self._deliver_later(event["event_id"])
+        return {"event": event}
+
+    def resend(self, event_id: str) -> dict:
+        if not self._logged("mock_trust_ai_events", event_id=event_id):
+            raise KeyError(event_id)
+        self._deliver_later(event_id)
+        return {"event_id": event_id, "delivery": "pending"}
+
+    def _deliver_later(self, event_id: str) -> None:
+        if self.background:
+            threading.Thread(target=self.deliver, args=(event_id,), daemon=True).start()
+        else:
+            self.deliver(event_id)
+
+    def deliver(self, event_id: str) -> str:
+        """Sends the event to Agrythm Connect, signed. Records 'delivered', 'failed' or 'not sent' with a short reason."""
+        found = self._logged("mock_trust_ai_events", event_id=event_id)
+        if not found:
+            return "unknown event"
+        ev = found[0]
+        payload = {k: ev.get(k, "") for k in ("event_id", "type", "occurred_at", "farmer_id", "cycle_id", "visit_id",
+                                              "prescription_id", "agronomist_name")}
+        if not self.events_url:
+            status, note = "not sent", "CONNECT_EVENTS_URL is not set"
+        elif not self.secret:
+            status, note = "not sent", "TRUST_AI_WEBHOOK_SECRET is not set"
+        else:
+            body = json.dumps(payload).encode()
+            req = urllib.request.Request(self.events_url, data=body, method="POST",
+                                         headers={"Content-Type": "application/json", "X-TrustAI-Signature": sign(self.secret, body)})
+            try:
+                with self._open(req, timeout=20) as r:
+                    status, note = "delivered", f"HTTP {r.status}"
+            except urllib.error.HTTPError as exc:
+                status, note = "failed", f"HTTP {exc.code}"
+            except Exception as exc:
+                status, note = "failed", type(exc).__name__
+        ev.update({"delivery": status, "delivery_note": note, "delivered_at": self._stamp()})
+        self._log_event(ev)
+        return status
+
+    # -- the API Agrythm Connect uses ---------------------------------------------------------------------------------------
+    def authorized(self, header: str) -> bool:
+        if not self.token:
+            return True
+        sent = header[7:].strip() if header.lower().startswith("bearer ") else ""
+        return bool(sent) and hmac.compare_digest(sent.encode(), self.token.encode())
+
+    def context(self, fid: str) -> dict | None:
+        """Everything Agrythm Connect may use for a call, for this farmer's current crop cycle. The only place the phone leaves."""
+        rec = self._record(fid)
+        if not rec:
+            return None
+        visits = self._visits(fid)
+        return {"farmer": {"farmer_id": fid, "name": rec["name"], "language": rec["language"], "phone": self._phone_for_call(rec),
+                           "consent": rec["consent"], "active": rec["active"], "is_demo": rec["is_demo"],
+                           # demo farmers only: which result their simulated call gives (demo_data.json call_scenario)
+                           "call_scenario": (self.demo.get(fid) or {}).get("call_scenario", "") if rec["is_demo"] else ""},
+                "location": rec["location"], "farm": rec["farm"], "crop_cycle": rec["crop_cycle"], "team": rec["team"],
+                "prescription": rec["prescription"], "last_visit": visits[-1] if visits else None,
+                "context_version": self._stamp()}
+
+    def record_outcome(self, data: dict) -> dict:
+        """Agrythm Connect's result for one call. Kept and shown on the farmer's timeline. Phone numbers are refused."""
+        if not isinstance(data, dict) or not data.get("farmer_id") or not data.get("event_id"):
+            raise ValueError("farmer_id and event_id are required")
+        text = " ".join(str(data.get(k) or "") for k in ("summary", "farmer_issue", "next_action"))
+        if _PHONE_IN_TEXT.search(text):
+            raise ValueError("an outcome must not carry a phone number")
+        row = {k: data.get(k) for k in ("event_id", "cycle_id", "farmer_id", "call_type", "status", "outcome",
+                                        "acknowledged", "farmer_issue", "callback_time", "summary", "next_action",
+                                        "call_id", "at")}
+        row["received_at"] = self._stamp()
+        self._exec("INSERT OR REPLACE INTO mock_trust_ai_outcomes(event_id, farmer_id, at, data) VALUES(?,?,?,?)",
+                   (row["event_id"], row["farmer_id"], row["received_at"], json.dumps(row, ensure_ascii=False)))
+        return {"ok": True}

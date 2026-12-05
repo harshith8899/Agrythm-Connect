@@ -157,7 +157,8 @@ def test_the_mail_status_never_shows_a_key_or_a_full_address(tmp_path):
     s = DashboardService(str(tmp_path / "m.db"), dialler=MockDialler(), mailer=ResendMailer("re_secret"),
                          env={"GATE0_WEATHER": "mock", "GATE0_MAIL_TEST_TO": "Tester@Example.com"}, now=lambda: T0)
     m = s.mail_status()
-    assert m == {"provider": "Resend", "live": True, "test_to": "t***@example.com", "test_mode": True}
+    assert m == {"provider": "Resend", "live": True, "test_to": "t***@example.com", "test_mode": True,
+                 "whatsapp": {"provider": "not configured", "live": False, "test_to": "", "test_mode": False}}
     assert "re_secret" not in str(m) and "tester@example.com" not in str(m)
 
 

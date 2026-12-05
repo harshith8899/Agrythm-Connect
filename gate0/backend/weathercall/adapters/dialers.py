@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from ..contracts import ProviderCallResult
+from ..contracts import AttemptStatus, ProviderCallResult
 from .mock import MockTelephony
 from .sarvam_agent import BASE, SarvamAgentTelephony, _result_from, to_e164
 from .sarvam_campaign import scrub
@@ -84,6 +84,7 @@ class MockDialler:
 class SarvamDialler(SarvamAgentTelephony):
     mode = "Sarvam"
     live = True
+    output_vars = OUTPUT_VARS                            # the agent's output variables to read back after a call
 
     def __init__(self, env: dict | None = None, **kw):
         super().__init__(env=env, **kw)
@@ -205,7 +206,7 @@ class SarvamDialler(SarvamAgentTelephony):
                 "filter_conditions": filters, "limit": 5})
             items = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.app}/attempts?{q}").get("items", [])
             item = next((i for i in items if i.get(key) == attempt_id), {})
-            got = {k: scrub((item.get("agent_variables") or {}).get(k)) for k in OUTPUT_VARS}
+            got = {k: scrub((item.get("agent_variables") or {}).get(k)) for k in self.output_vars}
             if got.get("call_summary"):
                 got["transcript"] = self._transcript(item.get("interaction_id"))
                 return got
@@ -232,3 +233,64 @@ def make_dialler(env: dict | None = None):
         except ValueError as exc:
             return MockDialler(), f"Sarvam is not configured yet, using mock ({exc})"
     return MockDialler(), "GATE0_TELEPHONY is not sarvam_agent, using mock"
+
+
+# ---- call 01: visit acknowledgement (Connect 2.0) --------------------------------------------------------------------
+VISIT_OUTPUT_VARS = ("call_summary", "acknowledged", "farmer_issue", "callback_time")
+
+
+class MockVisitDialler(MockDialler):
+    """Simulated visit acknowledgement call: picked up, the farmer acknowledges and reports nothing new."""
+
+    def outputs(self, attempt_id: str) -> dict:
+        return {"call_summary": "(simulated) the farmer heard the message of this advisory call and said they understood.",
+                "acknowledged": "yes", "farmer_issue": "", "callback_time": "",
+                "transcript": [{"speaker": "Agent", "text": "(simulated call, no real conversation)"}]}
+
+
+class ScenarioVisitDialler(MockVisitDialler):
+    """A demo (test) farmer's visit or advisory call: never a real call. Each demo farmer gives one of the four standard
+    outcomes, chosen in Trust AI (demo_data.json call_scenario), so every outcome can be tried without a phone ringing."""
+    SCENARIOS = {
+        "completed": (AttemptStatus.ANSWERED, {"acknowledged": "yes", "call_summary": "(simulated) The farmer heard the message and understood."}),
+        "no_answer": (AttemptStatus.NO_ANSWER, {}),
+        "farmer_issue": (AttemptStatus.ANSWERED, {"acknowledged": "yes", "farmer_issue": "(simulated) Leaves are turning yellow in one corner.",
+                                                  "call_summary": "(simulated) The farmer reported a new problem in the field."}),
+        "callback": (AttemptStatus.ANSWERED, {"acknowledged": "", "callback_time": "17:00",
+                                              "call_summary": "(simulated) The farmer was busy and asked to be called at 5 PM."}),
+    }
+
+    def __init__(self, scenario: str = "completed"):
+        super().__init__()
+        self.scenario = scenario if scenario in self.SCENARIOS else "completed"
+
+    def place(self, phone: str, language_name: str, variables: dict):
+        status = self.SCENARIOS[self.scenario][0]
+        return ProviderCallResult(status, provider_call_id="SIM-" + self.scenario, duration_s=30 if status is AttemptStatus.ANSWERED else 0)
+
+    def outputs(self, attempt_id: str) -> dict:
+        out = {"acknowledged": "", "farmer_issue": "", "callback_time": "", "call_summary": "",
+               "transcript": [{"speaker": "Agent", "text": "(simulated call for a demo farmer, no real conversation)"}]}
+        return {**out, **self.SCENARIOS[self.scenario][1]}
+
+
+class SarvamVisitDialler(SarvamDialler):
+    """The visit acknowledgement call goes through its own Sarvam agent (its own prompt and variables), so the weather
+    agent is never changed by it. SARVAM_VISIT_APP_ID and SARVAM_VISIT_APP_VERSION pick it; the rest of the Sarvam
+    settings (org, workspace, connection, number, key) are shared. Setup: docs/SARVAM_VISIT_AGENT.md."""
+    mode = "Sarvam (visit agent)"
+    output_vars = VISIT_OUTPUT_VARS
+
+
+def make_visit_dialler(env: dict | None = None):
+    e = env if env is not None else os.environ
+    if e.get("GATE0_TELEPHONY") != "sarvam_agent":
+        return MockVisitDialler(), "GATE0_TELEPHONY is not sarvam_agent: visit calls are simulated"
+    app = (e.get("SARVAM_VISIT_APP_ID") or "").strip()
+    if not app:
+        return MockVisitDialler(), "SARVAM_VISIT_APP_ID is not set: visit calls are simulated"
+    try:
+        return SarvamVisitDialler(env={**e, "SARVAM_APP_ID": app,
+                                       "SARVAM_APP_VERSION": e.get("SARVAM_VISIT_APP_VERSION") or "1"}), ""
+    except ValueError as exc:
+        return MockVisitDialler(), f"Sarvam is not configured: visit calls are simulated ({exc})"
