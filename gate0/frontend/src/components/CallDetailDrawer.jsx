@@ -212,9 +212,15 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
   const fallbackError = caseDetail?.fallback_error || call.fallback_error || '';
   const stopRequested = Boolean(caseDetail?.stop_request || caseDetail?.stop_requested || call.stop_requested || (call.stop_calls_requested === 'yes'));
   const stopApproved = Boolean((caseDetail?.stop_request?.status === 'approved') || caseDetail?.stop_approved || call.stop_approved);
-  const linkedCallbackId = caseDetail?.linked_callbacks?.[0]?.case_id || caseDetail?.linked_callback_id || call.linked_callback_id || '';
+  const linkedCallbacks = Array.isArray(caseDetail?.linked_callbacks)
+    ? caseDetail.linked_callbacks
+    : (Array.isArray(call?.linked_callbacks) ? call.linked_callbacks : []);
+  const scheduledLinkedCb = linkedCallbacks.find((cb) => cb.call_state === 'S01') || linkedCallbacks[0];
+  const linkedCallbackId = scheduledLinkedCb?.case_id || caseDetail?.linked_callback_id || call.linked_callback_id || '';
   const parentCaseId = caseDetail?.parent_case_id || call.parent_case_id || '';
-  const isChildCallback = Boolean(parentCaseId) || String(call.call_id || '').startsWith('CB-');
+  const cancellableCallbackId = (currentState === 'S01' && (Boolean(parentCaseId) || String(call.call_id || '').startsWith('CB-')))
+    ? call.call_id
+    : (scheduledLinkedCb?.call_state === 'S01' ? scheduledLinkedCb.case_id : '');
   const isAssignedOwner = Boolean(assignedOwner && currentActor && assignedOwner === currentActor);
   const stateHistory = Array.isArray(caseDetail?.history) ? caseDetail.history : [];
   const assignmentHistory = Array.isArray(caseDetail?.assignment_history) ? caseDetail.assignment_history : [];
@@ -384,16 +390,6 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
               <span className="font-mono font-bold text-sm text-slate-900">
                 {call.call_id}
               </span>
-              {currentState && (
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getCallStateBadgeClass(currentState)}`}>
-                  {currentState}{currentStateName ? ` — ${currentStateName}` : ''}
-                </span>
-              )}
-              {currentOutcome && (
-                <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${getOutcomeBadgeClass(currentOutcome)}`}>
-                  Outcome: {currentOutcome}
-                </span>
-              )}
               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
                 {call.displayDateTime || call.call_timestamp || 'Active Call'}
               </span>
@@ -431,9 +427,11 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
                   <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${getCallStateBadgeClass(currentState)}`}>
                     {currentState ? `${currentState} — ${currentStateName}` : 'Unmigrated'}
                   </span>
-                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${getOutcomeBadgeClass(currentOutcome)}`}>
-                    Outcome: {currentOutcome || 'Pending / None'}
-                  </span>
+                  {currentOutcome && (
+                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${getOutcomeBadgeClass(currentOutcome)}`}>
+                      Outcome: {currentOutcome}
+                    </span>
+                  )}
                 </div>
               </div>
               <div className="text-right text-[11px] text-slate-500">
@@ -680,7 +678,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
                   </div>
                 )}
 
-                {currentState === 'S01' && isChildCallback && (isOpsManager || isAssignedOwner) && (
+                {cancellableCallbackId && (isOpsManager || isAssignedOwner) && (
                   <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row gap-2">
                     <input
                       type="text"
@@ -693,7 +691,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
                       type="button"
                       disabled={actionBusy || !cancelReason.trim()}
                       onClick={() => runCaseAction(
-                        () => cancelCallbackCase(call.call_id, { reason: cancelReason.trim() })
+                        () => cancelCallbackCase(cancellableCallbackId, { reason: cancelReason.trim() })
                           .then(() => { setCancelReason(''); }),
                         'Scheduled callback cancelled (S14)'
                       )}
@@ -971,7 +969,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
                     Understood: {call.understood_weather}
                   </span>
                 )}
-                {call.stop_calls_requested === 'yes' && (
+                {call.stop_calls_requested === 'yes' && !stopRequested && !stopApproved && (
                   <span className="px-2.5 py-0.5 rounded-full border bg-rose-50 border-rose-200 text-rose-700 font-semibold">
                     Asked to stop calls
                   </span>

@@ -93,7 +93,18 @@ export const TopFilterBar = ({
     { id: 'yesterday', label: 'Yesterday' },
   ];
 
-  const statuses = ['All Status', 'In Call', 'In Queue', 'Completed', 'Callback Scheduled', 'Callback Requested', 'Callback Missed', 'Callback Done', 'Retrying', 'Not Confirmed', 'Declined', 'Unanswered', 'Failed', 'Needs Attention', 'Skipped'];
+  // Distinct follow-up/exception groups not covered 1-to-1 by a single S01-S14 state
+  const distinctGroups = [
+    'Callback Scheduled',
+    'Callback Requested',
+    'Callback Missed',
+    'Callback Done',
+    'Not Confirmed',
+    'Declined',
+    'Needs Attention',
+    'Skipped',
+  ];
+  const isKpiGroupAlias = ['Completed', 'Retrying', 'Unanswered', 'Failed', 'In Call', 'In Queue'].includes(statusFilter);
 
   const box = 'flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-50 border border-slate-200/80 rounded-xl text-xs min-w-0';
   const select = 'bg-transparent text-xs font-medium text-slate-700 focus:outline-hidden cursor-pointer w-full min-w-0 sm:w-auto';
@@ -182,10 +193,11 @@ export const TopFilterBar = ({
                 <option key={st.id} value={st.id}>{st.id} — {st.label}</option>
               ))}
             </optgroup>
-            <optgroup label="Legacy Status Filters">
-              {statuses.filter((s) => s !== 'All Status').map((s) => (
+            <optgroup label="Follow-up &amp; Exception Groups">
+              {distinctGroups.map((s) => (
                 <option key={s} value={s}>{s}</option>
               ))}
+              {isKpiGroupAlias && <option value={statusFilter}>{statusFilter}</option>}
             </optgroup>
           </select>
         </div>
