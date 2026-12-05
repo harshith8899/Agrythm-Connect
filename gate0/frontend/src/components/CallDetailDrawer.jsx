@@ -159,7 +159,6 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
   const [eligibleOwners, setEligibleOwners] = useState([]);
   const [assignOpen, setAssignOpen] = useState(false);
   const [ownerInput, setOwnerInput] = useState('');
-  const [assignReason, setAssignReason] = useState('');
   const [resolutionNote, setResolutionNote] = useState('');
   const [verifyChecked, setVerifyChecked] = useState(false);
   const [verificationNote, setVerificationNote] = useState('');
@@ -220,7 +219,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
     selectedNewOwner !== assignedOwner &&
     ownerOptions.some((o) => o.owner === selectedNewOwner)
   );
-  const canSaveAssign = !actionBusy && isEligibleNewOwner && Boolean(assignReason.trim());
+  const canSaveAssign = !actionBusy && isEligibleNewOwner;
   const stateUpdatedAt = caseDetail?.updated_at || caseDetail?.state_updated_at || call.state_updated_at || '';
   const fallbackStatus = caseDetail?.fallback_status || call.fallback_status || '';
   const fallbackError = caseDetail?.fallback_error || call.fallback_error || '';
@@ -474,7 +473,6 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
                       setActionError('');
                       setActionSuccess('');
                       setOwnerInput('');
-                      setAssignReason('');
                       setAssignOpen(true);
                     }}
                     className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-trust-navy text-xs font-semibold hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
@@ -492,52 +490,35 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
                     runCaseAction(
                       () => assignCase(call.call_id, {
                         owner: selectedNewOwner,
-                        reason: assignReason.trim(),
+                        reason: assignedOwner ? 'Owner changed' : 'Owner assigned',
                         role: ownerOptions.find((o) => o.owner === selectedNewOwner)?.role || 'ops_manager',
                       }).then(() => {
                         setAssignOpen(false);
                         setOwnerInput('');
-                        setAssignReason('');
                       }),
                       `Assigned case to ${selectedNewOwner}`
                     );
                   }}
                   className="space-y-2.5 pt-2 border-t border-slate-200/80"
                 >
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <label htmlFor="assign-owner-select" className="block text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-                        New Owner
-                      </label>
-                      <select
-                        id="assign-owner-select"
-                        value={ownerInput}
-                        onChange={(e) => setOwnerInput(e.target.value)}
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800"
-                        aria-label="Select new case owner"
-                      >
-                        <option value="">Select owner...</option>
-                        {ownerOptions.map((o) => (
-                          <option key={o.owner} value={o.owner} disabled={o.owner === assignedOwner}>
-                            {o.owner} ({o.role}){o.owner === assignedOwner ? ' — current' : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="space-y-1">
-                      <label htmlFor="assign-reason-input" className="block text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-                        Reason <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        id="assign-reason-input"
-                        type="text"
-                        required
-                        value={assignReason}
-                        onChange={(e) => setAssignReason(e.target.value)}
-                        placeholder="Enter assignment reason..."
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800"
-                      />
-                    </div>
+                  <div className="space-y-1">
+                    <label htmlFor="assign-owner-select" className="block text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                      New Owner
+                    </label>
+                    <select
+                      id="assign-owner-select"
+                      value={ownerInput}
+                      onChange={(e) => setOwnerInput(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800"
+                      aria-label="Select new case owner"
+                    >
+                      <option value="">Select owner...</option>
+                      {ownerOptions.map((o) => (
+                        <option key={o.owner} value={o.owner} disabled={o.owner === assignedOwner}>
+                          {o.owner} ({o.role}){o.owner === assignedOwner ? ' — current' : ''}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                   {actionError && (
                     <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
@@ -552,7 +533,6 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
                       onClick={() => {
                         setAssignOpen(false);
                         setOwnerInput('');
-                        setAssignReason('');
                         setActionError('');
                       }}
                       className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
