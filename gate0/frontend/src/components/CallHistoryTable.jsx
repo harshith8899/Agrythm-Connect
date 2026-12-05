@@ -437,7 +437,7 @@ export const CallHistoryTable = ({
               <th className="px-3.5 py-3 whitespace-nowrap min-w-[195px]">Weather</th>
               <th className="px-3.5 py-3 whitespace-nowrap text-center min-w-[90px]">Attempts</th>
               <th className="px-3.5 py-3 whitespace-nowrap text-center min-w-[75px]">Duration</th>
-              <th className="px-3.5 py-3 whitespace-nowrap min-w-[235px]">Call State &amp; Outcome</th>
+              <th className="px-3.5 py-3 whitespace-nowrap min-w-[295px]">Call State &amp; Outcome</th>
               <th className="px-3.5 py-3 whitespace-nowrap min-w-[245px]">Status & Disposition</th>
               <th className="px-3.5 py-3 whitespace-nowrap text-right min-w-[130px]">Action</th>
             </tr>
@@ -516,8 +516,8 @@ export const CallHistoryTable = ({
                   </td>
 
                   {/* ACK-76 Call State (S01-S14), Separate ACK-75 Outcome & Owner */}
-                  <td className="px-3.5 py-2.5 whitespace-nowrap align-middle min-w-[235px]">
-                    <div className="flex items-center gap-1.5 flex-wrap">
+                  <td className="px-3.5 py-2.5 whitespace-nowrap align-middle min-w-[295px]">
+                    <div className="flex items-center gap-1.5 flex-nowrap">
                       {call.call_state ? (
                         <span
                           className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${getCallStateBadgeClass(call.call_state)}`}
