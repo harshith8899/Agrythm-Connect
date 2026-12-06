@@ -98,3 +98,64 @@ def build_email(name: str, place: str, weather: dict, kind: str, callback_time: 
 
 def has_full_weather(weather: dict) -> bool:
     return all(weather.get(k) not in (None, "") for k in ("temp_min", "temp_max", "wind", "rain", "humidity"))
+
+
+# -- WhatsApp (ACK-71): the same facts as the email, as the values of an approved template ------------------------------
+# Template text to submit (Utility category). {{1}} name, {{2}} place, {{3}} to {{7}} the weather, {{8}} the callback time.
+WHATSAPP_TEMPLATE_TEXT = {
+    KIND_WEATHER: "Hello {{1}}, thank you for speaking with us today. Today's weather for {{2}}: temperature {{3}} to "
+                  "{{4}} degrees Celsius, wind up to {{5}} km/h, chance of rain {{6}} percent, humidity {{7}} percent. "
+                  "Team Agrythm",
+    KIND_MISSED: "Hello {{1}}, we tried to call you today but could not reach you. Today's weather for {{2}}: temperature "
+                 "{{3}} to {{4}} degrees Celsius, wind up to {{5}} km/h, chance of rain {{6}} percent, humidity {{7}} "
+                 "percent. Team Agrythm",
+    KIND_CALLBACK_WEATHER: "Hello {{1}}, thank you for speaking with us at {{8}}. Today's weather for {{2}}: temperature "
+                           "{{3}} to {{4}} degrees Celsius, wind up to {{5}} km/h, chance of rain {{6}} percent, humidity "
+                           "{{7}} percent. Team Agrythm",
+    KIND_CALLBACK_MISSED: "Hello {{1}}, we called you back at {{8}} as you asked, but could not reach you. Today's weather "
+                          "for {{2}}: temperature {{3}} to {{4}} degrees Celsius, wind up to {{5}} km/h, chance of rain "
+                          "{{6}} percent, humidity {{7}} percent. Team Agrythm",
+}
+
+
+def whatsapp_values(name: str, place: str, weather: dict, kind: str, callback_time: str = "") -> list[str]:
+    """The template's variables in order ({{1}}, {{2}}, ...), for WHATSAPP_TEMPLATE_TEXT[kind]. Only the weather facts."""
+    if kind not in KINDS:
+        raise ValueError(f"unknown message kind {kind!r}")
+    f = _fields(name, place, weather, callback_time)
+    values = [f["name"], f["place"], f["tmin"], f["tmax"], f["wind"], f["rain"], f["humidity"]]
+    if kind in (KIND_CALLBACK_WEATHER, KIND_CALLBACK_MISSED):
+        values.append(f["time"])
+    return [str(v) for v in values]
+
+
+# -- WhatsApp after the Trust AI calls (visit acknowledgement and advisory), real farmers only ----------------------------
+KIND_VISIT = "visit_acknowledgement"
+KIND_ADVISORY = "advisory"
+TRUST_AI_TEMPLATE_TEXT = {
+    # {{1}} name, {{2}} agronomist, {{3}} crop, {{4}} visit date
+    KIND_VISIT: "Hello {{1}}, {{2}} from Agrythm visited your {{3}} field on {{4}}. Your crop advisory is being prepared "
+                "and we will send it to you soon. Team Agrythm",
+    # {{1}} name, {{2}} crop, {{3}} agronomist, {{4}} the approved steps in short (product, dose, method, timing)
+    KIND_ADVISORY: "Hello {{1}}, here is the advisory for your {{2}} crop, approved by {{3}}: {{4}} Please follow it as "
+                   "advised. For any doubt, please contact your agronomist. Team Agrythm",
+}
+
+
+def _one_line(text: str, limit: int) -> str:
+    """WhatsApp template values may not hold line breaks, tabs or long runs of spaces: one tidy line, cut to the limit."""
+    t = " ".join(str(text or "").split())
+    return t if len(t) <= limit else t[: limit - 3].rstrip() + "..."
+
+
+def trust_ai_whatsapp_values(kind: str, name: str, crop: str, agronomist: str, visit_date: str = "",
+                             advisory_text: str = "") -> list[str]:
+    """The template's variables in order, for TRUST_AI_TEMPLATE_TEXT[kind]. The advisory text is the approved one only."""
+    crop, agronomist = crop or "crop", agronomist or "your agronomist"
+    if kind == KIND_VISIT:
+        return [_one_line(name, 60), _one_line(agronomist, 60), _one_line(crop, 40), _one_line(visit_date, 20)]
+    if kind == KIND_ADVISORY:
+        if not str(advisory_text or "").strip():
+            raise ValueError("no approved advisory to send")
+        return [_one_line(name, 60), _one_line(crop, 40), _one_line(agronomist, 60), _one_line(advisory_text, 700)]
+    raise ValueError(f"unknown message kind {kind!r}")

@@ -24,9 +24,10 @@ from datetime import date, datetime, time as dtime, timedelta
 from pathlib import Path
 from typing import Callable
 
-from .adapters.dialers import OUTPUT_VARS, make_dialler
+from .adapters.dialers import OUTPUT_VARS, MockDialler, make_dialler
 from .adapters.local import SQLiteLedger
 from .adapters.mailer import MailNotConfigured, make_mailer
+from .adapters.msg91_whatsapp import make_whatsapp, to_msisdn
 from .adapters.translate import TranslateError, make_translator, script_language
 from .adapters.mock import MockVoice, MockWeather
 from .adapters.weatherapi import geocode, make_weather
@@ -36,12 +37,18 @@ from .adapters.sarvam_campaign import IST, scrub
 from .adapters.sheet import _ALIASES, _LANG, _key, _read_rows, load_farmers
 from .adapters.weather_store import StoredWeather
 from .config import Settings
-from .db import IntegrityError, OperationalError, connect, table_columns
-from .contracts import (AttemptStatus, CallAttempt, CallRequest, FarmerContext, FarmerDayResult, Language,
-                        ProviderCallResult)
+from .db import (
+    IntegrityError, OperationalError, classify_call_outcome, connect, migrate_call_outcomes,
+    table_columns, validate_outcome,
+)
+from .call_states import CallStateStore, callback_case_id, migrate_call_states
+from .contracts import (
+    AttemptStatus, CallAttempt, CallOutcome, CallRequest, CallState, FarmerContext, FarmerDayResult,
+    Language, ProviderCallResult, parse_call_state,
+)
 from .engine import Ports, final_result, prepare_call
 from .messages import (KIND_CALLBACK_MISSED, KIND_CALLBACK_WEATHER, KIND_MISSED, KIND_WEATHER, build_email,
-                       has_full_weather)
+                       has_full_weather, whatsapp_values)
 from .script import format_now, weather_variables
 
 CALL_FROM, CALL_TO = dtime(5, 0), dtime(22, 0)   # callbacks only inside these hours (IST), set by the team on 5 Nov
@@ -67,10 +74,15 @@ CREATE TABLE IF NOT EXISTS dash_farmers(
 CREATE TABLE IF NOT EXISTS dash_results(
   farmer_id TEXT, call_date TEXT, status TEXT, note TEXT, weather TEXT, attempt_id TEXT, mode TEXT, language TEXT,
   duration_s INT, call_summary TEXT, callback_time TEXT, understood_weather TEXT, stop_calls_requested TEXT,
-  transcript TEXT, updated_at TEXT, PRIMARY KEY(farmer_id, call_date));
+  transcript TEXT, updated_at TEXT,
+  outcome TEXT CHECK (outcome IS NULL OR outcome IN ('Completed', 'Follow-up Required', 'Human Escalation', 'Unresolved')),
+  call_state TEXT CHECK (call_state IS NULL OR call_state IN ('S01', 'S02', 'S03', 'S04', 'S05', 'S06', 'S07', 'S08', 'S09', 'S10', 'S11', 'S12', 'S13', 'S14')),
+  PRIMARY KEY(farmer_id, call_date));
 CREATE TABLE IF NOT EXISTS dash_callbacks(
   farmer_id TEXT, due_at TEXT, source_date TEXT, status TEXT, note TEXT, attempt_id TEXT, call_summary TEXT,
-  understood_weather TEXT, requested_text TEXT, updated_at TEXT, reschedules INT DEFAULT 0, PRIMARY KEY(farmer_id, due_at));
+  understood_weather TEXT, requested_text TEXT, updated_at TEXT, reschedules INT DEFAULT 0,
+  call_state TEXT CHECK (call_state IS NULL OR call_state IN ('S01', 'S02', 'S03', 'S04', 'S05', 'S06', 'S07', 'S08', 'S09', 'S10', 'S11', 'S12', 'S13', 'S14')),
+  PRIMARY KEY(farmer_id, due_at));
 CREATE TABLE IF NOT EXISTS dash_stops(farmer_id TEXT, call_date TEXT, PRIMARY KEY(farmer_id, call_date));
 CREATE TABLE IF NOT EXISTS dash_declines(farmer_id TEXT, call_date TEXT, PRIMARY KEY(farmer_id, call_date));
 CREATE TABLE IF NOT EXISTS dash_tests(
@@ -193,6 +205,10 @@ def _error_detail(exc: BaseException) -> str:
     return f"{name} (errno {errno})" if isinstance(errno, int) else name
 
 
+SIM_PHONE = "0000000000"     # placeholder number of a demo (test) farmer's copy: never dialled, see DashboardService._place
+SIMULATED = "trust_ai_demo"  # dash_farmers.source of a demo Trust AI farmer: every call to them is simulated
+
+
 class DBFarmers:
     """FarmerSource over the imported farmers: the shape a real backend adapter would have."""
 
@@ -201,8 +217,13 @@ class DBFarmers:
 
     def list_callable_ids(self, call_date: date) -> list[str]:
         with self.lock:
-            return [r[0] for r in self.db.execute("SELECT farmer_id FROM dash_farmers WHERE farmer_id NOT IN "
-                                                  "(SELECT farmer_id FROM dash_paused) ORDER BY farmer_id")]
+            # a Trust AI farmer's copy (source 'trust_ai') is only for calls placed by hand: never in the daily run
+            return [r[0] for r in self.db.execute(
+                "SELECT farmer_id FROM dash_farmers WHERE COALESCE(source,'') NOT LIKE 'trust_ai%' "
+                "AND farmer_id NOT IN (SELECT farmer_id FROM dash_paused) "
+                "AND farmer_id NOT IN (SELECT farmer_id FROM stop_call_requests WHERE status IN ('pending_approval', 'approved')) "
+                "ORDER BY farmer_id"
+            )]
 
     def get_context(self, farmer_id: str) -> FarmerContext | None:
         with self.lock:
@@ -215,19 +236,25 @@ class DBFarmers:
 
 class DashboardService:
     def __init__(self, db_path: str, weather=None, dialler=None, note: str = "", env: dict | None = None,
-                 now: Callable[[], datetime] | None = None, mailer=None, translator=None):
+                 now: Callable[[], datetime] | None = None, mailer=None, translator=None, whatsapp=None,
+                 fallback_sender=None):
         import os
         self.db_path = db_path
         self._now = now or (lambda: datetime.now(IST))
         self.db = connect(db_path, check_same_thread=False)
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
         self.db.executescript(_SCHEMA)
+        migrate_call_outcomes(self.db)
+        self.state_store = CallStateStore(self.db, self.lock, now_fn=self._now)
+        self.migration_report = migrate_call_states(self.db, now=self._now())
         if "reschedules" not in table_columns(self.db, "dash_callbacks"):      # databases made before the reschedule limit
             self.db.execute("ALTER TABLE dash_callbacks ADD COLUMN reschedules INT DEFAULT 0")
         if "hidden" not in table_columns(self.db, "dash_messages"):             # email log rows can be removed from the list
             self.db.execute("ALTER TABLE dash_messages ADD COLUMN hidden INT DEFAULT 0")
         if "email" not in table_columns(self.db, "dash_farmers"):               # databases made before email messages
             self.db.execute("ALTER TABLE dash_farmers ADD COLUMN email TEXT DEFAULT ''")
+        if "source" not in table_columns(self.db, "dash_farmers"):              # 'trust_ai': a copy kept for calls by hand
+            self.db.execute("ALTER TABLE dash_farmers ADD COLUMN source TEXT DEFAULT ''")
         # clean up any outbound calls mistakenly recorded in dash_incoming
         try:
             self.db.execute("DELETE FROM dash_incoming WHERE attempt_id IN (SELECT attempt_id FROM dash_results WHERE attempt_id IS NOT NULL AND attempt_id <> '') OR attempt_id IN (SELECT attempt_id FROM dash_tests WHERE attempt_id IS NOT NULL AND attempt_id <> '')")
@@ -237,9 +264,17 @@ class DashboardService:
         self.settings = Settings.from_env()
         self.dialler, self.note = (dialler, note) if dialler else make_dialler(env)
         self.mailer = mailer or make_mailer(env)
+        self._sim_dialler = MockDialler()                 # demo (test) farmers: their calls are always simulated
+        self.fallback_sender = fallback_sender
         self.translator = translator if translator is not None else make_translator(env)
         # testing: every farmer's message goes to this one address (as if it were that farmer's), with the farmer named in the subject
         self.mail_test_to = _clean_email((env if env is not None else os.environ).get("GATE0_MAIL_TEST_TO", ""))
+        # ACK-71: the message goes by WhatsApp first (MSG91), email if WhatsApp is off or fails. Testing: one number for all
+        self.whatsapp = whatsapp if whatsapp is not None else make_whatsapp(env)
+        try:
+            self.whatsapp_test_to = to_msisdn((env if env is not None else os.environ).get("GATE0_WHATSAPP_TEST_TO", ""))[2:]
+        except ValueError:
+            self.whatsapp_test_to = ""
         e = env if env is not None else os.environ
         self.real_weather = e.get("GATE0_WEATHER", "open_meteo") != "mock"
         self._weather = weather or (make_weather(e) if self.real_weather else MockWeather())
@@ -374,20 +409,16 @@ class DashboardService:
         return n
 
     def _is_paused(self, fid: str) -> bool:
-        with self.lock:
-            return self.db.execute("SELECT 1 FROM dash_paused WHERE farmer_id=?", (fid,)).fetchone() is not None
+        return self.state_store.is_suspended(fid)
 
-    def _note_stop(self, fid: str, day: date) -> None:
-        """'Stop calling me' on a second, different day stops the calls and tells a person (who updates consent)."""
+    def _note_stop(self, fid: str, day: date, case_id: str = "") -> None:
+        """Decision 8 & 11: Immediately suspend automated calls & pending callbacks on a stop request; require Operations approval."""
         with self.lock:
             self.db.execute("INSERT OR IGNORE INTO dash_stops VALUES(?,?)", (fid, day.isoformat()))
-            days = self.db.execute("SELECT COUNT(*) FROM dash_stops WHERE farmer_id=?", (fid,)).fetchone()[0]
-            new = days >= 2 and self.db.execute("INSERT OR IGNORE INTO dash_paused VALUES(?,?)",
-                                                (fid, self._now().isoformat(timespec="seconds"))).rowcount == 1
             self.db.commit()
-        if new:
-            self._alert("stop_calls", fid, "Asked to stop calling on two different days. Calls are stopped; "
-                                          "please check consent with the farmer and update it.")
+        cid = case_id or f"{fid}-{day.isoformat()}"
+        self.state_store.register_stop_request(fid, cid, requested_by="farmer")
+        self._alert("stop_calls", fid, "Farmer requested permanent stop of calls. Calls immediately suspended pending Operations approval.")
 
     def _note_decline(self, fid: str, day: date) -> None:
         """'I don't need this': no retry today, called again tomorrow. From the second day on, the team is told; calls
@@ -419,11 +450,17 @@ class DashboardService:
         with self.lock:
             for f in farmers:
                 village, district, state, email = extra.get(f.farmer_id, ("", "", "", ""))
-                self.db.execute("DELETE FROM dash_paused WHERE farmer_id=?", (f.farmer_id,))   # sheet updated by a person
+                # Decision 11: do not auto-resume farmers with pending or approved stop-call requests
+                stop_active = self.db.execute(
+                    "SELECT 1 FROM stop_call_requests WHERE farmer_id=? AND status IN ('pending_approval', 'approved')",
+                    (f.farmer_id,),
+                ).fetchone() is not None
+                if not stop_active:
+                    self.db.execute("DELETE FROM dash_paused WHERE farmer_id=?", (f.farmer_id,))
                 self.db.execute("INSERT OR REPLACE INTO dash_farmers(farmer_id,name,phone,language,village,district,state,"
                                 "lat,lon,consent,active,email) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", (
                     f.farmer_id, f.display_name, f.phone, f.language.value, village, district, state,
-                    f.latitude, f.longitude, int(f.consent), int(f.active), _clean_email(email)))
+                    f.latitude, f.longitude, 0 if stop_active else int(f.consent), int(f.active), _clean_email(email)))
             self.db.commit()
         self._refresh_inbound_later([f.farmer_id for f in farmers])
         return {"imported": len(farmers), "no_location": [f.farmer_id for f in farmers if not (f.latitude or f.longitude)]}
@@ -439,8 +476,28 @@ class DashboardService:
 
     def farmers(self) -> list[dict]:
         with self.lock:
-            rows = self.db.execute(f"SELECT {self._FARMER_COLS} FROM dash_farmers ORDER BY farmer_id").fetchall()
+            rows = self.db.execute(f"SELECT {self._FARMER_COLS} FROM dash_farmers WHERE COALESCE(source,'') NOT LIKE 'trust_ai%' "
+                                   "ORDER BY farmer_id").fetchall()
         return [self._farmer_dict(r) for r in rows]
+
+    def keep_trust_ai_farmer(self, farmer: FarmerContext, village: str, district: str, state: str,
+                             simulated: bool = False) -> None:
+        """Keeps a copy of a Trust AI farmer (from the farmer tables) so a call placed by hand from the Farmer Directory
+        works like any other: call logs, retries and callbacks. Marked source 'trust_ai': not listed among the
+        dashboard's own farmers (the directory shows the Trust AI card) and never in the daily weather run. Refreshed
+        before every such call, so Trust AI's latest phone, consent and place are used. Never overwrites an own farmer.
+        simulated: a demo (test) farmer: kept with a placeholder number, and every call to them is simulated."""
+        with self.lock:
+            own = self.db.execute("SELECT 1 FROM dash_farmers WHERE farmer_id=? AND COALESCE(source,'') NOT LIKE 'trust_ai%'",
+                                  (farmer.farmer_id,)).fetchone()
+            if own:
+                return
+            self.db.execute("INSERT OR REPLACE INTO dash_farmers(farmer_id,name,phone,language,village,district,state,lat,lon,"
+                            "consent,active,email,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (farmer.farmer_id, farmer.display_name, SIM_PHONE if simulated else farmer.phone,
+                             farmer.language.value, village, district, state, farmer.latitude, farmer.longitude,
+                             int(farmer.consent), int(farmer.active), farmer.email or "", SIMULATED if simulated else "trust_ai"))
+            self.db.commit()
 
     # -- adding and editing farmers by hand (an admin) ---------------------------------------------------------------
     @staticmethod
@@ -679,15 +736,72 @@ class DashboardService:
             "next_attempt_at": None, "scheduled_callback_time": None, "callback_status": None, "callback_requested_text": "",
             "summary": "", "understood_weather": "", "stop_calls_requested": "", "transcript": [], "attempts_log": [],
             "direction": "outgoing", "has_inbound_callback": False, "is_today": True,
-            "call_mode": self.dialler.mode, "attempt_id": ""}
+            "outcome": "", "call_mode": self.dialler.mode, "attempt_id": ""}
+
+    # -- conversation outcomes (ACK-75) ------------------------------------------------------------------------
+    def _set_outcome(self, fid: str, day: date | str, outcome: CallOutcome | None) -> None:
+        day_iso = day.isoformat() if isinstance(day, date) else day
+        val = validate_outcome(outcome)
+        with self.lock:
+            self.db.execute("UPDATE dash_results SET outcome=? WHERE farmer_id=? AND call_date=?", (val, fid, day_iso))
+            try:
+                self.db.execute("UPDATE day_results SET outcome=? WHERE farmer_id=? AND call_date=?", (val, fid, day_iso))
+            except OperationalError:
+                pass
+            self.db.commit()
+
+    def _finalize_outcome(self, fid: str, day: date | str) -> None:
+        """Compute and persist outcome for a stored conversation when no retry or live call remains active."""
+        day_iso = day.isoformat() if isinstance(day, date) else day
+        with self.lock:
+            row = self.db.execute(
+                "SELECT status, understood_weather, stop_calls_requested, callback_time FROM dash_results "
+                "WHERE farmer_id=? AND call_date=?",
+                (fid, day_iso),
+            ).fetchone()
+            if not row:
+                return
+            retry_pending = self.db.execute(
+                "SELECT 1 FROM dash_retries WHERE farmer_id=? AND call_date=? AND status IN ('pending', 'calling')",
+                (fid, day_iso),
+            ).fetchone() is not None
+            live = self.db.execute(
+                "SELECT 1 FROM dash_live WHERE farmer_id=? AND call_date=? AND kind<>'test'",
+                (fid, day_iso),
+            ).fetchone() is not None
+            has_cb = self.db.execute(
+                "SELECT 1 FROM dash_callbacks WHERE farmer_id=? AND source_date=?",
+                (fid, day_iso),
+            ).fetchone() is not None
+            stopped = self.db.execute(
+                "SELECT 1 FROM dash_stops WHERE farmer_id=? AND call_date=?",
+                (fid, day_iso),
+            ).fetchone() is not None
+        oc = classify_call_outcome(
+            row[0] or "",
+            understood_weather=row[1] or "",
+            stop_calls_requested=row[2] or "",
+            callback_time=row[3] or "",
+            has_callback=has_cb,
+            escalation_requested=stopped,
+            retry_pending=retry_pending,
+            live=live,
+        )
+        self._set_outcome(fid, day_iso, oc)
 
     # -- sending the day's calls ---------------------------------------------------------------------------------
     def _save(self, fid: str, day: date, **kw) -> None:
-        cols = ["status", "note", "weather", "attempt_id", "mode", "language", "duration_s", *OUTPUT_VARS, "transcript"]
-        vals = [kw.get(c) if c == "duration_s" else kw.get(c, "") for c in cols]      # a number column gets a number or NULL
+        cols = ["status", "note", "weather", "attempt_id", "mode", "language", "duration_s", *OUTPUT_VARS, "transcript", "outcome"]
+        vals = [
+            kw.get(c) if c == "duration_s"
+            else (validate_outcome(kw.get(c)) if c == "outcome" else kw.get(c, ""))
+            for c in cols
+        ]      # a number column gets a number or NULL
+        all_cols = ["farmer_id", "call_date", *cols, "updated_at"]
         with self.lock:
-            self.db.execute(f"INSERT OR REPLACE INTO dash_results VALUES(?,?,{','.join('?' * len(cols))},?)",
-                            (fid, day.isoformat(), *vals, self._now().isoformat(timespec="seconds")))
+            self.db.execute(
+                f"INSERT OR REPLACE INTO dash_results({', '.join(all_cols)}) VALUES({','.join('?' * len(all_cols))})",
+                (fid, day.isoformat(), *vals, self._now().isoformat(timespec="seconds")))
             self.db.commit()
 
     def _variables(self, farmer: FarmerContext, w) -> dict:
@@ -695,6 +809,7 @@ class DashboardService:
         return weather_variables(farmer, w, format_now(self._now()))
 
     def fire_one(self, fid: str, day: date, kind: str = "daily", ports: Ports | None = None) -> str:
+        case_id = f"{fid}-{day.isoformat()}"
         with self._ports_ctx(ports) as p:
             prepared = prepare_call(CallRequest(fid, day), p, self.settings)
         if isinstance(prepared, FarmerDayResult):
@@ -711,13 +826,53 @@ class DashboardService:
                                     (ALREADY_NOTE, fid, day.isoformat()))
                     self.db.commit()
             else:
-                self._save(fid, day, status="skipped", note=reason, mode=self.dialler.mode)
+                self._save(fid, day, status="skipped", note=reason, mode=self.dialler.mode,
+                           outcome=CallOutcome.UNRESOLVED.value)
+                _, cur_st = self.state_store.ensure_case(
+                    case_id, source_table="dash_results", farmer_id=fid, call_date=day.isoformat(),
+                    record_kind="weather", initial_state=CallState.SCHEDULED,
+                    reason=f"precheck_queued:{kind}", event_source=kind,
+                )
+                if cur_st is CallState.SCHEDULED:
+                    self.state_store.transition(
+                        case_id, CallState.CLOSED, reason=f"precheck_skipped: {reason}",
+                        actor_id="system", actor_role="scheduler", event_source=kind,
+                    )
                 if reason == "weather_unavailable":
                     self._alert("weather_unavailable", fid, "No weather for this farmer today, so no call was made.")
             return reason
         farmer, w = prepared.farmer, prepared.weather
+        _, cur_st = self.state_store.ensure_case(
+            case_id, source_table="dash_results", farmer_id=fid, call_date=day.isoformat(),
+            record_kind="weather", initial_state=CallState.SCHEDULED,
+            reason=f"scheduled:{kind}", event_source=kind,
+        )
+        if cur_st is CallState.SCHEDULED:
+            self.state_store.transition(
+                case_id, CallState.CALLING, reason=f"dialling_begins ({kind})",
+                actor_id="system", actor_role="scheduler", event_source=kind, attempt_no=1,
+            )
         self._live_set(fid, day, kind, 1, "calling")
         res, out = self._place(farmer, w)
+        if res.status is AttemptStatus.ANSWERED:
+            self.state_store.transition(
+                case_id, CallState.CONNECTED, reason="farmer_answered",
+                actor_id="system", actor_role="telephony", event_source="telephony",
+                provider_event_id=res.provider_call_id, attempt_no=1, is_provider_event=True,
+            )
+        elif res.status is AttemptStatus.FAILED:
+            target = CallState.NETWORK_INTERRUPTED if res.error == NETWORK_DROP else CallState.PROCESSING_FAILED
+            self.state_store.transition(
+                case_id, target, reason=f"attempt_failed: {res.error or 'provider_error'}",
+                actor_id="system", actor_role="telephony", event_source="telephony",
+                provider_event_id=res.provider_call_id, attempt_no=1, is_provider_event=True,
+            )
+        else:
+            self.state_store.transition(
+                case_id, CallState.NO_ANSWER, reason=f"attempt_{res.status.value}",
+                actor_id="system", actor_role="telephony", event_source="telephony",
+                provider_event_id=res.provider_call_id, attempt_no=1, is_provider_event=True,
+            )
         with self._ports_ctx(ports) as p:
             p.ledger.record_attempt(CallAttempt(
                 farmer_id=fid, call_date=day, attempt_no=1, status=res.status, language=farmer.language,
@@ -727,26 +882,82 @@ class DashboardService:
         self._store_outcome(fid, day, farmer, w, 1, res, out)
         return "called"
 
+    def _simulated(self, fid: str) -> bool:
+        with self.lock:
+            r = self.db.execute("SELECT source FROM dash_farmers WHERE farmer_id=?", (fid,)).fetchone()
+        return bool(r) and r[0] == SIMULATED
+
     def _place(self, farmer: FarmerContext, w) -> tuple[ProviderCallResult, dict]:
-        """One call and, if it was answered, what the agent recorded. Provider errors never stop the run (type only)."""
+        """One call and, if it was answered, what the agent recorded. Provider errors never stop the run (type only).
+        A demo (test) farmer's call is always simulated; the placeholder number is never dialled for real."""
+        dialler = self._sim_dialler if self._simulated(farmer.farmer_id) else self.dialler
+        if dialler is self.dialler and re.sub(r"\D", "", farmer.phone or "")[-10:] == SIM_PHONE:
+            return ProviderCallResult(AttemptStatus.FAILED, error="placeholder number of a demo farmer"), {}
         try:
-            res = self.dialler.place(farmer.phone, _LANG_NAMES[farmer.language], self._variables(farmer, w))
+            res = dialler.place(farmer.phone, _LANG_NAMES[farmer.language], self._variables(farmer, w))
         except Exception as exc:
             res = ProviderCallResult(AttemptStatus.FAILED, error=type(exc).__name__)
         out: dict = {}
         if res.status is AttemptStatus.ANSWERED:
             self._live_reading(farmer.farmer_id)                 # the log says the call ended while the agent's notes are read
             try:
-                out = self.dialler.outputs(res.provider_call_id)
+                out = dialler.outputs(res.provider_call_id)
             except Exception:
                 out = {}
         return res, out
+
+    def _dispatch_missed_fallback(self, fid: str, day: date, weather: dict,
+                                  kind: str = KIND_MISSED, callback_time: str = "") -> tuple[str, str, str]:
+        """Try available fallback messaging channels; returns (status, channel, error)."""
+        if self.fallback_sender is not None:
+            try:
+                res = self.fallback_sender(fid, day, kind, weather, callback_time=callback_time)
+                if isinstance(res, dict):
+                    st = str(res.get("status") or "failed")
+                    ch = str(res.get("channel") or "whatsapp")
+                    err = str(res.get("note") or res.get("error") or "")
+                else:
+                    st, ch, err = ("sent" if res == "sent" else "failed"), "whatsapp", ("" if res == "sent" else str(res))
+                return st, ch, ("" if st == "sent" else (err or st))
+            except Exception as exc:
+                return "failed", "whatsapp", _error_detail(exc)
+        st = self._send_message(fid, day, kind, weather, callback_time=callback_time)
+        if st == "sent":
+            return "sent", "email", ""
+        with self.lock:
+            row = self.db.execute(
+                "SELECT channel, status, note FROM dash_messages WHERE farmer_id=? AND call_date=? AND kind=?",
+                (fid, day.isoformat(), kind),
+            ).fetchone()
+        if row:
+            return row[1] or st, row[0] or "email", row[2] or st
+        return "failed", "email", st
+
+    def _finalize_missed_fallback(self, case_id: str, fid: str, day: date, weather: dict,
+                                  kind: str = KIND_MISSED, callback_time: str = "") -> None:
+        """Decision 1 & 2: route missed case to S09 Fallback Sent on send, or S12 Awaiting Human if all channels fail."""
+        fb_status, fb_chan, fb_err = self._dispatch_missed_fallback(fid, day, weather, kind=kind, callback_time=callback_time)
+        if fb_status == "sent":
+            self.state_store.transition(
+                case_id, CallState.FALLBACK_SENT,
+                reason=f"fallback_sent via {fb_chan}",
+                actor_id="system", actor_role="scheduler", event_source="fallback",
+                updates={"fallback_status": "sent", "fallback_channel": fb_chan, "fallback_error": ""},
+            )
+        else:
+            self.state_store.route_to_awaiting_human(
+                case_id, escalation_kind="ops",
+                reason=f"All fallback channels failed ({fb_chan}: {fb_err or fb_status})",
+                actor_id="system", actor_role="scheduler", event_source="fallback",
+                fallback_status=fb_status, fallback_channel=fb_chan, fallback_error=fb_err or fb_status,
+            )
 
     def _store_outcome(self, fid: str, day: date, farmer: FarmerContext, w, attempt_no: int,
                        res: ProviderCallResult, out: dict, at: datetime | None = None, weather: dict | None = None) -> None:
         """Keeps the latest attempt's result for the dashboard, then plans a callback or a retry if one is due.
         at: when the call ended, if that is not now (a result recovered after an interruption); times such as 'in 5
         minutes' and the next retry are counted from it."""
+        case_id = f"{fid}-{day.isoformat()}"
         if weather is None:
             weather = ({"temp_min": w.temp_min_c, "temp_max": w.temp_max_c, "wind": w.wind_kmh, "rain": w.rain_chance_pct,
                         "humidity": w.humidity_pct, "source": w.source} if w is not None else {})
@@ -762,18 +973,183 @@ class DashboardService:
             out["call_summary"] = scrub(out["call_summary"])            # free text: phone-like numbers masked
         self._save(fid, day, status=res.status.value, note=res.error, weather=json.dumps(weather),
                    attempt_id=res.provider_call_id, mode=self.dialler.mode, language=farmer.language.value,
-                   duration_s=res.duration_s, transcript=json.dumps(transcript) if transcript else "", **out)
-        if out.get("stop_calls_requested") == "yes":
-            self._note_stop(fid, day)
-        if out.get("understood_weather") == "declined":
+                   duration_s=res.duration_s, transcript=json.dumps(transcript) if transcript else "",
+                   outcome=None, **out)
+
+        stop_req = out.get("stop_calls_requested") == "yes"
+        understood = out.get("understood_weather", "")
+        clarify_req = bool(out.get("clarification_required")) or (
+            out.get("confidence") is not None and float(out["confidence"]) < 0.6
+        )
+
+        # Ensure call_cases row exists & is in its proper post-dial intermediate state (S03 / S05 / S07 / S08)
+        if res.status is AttemptStatus.ANSWERED:
+            _, cur_st = self.state_store.ensure_case(
+                case_id, source_table="dash_results", farmer_id=fid, call_date=day.isoformat(),
+                record_kind="weather", initial_state=CallState.CONNECTED, reason="store_outcome_connected",
+            )
+            if cur_st in (CallState.SCHEDULED, CallState.CALLING, CallState.RETRY_SCHEDULED, CallState.NETWORK_INTERRUPTED, CallState.FALLBACK_SENT):
+                self.state_store.transition(
+                    case_id, CallState.CONNECTED, reason="farmer_answered",
+                    actor_id="system", actor_role="telephony", event_source="telephony",
+                    provider_event_id=res.provider_call_id, attempt_no=attempt_no, is_provider_event=True,
+                )
+        elif res.status is AttemptStatus.FAILED:
+            target = CallState.NETWORK_INTERRUPTED if res.error == NETWORK_DROP else CallState.PROCESSING_FAILED
+            _, cur_st = self.state_store.ensure_case(
+                case_id, source_table="dash_results", farmer_id=fid, call_date=day.isoformat(),
+                record_kind="weather", initial_state=target, reason="store_outcome_failed",
+            )
+            if cur_st in (CallState.CALLING, CallState.CONNECTED):
+                self.state_store.transition(
+                    case_id, target, reason=f"attempt_failed: {res.error or 'provider_error'}",
+                    actor_id="system", actor_role="telephony", event_source="telephony",
+                    provider_event_id=res.provider_call_id, attempt_no=attempt_no, is_provider_event=True,
+                )
+        else:
+            _, cur_st = self.state_store.ensure_case(
+                case_id, source_table="dash_results", farmer_id=fid, call_date=day.isoformat(),
+                record_kind="weather", initial_state=CallState.NO_ANSWER, reason="store_outcome_no_answer",
+            )
+            if cur_st in (CallState.CALLING, CallState.CONNECTED):
+                self.state_store.transition(
+                    case_id, CallState.NO_ANSWER, reason=f"attempt_{res.status.value}",
+                    actor_id="system", actor_role="telephony", event_source="telephony",
+                    provider_event_id=res.provider_call_id, attempt_no=attempt_no, is_provider_event=True,
+                )
+
+        if stop_req:
+            self._note_stop(fid, day, case_id=case_id)
+        if understood == "declined":
             self._note_decline(fid, day)
-        if out.get("callback_time") and out.get("stop_calls_requested") != "yes":
-            self._schedule_callback(fid, day, out["callback_time"], now=at)
+        if out.get("callback_time") and not stop_req:
+            self._schedule_callback(fid, day, out["callback_time"], now=at, parent_case_id=case_id)
+
         planned = self._plan_retry(fid, day, attempt_no, res.status, out, res.error, at)
+
+        if stop_req:
+            cur_case = self.state_store.get_case(case_id)
+            cur_s = parse_call_state(cur_case["call_state"]) if cur_case else None
+            if cur_s is CallState.CONNECTED:
+                self.state_store.transition(
+                    case_id, CallState.HUMAN_ESCALATION,
+                    reason="stop_calls_requested: permanent stop-call escalation",
+                    actor_id="system", actor_role="agent", event_source="agent",
+                    provider_event_id=res.provider_call_id, attempt_no=attempt_no,
+                )
+                self.state_store.route_to_awaiting_human(
+                    case_id, escalation_kind="ops",
+                    reason="Farmer requested permanent stop of calls; awaiting Operations approval",
+                    actor_id="system", actor_role="system", event_source="escalation",
+                )
+            elif cur_s is CallState.CLARIFICATION_REQUIRED:
+                self.state_store.transition(
+                    case_id, CallState.HUMAN_ESCALATION,
+                    reason="stop_calls_requested", actor_id="system", actor_role="agent", event_source="agent",
+                )
+                self.state_store.route_to_awaiting_human(
+                    case_id, escalation_kind="ops",
+                    reason="Farmer requested permanent stop of calls; awaiting Operations approval",
+                )
+            self._set_outcome(fid, day, CallOutcome.HUMAN_ESCALATION)
+        elif out.get("callback_time") and not stop_req:
+            cur_case = self.state_store.get_case(case_id)
+            cur_s = parse_call_state(cur_case["call_state"]) if cur_case else None
+            if cur_s not in (CallState.COMPLETED, CallState.CLOSED):
+                self.state_store.transition(
+                    case_id, CallState.COMPLETED,
+                    reason="Farmer requested callback; linked scheduled callback created",
+                    actor_id="system", actor_role="agent", event_source="agent",
+                    provider_event_id=res.provider_call_id, attempt_no=attempt_no,
+                )
+            self._set_outcome(fid, day, CallOutcome.FOLLOW_UP_REQUIRED)
+        elif res.status is AttemptStatus.ANSWERED and understood in ("yes", "declined"):
+            cur_case = self.state_store.get_case(case_id)
+            cur_s = parse_call_state(cur_case["call_state"]) if cur_case else None
+            if cur_s not in (CallState.COMPLETED, CallState.CLOSED):
+                self.state_store.transition(
+                    case_id, CallState.COMPLETED,
+                    reason=f"conversation_completed ({understood})",
+                    actor_id="system", actor_role="agent", event_source="agent",
+                    provider_event_id=res.provider_call_id, attempt_no=attempt_no,
+                )
+            self._set_outcome(fid, day, CallOutcome.COMPLETED if understood == "yes" else CallOutcome.UNRESOLVED)
+        elif planned:
+            if res.status is AttemptStatus.ANSWERED:
+                next_pre = CallState.CLARIFICATION_REQUIRED if clarify_req else CallState.NO_ANSWER
+                self.state_store.transition(
+                    case_id, next_pre,
+                    reason="ambiguous_response" if clarify_req else f"silent_no_response ({understood or 'unconfirmed'})",
+                    actor_id="system", actor_role="agent", event_source="agent",
+                    provider_event_id=res.provider_call_id, attempt_no=attempt_no,
+                )
+            with self.lock:
+                due_row = self.db.execute(
+                    "SELECT due_at FROM dash_retries WHERE farmer_id=? AND call_date=? AND status='pending' ORDER BY attempt_no DESC LIMIT 1",
+                    (fid, day.isoformat()),
+                ).fetchone()
+            due_str = due_row[0] if due_row else ""
+            trig = (
+                "network_drop_retry_scheduled" if (res.status is AttemptStatus.FAILED and res.error == NETWORK_DROP)
+                else "failure_retry_scheduled" if res.status is AttemptStatus.FAILED
+                else "clarification_retry_scheduled" if clarify_req
+                else "automatic_retry_scheduled"
+            )
+            self.state_store.transition(
+                case_id, CallState.RETRY_SCHEDULED,
+                reason=f"{trig}: retry due {due_str}",
+                actor_id="system", actor_role="scheduler", event_source="retry_planner",
+                updates={"pending_retry_at": due_str},
+            )
+            self._set_outcome(fid, day, None)
+        else:
+            if res.status is AttemptStatus.ANSWERED:
+                if clarify_req:
+                    self.state_store.transition(
+                        case_id, CallState.CLARIFICATION_REQUIRED,
+                        reason="ambiguous_response_no_retries_left",
+                        actor_id="system", actor_role="agent", event_source="agent",
+                        provider_event_id=res.provider_call_id, attempt_no=attempt_no,
+                    )
+                    self.state_store.transition(
+                        case_id, CallState.HUMAN_ESCALATION,
+                        reason="clarification_escalated", actor_id="system", actor_role="system", event_source="agent",
+                    )
+                    self.state_store.route_to_awaiting_human(
+                        case_id, escalation_kind="ops",
+                        reason="Clarification required with no retries remaining",
+                    )
+                else:
+                    self.state_store.transition(
+                        case_id, CallState.NO_ANSWER,
+                        reason=f"silent_no_response ({understood or 'unconfirmed'})",
+                        actor_id="system", actor_role="agent", event_source="agent",
+                        provider_event_id=res.provider_call_id, attempt_no=attempt_no,
+                    )
+            oc = classify_call_outcome(
+                res.status.value,
+                understood_weather=understood,
+                stop_calls_requested=out.get("stop_calls_requested", ""),
+                callback_time=out.get("callback_time", ""),
+                has_callback=self._has_callback(fid, day),
+                retry_pending=False,
+            )
+            self._set_outcome(fid, day, oc)
+            if not clarify_req:
+                if res.status is AttemptStatus.FAILED and res.error != NETWORK_DROP:
+                    self.state_store.route_to_awaiting_human(
+                        case_id, escalation_kind="ops",
+                        reason=f"Provider failure exhausted: {scrub(res.error or 'provider_error')[:80]}",
+                        actor_id="system", actor_role="scheduler", event_source="retry_planner",
+                    )
+                else:
+                    self._finalize_missed_fallback(case_id, fid, day, weather, kind=KIND_MISSED)
+
         if not planned and res.status is AttemptStatus.FAILED:
             self._alert("provider_failure", fid,
                         f"The call failed and will not be retried ({scrub(res.error or 'provider error')[:80]}).")
-        self._message_after_call(fid, day, res, out, weather, more_to_come=planned or self._has_callback(fid, day))
+        if res.status is AttemptStatus.ANSWERED and understood == "yes" and not stop_req and not out.get("callback_time"):
+            self._message_after_call(fid, day, res, out, weather, more_to_come=False)
         self._refresh_inbound([fid])                        # what the inbound line should say if they ring us now
 
     # -- retries: 3 attempts, 30 min then 1 hour; a farmer who asked for a callback or to stop is not retried ----------
@@ -849,15 +1225,42 @@ class DashboardService:
                     self._live_set(fid, date.fromisoformat(day), "retry", attempt_no, "queued")
             jobs = []
             for fid, day, attempt_no, due_at in due:
+                case_id = f"{fid}-{day}"
                 if datetime.fromisoformat(due_at) < now - timedelta(minutes=GRACE_MINUTES):
                     self._retry_update(fid, day, attempt_no, "missed", f"not placed within {GRACE_MINUTES} min")
+                    self._finalize_outcome(fid, day)
+                    try:
+                        c = self.state_store.get_case(case_id)
+                        if c and c["call_state"] == CallState.RETRY_SCHEDULED.value:
+                            self.state_store.transition(
+                                case_id, CallState.NO_ANSWER, reason="retry_missed_window",
+                                actor_id="system", actor_role="scheduler", event_source="retry_scheduler",
+                            )
+                            self._finalize_missed_fallback(case_id, fid, date.fromisoformat(day), self._saved_weather(fid, day))
+                    except Exception:
+                        pass
+                    continue
+                if self.state_store.is_suspended(fid):
+                    self._retry_update(fid, day, attempt_no, "suppressed", "farmer suspended pending stop-call decision")
+                    self._finalize_outcome(fid, day)
                     continue
                 self._retry_update(fid, day, attempt_no, "calling", now.isoformat(timespec="seconds"))   # claimed at
+                try:
+                    c = self.state_store.get_case(case_id)
+                    if c and c["call_state"] == CallState.RETRY_SCHEDULED.value:
+                        self.state_store.transition(
+                            case_id, CallState.CALLING, reason="scheduled_retry_begins",
+                            actor_id="system", actor_role="scheduler", event_source="retry_scheduler",
+                            attempt_no=attempt_no, updates={"pending_retry_at": ""},
+                        )
+                except Exception:
+                    pass
                 jobs.append((fid, day, attempt_no))
             self._warm_weather([(fid, date.fromisoformat(day)) for fid, day, _ in jobs])
 
             def work(job) -> int:                           # every due retry is placed at the same time
                 fid, day, attempt_no = job
+                case_id = f"{fid}-{day}"
                 try:
                     outcome = self._retry_one(None, fid, date.fromisoformat(day), attempt_no)
                 except Exception as exc:
@@ -865,6 +1268,20 @@ class DashboardService:
                 finally:
                     self._live_clear(fid)
                 self._retry_update(fid, day, attempt_no, "done" if outcome == "placed" else "dropped", "" if outcome == "placed" else outcome)
+                if outcome != "placed":
+                    self._finalize_outcome(fid, day)
+                    try:
+                        c = self.state_store.get_case(case_id)
+                        if c and c["call_state"] == CallState.CALLING.value:
+                            self.state_store.transition(
+                                case_id, CallState.PROCESSING_FAILED, reason=f"retry_dropped: {outcome}",
+                                actor_id="system", actor_role="scheduler", event_source="retry_scheduler",
+                            )
+                            self.state_store.route_to_awaiting_human(
+                                case_id, escalation_kind="ops", reason=f"Retry dropped: {outcome}",
+                            )
+                    except Exception:
+                        pass
                 return int(outcome == "placed")
 
             placed = sum(self._run_parallel(jobs, work))
@@ -879,7 +1296,27 @@ class DashboardService:
         if w is None:
             return "weather_unavailable"
         self._live_set(fid, day, "retry", attempt_no, "calling")
+        case_id = f"{fid}-{day.isoformat()}"
         res, out = self._place(farmer, w)
+        if res.status is AttemptStatus.ANSWERED:
+            self.state_store.transition(
+                case_id, CallState.CONNECTED, reason="farmer_answered_retry",
+                actor_id="system", actor_role="telephony", event_source="telephony",
+                provider_event_id=res.provider_call_id, attempt_no=attempt_no, is_provider_event=True,
+            )
+        elif res.status is AttemptStatus.FAILED:
+            target = CallState.NETWORK_INTERRUPTED if res.error == NETWORK_DROP else CallState.PROCESSING_FAILED
+            self.state_store.transition(
+                case_id, target, reason=f"retry_attempt_failed: {res.error or 'provider_error'}",
+                actor_id="system", actor_role="telephony", event_source="telephony",
+                provider_event_id=res.provider_call_id, attempt_no=attempt_no, is_provider_event=True,
+            )
+        else:
+            self.state_store.transition(
+                case_id, CallState.NO_ANSWER, reason=f"retry_attempt_{res.status.value}",
+                actor_id="system", actor_role="telephony", event_source="telephony",
+                provider_event_id=res.provider_call_id, attempt_no=attempt_no, is_provider_event=True,
+            )
         with self._ports_ctx(ports) as p:
             try:
                 p.ledger.record_attempt(CallAttempt(
@@ -910,7 +1347,21 @@ class DashboardService:
                 try:
                     return self.fire_one(fid, day)
                 except Exception as exc:                    # one farmer never stops the others
-                    self._save(fid, day, status="error", note=type(exc).__name__, mode=self.dialler.mode)
+                    self._save(fid, day, status="error", note=type(exc).__name__, mode=self.dialler.mode,
+                               outcome=CallOutcome.UNRESOLVED.value)
+                    try:
+                        cid = f"{fid}-{day.isoformat()}"
+                        _, cur = self.state_store.ensure_case(
+                            cid, source_table="dash_results", farmer_id=fid, call_date=day.isoformat(),
+                            record_kind="weather", initial_state=CallState.CALLING, reason="fire_error",
+                        )
+                        if cur is CallState.SCHEDULED:
+                            self.state_store.transition(cid, CallState.CALLING, reason="dialling_error", actor_id="system", actor_role="scheduler")
+                        if cur in (CallState.SCHEDULED, CallState.CALLING, CallState.CONNECTED):
+                            self.state_store.transition(cid, CallState.PROCESSING_FAILED, reason=f"exception: {type(exc).__name__}", actor_id="system", actor_role="system")
+                            self.state_store.route_to_awaiting_human(cid, escalation_kind="ops", reason=f"Call processing error: {type(exc).__name__}")
+                    except Exception:
+                        pass
                     return "error"
                 finally:
                     self._live_clear(fid)                   # a farmer who was not started never reaches here (they stay In Queue)
@@ -1008,11 +1459,29 @@ class DashboardService:
                             self.db.execute("UPDATE dash_retries SET status='superseded', note='called by hand' "
                                             "WHERE farmer_id=? AND call_date=? AND status='pending'", (fid, day.isoformat()))
                             self.db.commit()
+                        cid = f"{fid}-{day.isoformat()}"
+                        c_case = self.state_store.get_case(cid)
+                        if c_case:
+                            cst = parse_call_state(c_case["call_state"])
+                            if cst in (CallState.NO_ANSWER, CallState.PROCESSING_FAILED, CallState.NETWORK_INTERRUPTED):
+                                self.state_store.transition(
+                                    cid, CallState.RETRY_SCHEDULED, reason="manual_retry_queued",
+                                    actor_id="operator", actor_role="operator", event_source="manual_call",
+                                )
+                                cst = CallState.RETRY_SCHEDULED
+                            if cst is CallState.RETRY_SCHEDULED:
+                                self.state_store.transition(
+                                    cid, CallState.CALLING, reason="manual_retry_begins",
+                                    actor_id="operator", actor_role="operator", event_source="manual_call",
+                                    attempt_no=seq, updates={"pending_retry_at": ""},
+                                )
                         self._retry_one(ports, fid, day, seq)
             except Exception:
                 pass
             finally:
                 self._live_clear(fid)
+                if mode == "retry":
+                    self._finalize_outcome(fid, day)
                 with self.lock:
                     self._manual.discard(fid)
         threading.Thread(target=work, daemon=True).start()
@@ -1112,19 +1581,39 @@ class DashboardService:
 
     # -- callbacks: one more call at the time the farmer asked for, never retried ---------------------------------
     def _schedule_callback(self, fid: str, source_day: date, text: str, now: datetime | None = None,
-                           reschedules: int = 0) -> None:
+                           reschedules: int = 0, parent_case_id: str | None = None) -> None:
         due = parse_callback(text, now or self._now())
         if due is None:
             return
+        due_iso = due.isoformat(timespec="seconds")
         in_hours = CALL_FROM <= due.timetz().replace(tzinfo=None) <= CALL_TO
         status, note = ("pending", "") if in_hours else ("skipped", "outside calling hours (5:00 to 22:00 IST)")
+        cb_state = CallState.SCHEDULED if in_hours else CallState.CLOSED
         with self.lock:
-            self.db.execute("INSERT OR IGNORE INTO dash_callbacks(farmer_id, due_at, source_date, status, note, attempt_id, "
-                            "call_summary, understood_weather, requested_text, updated_at, reschedules) "
-                            "VALUES(?,?,?,?,?,?,?,?,?,?,?)", (
-                fid, due.isoformat(timespec="seconds"), source_day.isoformat(), status, note, "", "", "",
-                scrub(text)[:60], self._now().isoformat(timespec="seconds"), reschedules))
+            inserted = self.db.execute(
+                "INSERT OR IGNORE INTO dash_callbacks(farmer_id, due_at, source_date, status, note, attempt_id, "
+                "call_summary, understood_weather, requested_text, updated_at, reschedules, call_state) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    fid, due_iso, source_day.isoformat(), status, note, "", "", "",
+                    scrub(text)[:60], self._now().isoformat(timespec="seconds"), reschedules, cb_state.value,
+                ),
+            ).rowcount
             self.db.commit()
+        if inserted == 1:
+            parent_id = parent_case_id or f"{fid}-{source_day.isoformat()}"
+            cb_id = self.state_store.create_callback_case(
+                parent_case_id=parent_id,
+                farmer_id=fid,
+                source_date=source_day.isoformat(),
+                due_at=due_iso,
+                reason=f"farmer_requested_callback: {scrub(text)[:80]}",
+            )
+            if not in_hours:
+                self.state_store.transition(
+                    cb_id, CallState.CLOSED, reason="precheck_skipped: outside calling hours (5:00 to 22:00 IST)",
+                    actor_id="system", actor_role="scheduler", event_source="callback_scheduler",
+                )
 
     def _cb_update(self, fid: str, due_at: str, **kw) -> None:
         sets = ", ".join(f"{k}=?" for k in kw)
@@ -1149,15 +1638,54 @@ class DashboardService:
                     self._live_set(fid, datetime.fromisoformat(due_at).date(), "callback", 1, "queued")
             jobs = []
             for fid, due_at, source_date in due:
+                cb_id = callback_case_id(fid, due_at)
+                if self.state_store.is_suspended(fid):
+                    self._cb_update(fid, due_at, status="cancelled", note="suspended on stop-call request",
+                                    call_state=CallState.CLOSED.value)
+                    cb_case = self.state_store.get_case(cb_id)
+                    if cb_case and cb_case["call_state"] == CallState.SCHEDULED.value:
+                        self.state_store.transition(
+                            cb_id, CallState.CLOSED, reason="stop_suppressed: suspended farmer",
+                            actor_id="system", actor_role="scheduler", event_source="callback_scheduler",
+                        )
+                    continue
+                cb_case = self.state_store.get_case(cb_id)
+                if cb_case and cb_case["call_state"] == CallState.CLOSED.value:
+                    continue
                 if datetime.fromisoformat(due_at) < now - timedelta(minutes=GRACE_MINUTES):
                     self._cb_update(fid, due_at, status="missed",
                                     note=f"not placed within {GRACE_MINUTES} min of the requested time")
                     self._refresh_inbound([fid])
-                    self._send_message(fid, datetime.fromisoformat(due_at).date(), KIND_CALLBACK_MISSED,
-                                       self._saved_weather(fid, source_date),
-                                       callback_time=datetime.fromisoformat(due_at).strftime("%H:%M"))
+                    if cb_case is None:
+                        self.state_store.ensure_case(
+                            cb_id, source_table="dash_callbacks", farmer_id=fid,
+                            call_date=due_at[:10], parent_case_id=f"{fid}-{source_date}",
+                            record_kind="callback", initial_state=CallState.SCHEDULED,
+                            reason="callback_discovered", pending_callback_at=due_at,
+                        )
+                    self.state_store.transition(
+                        cb_id, CallState.NO_ANSWER, reason="callback_missed_window",
+                        actor_id="system", actor_role="scheduler", event_source="callback_scheduler",
+                    )
+                    self._finalize_missed_fallback(
+                        cb_id, fid, datetime.fromisoformat(due_at).date(),
+                        self._saved_weather(fid, source_date),
+                        kind=KIND_CALLBACK_MISSED,
+                        callback_time=datetime.fromisoformat(due_at).strftime("%H:%M"),
+                    )
                     continue
                 self._cb_update(fid, due_at, status="calling", note=now.isoformat(timespec="seconds"))   # claimed at
+                if cb_case is None:
+                    self.state_store.ensure_case(
+                        cb_id, source_table="dash_callbacks", farmer_id=fid,
+                        call_date=due_at[:10], parent_case_id=f"{fid}-{source_date}",
+                        record_kind="callback", initial_state=CallState.SCHEDULED,
+                        reason="callback_discovered", pending_callback_at=due_at,
+                    )
+                self.state_store.transition(
+                    cb_id, CallState.CALLING, reason="scheduled_callback_begins",
+                    actor_id="system", actor_role="scheduler", event_source="callback_scheduler",
+                )
                 jobs.append((fid, due_at, source_date))
             self._warm_weather([(fid, datetime.fromisoformat(due_at).date()) for fid, due_at, _ in jobs])
 
@@ -1176,14 +1704,33 @@ class DashboardService:
 
     def _callback_one(self, ports: Ports | None, fid: str, due_at: str, source_day: date) -> int:
         due_day = datetime.fromisoformat(due_at).date()
+        cb_id = callback_case_id(fid, due_at)
         with self._ports_ctx(ports) as p:
             farmer = p.farmers.get_context(fid)
             if farmer is None or not farmer.active or not farmer.consent or not farmer.phone or self._is_paused(fid):
                 self._cb_update(fid, due_at, status="skipped", note="not callable (consent, active, phone or asked to stop)")
+                cb_case = self.state_store.get_case(cb_id)
+                if cb_case and cb_case["call_state"] == CallState.CALLING.value:
+                    self.state_store.transition(
+                        cb_id, CallState.PROCESSING_FAILED, reason="callback_precheck_uncallable",
+                        actor_id="system", actor_role="scheduler", event_source="callback_scheduler",
+                    )
+                    self.state_store.route_to_awaiting_human(
+                        cb_id, escalation_kind="ops", reason="Callback uncallable at due time",
+                    )
                 return 0
             w = p.weather.get_weather(farmer.place_name, farmer.latitude, farmer.longitude, due_day)
         if w is None:
             self._cb_update(fid, due_at, status="skipped", note="weather_unavailable")
+            cb_case = self.state_store.get_case(cb_id)
+            if cb_case and cb_case["call_state"] == CallState.CALLING.value:
+                self.state_store.transition(
+                    cb_id, CallState.PROCESSING_FAILED, reason="callback_weather_unavailable",
+                    actor_id="system", actor_role="scheduler", event_source="callback_scheduler",
+                )
+                self.state_store.route_to_awaiting_human(
+                    cb_id, escalation_kind="ops", reason="Callback weather unavailable",
+                )
             return 0
         self._live_set(fid, due_day, "callback", 1, "calling")
         try:
@@ -1207,6 +1754,15 @@ class DashboardService:
                          res: ProviderCallResult, out: dict, weather_source: str, at: datetime | None = None,
                          weather: dict | None = None) -> None:
         """Keeps a callback's result, then handles a stop request or a farmer who asks to be called later again."""
+        cb_id = callback_case_id(fid, due_at)
+        cb_case = self.state_store.get_case(cb_id)
+        if cb_case is None:
+            self.state_store.ensure_case(
+                cb_id, source_table="dash_callbacks", farmer_id=fid,
+                call_date=due_at[:10], parent_case_id=f"{fid}-{source_day.isoformat()}",
+                record_kind="callback", initial_state=CallState.CALLING,
+                reason="callback_executing", pending_callback_at=due_at,
+            )
         for n in (1, 2, 3):                                 # a free attempt number for that day
             try:
                 ports.ledger.record_attempt(CallAttempt(
@@ -1214,29 +1770,84 @@ class DashboardService:
                     message_text="(callback)", provider_call_id=res.provider_call_id, duration_s=res.duration_s,
                     error=res.error, weather_source=weather_source))
                 if due_day != source_day:                   # a new day: this call is that day's one call
-                    ports.ledger.record_day_result(FarmerDayResult(fid, due_day, final_result(res.status), 1))
+                    cb_oc = classify_call_outcome(
+                        res.status.value,
+                        understood_weather=out.get("understood_weather", ""),
+                        stop_calls_requested=out.get("stop_calls_requested", ""),
+                        callback_time=out.get("callback_time", ""),
+                        retry_pending=False,
+                    )
+                    ports.ledger.record_day_result(FarmerDayResult(fid, due_day, final_result(res.status), 1, outcome=cb_oc))
                 break
             except IntegrityError:
                 ports.ledger.db.rollback()
                 continue
         self._cb_update(fid, due_at, status=res.status.value, note=res.error, attempt_id=res.provider_call_id,
                         call_summary=out.get("call_summary", ""), understood_weather=out.get("understood_weather", ""))
-        if out.get("stop_calls_requested") == "yes":
-            self._note_stop(fid, due_day)
-        elif out.get("callback_time"):                      # asked to be called later again: allowed twice at most
-            with self.lock:
-                used = self.db.execute("SELECT reschedules FROM dash_callbacks WHERE farmer_id=? AND due_at=?",
-                                       (fid, due_at)).fetchone()[0] or 0
-            if used < MAX_RESCHEDULES:
-                self._schedule_callback(fid, source_day, out["callback_time"], now=at, reschedules=used + 1)
+        stop_req = out.get("stop_calls_requested") == "yes"
+        if res.status is AttemptStatus.ANSWERED:
+            cur_cb = self.state_store.get_case(cb_id)
+            if cur_cb and cur_cb["call_state"] in (CallState.SCHEDULED.value, CallState.CALLING.value, CallState.NETWORK_INTERRUPTED.value):
+                self.state_store.transition(
+                    cb_id, CallState.CONNECTED, reason="farmer_answered_callback",
+                    actor_id="system", actor_role="telephony", event_source="telephony",
+                    provider_event_id=res.provider_call_id, attempt_no=1, is_provider_event=True,
+                )
+            if stop_req:
+                self._note_stop(fid, due_day, case_id=cb_id)
+                self.state_store.transition(
+                    cb_id, CallState.HUMAN_ESCALATION, reason="stop_calls_requested_in_callback",
+                    actor_id="system", actor_role="agent", event_source="agent",
+                )
+                self.state_store.route_to_awaiting_human(
+                    cb_id, escalation_kind="ops", reason="Farmer requested stop of calls during callback",
+                )
+            elif out.get("callback_time"):                  # asked to be called later again: allowed twice at most
+                with self.lock:
+                    used = self.db.execute("SELECT reschedules FROM dash_callbacks WHERE farmer_id=? AND due_at=?",
+                                           (fid, due_at)).fetchone()[0] or 0
+                if used < MAX_RESCHEDULES:
+                    self._schedule_callback(fid, source_day, out["callback_time"], now=at, reschedules=used + 1, parent_case_id=cb_id)
+                else:
+                    self._alert("callback_limit", fid,
+                                f"Asked to move the callback again after {MAX_RESCHEDULES} reschedules; no more callbacks.")
+                self.state_store.transition(
+                    cb_id, CallState.COMPLETED, reason="callback_rescheduled_or_finished",
+                    actor_id="system", actor_role="agent", event_source="agent",
+                )
             else:
-                self._alert("callback_limit", fid,
-                            f"Asked to move the callback again after {MAX_RESCHEDULES} reschedules; no more callbacks.")
+                self.state_store.transition(
+                    cb_id, CallState.COMPLETED, reason="callback_completed",
+                    actor_id="system", actor_role="agent", event_source="agent",
+                )
+        elif res.status is AttemptStatus.FAILED:
+            self.state_store.transition(
+                cb_id, CallState.NETWORK_INTERRUPTED if res.error == NETWORK_DROP else CallState.PROCESSING_FAILED,
+                reason=f"callback_failed: {res.error or 'provider_error'}",
+                actor_id="system", actor_role="telephony", event_source="telephony",
+                provider_event_id=res.provider_call_id, is_provider_event=True,
+            )
+            self.state_store.route_to_awaiting_human(
+                cb_id, escalation_kind="ops", reason=f"Callback failed: {res.error or 'provider_error'}",
+            )
+        else:
+            self.state_store.transition(
+                cb_id, CallState.NO_ANSWER, reason=f"callback_{res.status.value}",
+                actor_id="system", actor_role="telephony", event_source="telephony",
+                provider_event_id=res.provider_call_id, is_provider_event=True,
+            )
         self._refresh_inbound([fid], ports=ports)
         # a callback is never retried: the message follows it (the weather if understood, 'we tried to reach you' if not)
-        self._message_after_call(fid, due_day, res, out, weather or self._saved_weather(fid, source_day.isoformat()),
-                                 more_to_come=bool(out.get("callback_time")) and out.get("stop_calls_requested") != "yes",
-                                 callback_time=datetime.fromisoformat(due_at).strftime("%H:%M"))
+        eff_weather = weather or self._saved_weather(fid, source_day.isoformat())
+        cb_hhmm = datetime.fromisoformat(due_at).strftime("%H:%M")
+        if res.status in (AttemptStatus.NO_ANSWER, AttemptStatus.BUSY):
+            self._finalize_missed_fallback(cb_id, fid, due_day, eff_weather, kind=KIND_CALLBACK_MISSED, callback_time=cb_hhmm)
+        elif res.status is AttemptStatus.ANSWERED and (out.get("understood_weather") or "") != "yes" and not out.get("callback_time") and not stop_req:
+            self._message_after_call(fid, due_day, res, out, eff_weather, more_to_come=False, callback_time=cb_hhmm)
+        else:
+            self._message_after_call(fid, due_day, res, out, eff_weather,
+                                     more_to_come=bool(out.get("callback_time")) and not stop_req,
+                                     callback_time=cb_hhmm)
 
     def callbacks(self) -> list[dict]:
         with self.lock:
@@ -1297,9 +1908,20 @@ class DashboardService:
         with self.cb_lock:
             ports = self._make_ports()
             for fid, day, attempt_no, due_at, note in stale_r:
+                cid = f"{fid}-{day}"
                 found = self._find_call(ports, fid, self._claimed_at(note, due_at))
                 if found is None:
                     self._retry_update(fid, day, attempt_no, "dropped", "interrupted: no call found")
+                    self._finalize_outcome(fid, day)
+                    try:
+                        c = self.state_store.get_case(cid)
+                        if c and c["call_state"] in (CallState.CALLING.value, CallState.RETRY_SCHEDULED.value):
+                            if c["call_state"] == CallState.RETRY_SCHEDULED.value:
+                                self.state_store.transition(cid, CallState.CALLING, reason="interrupted_claim_recovery", actor_id="system", actor_role="recovery")
+                            self.state_store.transition(cid, CallState.PROCESSING_FAILED, reason="lost_call_not_found", actor_id="system", actor_role="recovery")
+                            self.state_store.route_to_awaiting_human(cid, escalation_kind="ops", reason="Interrupted retry not found at provider")
+                    except Exception:
+                        pass
                     self._alert("interrupted_call", fid, "A retry call was interrupted and no call was found at the provider. "
                                                          "Use the Call button if the farmer still needs one.")
                     continue
@@ -1307,6 +1929,26 @@ class DashboardService:
                 ended = ended.astimezone(self._now().tzinfo or IST)
                 out = self._outputs(res)
                 farmer = ports.farmers.get_context(fid)
+                try:
+                    c = self.state_store.get_case(cid)
+                    if c and c["call_state"] == CallState.RETRY_SCHEDULED.value:
+                        self.state_store.transition(cid, CallState.CALLING, reason="interrupted_retry_claimed", actor_id="system", actor_role="recovery")
+                    c = self.state_store.get_case(cid)
+                    if c and c["call_state"] == CallState.CALLING.value:
+                        self.state_store.transition(
+                            cid, CallState.NETWORK_INTERRUPTED, reason="call_interrupted_in_flight",
+                            actor_id="system", actor_role="recovery", event_source="recovery",
+                        )
+                    if res.status is AttemptStatus.ANSWERED:
+                        c = self.state_store.get_case(cid)
+                        if c and c["call_state"] == CallState.NETWORK_INTERRUPTED.value:
+                            self.state_store.transition(
+                                cid, CallState.CONNECTED, reason="interrupted_call_recovered_answered",
+                                actor_id="system", actor_role="recovery", event_source="recovery",
+                                provider_event_id=res.provider_call_id, attempt_no=attempt_no, is_provider_event=True,
+                            )
+                except Exception:
+                    pass
                 try:
                     ports.ledger.record_attempt(CallAttempt(
                         farmer_id=fid, call_date=date.fromisoformat(day), attempt_no=attempt_no, status=res.status,
@@ -1322,15 +1964,32 @@ class DashboardService:
                 self._retry_update(fid, day, attempt_no, "done", "recovered after an interruption")
                 recovered += 1
             for fid, due_at, source_date, note in stale_c:
+                cb_id = callback_case_id(fid, due_at)
                 found = self._find_call(ports, fid, self._claimed_at(note, due_at))
                 if found is None:
                     self._cb_update(fid, due_at, status="error", note="interrupted: no call found")
+                    try:
+                        c = self.state_store.get_case(cb_id)
+                        if c and c["call_state"] == CallState.SCHEDULED.value:
+                            self.state_store.transition(cb_id, CallState.CALLING, reason="interrupted_callback_recovery", actor_id="system", actor_role="recovery")
+                        c = self.state_store.get_case(cb_id)
+                        if c and c["call_state"] == CallState.CALLING.value:
+                            self.state_store.transition(cb_id, CallState.PROCESSING_FAILED, reason="lost_call_not_found", actor_id="system", actor_role="recovery")
+                            self.state_store.route_to_awaiting_human(cb_id, escalation_kind="ops", reason="Interrupted callback not found at provider")
+                    except Exception:
+                        pass
                     self._alert("interrupted_call", fid, "A callback was interrupted and no call was found at the provider. "
                                                          "Use the Call button if the farmer still needs one.")
                     continue
                 res, ended = found
                 ended = ended.astimezone(self._now().tzinfo or IST)
                 farmer = ports.farmers.get_context(fid)
+                try:
+                    c = self.state_store.get_case(cb_id)
+                    if c and c["call_state"] == CallState.CALLING.value:
+                        self.state_store.transition(cb_id, CallState.NETWORK_INTERRUPTED, reason="call_interrupted_in_flight", actor_id="system", actor_role="recovery")
+                except Exception:
+                    pass
                 self._finish_callback(ports, farmer, fid, due_at, date.fromisoformat(source_date),
                                       datetime.fromisoformat(due_at).date(), res, self._outputs(res), "recovered", at=ended)
                 recovered += 1
@@ -1640,6 +2299,18 @@ class DashboardService:
             ports.ledger.record_day_result(FarmerDayResult(fid, day, final_result(res.status), n))
         ports.ledger.db.commit()
         understood = out.get("understood_weather", "")
+        cid = f"{fid}-{day.isoformat()}"
+        if res.status is AttemptStatus.ANSWERED:
+            _, cur = self.state_store.ensure_case(
+                cid, source_table="dash_results", farmer_id=fid, call_date=day.isoformat(),
+                record_kind="weather", initial_state=CallState.CONNECTED, reason="inbound_call_connected",
+            )
+            if cur in (CallState.SCHEDULED, CallState.RETRY_SCHEDULED, CallState.FALLBACK_SENT):
+                self.state_store.transition(
+                    cid, CallState.CONNECTED, reason="inbound_matched",
+                    actor_id="system", actor_role="telephony", event_source="inbound",
+                    provider_event_id=res.provider_call_id, attempt_no=n, is_provider_event=True,
+                )
         self._store_outcome(fid, day, farmer, None, n, res, out, at=ended, weather=weather)
         served = understood in ("yes", "declined") or out.get("stop_calls_requested") == "yes" or bool(out.get("callback_time"))
         if served:                                          # nobody is rung again right after calling us
@@ -1647,9 +2318,20 @@ class DashboardService:
                 self.db.execute("UPDATE dash_retries SET status='dropped', note='farmer called back' WHERE farmer_id=? "
                                 "AND call_date=? AND status='pending'", (fid, day.isoformat()))
                 if understood == "yes":
+                    pending_cbs = self.db.execute("SELECT due_at FROM dash_callbacks WHERE farmer_id=? AND status='pending'", (fid,)).fetchall()
                     self.db.execute("UPDATE dash_callbacks SET status='skipped', note='farmer called back first' "
                                     "WHERE farmer_id=? AND status='pending'", (fid,))
+                else:
+                    pending_cbs = []
                 self.db.commit()
+            for (due_at,) in pending_cbs:
+                cb_id = callback_case_id(fid, due_at)
+                cb_case = self.state_store.get_case(cb_id)
+                if cb_case and cb_case["call_state"] == CallState.SCHEDULED.value:
+                    self.state_store.transition(
+                        cb_id, CallState.CLOSED, reason="superseded: farmer called back first",
+                        actor_id="system", actor_role="telephony", event_source="inbound",
+                    )
         self._refresh_inbound([fid])                        # what they should hear if they ring again today
         return 1
 
@@ -1705,14 +2387,19 @@ class DashboardService:
         """Emails the farmer, once per farmer, day and kind. Never raises. Returns what happened, for the tests and the log."""
         try:
             with self.lock:
-                r = self.db.execute("SELECT name,language,village,district,email,consent,active FROM dash_farmers "
+                r = self.db.execute("SELECT name,language,village,district,email,consent,active,phone FROM dash_farmers "
                                     "WHERE farmer_id=?", (fid,)).fetchone()
             if not r or not r[5] or not r[6] or self._is_paused(fid):
                 return "not sent: farmer not callable"
+            if self._simulated(fid):
+                return "not sent: demo farmer (simulated calls, no messages)"
             rk = record_kind or kind                       # the key a message is recorded under (a test call has its own)
-            if rk.startswith("test:") and not self.mail_test_to:
-                return "not sent: a test call only emails the test address"
+            whatsapp_on = bool(getattr(self.whatsapp, "live", False))
+            if rk.startswith("test:") and not self.mail_test_to and not (whatsapp_on and self.whatsapp_test_to):
+                return "not sent: a test call only messages the test address or number"
             name, village, district, email = r[0], r[2], r[3], r[4] or ""
+            # a test call never messages the farmer: only the test number (or the test email below)
+            wa_to = self.whatsapp_test_to or ("" if rk.startswith("test:") else (r[7] or "")) if whatsapp_on else ""
             weather = weather or self._saved_weather(fid, day.isoformat())
             now = self._now().isoformat(timespec="seconds")
             with self.lock:                                 # claim first: the primary key stops a second message
@@ -1721,26 +2408,70 @@ class DashboardService:
                 self.db.commit()
             if claimed != 1:
                 return "not sent: already sent"
-            status, note = "sent", ""
+            status, note, channel = "sent", "", "email"
             test_to = self.mail_test_to
-            if not (email or test_to):
-                status, note = "skipped", "no email address for this farmer"
+            wa_failed = ""
+            if wa_to and has_full_weather(weather):
+                channel = "whatsapp"
+                try:
+                    self.whatsapp.send(wa_to, kind, whatsapp_values(name, village or district, weather, kind, callback_time))
+                except Exception as exc:                    # never the number: the type, HTTP code and MSG91's error only
+                    wa_failed = _error_detail(exc)
+            if channel == "whatsapp" and not wa_failed:
+                pass                                        # delivered to MSG91; email not needed
+            elif not (email or test_to):
+                status, note = ("failed", f"WhatsApp: {wa_failed}; no email address to fall back to") if wa_failed else \
+                               ("skipped", "no email address for this farmer")
             elif not has_full_weather(weather):
                 status, note = "skipped", "weather facts missing"
             else:
+                if wa_failed:
+                    channel, note = "whatsapp, then email", f"WhatsApp: {wa_failed}"
                 subject, body, html = build_email(name, village or district, weather, kind, callback_time)
                 if test_to:
                     subject = f"[Test: {name}, {fid}] {subject}"
                 try:
                     self.mailer.send(test_to or email, subject, body, html)
                 except MailNotConfigured:
-                    status, note = "skipped", "email is not set up (no SMTP settings)"
+                    status, note = "skipped", "; ".join(x for x in (note, "email is not set up (no SMTP settings)") if x)
                 except Exception as exc:                    # type only: an error text could quote the address
-                    status, note = "failed", _error_detail(exc)
+                    status, note = "failed", "; ".join(x for x in (note, _error_detail(exc)) if x)
                     self._alert("message_failed", fid, f"The {kind} email could not be sent ({note}).")
+            if wa_failed and status != "sent":
+                self._alert("message_failed", fid, f"The {kind} WhatsApp could not be sent ({wa_failed}).")
+            with self.lock:
+                self.db.execute("UPDATE dash_messages SET status=?, note=?, channel=?, at=? WHERE farmer_id=? AND call_date=? AND kind=?",
+                                (status, note, channel, self._now().isoformat(timespec="seconds"), fid, day.isoformat(), rk))
+                self.db.commit()
+            return status
+        except Exception as exc:
+            return f"error: {type(exc).__name__}"
+
+    def send_whatsapp_once(self, fid: str, day: str, record_kind: str, kind: str, values: list[str], phone: str) -> str:
+        """One WhatsApp for a Trust AI call (visit acknowledgement or advisory), recorded in the message log under
+        record_kind so it is never sent twice. To the test number while testing. Never raises; returns what happened."""
+        try:
+            if not getattr(self.whatsapp, "live", False):
+                return "not sent: WhatsApp is not set up"
+            to = self.whatsapp_test_to or phone
+            if not to:
+                return "not sent: no phone number"
+            now = self._now().isoformat(timespec="seconds")
+            with self.lock:
+                claimed = self.db.execute("INSERT OR IGNORE INTO dash_messages(farmer_id, call_date, kind, channel, status, note, at) "
+                                          "VALUES(?,?,?,?,?,?,?)", (fid, day, record_kind, "whatsapp", "sending", "", now)).rowcount
+                self.db.commit()
+            if claimed != 1:
+                return "not sent: already sent"
+            status, note = "sent", ""
+            try:
+                self.whatsapp.send(to, kind, values)
+            except Exception as exc:                        # never the number: type, HTTP code and MSG91's error only
+                status, note = "failed", _error_detail(exc)
+                self._alert("message_failed", fid, f"The {kind.replace('_', ' ')} WhatsApp could not be sent ({note}).")
             with self.lock:
                 self.db.execute("UPDATE dash_messages SET status=?, note=?, at=? WHERE farmer_id=? AND call_date=? AND kind=?",
-                                (status, note, self._now().isoformat(timespec="seconds"), fid, day.isoformat(), rk))
+                                (status, note, self._now().isoformat(timespec="seconds"), fid, day, record_kind))
                 self.db.commit()
             return status
         except Exception as exc:
@@ -1750,7 +2481,11 @@ class DashboardService:
         """How email is set up, for System Status (never the key, never a full address)."""
         label = getattr(self.mailer, "label", "not configured")
         return {"provider": label, "live": bool(getattr(self.mailer, "live", False)),
-                "test_to": mask_email(self.mail_test_to), "test_mode": bool(self.mail_test_to)}
+                "test_to": mask_email(self.mail_test_to), "test_mode": bool(self.mail_test_to),
+                "whatsapp": {"provider": getattr(self.whatsapp, "label", "not configured"),
+                             "live": bool(getattr(self.whatsapp, "live", False)),
+                             "test_to": mask_phone(self.whatsapp_test_to) if self.whatsapp_test_to else "",
+                             "test_mode": bool(self.whatsapp_test_to)}}
 
     def send_test_email(self) -> dict:
         """Sends a sample weather email to the test address (GATE0_MAIL_TEST_TO) right now and says what happened, so the
@@ -1933,13 +2668,19 @@ class DashboardService:
                     if kind == "daily":
                         unsent.append(fid)
                     self._live_clear(fid)
+                    if kind != "test":
+                        self._finalize_outcome(fid, day)
                     continue
                 ports = ports or self._make_ports()
+                got = 0
                 try:
-                    recovered += self._recover_call(ports, fid, day, kind, int(attempt or 1), since)
+                    got = self._recover_call(ports, fid, day, kind, int(attempt or 1), since)
+                    recovered += got
                 except Exception:
                     pass                                     # never stops the others; the row is dropped below
                 self._live_clear(fid)
+                if kind != "test" and not got:
+                    self._finalize_outcome(fid, day)
         if unsent:
             self._alert("send_interrupted", "", f"Today's send was interrupted by a restart: {len(unsent)} farmers in the queue were "
                                                 "not called. Press Send now to call them; farmers already called are skipped.")
@@ -1950,8 +2691,19 @@ class DashboardService:
         if farmer is None:
             return 0
         found = self._find_call(ports, fid, datetime.fromisoformat(since))
+        cid = f"{fid}-{day}"
         if found is None:
             if kind != "test":
+                try:
+                    c = self.state_store.get_case(cid)
+                    if c and c["call_state"] == CallState.SCHEDULED.value:
+                        self.state_store.transition(cid, CallState.CALLING, reason="live_call_recovery", actor_id="system", actor_role="recovery")
+                    c = self.state_store.get_case(cid)
+                    if c and c["call_state"] == CallState.CALLING.value:
+                        self.state_store.transition(cid, CallState.PROCESSING_FAILED, reason="lost_call_not_found", actor_id="system", actor_role="recovery")
+                        self.state_store.route_to_awaiting_human(cid, escalation_kind="ops", reason="Live call interrupted and not found at provider")
+                except Exception:
+                    pass
                 self._alert("interrupted_call", fid, "A call was interrupted by a restart and no call was found at the provider. "
                                                      "Use the Call button if the farmer still needs one.")
             return 0
@@ -1972,6 +2724,23 @@ class DashboardService:
         if done:                                             # the process saved it just before it stopped
             return 0
         d = date.fromisoformat(day)
+        try:
+            c = self.state_store.get_case(cid)
+            if c and c["call_state"] == CallState.SCHEDULED.value:
+                self.state_store.transition(cid, CallState.CALLING, reason="live_call_recovery", actor_id="system", actor_role="recovery")
+            c = self.state_store.get_case(cid)
+            if c and c["call_state"] == CallState.CALLING.value:
+                self.state_store.transition(cid, CallState.NETWORK_INTERRUPTED, reason="call_interrupted_in_flight", actor_id="system", actor_role="recovery")
+            if res.status is AttemptStatus.ANSWERED:
+                c = self.state_store.get_case(cid)
+                if c and c["call_state"] == CallState.NETWORK_INTERRUPTED.value:
+                    self.state_store.transition(
+                        cid, CallState.CONNECTED, reason="interrupted_call_recovered_answered",
+                        actor_id="system", actor_role="recovery", event_source="recovery",
+                        provider_event_id=res.provider_call_id, attempt_no=attempt, is_provider_event=True,
+                    )
+        except Exception:
+            pass
         try:
             ports.ledger.record_attempt(CallAttempt(
                 farmer_id=fid, call_date=d, attempt_no=attempt, status=res.status, language=farmer.language,
@@ -2061,7 +2830,7 @@ class DashboardService:
             rows = self.db.execute(
                 "SELECT r.farmer_id, r.call_date, r.status, r.note, r.weather, r.attempt_id, r.mode, r.language, "
                 "r.duration_s, r.call_summary, r.callback_time, r.understood_weather, r.stop_calls_requested, "
-                "r.transcript, r.updated_at, f.name, f.phone, f.village, f.district "
+                "r.transcript, r.updated_at, r.outcome, f.name, f.phone, f.village, f.district "
                 "FROM dash_results r LEFT JOIN dash_farmers f ON f.farmer_id=r.farmer_id "
                 "ORDER BY r.updated_at DESC").fetchall()
             cbs = self.db.execute("SELECT farmer_id, source_date, due_at, status FROM dash_callbacks").fetchall()
@@ -2077,7 +2846,7 @@ class DashboardService:
             by_day[(fid, src)] = (due, st)
         out = []
         for (fid, day, status, note, weather, attempt_id, mode, lang, dur, summary, cb_text, understood, stop,
-             transcript, updated, name, phone, village, district) in rows:
+             transcript, updated, stored_outcome, name, phone, village, district) in rows:
             cb = by_day.get((fid, day))
             retry_at = retry_due.get((fid, day))
             dash_status, disposition = self._status_for(status, understood or "", cb is not None, retry_at is not None,
@@ -2107,24 +2876,100 @@ class DashboardService:
                 "summary": summary or "", "understood_weather": understood or "", "stop_calls_requested": stop or "",
                 "transcript": json.loads(transcript) if transcript else [], "attempts_log": attempts,
                 "call_mode": mode or "", "attempt_id": attempt_id or "", "messages_sent": sms_sent.get((fid, day), 0),
+                "outcome": "" if retry_at is not None else (stored_outcome or ""),
                 "direction": "incoming" if attempts and attempts[-1].get("incoming") else "outgoing",
                 "has_inbound_callback": any(a.get("incoming") for a in attempts), "is_today": day == self._now().date().isoformat()})
         out += self._test_rows()
         out += self._incoming_rows()
         live = {lv[0]: lv for lv in self._live_rows()}
         shown = set()
+        cases_by_id = {c["case_id"]: c for c in self.state_store.list_cases()}
+        callbacks_by_parent: dict[str, list[dict]] = {}
+        for c_case in cases_by_id.values():
+            if c_case.get("parent_case_id"):
+                callbacks_by_parent.setdefault(c_case["parent_case_id"], []).append({
+                    "case_id": c_case["case_id"],
+                    "call_state": c_case["call_state"],
+                    "call_state_label": c_case["call_state_label"],
+                    "call_state_display": c_case["call_state_display"],
+                    "due_at": c_case["pending_callback_at"],
+                    "cancelled_reason": c_case["cancelled_reason"],
+                    "cancelled_by": c_case["cancelled_by"],
+                    "cancelled_at": c_case["cancelled_at"],
+                })
         for c in out:                                       # a farmer being called now: the row says so
             lv = live.get(c["farmer_id"])
             if lv and not c.get("is_test") and lv[2] != "test" and lv[1] == c["call_date"]:
                 c["status"], c["disposition"] = self._live_label(lv)
-                c.update(created_at=lv[5], next_attempt_at=None, live=True)
+                c.update(created_at=lv[5], next_attempt_at=None, live=True, outcome="")
                 shown.add(c["farmer_id"])
-        out += [self._live_row(lv) for fid, lv in live.items() if fid not in shown]
+            c_case = cases_by_id.get(c["call_id"])
+            if c_case:
+                c.update({
+                    "call_state": c_case["call_state"],
+                    "call_state_label": c_case["call_state_label"],
+                    "call_state_display": c_case["call_state_display"],
+                    "case_version": c_case["version"],
+                    "assigned_owner": c_case["assigned_owner"],
+                    "assigned_role": c_case["assigned_role"],
+                    "assignment_reason": c_case["assignment_reason"],
+                    "state_updated_at": c_case["updated_at"],
+                    "escalation_reason": c_case["escalation_reason"],
+                    "fallback_status": c_case["fallback_status"],
+                    "fallback_channel": c_case["fallback_channel"],
+                    "fallback_error": c_case["fallback_error"],
+                    "resolution_note": c_case["resolution_note"],
+                    "resolved_by": c_case["resolved_by"],
+                    "resolved_at": c_case["resolved_at"],
+                    "verification_note": c_case["verification_note"],
+                    "verified_by": c_case["verified_by"],
+                    "verified_at": c_case["verified_at"],
+                    "reopen_reason": c_case["reopen_reason"],
+                    "stop_request_status": c_case.get("stop_request_status", ""),
+                    "migration_flag": c_case.get("migration_flag", ""),
+                    "linked_callbacks": callbacks_by_parent.get(c["call_id"], []),
+                })
+            elif c.get("live"):
+                st = CallState.CALLING if c["status"] == "In Call" else CallState.SCHEDULED
+                c.update({
+                    "call_state": st.value, "call_state_label": st.label, "call_state_display": st.display,
+                    "assigned_owner": "", "assigned_role": "", "state_updated_at": c.get("created_at", ""),
+                    "linked_callbacks": [],
+                })
+            else:
+                st = CallState.CLOSED if c.get("status") == "Skipped" else CallState.COMPLETED if c.get("status") == "Completed" else CallState.NO_ANSWER
+                c.update({
+                    "call_state": st.value, "call_state_label": st.label, "call_state_display": st.display,
+                    "assigned_owner": "", "assigned_role": "", "state_updated_at": c.get("created_at", ""),
+                    "linked_callbacks": [],
+                })
+        out += [
+            {
+                **self._live_row(lv),
+                "call_state": CallState.CALLING.value if lv[4] == "calling" else (CallState.CONNECTED.value if lv[4] == "reading" else CallState.SCHEDULED.value),
+                "call_state_label": "Calling" if lv[4] == "calling" else ("Connected" if lv[4] == "reading" else "Scheduled"),
+                "call_state_display": CallState.CALLING.display if lv[4] == "calling" else (CallState.CONNECTED.display if lv[4] == "reading" else CallState.SCHEDULED.display),
+                "assigned_owner": "", "assigned_role": "", "state_updated_at": lv[5], "linked_callbacks": [],
+            }
+            for fid, lv in live.items() if fid not in shown
+        ]
         out.sort(key=lambda c: c["created_at"] or "", reverse=True)
         return out
 
     def call(self, call_id: str) -> dict | None:
-        return next((c for c in self.calls() if c["call_id"] == call_id), None)
+        c = next((c for c in self.calls() if c["call_id"] == call_id), None)
+        if c is None:
+            return None
+        case = self.state_store.get_case(call_id)
+        if case:
+            c["state_history"] = case.get("history", [])
+            c["assignment_history"] = case.get("assignment_history", [])
+            if "stop_request" in case:
+                c["stop_request"] = case["stop_request"]
+        else:
+            c["state_history"] = []
+            c["assignment_history"] = []
+        return c
 
     def weather_for(self, lat: float, lon: float) -> dict | None:
         w = self._weather.get_weather("Location", lat, lon, self._now().date())

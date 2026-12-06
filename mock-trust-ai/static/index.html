@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trust AI (mock) · Agrythm</title>
+<style>
+  :root { --ink:#1d2420; --muted:#5b665f; --line:#dde4df; --bg:#f4f7f5; --card:#fff; --green:#1f6b3a; --green-l:#e8f2ea;
+          --amber:#b46a12; --amber-l:#fff4e3; --red:#b4442e; --red-l:#fbeae6; --blue:#2c6fb4; --blue-l:#e8f0fa; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 "Segoe UI", system-ui, sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--green); color:#fff; padding:12px 20px; display:flex; align-items:center; gap:12px; }
+  header h1 { font-size:17px; margin:0; font-weight:650; }
+  header .tag { font-size:11px; background:rgba(255,255,255,.18); padding:2px 8px; border-radius:99px; letter-spacing:.4px; }
+  main { display:grid; grid-template-columns: 280px 1fr; gap:16px; padding:16px 20px; max-width:1400px; margin:0 auto; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  .list { background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; align-self:start; }
+  .list h2 { font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--muted); margin:0; padding:10px 14px; border-bottom:1px solid var(--line); }
+  .farmer { padding:10px 14px; border-bottom:1px solid var(--line); cursor:pointer; }
+  .farmer:last-child { border-bottom:0; }
+  .farmer:hover { background:var(--bg); }
+  .farmer.on { background:var(--green-l); box-shadow: inset 3px 0 0 var(--green); }
+  .farmer b { display:block; }
+  .farmer small { color:var(--muted); }
+  .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+  .card h3 { margin:0 0 8px; font-size:12px; text-transform:uppercase; letter-spacing:.6px; color:var(--green); }
+  dl { margin:0; display:grid; grid-template-columns: max-content 1fr; gap:3px 12px; }
+  dt { color:var(--muted); } dd { margin:0; font-weight:500; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th { text-align:left; color:var(--muted); font-weight:500; font-size:12px; padding:4px 6px 4px 0; border-bottom:1px solid var(--line); }
+  td { padding:5px 6px 5px 0; border-bottom:1px solid var(--line); vertical-align:top; }
+  tr:last-child td { border-bottom:0; }
+  .title { display:flex; flex-wrap:wrap; align-items:baseline; gap:10px; margin:2px 0 12px; }
+  .title h2 { margin:0; font-size:20px; }
+  .title span { color:var(--muted); }
+  .visit { background:var(--card); border:1px solid var(--green); border-radius:10px; padding:14px; margin-bottom:12px; }
+  .visit h3 { margin:0 0 4px; font-size:14px; }
+  .visit p { margin:0 0 10px; color:var(--muted); font-size:13px; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  input, textarea { font:inherit; border:1px solid var(--line); border-radius:7px; padding:7px 9px; background:#fff; }
+  textarea { width:100%; min-height:58px; resize:vertical; }
+  button { font:inherit; font-weight:600; border:0; border-radius:7px; padding:8px 14px; cursor:pointer; background:var(--green); color:#fff; }
+  button.ghost { background:#fff; color:var(--ink); border:1px solid var(--line); font-weight:500; padding:6px 10px; }
+  button:disabled { opacity:.5; cursor:default; }
+  .pill { display:inline-block; font-size:11px; font-weight:600; padding:1px 8px; border-radius:99px; border:1px solid; white-space:nowrap; }
+  .ok { color:var(--green); background:var(--green-l); border-color:#bcd9c5; }
+  .warn { color:var(--amber); background:var(--amber-l); border-color:#f0d5a8; }
+  .bad { color:var(--red); background:var(--red-l); border-color:#efc3b8; }
+  .info { color:var(--blue); background:var(--blue-l); border-color:#c5d8ef; }
+  .muted { color:var(--muted); }
+  .timeline { list-style:none; margin:0; padding:0; }
+  .timeline li { padding:8px 0; border-bottom:1px solid var(--line); }
+  .timeline li:last-child { border-bottom:0; }
+  .msg { font-size:12px; margin-left:6px; }
+  .empty { color:var(--muted); padding:40px; text-align:center; }
+  select { font:inherit; border:1px solid var(--line); border-radius:7px; padding:7px 9px; background:#fff; }
+  .addform { padding:12px 14px; border-bottom:1px solid var(--line); background:#fafcfb; display:none; }
+  .addform.open { display:grid; gap:7px; }
+  .addform label { font-size:12px; color:var(--muted); display:flex; gap:6px; align-items:center; }
+  .listhead { display:flex; align-items:center; justify-content:space-between; padding:6px 8px 6px 14px; border-bottom:1px solid var(--line); }
+  .listhead h2 { border:0; padding:4px 0; }
+  .own { background:var(--card); border:1px solid var(--amber); border-radius:10px; padding:14px; margin-bottom:12px; }
+  .own h3 { margin:0 0 4px; font-size:14px; }
+  .own .fields { display:grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap:8px 12px; margin:10px 0; }
+  .own .fields label { display:grid; gap:3px; font-size:12px; color:var(--muted); }
+  .toolbar { display:flex; gap:8px; align-items:center; margin-left:auto; }
+  .mode { font-size:12px; padding:3px 10px; border-radius:99px; background:rgba(255,255,255,.18); }
+  .mode.real { background:#ffd9a8; color:#5a3300; font-weight:600; }
+</style>
+</head>
+<body>
+<header><h1>Trust AI</h1><span class="tag">MOCK · DEMO DATA</span><span id="mode" class="mode" style="margin-left:auto"></span><span style="font-size:12px;opacity:.85">Stand-in for the real Trust AI, not the final product.</span></header>
+<main>
+  <nav class="list">
+    <div class="listhead"><h2>Farmers</h2><button class="ghost" id="addtoggle">+ Add farmer</button></div>
+    <form class="addform" id="addform" autocomplete="off">
+      <input name="name" placeholder="Farmer name" required maxlength="60">
+      <input name="village" placeholder="Village" required maxlength="60">
+      <input name="district" placeholder="District (helps find the village)" maxlength="60">
+      <input name="phone" placeholder="Phone (10 digits)" inputmode="tel" maxlength="16">
+      <select name="language"><option value="kn">Kannada</option><option value="hi">Hindi</option><option value="te">Telugu</option><option value="en">English</option></select>
+      <label><input type="checkbox" name="consent"> Farmer agreed to receive calls</label>
+      <div class="row"><button type="submit">Add farmer</button><span id="addmsg" class="msg"></span></div>
+      <span class="muted" style="font-size:11px">Farm, crop and a draft advisory start from the default demo data. Use "Edit farmer" to change them. A farmer you add is a <b>real farmer</b>: real calls to their phone, only if they agreed to calls.</span>
+    </form>
+    <div id="farmers"></div>
+  </nav>
+  <section id="detail"><div class="empty">Choose a farmer.</div></section>
+</main>
+<script>
+// what a demo farmer's simulated call gives (demo_data.json call_scenario): one of the 4 standard outcomes each
+const SCENARIO_LABEL = {completed: 'Completed (farmer understood)', no_answer: 'Unresolved (no answer)',
+                        farmer_issue: 'Human Escalation (farmer reports a problem)', callback: 'Follow-up Required (asks for a callback)'};
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const api = async (path, body) => {
+  const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+};
+const LANG = { hi: 'Hindi', kn: 'Kannada', te: 'Telugu', en: 'English' };
+const when = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '');
+const dl = (pairs) => `<dl>${pairs.filter(([, v]) => v !== undefined).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v === '' || v === null ? '<span class="muted">-</span>' : esc(v)}</dd>`).join('')}</dl>`;
+const OUTCOME_CLASS = { 'Completed': 'ok', 'Follow-up Required': 'warn', 'Human Escalation': 'bad', 'Unresolved': 'bad' };
+const DELIVERY_CLASS = { delivered: 'ok', pending: 'info', failed: 'bad', 'not sent': 'warn' };
+let current = null, timer = null;
+
+async function loadList() {
+  const list = await api('/api/farmers');
+  $('#farmers').innerHTML = list.map((f) => `
+    <div class="farmer ${f.farmer_id === current ? 'on' : ''}" data-id="${esc(f.farmer_id)}">
+      <b>${esc(f.name)}</b>
+      <small>${esc(f.village)} · Survey ${esc(f.survey_no)} · ${esc(f.crop)}</small><br>
+      <small>${f.has_phone ? 'Phone set' : 'No phone'}${f.last_visit ? ' · visited ' + esc(when(f.last_visit)) : ''}</small>
+      <span class="pill warn">demo</span> ${f.added ? '<span class="pill info">added</span>' : ''}
+    </div>`).join('');
+  document.querySelectorAll('.farmer').forEach((el) => el.onclick = () => show(el.dataset.id));
+  if (!current && list.length) show(list[0].farmer_id);
+}
+
+async function show(id) {
+  current = id;
+  document.querySelectorAll('.farmer').forEach((el) => el.classList.toggle('on', el.dataset.id === id));
+  const f = await api(`/api/farmers/${encodeURIComponent(id)}`);
+  const c = f.crop_cycle, farm = f.farm, loc = f.location;
+  $('#detail').innerHTML = `
+    <div class="title"><h2>${esc(f.name)}</h2><span>${esc(f.farmer_id)} · ${esc(LANG[f.language] || f.language)} · crop cycle ${esc(c.cycle_id)}</span>
+      <span class="pill warn">Demo farmer</span>
+      <div class="toolbar">
+        <button class="ghost" id="edittoggle">Edit farmer</button>
+        ${f.added ? '<button class="ghost" id="remove">Remove farmer</button>' : ''}
+      </div></div>
+    <div class="own" id="editpanel" style="display:none">
+      <h3>Edit ${esc(f.name)}</h3>
+      <p class="muted" style="margin:0;font-size:13px">Saved straight into Agrythm Connect's farmer tables. Language, village, crop and agronomist are what the call uses.</p>
+      <div class="fields">${f.edit_fields.map((x) => `<label>${esc(x.label)}${x.kind === 'language'
+        ? `<select data-path="${esc(x.path)}">${Object.entries(LANG).map(([k, v]) => `<option value="${k}" ${x.value === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`
+        : x.kind === 'bool'
+        ? `<select data-path="${esc(x.path)}"><option value="1" ${x.value ? 'selected' : ''}>Yes</option><option value="0" ${x.value ? '' : 'selected'}>No</option></select>`
+        : `<input data-path="${esc(x.path)}" ${x.kind === 'date' ? 'type="date"' : ''} value="${esc(x.value)}">`}</label>`).join('')}</div>
+      <div class="row"><button id="saveedit">Save</button><button class="ghost" id="closeedit">Cancel</button><span id="editmsg" class="msg"></span></div>
+    </div>
+    <div class="visit">
+      <h3>Field visit → advisory call</h3>
+      <p>Marking the visit done records it in the visits table and sends a signed <b>visit_completed</b> event to Agrythm Connect. Agrythm Connect reads this farmer's details and calls them with the <b>Advisory</b> voice agent: who visited, and that the advisory is being prepared.</p>
+      <div class="row" style="margin-bottom:8px">
+        <input id="agro" value="${esc(f.team.agronomist)}" placeholder="Agronomist" style="width:200px">
+        ${f.is_demo
+          ? `<span class="muted" style="font-size:12px"><b>Demo farmer: calls are simulated, no phone rings.</b> Test result: <b>${esc(SCENARIO_LABEL[f.call_scenario] || f.call_scenario || 'Completed')}</b></span>`
+          : `<span class="muted" style="font-size:12px">Real farmer. Phone: <b id="phonemask">${esc(f.phone_masked || 'not set')}</b> · consent: <b>${f.consent ? 'yes' : 'no'}</b></span>
+        <input id="phone" placeholder="Mobile number (10 digits)" style="width:200px">
+        <button class="ghost" id="savephone">Save phone</button>`}
+      </div>
+      <textarea id="obs" placeholder="Observations (stay in Trust AI; not read out on the call)">${esc(f.scenario ? f.scenario.observation : '')}</textarea>
+      <div class="row" style="margin-top:8px"><button id="visit">Visit done · call farmer</button><span id="visitmsg" class="msg"></span></div>
+    </div>
+    ${advisoryCard(f)}
+    <div class="grid">
+      <div class="card"><h3>1 · Farmer and land record</h3>${dl([
+        ['Village', loc.village], ['Taluk', loc.taluk], ['District', loc.district], ['State', loc.state],
+        ['Survey no.', `${loc.survey_no} / ${f.land_record.hissa_no}`], ['Record owner', f.land_record.owner_name],
+        ['Recorded area', `${f.land_record.recorded_area_acres} acres`], ['Source', f.land_record.source],
+        ['Consent', f.consent ? 'Yes' : 'No'], ['Active', f.active ? 'Yes' : 'No']])}</div>
+      <div class="card"><h3>2 · Farm</h3>${dl([
+        ['Plot', farm.plot_id], ['Area', `${farm.area_acres} acres`], ['Cultivated', `${farm.cultivated_acres} acres`],
+        ['Land type', farm.land_type], ['Soil', farm.soil_type], ['GPS', `${farm.lat}, ${farm.lon}${farm.gps_note ? ' (' + farm.gps_note + ')' : ''}`]])}</div>
+      <div class="card" id="weather"><h3>3 · Weather at the farm</h3><span class="muted">Loading…</span></div>
+      <div class="card"><h3>4 · Crop status</h3>${dl([
+        ['Season', c.season], ['Crop', c.crop], ['Variety', c.variety], ['Establishment', c.establishment_method],
+        ['Planned planting', c.planned_planting_date], ['Actual planting', c.actual_planting_date],
+        ['Days after planting', f.days_after_planting ?? ''], ['Stage', c.stage]])}</div>
+      <div class="card"><h3>5 · Basal inputs</h3>${f.basal_inputs.length ? `<table><tr><th>Input</th><th>Quantity</th><th>Applied</th></tr>${
+        f.basal_inputs.map((i) => `<tr><td>${esc(i.input)}</td><td>${esc(i.quantity)} ${esc(i.unit)}</td><td>${esc(i.applied_on)}</td></tr>`).join('')}</table>` : '<span class="muted">None recorded</span>'}</div>
+      <div class="card"><h3>6 · Seed treatment</h3>${dl([['Done', f.seed_treatment.done ? 'Yes' : 'No'], ['Details', f.seed_treatment.details], ['Treated on', f.seed_treatment.treated_on]])}</div>
+      <div class="card"><h3>7 · Sprays so far</h3>${f.sprays.length ? `<table><tr><th>Date</th><th>Target</th><th>Product</th></tr>${
+        f.sprays.map((s) => `<tr><td>${esc(s.date)}</td><td>${esc(s.target)}</td><td>${esc(s.product)}<br><span class="muted">${esc(s.note)}</span></td></tr>`).join('')}</table>` : '<span class="muted">None yet</span>'}</div>
+      <div class="card"><h3>8 · Irrigation</h3>${dl([['Source', f.irrigation.source], ['Method', f.irrigation.method], ['Notes', f.irrigation.notes]])}</div>
+      <div class="card" style="grid-column:1/-1"><h3>Events and Agrythm Connect calls</h3>${timeline(f)}</div>
+    </div>`;
+  if ($('#savephone')) $('#savephone').onclick = savePhone;
+  $('#visit').onclick = completeVisit;
+  $('#edittoggle').onclick = () => { $('#editpanel').style.display = 'block'; };
+  $('#closeedit').onclick = () => { $('#editpanel').style.display = 'none'; };
+  $('#saveedit').onclick = saveEdit;
+  $('#addstep').onclick = () => $('#steps').insertAdjacentHTML('beforeend', stepRow({}));
+  $('#saverx').onclick = saveAdvisory;
+  $('#approverx').onclick = approveAdvisory;
+  $('#advisory').onclick = sendAdvisory;
+  if ($('#remove')) $('#remove').onclick = removeFarmer;
+  loadWeather(id);
+  clearTimeout(timer);
+  if (f.events.some((e) => e.delivery === 'pending') || f.events.some((e) => !f.outcomes.find((o) => o.event_id === e.event_id) && e.delivery === 'delivered')) {
+    timer = setTimeout(() => current === id && refresh(), 4000);       // waiting for Agrythm Connect: look again shortly
+  }
+}
+
+const RX_CLASS = { approved: 'ok', draft: 'warn', withdrawn: 'bad' };
+const stepRow = (i) => `<tr class="step">${['product', 'dose', 'method', 'timing'].map((k) =>
+  `<td><input data-k="${k}" value="${esc(i[k] || '')}" style="width:100%"></td>`).join('')}</tr>`;
+function advisoryCard(f) {
+  const rx = f.prescription || { items: [], notes: '', status: 'draft', version: 0 };
+  return `<div class="visit" style="border-color:var(--blue)">
+    <h3>Advisory → advisory call</h3>
+    ${f.scenario ? `<p style="color:var(--ink);margin-bottom:6px"><b>Demo scenario: ${esc(f.scenario.title)}.</b> ${esc(f.scenario.observation)}</p>` : ''}
+    <p>Write the steps, <b>Approve</b>, then <b>Send advisory call</b>. Agrythm Connect reads out only an approved advisory, word for word. Any change makes it a new draft that must be approved again.</p>
+    <div class="row" style="margin-bottom:6px"><span class="pill ${RX_CLASS[rx.status] || 'info'}">${esc(rx.status)}</span>
+      <span class="muted" style="font-size:12px">${esc(rx.prescription_id || 'new')} · version ${esc(rx.version)}${rx.status === 'approved' ? ' · approved by ' + esc(rx.approved_by) + ' on ' + esc(rx.approved_on) : ''}</span></div>
+    <table><thead><tr><th>What</th><th>How much</th><th>How</th><th>When</th></tr></thead><tbody id="steps">${(rx.items.length ? rx.items : [{}]).map(stepRow).join('')}</tbody></table>
+    <textarea id="rxnotes" placeholder="Also (plain words, optional)" style="margin-top:6px">${esc(rx.notes)}</textarea>
+    <div class="row" style="margin-top:8px">
+      <button class="ghost" id="addstep">+ Step</button><button class="ghost" id="saverx">Save draft</button>
+      <input id="approver" value="${esc(f.team.agronomist)}" placeholder="Approved by" style="width:180px">
+      <button id="approverx">Approve</button>
+      <button id="advisory" style="background:var(--blue)" ${rx.status === 'approved' ? '' : 'disabled title="Approve it first"'}>Send advisory call</button>
+      <span id="advmsg" class="msg"></span></div>
+  </div>`;
+}
+const rxSteps = () => [...document.querySelectorAll('#steps .step')].map((tr) =>
+  Object.fromEntries([...tr.querySelectorAll('input')].map((i) => [i.dataset.k, i.value])));
+
+async function saveAdvisory() {
+  try { await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, { items: rxSteps(), notes: $('#rxnotes').value }); refresh(); }
+  catch (e) { $('#advmsg').textContent = e.message; }
+}
+
+async function approveAdvisory() {
+  try {
+    await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, { items: rxSteps(), notes: $('#rxnotes').value });
+    await api(`/api/farmers/${encodeURIComponent(current)}/advisory/approve`, { approved_by: $('#approver').value });
+    refresh();
+  } catch (e) { $('#advmsg').textContent = e.message; }
+}
+
+const EVENT_LABEL ={ visit_completed: 'Visit done', prescription_approved: 'Advisory (prescription) call' };
+function timeline(f) {
+  if (!f.events.length) return '<span class="muted">Nothing yet. Press "Visit done · call farmer" or "Send advisory call".</span>';
+  return `<ul class="timeline">${f.events.map((ev) => {
+    const v = f.visits.find((x) => x.visit_id && x.visit_id === ev.visit_id);
+    const o = f.outcomes.find((x) => x.event_id === ev.event_id);
+    return `<li>
+      <b>${esc(EVENT_LABEL[ev.type] || ev.type)}</b> <span class="muted">${esc(when(ev.occurred_at))} · by ${esc(ev.agronomist_name)} · ${esc(ev.visit_id || ev.prescription_id || '')}</span>
+      ${v && v.observations ? `<div class="muted" style="font-size:13px">${esc(v.observations)}</div>` : ''}
+      <div style="margin-top:4px">Event to Agrythm Connect: <span class="pill ${DELIVERY_CLASS[ev.delivery] || 'info'}">${esc(ev.delivery)}</span>
+        <span class="muted" style="font-size:12px">${esc(ev.delivery_note || '')}</span>
+        ${ev.delivery !== 'delivered' && ev.delivery !== 'pending' ? `<button class="ghost" style="margin-left:6px" onclick="resend('${esc(ev.event_id)}')">Send again</button>` : ''}</div>
+      ${o ? `<div style="margin-top:4px">Agrythm Connect call: <span class="pill ${OUTCOME_CLASS[o.outcome] || 'info'}">${esc(o.outcome || o.status)}</span>
+        <span class="muted" style="font-size:12px">${esc(o.status || '')}${o.acknowledged ? ' · understood: ' + esc(o.acknowledged) : ''}${o.callback_time ? ' · callback ' + esc(o.callback_time) : ''}</span>
+        ${o.summary ? `<div style="font-size:13px">${esc(o.summary)}</div>` : ''}
+        ${o.farmer_issue ? `<div style="font-size:13px"><b>Farmer reported:</b> ${esc(o.farmer_issue)}</div>` : ''}
+        ${o.next_action ? `<div class="muted" style="font-size:12px">Next: ${esc(o.next_action)}</div>` : ''}</div>`
+        : ev.delivery === 'delivered' ? '<div class="muted" style="margin-top:4px">Call in progress or waiting for its result…</div>' : ''}
+    </li>`; }).join('')}</ul>`;
+}
+
+async function loadWeather(id) {
+  try {
+    const w = await api(`/api/farmers/${encodeURIComponent(id)}/weather`);
+    if (id !== current) return;
+    $('#weather').innerHTML = `<h3>3 · Weather at the farm</h3>` + (w.available ? `
+      <table><tr><th>Day</th><th>Temp °C</th><th>Rain</th><th>Wind</th><th>Humidity</th></tr>${w.days.map((d) => `
+        <tr><td>${esc(d.date)}</td><td>${esc(d.temp_min)} – ${esc(d.temp_max)}</td><td>${esc(d.rain_chance)}% · ${esc(d.rain_mm)} mm</td>
+        <td>${esc(d.wind_max)} km/h</td><td>${d.humidity == null ? '-' : esc(d.humidity) + '%'}</td></tr>`).join('')}</table>
+      <div class="muted" style="font-size:12px;margin-top:6px">${esc(w.source)} (${esc(w.model)}) at the farm GPS, fetched ${esc(when(w.fetched_at))}.
+      ${w.weather_station ? 'Farm weather station: ' + esc(w.weather_station.name) + ' (not connected in the mock).' : 'No farm weather station.'}</div>`
+      : `<span class="muted">Weather not available (${esc(w.error)}).</span>`);
+  } catch (e) { $('#weather').innerHTML = `<h3>3 · Weather at the farm</h3><span class="muted">${esc(e.message)}</span>`; }
+}
+
+async function savePhone() {
+  try {
+    const r = await api(`/api/farmers/${encodeURIComponent(current)}/phone`, { phone: $('#phone').value });
+    $('#phonemask').textContent = r.phone_masked || 'not set';
+    $('#phone').value = '';
+    loadList();
+  } catch (e) { alert(e.message); }
+}
+
+async function completeVisit() {
+  const btn = $('#visit');
+  btn.disabled = true;
+  $('#visitmsg').textContent = 'Recording…';
+  try {
+    await api(`/api/farmers/${encodeURIComponent(current)}/visits`, { agronomist: $('#agro').value, observations: $('#obs').value });
+    $('#visitmsg').textContent = 'Visit recorded. Event sent to Agrythm Connect; the call result shows below when the call ends.';
+    setTimeout(refresh, 1200);
+  } catch (e) { $('#visitmsg').textContent = e.message; btn.disabled = false; }
+}
+
+async function sendAdvisory() {
+  const btn = $('#advisory'); btn.disabled = true; $('#advmsg').textContent = 'Sending…';
+  try {
+    await api(`/api/farmers/${encodeURIComponent(current)}/advisory`, {});
+    $('#advmsg').textContent = 'Sent to Agrythm Connect; the call result shows below when the call ends.';
+    setTimeout(refresh, 1200);
+  } catch (e) { $('#advmsg').textContent = e.message; btn.disabled = false; }
+}
+
+async function saveEdit() {
+  const values = {};
+  document.querySelectorAll('#editpanel [data-path]').forEach((el) => { values[el.dataset.path] = el.value; });
+  try { await api(`/api/farmers/${encodeURIComponent(current)}/edit`, { values }); refresh(); }
+  catch (e) { $('#editmsg').textContent = e.message; }
+}
+
+async function removeFarmer() {
+  if (!confirm('Remove this farmer? Their visits and events stay in the history.')) return;
+  try { await api(`/api/farmers/${encodeURIComponent(current)}/remove`, {}); current = null; $('#detail').innerHTML = '<div class="empty">Choose a farmer.</div>'; loadList(); }
+  catch (e) { alert(e.message); }
+}
+
+async function addFarmer(ev) {
+  ev.preventDefault();
+  const fd = new FormData(ev.target);
+  $('#addmsg').textContent = 'Adding…';
+  try {
+    const r = await api('/api/farmers', { name: fd.get('name'), village: fd.get('village'), district: fd.get('district'),
+      phone: fd.get('phone'), language: fd.get('language'), consent: fd.get('consent') === 'on' });
+    ev.target.reset(); $('#addmsg').textContent = ''; $('#addform').classList.remove('open');
+    current = r.farmer_id; await loadList(); show(r.farmer_id);
+  } catch (e) { $('#addmsg').textContent = e.message; }
+}
+
+async function loadInfo() {
+  try {
+    const i = await api('/api/info');
+    const m = $('#mode');
+    m.textContent = i.call_mode || 'Calls: depends on how Agrythm Connect was started';
+    m.classList.toggle('real', /real/i.test(i.call_mode || ''));
+  } catch (e) { /* header stays empty */ }
+}
+
+async function resend(eventId) { await api(`/api/events/${encodeURIComponent(eventId)}/resend`, {}); setTimeout(refresh, 1200); }
+async function refresh() { await loadList(); if (current) show(current); }
+$('#addtoggle').onclick = () => $('#addform').classList.toggle('open');
+$('#addform').onsubmit = addFarmer;
+loadInfo();
+loadList();
+</script>
+</body>
+</html>

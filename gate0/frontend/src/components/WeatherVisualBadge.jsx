@@ -46,6 +46,14 @@ function getWeatherVisualMeta(rain, wind, humidity) {
 }
 
 export const WeatherVisualBadge = ({ call, compact = false }) => {
+  // a visit acknowledgement or advisory call (Trust AI) carries no weather: show which call it was
+  if (call?.call_type) {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200" title={call.agronomist ? `Agronomist: ${call.agronomist}` : undefined}>
+        {call.call_type}
+      </span>
+    );
+  }
   const rain = Number(call?.weather_rainfall ?? 0);
   const wind = Number(call?.weather_windspeed ?? 0);
   const humidity = Number(call?.weather_humidity ?? 0);

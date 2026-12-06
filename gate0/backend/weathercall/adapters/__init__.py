@@ -21,6 +21,12 @@ def _sheet():
     return SheetFarmerSource(path, geocoder)
 
 
+def _farm_data():
+    from .farm_data_reader import FarmDataReader
+    # the same database the API uses: Supabase when GATE0_DATABASE_URL is set, otherwise the SQLite file in GATE0_DB
+    return FarmDataReader(os.environ.get("GATE0_DATABASE_URL") or os.environ.get("GATE0_DB", ":memory:"))
+
+
 def _stored(inner):
     from .weather_store import StoredWeather
     # waits between weather retries after a provider failure: 15 min, then 30 more, then 60 more (client rule)
@@ -48,7 +54,8 @@ def _sarvam_agent(kind):
     return sarvam_agent.SarvamAgentVoice() if kind == "voice" else sarvam_agent.SarvamAgentTelephony()
 
 
-_FARMERS = {"local": lambda: InMemoryFarmerSource(demo_farmers()), "sheet": _sheet, "trust_ai": TrustAIFarmerSource}
+_FARMERS = {"local": lambda: InMemoryFarmerSource(demo_farmers()), "sheet": _sheet, "trust_ai": TrustAIFarmerSource,
+            "farm_data": _farm_data}
 _LEDGER = {"local": lambda: SQLiteLedger(os.environ.get("GATE0_DB", ":memory:")), "trust_ai": TrustAILedger}
 _WEATHER = {"mock": MockWeather, "open_meteo": _open_meteo, "weatherapi": _weatherapi}
 _VOICE = {"mock": MockVoice, "sarvam": _sarvam, "sarvam_agent": lambda: _sarvam_agent("voice")}
