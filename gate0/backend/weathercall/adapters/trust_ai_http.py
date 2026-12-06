@@ -72,21 +72,63 @@ def prescription_text(items: list, notes: str = "") -> str:
     return " ".join(parts)[:1500]
 
 
+def _normalize_prescription_items(items: list) -> list[dict]:
+    out = []
+    for i in items or []:
+        if not isinstance(i, dict) or not str(i.get("product") or "").strip():
+            continue
+        item = {
+            "product": str(i.get("product") or "").strip(),
+            "dose": str(i.get("dose") or "").strip(),
+            "units": str(i.get("units") or i.get("unit") or "").strip(),
+            "method": str(i.get("method") or "").strip(),
+            "timing": str(i.get("timing") or "").strip(),
+            "tank_mix": i.get("tank_mix") if "tank_mix" in i else "",
+            "harvest_waiting_period": str(
+                i.get("harvest_waiting_period")
+                or i.get("waiting_period")
+                or i.get("phi_days")
+                or i.get("phi")
+                or ""
+            ).strip(),
+        }
+        if i.get("field_id") or i.get("plot_id"):
+            item["field_id"] = str(i.get("field_id") or i.get("plot_id") or "").strip()
+        if isinstance(i.get("aliases"), list):
+            item["aliases"] = [str(a).strip() for a in i["aliases"] if str(a).strip()]
+        out.append(item)
+    return out
+
+
 def to_context(raw: dict) -> dict:
     """Trust AI's answer -> the flat context Connect's visit call uses. The one place that knows Trust AI's field names."""
     f, loc, crop, team = raw.get("farmer") or {}, raw.get("location") or {}, raw.get("crop_cycle") or {}, raw.get("team") or {}
+    farm = raw.get("farm") or {}
     rx = raw.get("prescription") or {}
     last_visit = raw.get("last_visit") or {}
+    rx_items = _normalize_prescription_items(rx.get("items") or [])
+    rx_notes = str(rx.get("notes") or "")
+    rx_phi = str(
+        rx.get("harvest_waiting_period")
+        or rx.get("waiting_period")
+        or rx.get("phi_days")
+        or rx.get("phi")
+        or ""
+    ).strip()
     return {"farmer_id": str(f.get("farmer_id") or ""), "name": str(f.get("name") or ""), "language": str(f.get("language") or "en"),
             "phone": str(f.get("phone") or ""), "consent": bool(f.get("consent")), "active": bool(f.get("active")),
             # a demo (test) farmer is never really called: its call is simulated with the given result
             "is_demo": bool(f.get("is_demo")), "call_scenario": str(f.get("call_scenario") or ""),
             "village": str(loc.get("village") or ""), "district": str(loc.get("district") or ""),
+            "field_id": str(rx.get("field_id") or rx.get("plot_id") or farm.get("plot_id") or farm.get("farm_id") or ""),
             "cycle_id": str(crop.get("cycle_id") or ""), "crop": str(crop.get("crop") or ""), "variety": str(crop.get("variety") or ""),
             "stage": str(crop.get("stage") or ""), "agronomist": str(team.get("agronomist") or ""),
             "fpo_operator": str(team.get("fpo_operator") or ""), "context_version": str(raw.get("context_version") or ""),
             "prescription_id": str(rx.get("prescription_id") or ""), "prescription_status": str(rx.get("status") or ""),
-            "prescription_text": prescription_text(rx.get("items") or [], str(rx.get("notes") or "")),
+            "prescription_items": rx_items, "prescription_notes": rx_notes,
+            "prescription_approved_by": str(rx.get("approved_by") or ""),
+            "prescription_harvest_waiting_period": rx_phi,
+            "prescription_text": prescription_text(rx.get("items") or [], rx_notes),
             # when the agronomist finished the last visit (ISO time), for the WhatsApp after a visit call
             "visit_date": str(last_visit.get("completed_at") or "")[:10]}
 

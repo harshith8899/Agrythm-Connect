@@ -42,6 +42,7 @@ from datetime import datetime
 from .adapters.dialers import ScenarioVisitDialler, make_visit_dialler
 from .adapters.sarvam_campaign import scrub
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
+from .advisory_guardrail import evaluate_advisory_reply
 from .call_states import CallStateStore, migrate_call_states
 from .contracts import AttemptStatus, CallOutcome, CallState, Language
 from .db import migrate_call_outcomes, validate_outcome
@@ -76,6 +77,26 @@ CREATE TABLE IF NOT EXISTS visit_calls(
 -- FPO events (ACK-74): stored once, no call yet; kept apart so nothing that reads visit_calls sees them
 CREATE TABLE IF NOT EXISTS fpo_events(
   event_id TEXT PRIMARY KEY, received_at TEXT, event_type TEXT, farmer_id TEXT, source TEXT);
+-- ACK-81 pre-speech turn-level advisory decisions; kept strictly separate from visit_calls.outcome (ACK-75)
+CREATE TABLE IF NOT EXISTS advisory_decisions(
+  decision_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_id TEXT NOT NULL,
+  call_id TEXT,
+  turn_no INT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  decision TEXT NOT NULL CHECK (decision IN ('Approved', 'Clarify', 'Escalate')),
+  allowed INT NOT NULL,
+  blocked INT NOT NULL,
+  farmer_utterance TEXT,
+  proposed_reply TEXT,
+  acknowledgement TEXT,
+  reason TEXT,
+  next_step TEXT,
+  safe_reply TEXT,
+  violations TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE(event_id, turn_no),
+  UNIQUE(event_id, idempotency_key));
 """
 
 
@@ -447,6 +468,130 @@ class VisitCalls:
             result = f"failed: {getattr(exc, 'safe_text', type(exc).__name__)}"[:80]
         self._update(event_id, written_back=result)
 
+    # -- ACK-81: pre-speech turn-level advisory guardrail & decision ledger -----------------------------------------
+    @staticmethod
+    def _decision_row(r) -> dict:
+        cols = ("decision_id", "event_id", "call_id", "turn_no", "idempotency_key", "decision",
+                "allowed", "blocked", "farmer_utterance", "proposed_reply", "acknowledgement",
+                "reason", "next_step", "safe_reply", "violations", "created_at")
+        d = dict(zip(cols, r))
+        d["allowed"] = bool(d["allowed"])
+        d["blocked"] = bool(d["blocked"])
+        try:
+            d["violations"] = json.loads(d["violations"] or "[]")
+        except (ValueError, TypeError):
+            d["violations"] = []
+        return d
+
+    def advisory_decisions(self, event_id: str) -> list[dict]:
+        """Ordered per-turn advisory decisions (Approved / Clarify / Escalate) for this call, separate from outcome."""
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT decision_id, event_id, call_id, turn_no, idempotency_key, decision, allowed, blocked, "
+                "farmer_utterance, proposed_reply, acknowledgement, reason, next_step, safe_reply, violations, created_at "
+                "FROM advisory_decisions WHERE event_id=? ORDER BY turn_no ASC, decision_id ASC",
+                (event_id,),
+            ).fetchall()
+        return [self._decision_row(r) for r in rows]
+
+    def evaluate_advisory_turn(
+        self,
+        event_id: str,
+        proposed_reply: str,
+        *,
+        turn_no: int,
+        farmer_utterance: str = "",
+        prescription: dict | None = None,
+        field_id: str = "",
+        idempotency_key: str = "",
+        call_id: str = "",
+    ) -> dict:
+        """Validate one proposed agent reply pre-speech and record Approved / Clarify / Escalate idempotently.
+
+        Note on live Sarvam boundary: Sarvam Samvaad outbound calls currently speak from initial
+        agent_variables without invoking a pre-speech turn hook on Connect. This method enforces
+        the guardrail and records ordered decisions whenever invoked by a turn-level webhook or
+        mock harness. Never alters the final ACK-75 call outcome in visit_calls.outcome.
+        """
+        if isinstance(turn_no, bool) or not isinstance(turn_no, int) or turn_no < 1:
+            raise ValueError("turn_no must be a positive integer")
+        idem = str(idempotency_key or "").strip()[:120] or f"turn-{turn_no}"
+        with self.lock:
+            ev_row = self.db.execute(
+                "SELECT event_id, farmer_id, cycle_id, visit_id, agronomist, event_type, call_id "
+                "FROM visit_calls WHERE event_id=?",
+                (event_id,),
+            ).fetchone()
+            if not ev_row:
+                raise KeyError(event_id)
+            existing = self.db.execute(
+                "SELECT decision_id, event_id, call_id, turn_no, idempotency_key, decision, allowed, blocked, "
+                "farmer_utterance, proposed_reply, acknowledgement, reason, next_step, safe_reply, violations, created_at "
+                "FROM advisory_decisions WHERE event_id=? AND (turn_no=? OR idempotency_key=?)",
+                (event_id, turn_no, idem),
+            ).fetchone()
+            if existing:
+                return {**self._decision_row(existing), "duplicate": True}
+
+        ev = dict(zip(("event_id", "farmer_id", "cycle_id", "visit_id", "agronomist", "event_type", "call_id"), ev_row))
+        if prescription is not None:
+            rx = dict(prescription)
+        elif self.trust_ai is not None:
+            ctx = self.trust_ai.context(ev["farmer_id"])
+            rx_status = ctx.get("prescription_status") or ""
+            if ev["event_type"] == "prescription_approved" and ev["visit_id"] and ctx.get("prescription_id") != ev["visit_id"]:
+                rx_status = "mismatch"
+            rx = {
+                "prescription_id": ctx.get("prescription_id") or "",
+                "status": rx_status,
+                "farmer_id": ctx.get("farmer_id") or ev["farmer_id"],
+                "field_id": field_id or ctx.get("field_id") or "",
+                "approved_by": ctx.get("prescription_approved_by") or ev["agronomist"] or ctx.get("agronomist") or "",
+                "notes": ctx.get("prescription_notes") or "",
+                "harvest_waiting_period": ctx.get("prescription_harvest_waiting_period") or "",
+                "items": ctx.get("prescription_items") or [],
+            }
+        else:
+            rx = {}
+
+        prior = self.advisory_decisions(event_id)
+        result = evaluate_advisory_reply(
+            proposed_reply,
+            rx,
+            farmer_utterance=farmer_utterance,
+            expected_farmer_id=ev["farmer_id"],
+            expected_field_id=field_id or str(rx.get("field_id") or ""),
+            agronomist_name=ev["agronomist"] or str(rx.get("approved_by") or ""),
+            prior_decisions=prior,
+        )
+        now = self._now().isoformat(timespec="seconds")
+        cid = str(call_id or ev.get("call_id") or "").strip()[:120]
+        with self.lock:
+            cur = self.db.execute(
+                "INSERT OR IGNORE INTO advisory_decisions("
+                "event_id, call_id, turn_no, idempotency_key, decision, allowed, blocked, "
+                "farmer_utterance, proposed_reply, acknowledgement, reason, next_step, safe_reply, violations, created_at"
+                ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    event_id, cid, turn_no, idem, result.decision,
+                    1 if result.allowed else 0, 1 if result.blocked else 0,
+                    str(farmer_utterance or "")[:1000], str(proposed_reply or "")[:2000],
+                    result.acknowledgement[:500], result.reason[:1000], result.next_step[:500],
+                    result.safe_reply[:2000],
+                    json.dumps([v.to_dict() for v in result.violations], ensure_ascii=False),
+                    now,
+                ),
+            )
+            inserted = cur.rowcount == 1
+            self.db.commit()
+            stored = self.db.execute(
+                "SELECT decision_id, event_id, call_id, turn_no, idempotency_key, decision, allowed, blocked, "
+                "farmer_utterance, proposed_reply, acknowledgement, reason, next_step, safe_reply, violations, created_at "
+                "FROM advisory_decisions WHERE event_id=? AND (turn_no=? OR idempotency_key=?)",
+                (event_id, turn_no, idem),
+            ).fetchone()
+        return {**self._decision_row(stored), "duplicate": not inserted}
+
     # -- what the dashboard reads -------------------------------------------------------------------------------------
     def calls(self, limit: int = 100) -> list[dict]:
         cols = ("event_id", "received_at", "event_type", "farmer_id", "farmer_name", "cycle_id", "visit_id", "agronomist", "status", "outcome",
@@ -454,6 +599,15 @@ class VisitCalls:
                 "written_back", "updated_at", "source")
         with self.lock:
             rows = self.db.execute(f"SELECT {', '.join(cols)} FROM visit_calls ORDER BY received_at DESC LIMIT ?", (limit,)).fetchall()
+            dec_rows = self.db.execute(
+                "SELECT decision_id, event_id, call_id, turn_no, idempotency_key, decision, allowed, blocked, "
+                "farmer_utterance, proposed_reply, acknowledgement, reason, next_step, safe_reply, violations, created_at "
+                "FROM advisory_decisions ORDER BY turn_no ASC, decision_id ASC"
+            ).fetchall()
+        by_event: dict[str, list[dict]] = {}
+        for dr in dec_rows:
+            d = self._decision_row(dr)
+            by_event.setdefault(d["event_id"], []).append(d)
         cases = {c["case_id"]: c for c in self.state_store.list_cases()}
         out = []
         for r in rows:
@@ -465,6 +619,7 @@ class VisitCalls:
                 item["call_state_display"] = c["call_state_display"]
                 item["assigned_owner"] = c["assigned_owner"]
                 item["assigned_role"] = c["assigned_role"]
+            item["advisory_decisions"] = by_event.get(item["event_id"], [])
             out.append(item)
         return out
 

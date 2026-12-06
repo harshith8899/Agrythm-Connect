@@ -321,6 +321,11 @@ def make_handler(
                     return self._send(200, visits.calls())
                 if path == "/api/visit-calls/status":
                     return self._send(200, visits.status())
+                if path.startswith("/api/visit-calls/") and path.endswith("/advisory-decisions"):
+                    eid = urllib.parse.unquote(path[len("/api/visit-calls/"):-len("/advisory-decisions")])
+                    if not visits._row(eid):
+                        return self._send(404, {"error": "Visit call not found"})
+                    return self._send(200, visits.advisory_decisions(eid))
                 if path == "/api/calls":
                     calls = service.calls() + visit_call_rows(visits.calls(500), farm_reader.summaries())
                     calls.sort(key=lambda c: c.get("created_at") or "", reverse=True)
@@ -449,6 +454,27 @@ def make_handler(
                     return self._send(500, {"error": "server error"})
             try:
                 body = self._body()
+                if path == "/api/trust-ai/advisory/guardrail":
+                    fields = json.loads(body or "{}")
+                    if not isinstance(fields, dict):
+                        raise ValueError("expected a JSON object")
+                    eid = str(fields.get("event_id") or "").strip()
+                    if not eid:
+                        raise ValueError("missing event_id")
+                    turn_no = fields.get("turn_no")
+                    if isinstance(turn_no, bool) or not isinstance(turn_no, int) or turn_no < 1:
+                        raise ValueError("turn_no must be a positive integer")
+                    ans = visits.evaluate_advisory_turn(
+                        eid,
+                        str(fields.get("proposed_reply") or ""),
+                        turn_no=turn_no,
+                        farmer_utterance=str(fields.get("farmer_utterance") or ""),
+                        prescription=fields.get("prescription") if isinstance(fields.get("prescription"), dict) else None,
+                        field_id=str(fields.get("field_id") or ""),
+                        idempotency_key=str(fields.get("idempotency_key") or ""),
+                        call_id=str(fields.get("call_id") or ""),
+                    )
+                    return self._send(200, ans)
                 if path == "/api/auth/login":
                     fields = json.loads(body or "{}")
                     if not isinstance(fields, dict):
