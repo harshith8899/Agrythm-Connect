@@ -30,12 +30,13 @@ tables. Both give the same packet.
 | Agronomist name missing | Not skipped: the agent says "our agronomist", never a made-up name |
 
 ## The same rules as the weather call (Gate 0)
-- **Calling hours 05:00 to 22:00.** A visit that comes in at night is called at 05:00. The Call button does not call
-  outside these hours. Demo farmers are not held, because their calls are pretend and no phone rings.
+- **Calling hours 05:00 to 22:00: off for now** (user, 6 Dec 2026), to be switched on in production with the setting
+  `GATE0_VISIT_CALL_HOURS=on`. Then a visit that comes in at night is called at 05:00, and demo farmers (pretend calls)
+  are not held. The Call button always works at any hour, as it does for the weather call (team, 15 Nov).
 - **Retries.** No answer, busy, or answered but not confirmed: tried again after 30 minutes, then after 1 hour
   (3 attempts in all). A call that could not be placed: tried once more after 30 minutes. A dropped line: tried again
   after 5 minutes without using up an attempt.
-- **No retry** after 22:00, on another day, once the farmer confirmed, or after the farmer reported a problem. A retry
+- **No retry** on another day, after 22:00 (once calling hours are on), once the farmer confirmed, or after the farmer reported a problem. A retry
   that could not be placed within 30 minutes of its time is dropped, not placed late.
 - **Checked again** before every retry: if consent was withdrawn in between, there is no call.
 - Trust AI hears the result **once**, after the last attempt. The WhatsApp message also goes once, after the last attempt.
@@ -44,6 +45,12 @@ tables. Both give the same packet.
 In Call Logs, a visit call that will be tried again shows **Retrying** with the next time, and one held for the morning
 shows **In Queue**. Its details panel shows **Call details used**: everything the call was based on and the last 3 calls.
 
+## Tested on 6 Dec 2026 (pretend calls only, no Sarvam)
+Visit done for each demo farmer (completed, no answer then retrying, farmer reported a problem), the Call button at
+night, a wrong crop cycle, a visit older than 7 days, a visit date in the future, a farmer Trust AI does not know, the
+same event sent twice (no second call), and consent withdrawn. Each gave the expected result, and the details panel
+shows the packet.
+
 ## How to try it
 Run `python mock-trust-ai/run_demo.py --dashboard --simulate`, open the mock (http://127.0.0.1:8090), choose a demo
 farmer and click **Visit done · call farmer**, then open the call in Agrythm Connect's **Call Logs**
@@ -51,6 +58,7 @@ farmer and click **Visit done · call farmer**, then open the call in Agrythm Co
 
 ## Still open
 - **The callback the farmer asks for** is not used for the visit acknowledgement call (Harshith to update the agent).
+- **The demo** places visit-call retries every 30 seconds (only those: the full timer also talks to Sarvam).
 - **Waking the hosted server:** on Render's free plan, the wake-up timer in Supabase does not know about visit retries
   yet, so a visit retry can be late while the server sleeps.
 - **Approval** to merge.

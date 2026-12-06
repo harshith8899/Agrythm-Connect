@@ -34,6 +34,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -113,6 +114,15 @@ def main(argv: list[str] | None = None) -> None:
 
     for srv in (connect, dashboard):
         threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def visit_retries() -> None:                         # ACK-79: places visit-call retries when due. Only these: the
+        while True:                                      # service's full tick also syncs Sarvam, which the demo leaves off
+            try:
+                visits.run_due_retries()
+            except Exception:
+                pass
+            time.sleep(30)
+    threading.Thread(target=visit_retries, daemon=True).start()
     print(f"Agrythm Connect (demo) on http://127.0.0.1:{args.port}  - call records: {service.db_path} (local file)")
     print("Farmer tables: " + ("Agrythm Connect Supabase (shown in the Farmer Directory)" if on_supabase
                                else "the same local file"))

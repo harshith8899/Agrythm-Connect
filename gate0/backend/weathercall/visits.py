@@ -29,11 +29,12 @@ The call details packet (ACK-79, call_packet.py): before every attempt the farme
 into one packet (Trust AI when connected, otherwise Agrythm Connect's farmer tables) and checked. A missing or wrong value
 skips the call with the reason saved; the call then uses only the packet, and the packet is saved with the call.
 
-Gate 0 rules, the same as the weather call (service.py): calls only from 05:00 to 22:00 IST (an event that arrives
-outside those hours is called at 05:00; demo farmers, whose calls are simulated, are not held), and retries: not picked
+Gate 0 rules, the same as the weather call (service.py): calls only from 05:00 to 22:00 IST when
+GATE0_VISIT_CALL_HOURS=on (off until production, user 6 Dec 2026; then an event at night is called at 05:00 and demo
+farmers, whose calls are simulated, are not held), and retries: not picked
 up, busy, or heard but not confirmed is tried again after 30 minutes, then after 1 hour (3 attempts); a provider failure
-once after 30 minutes; a network drop after 5 minutes without counting (twice a day). No retry after 22:00, on another
-day, after a farmer's report, or once confirmed; a retry missed by more than 30 minutes is dropped, not placed late.
+once after 30 minutes; a network drop after 5 minutes without counting (twice a day). No retry on another day, after
+22:00 (when calling hours are on), after a farmer's report, or once confirmed; a retry missed by more than 30 minutes is dropped, not placed late.
 The result goes back to Trust AI once, when the last attempt is done.
 
 Not built yet: the requested-time callback for visit calls (not wanted for the acknowledgement call), recovery of a visit
@@ -170,6 +171,7 @@ class VisitCalls:
         self.trust_ai = trust_ai if trust_ai is not None else make_trust_ai(e)
         self.farmers = farmers                             # ACK-106 farmer data reader: used when Trust AI is not connected
         self.max_visit_age = visit_max_age_days(e)
+        self.call_hours = str(e.get("GATE0_VISIT_CALL_HOURS") or "").strip().lower() in ("1", "on", "true", "yes")
         self.max_attempts = getattr(getattr(service, "settings", None), "max_attempts", MAX_ATTEMPTS)
         if hasattr(service, "tick_jobs"):                  # visit retries run on the dashboard service's tick
             service.tick_jobs.append(self.run_due_retries)
@@ -282,13 +284,7 @@ class VisitCalls:
         if busy:
             raise ValueError("a call to this farmer is already in progress")
         etype = {v: k for k, v in EVENT_CALLS.items()}[call_type]
-        if not self._in_hours(self._now()):                # Gate 0: the Call button works only from 05:00 to 22:00
-            try:
-                probe = self._packet({"event_id": "", "event_type": etype, "farmer_id": farmer_id, "agronomist": agronomist})
-            except Exception:
-                probe = None
-            if not (probe and probe.is_demo):               # a demo farmer's call is simulated: no phone rings
-                raise ValueError("outside calling hours (05:00 to 22:00)")
+        # no calling-hours check: a call placed by hand can be made at any time, as for the weather call (team, 15 Nov)
         event_id = "AC-" + uuid.uuid4().hex[:12].upper()            # AC: placed from Agrythm Connect, not sent by Trust AI
         now = self._now().isoformat(timespec="seconds")
         with self.lock:
@@ -349,8 +345,9 @@ class VisitCalls:
                 self.state_store.transition(event_id, CallState.CLOSED, reason=f"precheck_skipped: {reason}", actor_id="system", actor_role="system")
                 return self._finish(ev, "skipped", UNRESOLVED, reason)
             demo = packet.is_demo                           # a demo (test) farmer is never really called: simulated result
-            if not demo and not self._in_hours(self._now()):
-                return self._hold(ev, attempt_no)           # Gate 0: no call outside 05:00 to 22:00
+            by_hand = ev["event_id"].startswith("AC-") and attempt_no == 1   # the Call button: any time (team, 15 Nov)
+            if not demo and not by_hand and not self._in_hours(self._now()):
+                return self._hold(ev, attempt_no)           # Gate 0: what the system places itself, 05:00 to 22:00 only
             language, call_type = packet.language, packet.call_type
             dialler = ScenarioVisitDialler(packet.call_scenario or "completed") if demo else self.dialler
             phone = "" if demo else (self.test_phone or packet.phone)
@@ -476,7 +473,12 @@ class VisitCalls:
         call_type = EVENT_CALLS.get(ev["event_type"], CALL_TYPE)
         recent = self._recent_calls(ev["farmer_id"], ev["event_id"])
         if self.trust_ai is not None:
-            ctx = self.trust_ai.context(ev["farmer_id"])
+            try:
+                ctx = self.trust_ai.context(ev["farmer_id"])
+            except Exception as exc:
+                if getattr(exc, "safe_text", "") == "HTTP 404":
+                    return None                             # Trust AI does not know this farmer
+                raise
             if not ctx or not (ctx.get("farmer_id") or ctx.get("name")):
                 return None
             packet = from_trust_ai(ctx, call_type, recent)
@@ -523,9 +525,9 @@ class VisitCalls:
                             max_age_days=self.max_visit_age, test_phone=self.test_phone, clean_phone=self._clean_phone)
 
     # -- Gate 0 calling hours and retries, the same rules as the weather call (ACK-79) ----------------------------------
-    @staticmethod
-    def _in_hours(at: datetime) -> bool:
-        return CALL_FROM <= at.timetz().replace(tzinfo=None) <= CALL_TO
+    def _in_hours(self, at: datetime) -> bool:
+        """Calling hours are off until production (user, 6 Dec 2026): GATE0_VISIT_CALL_HOURS=on turns them on."""
+        return not self.call_hours or CALL_FROM <= at.timetz().replace(tzinfo=None) <= CALL_TO
 
     def _safe_state(self, event_id: str, target: CallState, reason: str, **updates) -> None:
         """A state change for a retry or a held call; a change the state machine does not allow is left out, never fatal."""

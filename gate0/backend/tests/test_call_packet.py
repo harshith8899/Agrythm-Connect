@@ -13,6 +13,7 @@ from weathercall.contracts import (CropCycleRecord, FarmerProfile, Language, Vis
 from weathercall.visits import COMPLETED, ESCALATION, UNRESOLVED
 
 TODAY = T0.date()
+HOURS = {"GATE0_VISIT_CALL_HOURS": "on"}         # calling hours on, as in production
 
 
 def profile(**over):
@@ -204,7 +205,7 @@ def test_a_network_drop_is_retried_after_5_minutes_without_counting(tmp_path):
 
 
 def test_no_retry_after_22_00(tmp_path):
-    v = make(tmp_path, Dial(status=A.NO_ANSWER), now=lambda: T0.replace(hour=21, minute=45))
+    v = make(tmp_path, Dial(status=A.NO_ANSWER), now=lambda: T0.replace(hour=21, minute=45), env=HOURS)
     v.handle_event(*event())
     assert v.calls()[0]["status"] == "no_answer"                  # 22:15 is outside the calling hours
 
@@ -238,7 +239,7 @@ def test_trust_ai_hears_the_result_once_after_the_last_attempt(tmp_path):
 # ---- Gate 0 calling hours ----------------------------------------------------------------------------------------------
 def test_an_event_at_night_is_called_at_05_00(tmp_path):
     clock, dial = Clock(T0.replace(hour=23)), Dial()
-    v = make(tmp_path, dial, now=clock)
+    v = make(tmp_path, dial, now=clock, env=HOURS)
     v.handle_event(*event())
     row = v.calls()[0]
     assert dial.placed == [] and row["status"] == "waiting" and row["next_try_at"].startswith("2026-12-03T05:00")
@@ -248,15 +249,24 @@ def test_an_event_at_night_is_called_at_05_00(tmp_path):
 
 def test_a_demo_farmer_is_not_held_at_night(tmp_path):
     v = make(tmp_path, Dial(), FakeTrustAI(context(phone="", is_demo=True, call_scenario="completed")),
-             now=lambda: T0.replace(hour=23))
+             now=lambda: T0.replace(hour=23), env=HOURS)
     v.handle_event(*event())
     assert v.calls()[0]["status"] == "completed"                 # simulated: no phone rings
 
 
-def test_the_call_button_is_refused_outside_calling_hours(tmp_path):
-    v = make(tmp_path, Dial(), now=lambda: T0.replace(hour=4))
-    with pytest.raises(ValueError, match="calling hours"):
-        v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1")
+def test_the_call_button_calls_at_any_hour(tmp_path):
+    dial = Dial()
+    v = make(tmp_path, dial, now=lambda: T0.replace(hour=4), env=HOURS)   # even with calling hours on, as for weather
+    v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1")
+    assert len(dial.placed) == 1
+
+
+def test_calling_hours_are_off_until_production(tmp_path):
+    dial = Dial()
+    v = make(tmp_path, dial, now=lambda: T0.replace(hour=23))      # no GATE0_VISIT_CALL_HOURS: calls at any hour
+    v.handle_event(*event())
+    v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1", again=True)
+    assert len(dial.placed) == 2 and v.calls()[0]["status"] == "completed"
 
 
 def test_visit_retries_run_on_the_dashboard_tick(tmp_path):
@@ -272,3 +282,15 @@ def test_call_logs_show_retrying_with_the_next_try_and_the_packet(tmp_path):
     assert row["status"] == "Retrying" and row["next_attempt_at"] == "12:00" and row["attempts_used"] == 1
     assert row["max_attempts"] == 3 and row["call_packet"]["name"] == "Ravi Kumar Patil"
     assert "9876543210" not in json.dumps(row)
+
+
+def test_a_farmer_trust_ai_does_not_know_is_not_found_not_failed(tmp_path):
+    from weathercall.adapters.trust_ai_http import TrustAIError
+    dial = Dial()
+    v = make(tmp_path, dial, FakeTrustAI(fail="HTTP 404"))
+    v.handle_event(*event())
+    assert dial.placed == [] and v.calls()[0]["status"] == "skipped" and v.calls()[0]["next_action"] == "Farmer not found"
+    (tmp_path / "b").mkdir()
+    v2 = make(tmp_path / "b", Dial(), FakeTrustAI(fail="HTTP 503"))      # Trust AI down: a failure, not a missing farmer
+    v2.handle_event(*event())
+    assert v2.calls()[0]["status"] == "failed"
