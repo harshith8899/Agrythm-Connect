@@ -262,6 +262,7 @@ class DashboardService:
         except OperationalError:
             pass
         self.settings = Settings.from_env()
+        self.tick_jobs: list = []                          # more due work run on every tick (visit call retries, ACK-79)
         self.dialler, self.note = (dialler, note) if dialler else make_dialler(env)
         self.mailer = mailer or make_mailer(env)
         self._sim_dialler = MockDialler()                 # demo (test) farmers: their calls are always simulated
@@ -2597,6 +2598,11 @@ class DashboardService:
         self.sync_inbound()
         self.run_due_callbacks()
         self.run_due_retries()
+        for job in list(self.tick_jobs):
+            try:
+                job()
+            except Exception:
+                pass                                       # one job's problem never stops the pass
         now = self._now()
         if (self.auto_dispatch_enabled() and now.time() >= DAILY_RUN_TIME
                 and self._get_setting("last_auto_run_date") != now.date().isoformat() and not self.running):

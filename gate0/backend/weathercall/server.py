@@ -122,8 +122,10 @@ def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
     for c in calls:
         f = who.get(c["farmer_id"], {})
         st, outcome = c.get("status") or "", c.get("outcome") or ""
-        if st in ("received", "calling"):
-            status = "In Queue" if st == "received" else "In Call"
+        if st in ("received", "calling", "waiting"):     # waiting: held until 05:00 (ACK-79)
+            status = "In Call" if st == "calling" else "In Queue"
+        elif st == "retrying":
+            status = "Retrying"
         elif st == "skipped":
             status = "Skipped"
         elif st in ("no_answer", "busy"):
@@ -137,6 +139,9 @@ def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
         else:
             status = "Needs Attention"                  # Human Escalation, or answered but not confirmed
         disposition = f"{outcome}: {c.get('next_action') or ''}".strip(": ") if outcome else (c.get("note") or st)
+        if st in ("waiting", "retrying"):
+            disposition = c.get("next_action") or disposition
+        next_at = c.get("next_try_at") or ""
         day = (c.get("received_at") or "")[:10]
         out.append({
             "call_id": c["event_id"], "call_type": _VISIT_LABEL.get(c.get("event_type"), "Trust AI call"),
@@ -145,7 +150,9 @@ def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
             "location": ", ".join(x for x in (f.get("village"), f.get("district")) if x), "language": f.get("language", ""),
             "call_date": day, "created_at": c.get("updated_at") or c.get("received_at"), "status": status,
             "disposition": disposition, "note": c.get("note") or "", "summary": c.get("summary") or "",
-            "duration_seconds": c.get("duration_s") or 0, "attempts_used": 1, "max_attempts": 1, "retry_count": 0,
+            "duration_seconds": c.get("duration_s") or 0, "attempts_used": c.get("attempts") or (0 if st in ("received", "waiting") else 1),
+            "max_attempts": 3, "retry_count": max(0, (c.get("attempts") or 1) - 1),
+            "next_attempt_at": next_at[11:16] if next_at else None, "call_packet": c.get("packet"),
             "weather_temp": None, "callback_requested_text": c.get("callback_time") or "", "transcript": [],
             "attempts_log": [], "is_test": False, "direction": "outgoing", "agronomist": c.get("agronomist") or "",
             "farmer_issue": c.get("farmer_issue") or "", "written_back": c.get("written_back") or "",
@@ -172,6 +179,8 @@ def make_handler(
     # not in the dashboard's own database (run_demo keeps its call records in a local file, the farmer tables in Supabase)
     farm_reader = FarmDataReader(farm_target or service.db_path, include_demo=True)
     farm_reader.prepare()                                # creates any missing farmer table (ACK-104)
+    if visits.farmers is None:
+        visits.farmers = farm_reader                     # ACK-79: visit calls read these tables when Trust AI is not connected
     def trust_ai_options(fid: str) -> dict:
         """What the Call chooser offers a Trust AI farmer besides the weather call: each call, why it cannot be placed
         (if so), what it is about, and when it was last completed for that same visit or prescription."""

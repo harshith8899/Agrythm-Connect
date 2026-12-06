@@ -5,7 +5,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
-from datetime import date
+from datetime import date, datetime
 from http.server import ThreadingHTTPServer
 
 import pytest
@@ -13,7 +13,7 @@ import pytest
 from test_farm_data_reader import fixture_db
 from test_visit_calls import Dial, FakeTrustAI, context
 from weathercall.server import make_handler
-from weathercall.service import DBFarmers, DashboardService
+from weathercall.service import IST, DBFarmers, DashboardService
 from weathercall.visits import VisitCalls
 
 
@@ -25,7 +25,8 @@ def trust(**over):
 @pytest.fixture
 def api(tmp_path):
     farm_target = fixture_db(tmp_path)
-    s = DashboardService(str(tmp_path / "dash.db"), env={"GATE0_WEATHER": "mock", "GATE0_TELEPHONY": "mock"})
+    s = DashboardService(str(tmp_path / "dash.db"), env={"GATE0_WEATHER": "mock", "GATE0_TELEPHONY": "mock"},
+                         now=lambda: datetime(2026, 12, 4, 11, 0, tzinfo=IST))   # inside calling hours (05:00 to 22:00)
     dial, ta = Dial(), trust()
     v = VisitCalls(s, env={"TRUST_AI_WEBHOOK_SECRET": "x"}, dialler=dial, trust_ai=ta, background=False)
     srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(s, {"*"}, token="DASH", require_auth=True, visits=v,
@@ -109,11 +110,15 @@ def test_a_trust_ai_copy_never_replaces_an_own_farmer(tmp_path):
 @pytest.mark.parametrize("scenario, outcome", [("completed", "Completed"), ("no_answer", "Unresolved"),
                                                ("farmer_issue", "Human Escalation"), ("callback", "Follow-up Required")])
 def test_a_demo_farmers_visit_call_is_simulated_with_its_test_result(tmp_path, scenario, outcome):
-    from test_visit_calls import make
-    dial = Dial()
+    from datetime import timedelta
+    from test_visit_calls import T0, Clock, make
+    dial, clock = Dial(), Clock()
     ta = FakeTrustAI(context(phone="", is_demo=True, call_scenario=scenario))
-    v = make(tmp_path, dial=dial, trust=ta)
+    v = make(tmp_path, dial=dial, trust=ta, now=clock)
     v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1", "Chetan Dabke")
+    for later in (30, 90):                                      # no answer: the Gate 0 retries run (simulated too)
+        clock.at = T0 + timedelta(minutes=later)
+        v.run_due_retries()
     assert dial.placed == []                                    # the real dialler is never used
     assert ta.outcomes[-1]["outcome"] == outcome and v.calls()[0]["note"] == "simulated (demo farmer)"
 

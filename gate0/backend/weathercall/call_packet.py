@@ -1,0 +1,192 @@
+"""The call details packet (ACK-79): everything a visit acknowledgement or advisory call needs, read once, checked once,
+then used for the whole call and saved with it.
+
+Why: the call never looks anything up on its own while it runs, never guesses a missing value, and the dashboard can
+show exactly what the call was based on.
+
+Where the farmer comes from: Trust AI when it is connected (TRUST_AI_BASE_URL, the mock in the demo), otherwise
+Agrythm Connect's own farmer tables through the farmer data reader (ACK-106). Both give the same packet.
+
+The visit call speaks no observations, products or advice, so a visit packet carries none. An advisory packet also
+carries the approved prescription, which only the advisory call reads out.
+
+The phone is in the packet for the dialler only: never in repr(), the saved record, a log or an error.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from datetime import date, datetime
+
+from .contracts import FarmerProfile, Language
+
+VISIT_MAX_AGE_DAYS = 7          # team, 6 Dec 2026: a visit older than this is not acknowledged by phone (GATE0_VISIT_MAX_AGE_DAYS)
+OUR_AGRONOMIST = "our agronomist"   # said when the agronomist's name is missing: never a made-up name
+RECENT_CALLS = 3
+
+VISIT_ACK = "visit_acknowledgement"
+PRESCRIPTION = "prescription"
+
+
+def visit_max_age_days(env: dict | None = None) -> int:
+    e = env if env is not None else os.environ
+    try:
+        days = int(str(e.get("GATE0_VISIT_MAX_AGE_DAYS") or VISIT_MAX_AGE_DAYS).strip())
+    except ValueError:
+        return VISIT_MAX_AGE_DAYS
+    return days if days >= 0 else VISIT_MAX_AGE_DAYS
+
+
+@dataclass(frozen=True)
+class RecentCall:
+    """One earlier call to this farmer: what kind, when, and how it ended. No transcript, no phone."""
+    when: str
+    kind: str
+    outcome: str
+
+
+@dataclass(frozen=True)
+class CallPacket:
+    call_type: str                  # visit_acknowledgement | prescription
+    farmer_id: str
+    name: str
+    language: Language
+    consent: bool
+    active: bool
+    village: str = ""
+    district: str = ""
+    crop: str = ""
+    cycle_id: str = ""
+    agronomist: str = ""            # as recorded; empty when unknown (the call then says OUR_AGRONOMIST)
+    visit_id: str = ""
+    visit_date: str = ""            # YYYY-MM-DD of the visit, empty when unknown
+    is_demo: bool = False
+    call_scenario: str = ""         # demo farmers only: which simulated result their call gives
+    source: str = ""                # trust_ai | farmer_tables
+    recent_calls: tuple = ()        # RecentCall, newest first, at most RECENT_CALLS
+    # advisory call only
+    prescription_id: str = ""
+    prescription_status: str = ""
+    prescription_text: str = ""
+    returned_farmer_id: str = ""    # what the source said the farmer is (a different one means a mix-up)
+    phone: str = field(default="", repr=False)   # sensitive: for the dialler only
+
+    @property
+    def place(self) -> str:
+        return self.village or self.district
+
+    @property
+    def agronomist_spoken(self) -> str:
+        return self.agronomist or OUR_AGRONOMIST
+
+    def variables(self, now_text: str) -> dict:
+        """The agent's variables: only the packet's values, nothing looked up during the call."""
+        return {"farmer_name": self.name, "agronomist_name": self.agronomist_spoken, "crop_name": self.crop or "crop",
+                "village_name": self.place, "call_type": self.call_type, "now_text": now_text,
+                "visit_date": self.visit_date,
+                "prescription_text": self.prescription_text if self.call_type == PRESCRIPTION else ""}
+
+    def record(self) -> dict:
+        """What is saved with the call and shown on the dashboard. Never the phone: only whether one is on file."""
+        out = {"call_type": self.call_type, "source": self.source, "farmer_id": self.farmer_id, "name": self.name,
+               "language": self.language.value, "consent": self.consent, "active": self.active,
+               "phone_on_file": bool(self.phone), "place": self.place, "crop": self.crop, "cycle_id": self.cycle_id,
+               "agronomist": self.agronomist_spoken, "visit_id": self.visit_id, "visit_date": self.visit_date,
+               "is_demo": self.is_demo,
+               "recent_calls": [{"when": c.when, "kind": c.kind, "outcome": c.outcome} for c in self.recent_calls]}
+        if self.call_type == PRESCRIPTION:
+            out.update(prescription_id=self.prescription_id, prescription_status=self.prescription_status)
+        return out
+
+
+def _language(value) -> Language:
+    try:
+        return Language(str(value or "en"))
+    except ValueError:
+        return Language.EN
+
+
+def from_trust_ai(ctx: dict, call_type: str, recent: tuple = ()) -> CallPacket:
+    """Trust AI's context (trust_ai_http.to_context) -> the packet."""
+    return CallPacket(
+        call_type=call_type, farmer_id=str(ctx.get("farmer_id") or ""), returned_farmer_id=str(ctx.get("farmer_id") or ""),
+        name=str(ctx.get("name") or ""), language=_language(ctx.get("language")), consent=bool(ctx.get("consent")),
+        active=bool(ctx.get("active")), village=str(ctx.get("village") or ""), district=str(ctx.get("district") or ""),
+        crop=str(ctx.get("crop") or ""), cycle_id=str(ctx.get("cycle_id") or ""),
+        agronomist=str(ctx.get("agronomist") or ""), visit_id=str(ctx.get("visit_id") or ""),
+        visit_date=str(ctx.get("visit_date") or "")[:10],
+        is_demo=bool(ctx.get("is_demo")), call_scenario=str(ctx.get("call_scenario") or ""), source="trust_ai",
+        recent_calls=tuple(recent), prescription_id=str(ctx.get("prescription_id") or ""),
+        prescription_status=str(ctx.get("prescription_status") or ""),
+        prescription_text=str(ctx.get("prescription_text") or ""), phone=str(ctx.get("phone") or ""))
+
+
+def from_profile(p: FarmerProfile, call_type: str, recent: tuple = (), prescription_text: str = "") -> CallPacket:
+    """A farmer from Agrythm Connect's farmer tables (ACK-106 reader) -> the packet, same shape as from Trust AI."""
+    v, rx, cyc = p.last_visit, p.advisory, p.crop_cycle
+    return CallPacket(
+        call_type=call_type, farmer_id=p.farmer_id, returned_farmer_id=p.farmer_id, name=p.display_name,
+        language=p.language, consent=p.consent, active=p.active, village=p.village, district=p.district,
+        crop=cyc.crop if cyc else "", cycle_id=cyc.cycle_id if cyc else "",
+        agronomist=(v.visited_by if v else "") or p.agronomist, visit_id=v.visit_id if v else "",
+        visit_date=(v.done_at if v else "")[:10], is_demo=p.is_demo, source="farmer_tables", recent_calls=tuple(recent),
+        prescription_id=rx.advisory_id if rx else "", prescription_status=rx.status if rx else "",
+        prescription_text=prescription_text, phone=p.phone)
+
+
+def with_event(packet: CallPacket, agronomist: str = "") -> CallPacket:
+    """The event's own agronomist name wins over the one on file (it is the person who did this visit)."""
+    if not agronomist.strip():
+        return packet
+    from dataclasses import replace
+    return replace(packet, agronomist=agronomist.strip())
+
+
+def visit_age_problem(visit_date: str, today: date, max_age_days: int) -> str:
+    """'' when the visit date is usable; otherwise why the visit call is skipped."""
+    if not visit_date:
+        return "Visit date missing: the call does not guess when the agronomist visited"
+    try:
+        day = datetime.fromisoformat(visit_date[:10]).date()
+    except ValueError:
+        return "Visit date is not a valid date"
+    if day > today:
+        return "Visit date is in the future"
+    if (today - day).days > max_age_days:
+        return f"Visit is older than {max_age_days} days: too late to acknowledge by phone"
+    return ""
+
+
+def check(packet: CallPacket | None, *, event_farmer_id: str, event_cycle_id: str, event_ref: str, call_type: str,
+          today: date, max_age_days: int, test_phone: str = "", clean_phone=None) -> str:
+    """'' when the call can go ahead; otherwise the reason it is skipped (saved with the call). Never guesses, and never
+    puts a phone number in the reason."""
+    if packet is None:
+        return "Farmer not found"
+    if packet.returned_farmer_id and packet.returned_farmer_id != event_farmer_id:
+        return "Trust AI returned a different farmer"
+    if not packet.consent:
+        return "No call consent"
+    if not packet.active:
+        return "Farmer is inactive"
+    if packet.cycle_id != event_cycle_id:
+        return "The event's crop cycle is not the farmer's current one"
+    if call_type == PRESCRIPTION:
+        if packet.prescription_id != event_ref:
+            return "The event's prescription is not the farmer's current one in Trust AI"
+        if packet.prescription_status != "approved" or not packet.prescription_text:
+            return "No approved prescription in Trust AI: nothing is read out unless it is approved"
+    else:
+        problem = visit_age_problem(packet.visit_date, today, max_age_days)
+        if problem:
+            return problem
+    if packet.is_demo:
+        return ""                                   # simulated: no phone needed, none is ever dialled
+    if not (test_phone or packet.phone):
+        return "No phone number on file"
+    if not test_phone and clean_phone is not None:
+        try:
+            clean_phone(packet.phone)
+        except ValueError:
+            return "Phone number on file is not a 10-digit mobile"
+    return ""

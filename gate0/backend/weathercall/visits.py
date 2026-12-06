@@ -25,8 +25,19 @@ Calls placed by hand: the Farmer Directory's Call button can place either call f
 (place_by_hand). It is kept like an event (id AC-..., same checks, same outcome written back to Trust AI). A call of the
 same kind already completed for the same visit or prescription is placed again only when asked (again=True).
 
-Not built yet: retries for an unanswered visit call, the requested-time callback for visit calls, recovery of a visit call
-lost to a server restart, and calls 02 to 04.
+The call details packet (ACK-79, call_packet.py): before every attempt the farmer, crop cycle and visit are read once
+into one packet (Trust AI when connected, otherwise Agrythm Connect's farmer tables) and checked. A missing or wrong value
+skips the call with the reason saved; the call then uses only the packet, and the packet is saved with the call.
+
+Gate 0 rules, the same as the weather call (service.py): calls only from 05:00 to 22:00 IST (an event that arrives
+outside those hours is called at 05:00; demo farmers, whose calls are simulated, are not held), and retries: not picked
+up, busy, or heard but not confirmed is tried again after 30 minutes, then after 1 hour (3 attempts); a provider failure
+once after 30 minutes; a network drop after 5 minutes without counting (twice a day). No retry after 22:00, on another
+day, after a farmer's report, or once confirmed; a retry missed by more than 30 minutes is dropped, not placed late.
+The result goes back to Trust AI once, when the last attempt is done.
+
+Not built yet: the requested-time callback for visit calls (not wanted for the acknowledgement call), recovery of a visit
+call lost to a server restart, and calls 02 to 04.
 """
 from __future__ import annotations
 
@@ -36,13 +47,16 @@ import json
 import os
 import threading
 import uuid
+from dataclasses import replace
 from .script import format_now
-from datetime import datetime
+from datetime import date, datetime, time as dtime, timedelta
 
 from .adapters.dialers import ScenarioVisitDialler, make_visit_dialler
 from .adapters.sarvam_campaign import scrub
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .advisory_guardrail import evaluate_advisory_reply
+from .call_packet import (RECENT_CALLS, CallPacket, RecentCall, check as check_packet, from_profile, from_trust_ai,
+                          visit_max_age_days, with_event)
 from .call_states import CallStateStore, migrate_call_states
 from .contracts import AttemptStatus, CallOutcome, CallState, Language
 from .db import migrate_call_outcomes, validate_outcome
@@ -64,6 +78,17 @@ COMPLETED, FOLLOW_UP, ESCALATION, UNRESOLVED = (
 )
 _LANG_NAMES = {Language.HI: "Hindi", Language.EN: "English", Language.KN: "Kannada", Language.TE: "Telugu"}
 
+# Gate 0 calling rules (service.py, team decisions of 5 Nov 2026), applied to visit and advisory calls (ACK-79)
+CALL_FROM, CALL_TO = dtime(5, 0), dtime(22, 0)
+RETRY_GAPS_MIN = (30, 60)          # not picked up, busy, or heard but not confirmed: 30 min, then 1 hour (3 attempts)
+FAILURE_RETRY_GAPS_MIN = (30,)     # a provider or number failure: once, after 30 min
+NETWORK_DROP = "network_drop"      # set by the Sarvam adapter when a connected call was cut by the network
+MAX_FREE_RETRIES = 2               # a dropped call is retried twice a day without counting as an attempt
+NETWORK_RETRY_MIN = 5
+GRACE_MINUTES = 30                 # a retry not placed within this long after its time is dropped, not placed late
+MAX_ATTEMPTS = 3
+WAITING, RETRYING = "waiting", "retrying"     # visit_calls.status while a first call or a retry waits for its time
+
 _SCHEMA = """
 -- one row per Trust AI event; the event id stops the same event from causing a second call
 CREATE TABLE IF NOT EXISTS visit_calls(
@@ -75,6 +100,10 @@ CREATE TABLE IF NOT EXISTS visit_calls(
   callback_time TEXT, summary TEXT, next_action TEXT, call_id TEXT, duration_s INT, transcript TEXT, note TEXT,
   written_back TEXT, updated_at TEXT, source TEXT);
 -- FPO events (ACK-74): stored once, no call yet; kept apart so nothing that reads visit_calls sees them
+-- ACK-79: each attempt still to be placed (a retry, or a first call held until 05:00), like dash_retries
+CREATE TABLE IF NOT EXISTS visit_retries(
+  event_id TEXT, attempt_no INT, due_at TEXT, status TEXT, note TEXT, error TEXT,
+  PRIMARY KEY(event_id, attempt_no));
 CREATE TABLE IF NOT EXISTS fpo_events(
   event_id TEXT PRIMARY KEY, received_at TEXT, event_type TEXT, farmer_id TEXT, source TEXT);
 -- ACK-81 pre-speech turn-level advisory decisions; kept strictly separate from visit_calls.outcome (ACK-75)
@@ -111,7 +140,7 @@ def verify_signature(secret: str, body: bytes, header: str) -> bool:
 def classify(status: AttemptStatus, out: dict, call_type: str = CALL_TYPE) -> tuple[str, str]:
     """(outcome, next action) for a placed visit call. A farmer's report always reaches a person, whatever else was said."""
     if status is not AttemptStatus.ANSWERED:
-        return UNRESOLVED, "Farmer not reached: call again or contact them (visit-call retries are not built yet)"
+        return UNRESOLVED, "Farmer not reached: call again or contact them"
     issue = str(out.get("farmer_issue") or "").strip()
     if issue:
         return ESCALATION, "Agronomist to review what the farmer reported"
@@ -126,7 +155,8 @@ def classify(status: AttemptStatus, out: dict, call_type: str = CALL_TYPE) -> tu
 
 
 class VisitCalls:
-    def __init__(self, service, env: dict | None = None, dialler=None, trust_ai=None, background: bool = True):
+    def __init__(self, service, env: dict | None = None, dialler=None, trust_ai=None, background: bool = True,
+                 farmers=None):
         e = env if env is not None else os.environ
         self.db, self.lock, self._now = service.db, service.lock, service._now
         self._service = service                            # for the WhatsApp after the call (ACK-71)
@@ -138,12 +168,19 @@ class VisitCalls:
             self.test_phone = ""
         self.dialler, self.note = (dialler, "") if dialler is not None else make_visit_dialler(e)
         self.trust_ai = trust_ai if trust_ai is not None else make_trust_ai(e)
+        self.farmers = farmers                             # ACK-106 farmer data reader: used when Trust AI is not connected
+        self.max_visit_age = visit_max_age_days(e)
+        self.max_attempts = getattr(getattr(service, "settings", None), "max_attempts", MAX_ATTEMPTS)
+        if hasattr(service, "tick_jobs"):                  # visit retries run on the dashboard service's tick
+            service.tick_jobs.append(self.run_due_retries)
         self.background = background
         with self.lock:
             self.db.executescript(_SCHEMA)
-            if "source" not in {r[1] for r in self.db.execute("PRAGMA table_info(visit_calls)").fetchall()}:
-                self.db.execute("ALTER TABLE visit_calls ADD COLUMN source TEXT")      # where the event came from
-                self.db.commit()
+            have = {r[1] for r in self.db.execute("PRAGMA table_info(visit_calls)").fetchall()}
+            for col in ("source TEXT", "packet TEXT", "attempts INT", "next_try_at TEXT", "occurred_at TEXT"):
+                if col.split()[0] not in have:             # source: where the event came from; the rest: ACK-79
+                    self.db.execute(f"ALTER TABLE visit_calls ADD COLUMN {col}")
+            self.db.commit()
             migrate_call_outcomes(self.db)
             self.state_store = getattr(service, "state_store", None) or CallStateStore(self.db, self.lock, now_fn=self._now)
             migrate_call_states(self.db, now=self._now())
@@ -165,7 +202,7 @@ class VisitCalls:
         if etype not in EVENT_CALLS and etype not in STORED_ONLY:
             return 422, {"error": f"event type {str(etype)[:40]!r} is not handled"}
         fields = {k: str(ev.get(k) or "").strip()[:80] for k in ("event_id", "farmer_id", "cycle_id", "visit_id", "prescription_id",
-                                                                  "agronomist_name")}
+                                                                  "agronomist_name", "occurred_at")}
         if etype == "prescription_approved":
             fields["visit_id"] = fields["prescription_id"]   # the column keeps the event's reference: visit or prescription id
         needed = ("event_id", "farmer_id") if etype in STORED_ONLY else \
@@ -186,9 +223,10 @@ class VisitCalls:
         with self.lock:
             new = self.db.execute(
                 "INSERT OR IGNORE INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, agronomist, "
-                "status, call_state, updated_at, source) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                "status, call_state, updated_at, source, occurred_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                 (fields["event_id"], now, etype, fields["farmer_id"], fields["cycle_id"], fields["visit_id"],
-                 fields["agronomist_name"], "received", CallState.SCHEDULED.value, now, "trust_ai")).rowcount
+                 fields["agronomist_name"], "received", CallState.SCHEDULED.value, now, "trust_ai",
+                 fields["occurred_at"])).rowcount
             self.db.commit()
         if new != 1:
             self.state_store.record_ignored_event(
@@ -239,11 +277,18 @@ class VisitCalls:
         if not again and self.last_completed(farmer_id, call_type, ref_id):
             raise ValueError("this call is already done; confirm to call again")
         with self.lock:
-            busy = self.db.execute("SELECT 1 FROM visit_calls WHERE farmer_id=? AND status IN ('received','calling')",
+            busy = self.db.execute("SELECT 1 FROM visit_calls WHERE farmer_id=? AND status IN ('received','calling','waiting','retrying')",
                                    (farmer_id,)).fetchone()
         if busy:
             raise ValueError("a call to this farmer is already in progress")
         etype = {v: k for k, v in EVENT_CALLS.items()}[call_type]
+        if not self._in_hours(self._now()):                # Gate 0: the Call button works only from 05:00 to 22:00
+            try:
+                probe = self._packet({"event_id": "", "event_type": etype, "farmer_id": farmer_id, "agronomist": agronomist})
+            except Exception:
+                probe = None
+            if not (probe and probe.is_demo):               # a demo farmer's call is simulated: no phone rings
+                raise ValueError("outside calling hours (05:00 to 22:00)")
         event_id = "AC-" + uuid.uuid4().hex[:12].upper()            # AC: placed from Agrythm Connect, not sent by Trust AI
         now = self._now().isoformat(timespec="seconds")
         with self.lock:
@@ -267,13 +312,13 @@ class VisitCalls:
 
     def _row(self, event_id: str) -> dict:
         with self.lock:
-            cur = self.db.execute("SELECT event_id, farmer_id, cycle_id, visit_id, agronomist, event_type FROM visit_calls "
-                                  "WHERE event_id=?", (event_id,))
+            cur = self.db.execute("SELECT event_id, farmer_id, cycle_id, visit_id, agronomist, event_type, occurred_at "
+                                  "FROM visit_calls WHERE event_id=?", (event_id,))
             r = cur.fetchone()
-        return dict(zip(("event_id", "farmer_id", "cycle_id", "visit_id", "agronomist", "event_type"), r)) if r else {}
+        return dict(zip(("event_id", "farmer_id", "cycle_id", "visit_id", "agronomist", "event_type", "occurred_at"), r)) if r else {}
 
-    def process(self, event_id: str) -> str:
-        """Context, checks, call, outcome, write-back. Never raises; returns the final status."""
+    def process(self, event_id: str, attempt_no: int = 1) -> str:
+        """Packet, checks, call, outcome, then a retry or the write-back (ACK-79). Never raises; returns the status."""
         ev = self._row(event_id)
         if not ev:
             return "unknown"
@@ -283,43 +328,43 @@ class VisitCalls:
                 call_date="", record_kind=ev["event_type"] or CALL_TYPE,
                 initial_state=CallState.SCHEDULED, reason="visit_process_start",
             )
-            if self.trust_ai is None:
+            if self.trust_ai is None and self.farmers is None:
                 self.state_store.transition(event_id, CallState.CLOSED, reason="precheck_skipped: trust_ai_not_set", actor_id="system", actor_role="system")
-                return self._finish(ev, "skipped", UNRESOLVED, "Trust AI is not set up (TRUST_AI_BASE_URL)", write_back=False)
+                return self._finish(ev, "skipped", UNRESOLVED, "No farmer source: Trust AI is not set up (TRUST_AI_BASE_URL) "
+                                    "and no farmer tables", write_back=False)
             try:
-                ctx = self.trust_ai.context(ev["farmer_id"])
+                packet = self._packet(ev)
             except Exception as exc:
                 self.state_store.transition(event_id, CallState.PROCESSING_FAILED, reason="context_fetch_failed", actor_id="system", actor_role="system")
                 self.state_store.route_to_awaiting_human(event_id, escalation_kind="ops", reason=f"Trust AI context failed: {type(exc).__name__}")
-                return self._finish(ev, "failed", UNRESOLVED, f"Could not read the farmer's context ({getattr(exc, 'safe_text', type(exc).__name__)})",
+                return self._finish(ev, "failed", UNRESOLVED, f"Could not read the farmer's details ({getattr(exc, 'safe_text', type(exc).__name__)})",
                                     write_back=False)
-            self._update(event_id, farmer_name=ctx["name"][:80])
+            if packet is not None:                          # saved with the call: what it was based on (never the phone)
+                self._update(event_id, farmer_name=packet.name[:80], packet=json.dumps(packet.record(), ensure_ascii=False))
             if self.state_store.is_suspended(ev["farmer_id"]):
                 self.state_store.transition(event_id, CallState.CLOSED, reason="stop_suppressed: farmer suspended", actor_id="system", actor_role="system")
                 return self._finish(ev, "skipped", UNRESOLVED, "Calls suspended pending stop-call decision")
-            reason = self._why_not(ev, ctx)
+            reason = self._why_not(ev, packet)
             if reason:
                 self.state_store.transition(event_id, CallState.CLOSED, reason=f"precheck_skipped: {reason}", actor_id="system", actor_role="system")
                 return self._finish(ev, "skipped", UNRESOLVED, reason)
-            try:
-                language = Language(ctx["language"])
-            except ValueError:
-                language = Language.EN
-            call_type = EVENT_CALLS.get(ev["event_type"], CALL_TYPE)
-            demo = bool(ctx.get("is_demo"))                 # a demo (test) farmer is never really called: simulated result
-            dialler = ScenarioVisitDialler(ctx.get("call_scenario") or "completed") if demo else self.dialler
-            phone = "" if demo else (self.test_phone or ctx["phone"])
-            variables = {"farmer_name": ctx["name"], "agronomist_name": ev["agronomist"] or ctx["agronomist"] or "the agronomist",
-                         "crop_name": ctx["crop"] or "crop", "village_name": ctx["village"] or ctx["district"],
-                         "call_type": call_type, "now_text": format_now(self._now()),
-                         "prescription_text": ctx.get("prescription_text", "") if call_type == PRESCRIPTION else ""}
-            self._update(event_id, status="calling",
+            demo = packet.is_demo                           # a demo (test) farmer is never really called: simulated result
+            if not demo and not self._in_hours(self._now()):
+                return self._hold(ev, attempt_no)           # Gate 0: no call outside 05:00 to 22:00
+            language, call_type = packet.language, packet.call_type
+            dialler = ScenarioVisitDialler(packet.call_scenario or "completed") if demo else self.dialler
+            phone = "" if demo else (self.test_phone or packet.phone)
+            variables = packet.variables(format_now(self._now()))   # only the packet's values, nothing looked up now
+            self._update(event_id, status="calling", attempts=attempt_no, next_try_at="",
                          note="simulated (demo farmer)" if demo else "test number" if self.test_phone else "")
             self.state_store.transition(event_id, CallState.CALLING, reason="dialling_begins (visit)", actor_id="system", actor_role="scheduler", event_source="visit_calls", attempt_no=1)
             try:
                 res = dialler.place(phone, _LANG_NAMES[language], variables)
             except Exception as exc:
+                due = self._plan_retry(ev, attempt_no, AttemptStatus.FAILED, {}, "")   # Gate 0: a failure is retried once
                 self.state_store.transition(event_id, CallState.PROCESSING_FAILED, reason=f"provider_call_failed: {type(exc).__name__}", actor_id="system", actor_role="telephony")
+                if due:
+                    return self._retry_later(ev, attempt_no, due, UNRESOLVED, f"The call could not be placed ({type(exc).__name__})")
                 self.state_store.route_to_awaiting_human(event_id, escalation_kind="ops", reason=f"Visit call failed: {type(exc).__name__}")
                 return self._finish(ev, "failed", UNRESOLVED, f"The call could not be placed ({type(exc).__name__})")
             out = {}
@@ -334,9 +379,11 @@ class VisitCalls:
                     out = dialler.outputs(res.provider_call_id) or {}
                 except Exception:
                     out = {}
-            if not demo and res.status is not AttemptStatus.FAILED:
-                # the written copy: a real farmer only, answered or not; none after a provider failure (as for weather)
-                self._whatsapp_after(ev, ctx, call_type)
+            due = self._plan_retry(ev, attempt_no, res.status, out, res.error)   # Gate 0 retry rules
+            if not demo and res.status is not AttemptStatus.FAILED and not due:
+                # the written copy: a real farmer only, answered or after the last attempt; none after a provider
+                # failure (as for weather), and none while a retry is still coming
+                self._whatsapp_after(ev, packet, call_type)
             outcome, next_action = classify(res.status, out, call_type)
             status = "completed" if res.status is AttemptStatus.ANSWERED else res.status.value
             transcript = out.get("transcript") or []
@@ -352,7 +399,7 @@ class VisitCalls:
                     )
                     self.state_store.route_to_awaiting_human(
                         event_id, escalation_kind="agronomy",
-                        agronomist_hint=ev.get("agronomist") or ctx.get("agronomist") or "",
+                        agronomist_hint=ev.get("agronomist") or packet.agronomist or "",
                         reason=scrub(str(out.get("farmer_issue") or "Farmer reported crop issue"))[:300],
                     )
                 elif str(out.get("callback_time") or "").strip():
@@ -383,14 +430,17 @@ class VisitCalls:
                     event_id, CallState.PROCESSING_FAILED, reason=f"visit_failed: {res.error or 'provider_error'}",
                     actor_id="system", actor_role="telephony", event_source="visit_calls",
                 )
-                self.state_store.route_to_awaiting_human(
-                    event_id, escalation_kind="ops", reason=f"Visit call failed: {res.error or 'provider_error'}",
-                )
+                if not due:                                 # a retry is coming: the team is told only after the last one
+                    self.state_store.route_to_awaiting_human(
+                        event_id, escalation_kind="ops", reason=f"Visit call failed: {res.error or 'provider_error'}",
+                    )
             else:
                 self.state_store.transition(
                     event_id, CallState.NO_ANSWER, reason=f"visit_{res.status.value}",
                     actor_id="system", actor_role="telephony", event_source="visit_calls",
                 )
+            if due:
+                return self._retry_later(ev, attempt_no, due, outcome, res.error)
             return self._finish(ev, status, outcome, next_action, error=res.error)
         except Exception as exc:                            # a bug must not leave the row stuck at 'calling'
             try:
@@ -402,47 +452,196 @@ class VisitCalls:
                 pass
             return self._finish(ev, "failed", UNRESOLVED, f"Processing failed ({type(exc).__name__})", write_back=False)
 
-    def _whatsapp_after(self, ev: dict, ctx: dict, call_type: str) -> None:
+    def _whatsapp_after(self, ev: dict, packet: CallPacket, call_type: str) -> None:
         """After a visit call: 'the agronomist visited, the advisory is coming'. After an advisory call: the approved
         steps in writing. Off until WhatsApp is set up; a message problem never disturbs the call."""
         try:
             kind = KIND_ADVISORY if call_type == PRESCRIPTION else KIND_VISIT
             try:
-                visit_day = datetime.fromisoformat(ctx.get("visit_date") or "").strftime("%d %b %Y")
+                visit_day = datetime.fromisoformat(packet.visit_date or "").strftime("%d %b %Y")
             except ValueError:
-                visit_day = self._now().strftime("%d %b %Y")        # Trust AI gave no visit date: the event is the visit
-            values = trust_ai_whatsapp_values(kind, ctx["name"], ctx.get("crop", ""), ev.get("agronomist") or ctx.get("agronomist", ""),
+                visit_day = self._now().strftime("%d %b %Y")        # an advisory has no visit date of its own
+            values = trust_ai_whatsapp_values(kind, packet.name, packet.crop, packet.agronomist_spoken,
                                               visit_date=visit_day,
-                                              advisory_text=ctx.get("prescription_text", "") if kind == KIND_ADVISORY else "")
+                                              advisory_text=packet.prescription_text if kind == KIND_ADVISORY else "")
             self._service.send_whatsapp_once(ev["farmer_id"], self._now().date().isoformat(), f"{kind}:{ev['event_id']}", kind,
-                                             values, self.test_phone or ctx.get("phone", ""))   # test mode: never the farmer
+                                             values, self.test_phone or packet.phone)   # test mode: never the farmer
         except Exception:
             pass
 
-    def _why_not(self, ev: dict, ctx: dict) -> str:
-        if ctx["farmer_id"] and ctx["farmer_id"] != ev["farmer_id"]:
-            return "Trust AI returned a different farmer"
-        if not ctx["consent"]:
-            return "No call consent"
-        if not ctx["active"]:
-            return "Farmer is inactive"
-        if ctx["cycle_id"] != ev["cycle_id"]:
-            return "The event's crop cycle is not the farmer's current one"
-        if ev.get("event_type") == "prescription_approved":
-            if ctx.get("prescription_id") != ev["visit_id"]:
-                return "The event's prescription is not the farmer's current one in Trust AI"
-            if ctx.get("prescription_status") != "approved" or not ctx.get("prescription_text"):
-                return "No approved prescription in Trust AI: nothing is read out unless it is approved"
-        if ctx.get("is_demo"):
-            return ""                                       # simulated: no phone needed, none is ever dialled
-        if not (self.test_phone or ctx["phone"]):
-            return "No phone number in Trust AI"
-        if not self.test_phone:
+    # -- the call details packet (ACK-79) -------------------------------------------------------------------------------
+    def _packet(self, ev: dict) -> CallPacket | None:
+        """The farmer, crop cycle and visit, read once. None: the farmer is not found. Raises when the source cannot be
+        read (Trust AI down, database unreachable): that is a failure, not a missing farmer."""
+        call_type = EVENT_CALLS.get(ev["event_type"], CALL_TYPE)
+        recent = self._recent_calls(ev["farmer_id"], ev["event_id"])
+        if self.trust_ai is not None:
+            ctx = self.trust_ai.context(ev["farmer_id"])
+            if not ctx or not (ctx.get("farmer_id") or ctx.get("name")):
+                return None
+            packet = from_trust_ai(ctx, call_type, recent)
+        else:
+            profile = self.farmers.get_profile(ev["farmer_id"])
+            if profile is None:
+                if getattr(self.farmers, "last_error", ""):
+                    raise RuntimeError(self.farmers.last_error)
+                return None
+            rx = profile.advisory
+            packet = from_profile(profile, call_type, recent, prescription_text(list(rx.items), rx.notes) if rx else "")
+        if not packet.farmer_id:
+            packet = replace(packet, farmer_id=ev["farmer_id"])
+        if call_type == CALL_TYPE and ev.get("visit_id"):
+            packet = replace(packet, visit_id=ev["visit_id"])            # the event's own visit wins over the last one
+        if call_type == CALL_TYPE and (ev.get("occurred_at") or "")[:10]:
+            packet = replace(packet, visit_date=ev["occurred_at"][:10])   # and so does its date
+        return with_event(packet, ev.get("agronomist") or "")
+
+    def _recent_calls(self, farmer_id: str, exclude_event: str) -> tuple:
+        """The farmer's last RECENT_CALLS finished calls of any kind (weather, visit, advisory), newest first."""
+        found = []
+        with self.lock:
             try:
-                self._clean_phone(ctx["phone"])
-            except ValueError:
-                return "Phone number in Trust AI is not a 10-digit mobile"
-        return ""
+                for etype, when, outcome, status in self.db.execute(
+                        "SELECT event_type, updated_at, outcome, status FROM visit_calls WHERE farmer_id=? AND event_id<>? "
+                        "AND status NOT IN ('received','calling','waiting','retrying')", (farmer_id, exclude_event)).fetchall():
+                    kind = "advisory" if EVENT_CALLS.get(etype) == PRESCRIPTION else "visit acknowledgement"
+                    found.append(RecentCall((when or "")[:16], kind, outcome or status or ""))
+            except Exception:
+                pass
+            try:
+                for day, when, outcome, status in self.db.execute(
+                        "SELECT call_date, updated_at, outcome, status FROM dash_results WHERE farmer_id=?", (farmer_id,)).fetchall():
+                    found.append(RecentCall((when or day or "")[:16], "weather", outcome or status or ""))
+            except Exception:
+                pass                                        # no weather calls table here: nothing to add
+        found.sort(key=lambda c: c.when, reverse=True)
+        return tuple(found[:RECENT_CALLS])
+
+    def _why_not(self, ev: dict, packet: CallPacket | None) -> str:
+        return check_packet(packet, event_farmer_id=ev["farmer_id"], event_cycle_id=ev["cycle_id"], event_ref=ev["visit_id"],
+                            call_type=EVENT_CALLS.get(ev["event_type"], CALL_TYPE), today=self._now().date(),
+                            max_age_days=self.max_visit_age, test_phone=self.test_phone, clean_phone=self._clean_phone)
+
+    # -- Gate 0 calling hours and retries, the same rules as the weather call (ACK-79) ----------------------------------
+    @staticmethod
+    def _in_hours(at: datetime) -> bool:
+        return CALL_FROM <= at.timetz().replace(tzinfo=None) <= CALL_TO
+
+    def _safe_state(self, event_id: str, target: CallState, reason: str, **updates) -> None:
+        """A state change for a retry or a held call; a change the state machine does not allow is left out, never fatal."""
+        try:
+            self.state_store.transition(event_id, target, reason=reason, actor_id="system", actor_role="scheduler",
+                                        event_source="visit_retries", **({"updates": updates} if updates else {}))
+        except Exception:
+            pass
+
+    def _queue(self, event_id: str, attempt_no: int, due: datetime, error: str = "") -> None:
+        with self.lock:
+            self.db.execute("INSERT OR REPLACE INTO visit_retries VALUES(?,?,?,?,?,?)",
+                            (event_id, attempt_no, due.isoformat(timespec="seconds"), "pending", "", error or ""))
+            self.db.commit()
+
+    def _hold(self, ev: dict, attempt_no: int) -> str:
+        """Outside 05:00 to 22:00. A first call waits for 05:00 (the packet is read and checked again then); a retry that
+        came too late is not moved to another day (Gate 0)."""
+        now = self._now()
+        if attempt_no > 1:
+            return self._finish(ev, "no_answer", UNRESOLVED, "Farmer not reached: the next try fell outside calling hours")
+        due = datetime.combine(now.date() + timedelta(days=1 if now.timetz().replace(tzinfo=None) > CALL_TO else 0),
+                               CALL_FROM, tzinfo=now.tzinfo)
+        self._queue(ev["event_id"], 1, due)
+        self._update(ev["event_id"], status=WAITING, outcome=UNRESOLVED, next_try_at=due.isoformat(timespec="seconds"),
+                     next_action=f"Outside calling hours (05:00 to 22:00): calling at {due:%d %b %H:%M}")
+        return WAITING
+
+    def _plan_retry(self, ev: dict, attempt_no: int, status: AttemptStatus, out: dict, error: str = "") -> datetime | None:
+        """The time of the next attempt, or None when none is due. Gate 0 rules (service._plan_retry): not picked up,
+        busy, or heard but not confirmed -> 30 min, then 1 hour (3 attempts); a provider failure -> once after 30 min;
+        a network drop -> 5 min without counting, twice; never after 22:00 or on another day. No retry once the farmer
+        confirmed, reported a problem or asked for a time."""
+        if str(out.get("farmer_issue") or "").strip() or str(out.get("callback_time") or "").strip():
+            return None
+        heard = str(out.get("acknowledged") or "").strip().lower() == "yes"
+        if status is AttemptStatus.ANSWERED and heard:
+            return None
+        with self.lock:
+            earlier = [r[0] for r in self.db.execute("SELECT error FROM visit_retries WHERE event_id=?",
+                                                     (ev["event_id"],)).fetchall()]
+        drops = sum(1 for e in earlier if e == NETWORK_DROP) + (1 if error == NETWORK_DROP else 0)
+        counted = attempt_no - min(drops, MAX_FREE_RETRIES)
+        if error == NETWORK_DROP and drops <= MAX_FREE_RETRIES:
+            minutes = NETWORK_RETRY_MIN                     # cut off: ring again soon, the attempt does not count
+        else:
+            if error == NETWORK_DROP or status in (AttemptStatus.NO_ANSWER, AttemptStatus.BUSY, AttemptStatus.ANSWERED):
+                gaps = RETRY_GAPS_MIN
+            elif status is AttemptStatus.FAILED:
+                gaps = FAILURE_RETRY_GAPS_MIN
+            else:
+                return None
+            if counted >= self.max_attempts or counted > len(gaps):
+                return None
+            minutes = gaps[counted - 1]
+        now = self._now()
+        due = now + timedelta(minutes=minutes)
+        if due.date() != now.date() or not self._in_hours(due):
+            return None
+        self._queue(ev["event_id"], attempt_no + 1, due, error)
+        return due
+
+    def _retry_later(self, ev: dict, attempt_no: int, due: datetime, outcome: str, error: str = "") -> str:
+        """This attempt is saved; the next one waits in visit_retries. Trust AI hears the result after the last one."""
+        self._update(ev["event_id"], status=RETRYING, outcome=validate_outcome(outcome) or UNRESOLVED,
+                     next_try_at=due.isoformat(timespec="seconds"),
+                     next_action=f"Not reached yet: trying again at {due:%H:%M} (attempt {attempt_no} done)",
+                     **({"note": error[:120]} if error else {}))
+        self._safe_state(ev["event_id"], CallState.RETRY_SCHEDULED, f"visit_retry_scheduled: due {due:%H:%M}",
+                         pending_retry_at=due.isoformat(timespec="seconds"))
+        return RETRYING
+
+    def _retry_set(self, event_id: str, attempt_no: int, status: str, note: str = "") -> None:
+        with self.lock:
+            self.db.execute("UPDATE visit_retries SET status=?, note=? WHERE event_id=? AND attempt_no=?",
+                            (status, note[:200], event_id, attempt_no))
+            self.db.commit()
+
+    def run_due_retries(self, now: datetime | None = None) -> int:
+        """Places the visit and advisory attempts whose time has come (retries, and first calls held until 05:00). Like
+        Gate 0: one missed by more than 30 minutes is dropped, not placed late; the farmer is read and checked again
+        first. Runs on every tick of the dashboard service. Returns how many calls were placed."""
+        now = now or self._now()
+        with self.lock:
+            due = self.db.execute("SELECT event_id, attempt_no, due_at FROM visit_retries WHERE status='pending' AND due_at<=? "
+                                  "ORDER BY due_at", (now.isoformat(timespec="seconds"),)).fetchall()
+        placed = 0
+        for event_id, attempt_no, due_at in due:
+            ev = self._row(event_id)
+            if not ev:
+                self._retry_set(event_id, attempt_no, "dropped", "call record not found")
+                continue
+            if datetime.fromisoformat(due_at) < now - timedelta(minutes=GRACE_MINUTES):
+                self._retry_set(event_id, attempt_no, "missed", f"not placed within {GRACE_MINUTES} min")
+                self._safe_state(event_id, CallState.NO_ANSWER, "retry_missed_window")
+                self._finish(ev, "no_answer", UNRESOLVED, f"Farmer not reached: the next try was not placed within "
+                             f"{GRACE_MINUTES} min of its time")
+                continue
+            reason = "Calls suspended pending stop-call decision" if self.state_store.is_suspended(ev["farmer_id"]) else ""
+            if not reason:
+                try:
+                    reason = self._why_not(ev, self._packet(ev))
+                except Exception as exc:
+                    reason = f"Could not read the farmer's details ({getattr(exc, 'safe_text', type(exc).__name__)})"
+            if reason:
+                self._retry_set(event_id, attempt_no, "dropped", reason)
+                case = self.state_store.get_case(event_id) or {}
+                self._safe_state(event_id, CallState.CLOSED if case.get("call_state") == CallState.SCHEDULED.value
+                                 else CallState.NO_ANSWER, f"precheck_skipped: {reason}")
+                self._finish(ev, "skipped", UNRESOLVED, reason)
+                continue
+            self._retry_set(event_id, attempt_no, "calling", now.isoformat(timespec="seconds"))
+            status = self.process(event_id, attempt_no)
+            self._retry_set(event_id, attempt_no, "done", status)
+            placed += 1
+        return placed
 
     def _finish(self, ev: dict, status: str, outcome: str, next_action: str, error: str = "", write_back: bool = True) -> str:
         note = (error or "")[:120]
@@ -596,7 +795,7 @@ class VisitCalls:
     def calls(self, limit: int = 100) -> list[dict]:
         cols = ("event_id", "received_at", "event_type", "farmer_id", "farmer_name", "cycle_id", "visit_id", "agronomist", "status", "outcome",
                 "call_state", "acknowledged", "farmer_issue", "callback_time", "summary", "next_action", "call_id", "duration_s", "note",
-                "written_back", "updated_at", "source")
+                "written_back", "updated_at", "source", "packet", "attempts", "next_try_at")
         with self.lock:
             rows = self.db.execute(f"SELECT {', '.join(cols)} FROM visit_calls ORDER BY received_at DESC LIMIT ?", (limit,)).fetchall()
             dec_rows = self.db.execute(
@@ -620,6 +819,10 @@ class VisitCalls:
                 item["assigned_owner"] = c["assigned_owner"]
                 item["assigned_role"] = c["assigned_role"]
             item["advisory_decisions"] = by_event.get(item["event_id"], [])
+            try:
+                item["packet"] = json.loads(item["packet"]) if item["packet"] else None   # ACK-79: what the call was based on
+            except ValueError:
+                item["packet"] = None
             out.append(item)
         return out
 

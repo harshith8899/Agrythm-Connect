@@ -25,7 +25,8 @@ SECRET = "test-secret"
 def context(**over):
     base = {"farmer_id": "TA-F001", "name": "Ravi Kumar Patil", "language": "kn", "phone": "9876543210", "consent": True,
             "active": True, "village": "Halbarga", "district": "Bidar", "cycle_id": "TA-C001", "crop": "Ginger", "variety": "Mahima",
-            "stage": "Rhizome development", "agronomist": "Chetan Dabke", "fpo_operator": "Hanumanth", "context_version": "v1"}
+            "stage": "Rhizome development", "agronomist": "Chetan Dabke", "fpo_operator": "Hanumanth", "context_version": "v1",
+            "visit_id": "V-1", "visit_date": "2026-12-02"}
     return {**base, **over}
 
 
@@ -62,8 +63,16 @@ class Dial:
                                                       "farmer_issue": "", "callback_time": "", "transcript": [{"speaker": "Agent", "text": "hi"}]}
 
 
-def make(tmp_path, dial=None, trust=None, env=None):
-    s = DashboardService(str(tmp_path / "v.db"), env={"GATE0_WEATHER": "mock"}, now=lambda: T0, mailer=RecordingMailer())
+class Clock:
+    def __init__(self, at=T0):
+        self.at = at
+
+    def __call__(self):
+        return self.at
+
+
+def make(tmp_path, dial=None, trust=None, env=None, now=None):
+    s = DashboardService(str(tmp_path / "v.db"), env={"GATE0_WEATHER": "mock"}, now=now or (lambda: T0), mailer=RecordingMailer())
     v = VisitCalls(s, env={"TRUST_AI_WEBHOOK_SECRET": SECRET, **(env or {})}, dialler=dial or Dial(),
                    trust_ai=trust if trust is not None else FakeTrustAI(), background=False)
     return v
@@ -107,7 +116,7 @@ def test_a_visit_event_calls_the_farmer_once_in_their_language_with_only_the_vis
                                                       "crop_name": "Ginger", "village_name": "Halbarga",
                                                       "call_type": "visit_acknowledgement",
                                                       "now_text": "Wednesday, 2 December 2026, 11:30 AM",
-                                                      "prescription_text": ""})]
+                                                      "visit_date": "2026-12-02", "prescription_text": ""})]
     row = v.calls()[0]
     assert row["status"] == "completed" and row["outcome"] == COMPLETED and row["acknowledged"] == "yes"
     assert row["next_action"].startswith("Advisory pending") and row["written_back"] == "sent" and row["duration_s"] == 41
@@ -161,14 +170,25 @@ def test_a_farmer_report_goes_to_a_person_and_a_missed_call_is_unresolved(tmp_pa
     v.handle_event(*event())
     assert v.calls()[0]["outcome"] == ESCALATION and v.calls()[0]["farmer_issue"] == "Yellow leaves near the drain"
     (tmp_path / "b").mkdir()
-    v2 = make(tmp_path / "b", Dial(status=A.NO_ANSWER))
-    v2.handle_event(*event())
-    assert v2.calls()[0]["outcome"] == UNRESOLVED and v2.calls()[0]["status"] == "no_answer"
+    clock, dial, trust = Clock(), Dial(status=A.NO_ANSWER), FakeTrustAI()
+    v2 = make(tmp_path / "b", dial, trust, now=clock)
+    v2.handle_event(*event())                                      # attempt 1 at 11:30, then the Gate 0 retries
+    clock.at = T0.replace(hour=12)
+    v2.run_due_retries()
+    clock.at = T0.replace(hour=13)
+    v2.run_due_retries()
+    row = v2.calls()[0]
+    assert len(dial.placed) == 3 and row["outcome"] == UNRESOLVED and row["status"] == "no_answer" and row["attempts"] == 3
+    assert len(trust.outcomes) == 1                               # Trust AI hears once, after the last attempt
 
 
 def test_a_call_that_cannot_be_placed_or_written_back_is_recorded_not_lost(tmp_path):
-    v = make(tmp_path, Dial(boom=True))
+    clock = Clock()
+    v = make(tmp_path, Dial(boom=True), now=clock)
     v.handle_event(*event())
+    assert v.calls()[0]["status"] == "retrying"                   # Gate 0: a failure is tried once more after 30 min
+    clock.at = T0.replace(hour=12)
+    v.run_due_retries()
     assert v.calls()[0]["status"] == "failed" and "ConnectionError" in v.calls()[0]["next_action"]
     (tmp_path / "w").mkdir()
     v2 = make(tmp_path / "w", Dial(), FakeTrustAI(fail_write=True))

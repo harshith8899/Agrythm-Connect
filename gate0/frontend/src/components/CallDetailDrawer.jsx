@@ -16,6 +16,7 @@ import {
   History,
   AlertTriangle
 } from 'lucide-react';
+import CallPacketPanel from './CallPacketPanel';
 
 import {
   maskPhoneNumber,
@@ -911,6 +912,8 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
               </div>
             </div>
           </div>
+
+          <CallPacketPanel packet={call.call_packet} />
 
           {/* Farmer Attempt History (Only attempts for this farmer on the selected day) */}
           {farmerAttempts.length > 0 && (
