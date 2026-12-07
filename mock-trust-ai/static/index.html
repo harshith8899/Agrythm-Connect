@@ -229,8 +229,9 @@ async function saveAdvisory() {
 async function approveAdvisory() {
   try {
     await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, { items: rxSteps(), notes: $('#rxnotes').value });
-    await api(`/api/farmers/${encodeURIComponent(current)}/advisory/approve`, { approved_by: $('#approver').value });
-    refresh();
+    const rx = await api(`/api/farmers/${encodeURIComponent(current)}/advisory/approve`, { approved_by: $('#approver').value });
+    await refresh();
+    $('#advmsg').textContent = `Approved by ${rx.approved_by} on ${rx.approved_on}. Now press "Send advisory call".`;
   } catch (e) { $('#advmsg').textContent = e.message; }
 }
 
@@ -282,9 +283,12 @@ async function completeVisit() {
   const btn = $('#visit');
   btn.disabled = true;
   $('#visitmsg').textContent = 'Recording…';
+  const noObs = !$('#obs').value.trim();
   try {
     await api(`/api/farmers/${encodeURIComponent(current)}/visits`, { agronomist: $('#agro').value, observations: $('#obs').value });
-    $('#visitmsg').textContent = 'Visit recorded and sent to Agrythm Connect. It plans the call; the result shows below when the call ends.';
+    $('#visitmsg').textContent = noObs
+      ? 'Visit recorded without observations: Agrythm Connect makes no acknowledgement call (nothing new to tell the farmer).'
+      : 'Visit recorded and sent to Agrythm Connect. It plans the call; the result shows below when the call ends.';
     setTimeout(refresh, 1200);
   } catch (e) { $('#visitmsg').textContent = e.message; btn.disabled = false; }
 }
@@ -333,7 +337,7 @@ async function loadInfo() {
 }
 
 async function resend(eventId) { await api(`/api/events/${encodeURIComponent(eventId)}/resend`, {}); setTimeout(refresh, 1200); }
-async function refresh() { await loadList(); if (current) show(current); }
+async function refresh() { await loadList(); if (current) await show(current); }
 $('#addtoggle').onclick = () => $('#addform').classList.toggle('open');
 $('#addform').onsubmit = addFarmer;
 loadInfo();
