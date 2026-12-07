@@ -3,8 +3,8 @@
 **Sprint 1 · 7 Dec 2026 · Harshith · Branch `feat/ack-79`**
 
 ## What changed after the morning review
-1. **No observations, no acknowledgement call.** The call goes only when the agronomist recorded observations at the visit. If none are recorded yet, the call waits and checks again every 30 minutes. If none come within 4 hours, there is no call: nothing new to tell the farmer, so it is not flagged either.
-2. **Missing data does not loop for ever.** Data that may still arrive (Trust AI not answering, no phone number, visit date missing, prescription not approved yet) is checked again every 30 minutes for up to 4 hours from when the visit came in. After 4 hours the call goes to **Needs Attention** with what is missing, for a person to fix.
+1. **No observations, no acknowledgement call.** The agronomist types observations when pressing Visit done and does not add them later. With observations the call goes; without them there is no call at once (nothing new to tell the farmer), and it is not flagged.
+2. **Missing data does not loop for ever.** Data that may still arrive (Trust AI not answering, no phone number, visit date missing, prescription not approved yet) is checked again every 30 minutes for up to 4 hours from when the visit came in. After 4 hours the call goes to **Needs Attention** with what is missing, for a person to fix. The alert shows in the mock Trust AI (farmer timeline) and in Agrythm Connect (System Status → Needs Attention, and Call Logs).
 3. **Wrong data is still skipped at once:** no consent, inactive farmer, wrong crop cycle, a visit older than 7 days or in the future.
 
 4 hours is a setting (`GATE0_VISIT_DATA_WAIT_HOURS`). For the demo it is set to 3 minutes so the end of the wait can be seen live.
@@ -20,12 +20,10 @@ Open the mock Trust AI (http://127.0.0.1:8090) and Agrythm Connect (http://127.0
 | # | Do this in the mock | What Agrythm Connect shows |
 |---|---|---|
 | 1 | Ravi (TA-F001): **Visit done** with observations typed in | Call placed (simulated) at once; *Completed*. The call details show the observations. |
-| 2 | Shankrappa (TA-F002): **Visit done** with the observations box empty | *In Queue*: "Waiting: No observations recorded for this visit yet. Checking again at HH:MM". No call. |
-| 3 | Wait 3 minutes | Case 2 becomes *Skipped*: "No call: no observations were recorded within the wait, nothing new to tell the farmer". Not in Needs Attention. |
-| 4 | Same farmer: **Visit done** again, this time with observations | That visit is called at once. The earlier empty one still ends with no call (its own observations never came). |
-| 5 | A farmer with consent off: Visit done | *Skipped* at once: "No call consent". |
-| 6 | **Add farmer** with consent on and no phone number, then **Visit done** with observations | *In Queue* while waiting; after 3 minutes *Needs Attention*: "Data still missing after the wait: No phone number on file. Please check it in Trust AI". |
-| 7 | Any waiting call: **Cancel this call** | The wait stops; the call is *Cancelled*. (Branch `feat/cancel-call-queue`.) |
+| 2 | Shankrappa (TA-F002): **Visit done** with the observations box empty | *Skipped* at once: "No call: no observations were recorded at this visit". The mock shows the same. Not in Needs Attention. |
+| 3 | A farmer with consent off: Visit done | *Skipped* at once: "No call consent". |
+| 4 | **Add farmer** with consent on and no phone number, then **Visit done** with observations | *In Queue* while waiting; after 3 minutes *Needs Attention*: "Data still missing after 3 minutes: No phone number on file". The alert shows in the mock's timeline and in Agrythm Connect's System Status. |
+| 5 | Any waiting call: **Cancel this call** | The wait stops; the call is *Cancelled*. (Branch `feat/cancel-call-queue`.) |
 
 ## Questions to agree with Sai
 - Is 4 hours right for every call, or should an advisory wait less (for example 2 hours, so it still goes the same day)?
