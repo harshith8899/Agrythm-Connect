@@ -270,6 +270,32 @@ export const dismissAlerts = (id) =>
 export const sendTestEmail = () => postJson('/api/mail/test', { headers: { 'Content-Type': 'application/json' }, body: '{}' });
 /** The call's transcript with an English line under each turn: { available, turns: [{ speaker, text, english }], error }. */
 export const getCallTranslation = (callId) => getJson(`${API_BASE}/api/calls/${encodeURIComponent(callId)}/translation`);
+
+/** Fetches the call audio recording (WAV blob URL) when available, or { available: false, reason }. */
+export const getCallRecording = async (callId) => {
+  const response = await fetch(`${API_BASE}/api/calls/${encodeURIComponent(callId)}/recording`, {
+    headers: authHeaders({ Accept: 'audio/wav, application/json' }),
+    cache: 'no-store',
+  });
+  checkAuthResponse(response);
+  const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+  if (response.ok && contentType.includes('audio/')) {
+    const blob = await response.blob();
+    return {
+      available: true,
+      blobUrl: URL.createObjectURL(blob),
+      contentType,
+    };
+  }
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(body.reason || body.error || `HTTP ${response.status}`);
+  }
+  return {
+    available: false,
+    reason: body.reason || 'No recording available for this call.',
+  };
+};
 /** Removes one email log row (by its key), or all of them when no key is given. The email is still never sent twice. */
 export const dismissMessages = (key) =>
   postJson('/api/messages/dismiss', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(key == null ? { all: true } : { key }) });

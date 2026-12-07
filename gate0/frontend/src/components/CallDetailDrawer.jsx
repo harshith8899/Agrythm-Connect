@@ -10,10 +10,12 @@ import {
   Calendar,
   User,
   Bot,
-  Info
+  Info,
+  Volume2,
+  Download
 } from 'lucide-react';
 
-import { maskPhoneNumber, getCallTranslation, hasIndicScript, isTodayDateStr, isCallToday } from '../utils';
+import { maskPhoneNumber, getCallTranslation, getCallRecording, hasIndicScript, isTodayDateStr, isCallToday } from '../utils';
 import { CallDirectionBadge } from './CallDirectionBadge';
 import { WeatherVisualBadge } from './WeatherVisualBadge';
 
@@ -132,6 +134,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onS
   const [callNote, setCallNote] = useState(null);
   const [transcriptMode, setTranscriptMode] = useState('original');       // 'original' or 'translated'
   const [translation, setTranslation] = useState({ key: '', turns: null, error: '' });   // the English of one call's turns
+  const [recording, setRecording] = useState({ key: '', loading: true, available: false, blobUrl: '', reason: '', error: '' });
 
   // The English is asked from the server when "Translate to English" is chosen. The key names the call and its length, so
   // another call, or new turns on this one, is never shown with an old answer.
@@ -146,6 +149,49 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onS
   }, [transcriptMode, call?.call_id, translationKey]);
   const translated = translation.key === translationKey ? translation : null;
   const translating = transcriptMode === 'translated' && !translated;
+
+  const recordingKey = `${call?.call_id || ''}:${call?.attempt_id || ''}`;
+  React.useEffect(() => {
+    if (!call?.call_id) return undefined;
+    let cancelled = false;
+    let createdUrl = '';
+    getCallRecording(call.call_id)
+      .then((res) => {
+        if (res.blobUrl) createdUrl = res.blobUrl;
+        if (cancelled) {
+          if (createdUrl) {
+            URL.revokeObjectURL(createdUrl);
+            createdUrl = '';
+          }
+          return;
+        }
+        setRecording({
+          key: recordingKey,
+          loading: false,
+          available: Boolean(res.available && res.blobUrl),
+          blobUrl: res.blobUrl || '',
+          reason: res.reason || '',
+          error: '',
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setRecording({
+            key: recordingKey,
+            loading: false,
+            available: false,
+            blobUrl: '',
+            reason: '',
+            error: err?.message || 'Could not load recording',
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [call?.call_id, recordingKey]);
+  const activeRecording = recording.key === recordingKey ? recording : { loading: true, available: false, blobUrl: '', reason: '', error: '' };
 
 
   const rawTranscript = call.transcript_preview || call.transcript || '';
@@ -598,6 +644,52 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onS
               <div className="p-6 text-center border border-dashed border-slate-200 rounded-xl bg-slate-50/50 text-slate-400 text-xs">
                 <MessageSquare className="w-5 h-5 mx-auto mb-1.5 text-slate-400" />
                 No conversation was recorded for this call (it may not have been picked up).
+              </div>
+            )}
+          </div>
+
+          {/* Call Recording (at the end after Transcription) */}
+          <div className="p-4 rounded-2xl bg-white border border-slate-200/80 space-y-3 shadow-2xs">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
+              <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase flex items-center gap-1.5">
+                <Volume2 className="w-3.5 h-3.5 text-trust-navy" />
+                <span>Call Recording</span>
+              </span>
+              {activeRecording.available && (
+                <a
+                  href={activeRecording.blobUrl}
+                  download={`${call.call_id || 'call'}-recording.wav`}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold transition-colors"
+                >
+                  <Download className="w-3 h-3" />
+                  <span>Download WAV</span>
+                </a>
+              )}
+            </div>
+
+            {activeRecording.loading ? (
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 text-xs text-slate-500 animate-pulse">
+                Loading call recording...
+              </div>
+            ) : activeRecording.available ? (
+              <div className="space-y-2">
+                <audio
+                  controls
+                  preload="metadata"
+                  src={activeRecording.blobUrl}
+                  className="w-full h-10"
+                  aria-label="Call recording audio player"
+                />
+              </div>
+            ) : activeRecording.error ? (
+              <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
+                <Info className="w-4 h-4 text-amber-600 shrink-0" />
+                <span>{activeRecording.error}</span>
+              </div>
+            ) : (
+              <div className="p-4 text-center border border-dashed border-slate-200 rounded-xl bg-slate-50/50 text-slate-500 text-xs">
+                <Volume2 className="w-4 h-4 mx-auto mb-1 text-slate-400" />
+                {activeRecording.reason || 'No audio recording available for this call.'}
               </div>
             )}
           </div>
