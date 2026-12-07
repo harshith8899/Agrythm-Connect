@@ -18,7 +18,7 @@ from weathercall.visits import VisitCalls
 
 
 def trust(**over):
-    return FakeTrustAI(context(farmer_id="D1", name="Farmer D1", cycle_id="C-D1", prescription_id="RX-D1",
+    return FakeTrustAI(context(farmer_id="D1", name="Farmer D1", cycle_id="C-D1", visit_id="V-D1", prescription_id="RX-D1",
                                prescription_status="approved", prescription_text="Demo product, 2 g/l, spray.", **over))
 
 

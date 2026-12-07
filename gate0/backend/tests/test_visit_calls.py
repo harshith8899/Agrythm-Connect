@@ -26,7 +26,8 @@ def context(**over):
     base = {"farmer_id": "TA-F001", "name": "Ravi Kumar Patil", "language": "kn", "phone": "9876543210", "consent": True,
             "active": True, "village": "Halbarga", "district": "Bidar", "cycle_id": "TA-C001", "crop": "Ginger", "variety": "Mahima",
             "stage": "Rhizome development", "agronomist": "Chetan Dabke", "fpo_operator": "Hanumanth", "context_version": "v1",
-            "visit_id": "V-1", "visit_date": "2026-12-02"}
+            "visit_id": "V-1", "visit_date": "2026-12-02",
+            "observations": "Leaf spots on the lower leaves"}
     return {**base, **over}
 
 
@@ -136,7 +137,6 @@ def test_the_outcome_is_written_back_to_trust_ai_without_a_phone_number(tmp_path
     (context(consent=False), "No call consent"),
     (context(active=False), "Farmer is inactive"),
     (context(cycle_id="TA-C999"), "crop cycle"),
-    (context(phone=""), "No phone"),
     (context(phone="12345"), "not a 10-digit"),
     (context(farmer_id="TA-F002"), "different farmer"),
 ])
@@ -149,12 +149,12 @@ def test_no_call_when_the_context_does_not_allow_it_and_trust_ai_is_told_why(tmp
     assert trust.outcomes[0]["status"] == "skipped"
 
 
-def test_trust_ai_unreachable_means_no_call_and_a_recorded_failure(tmp_path):
+def test_trust_ai_unreachable_means_no_call_yet_and_a_check_again(tmp_path):
     dial = Dial()
     v = make(tmp_path, dial, FakeTrustAI(fail="HTTP 502"))
     v.handle_event(*event())
-    row = v.calls()[0]
-    assert dial.placed == [] and row["status"] == "failed" and "HTTP 502" in row["next_action"] and row["written_back"] in (None, "")
+    row = v.calls()[0]                     # waits up to 4 hours, then a person (test_missing_data_wait.py)
+    assert dial.placed == [] and row["status"] == "waiting" and "HTTP 502" in row["next_action"] and row["written_back"] in (None, "")
 
 
 def test_in_test_mode_the_visit_call_goes_to_the_test_number(tmp_path):
@@ -320,7 +320,8 @@ def test_nothing_is_read_out_unless_that_prescription_is_approved(tmp_path, ctx,
     dial = Dial()
     v = make(tmp_path, dial, FakeTrustAI(ctx))
     v.handle_event(*rx_event())
-    assert dial.placed == [] and v.calls()[0]["status"] == "skipped" and reason in v.calls()[0]["next_action"]
+    status = "waiting" if reason.startswith("No approved") else "skipped"     # not approved yet may still come (7 Dec)
+    assert dial.placed == [] and v.calls()[0]["status"] == status and reason in v.calls()[0]["next_action"]
 
 
 def test_a_prescription_event_needs_its_prescription_id(tmp_path):

@@ -16,7 +16,8 @@ export default function CallPacketPanel({ packet }) {
     ['Agronomist', packet.agronomist],
     ...(packet.call_type === 'prescription'
       ? [['Advisory', `${packet.prescription_id || '?'} (${packet.prescription_status || 'unknown'})`]]
-      : [['Visit', `${packet.visit_date || 'date missing'}${packet.visit_id ? ` · ${packet.visit_id}` : ''}`]]),
+      : [['Visit', `${packet.visit_date || 'date missing'}${packet.visit_id ? ` · ${packet.visit_id}` : ''}`],
+         ['Observations', packet.observations || 'None recorded yet (no call without them)']]),
   ];
   const recent = Array.isArray(packet.recent_calls) ? packet.recent_calls : [];
   return (

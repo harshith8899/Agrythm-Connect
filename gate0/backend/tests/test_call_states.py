@@ -121,6 +121,7 @@ class FakeTrustAI:
             "agronomist": "agro_chetan",
             "fpo_operator": "fpo_hanu",
             "context_version": "v1",
+            "observations": "Leaf spots on the lower leaves",   # ACK-79, 7 Dec: no observations, no acknowledgement call
         }
         self.outcomes = []
 
