@@ -126,6 +126,8 @@ def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
             status = "In Call" if st == "calling" else "In Queue"
         elif st == "retrying":
             status = "Retrying"
+        elif st == "cancelled":
+            status = "Cancelled"
         elif st == "skipped":
             status = "Skipped"
         elif st in ("no_answer", "busy"):
@@ -509,6 +511,21 @@ def make_handler(
                     if not isinstance(fields, dict):
                         raise ValueError("expected a JSON object")
                     return self._send(202, trust_ai_call(fid, str(fields.get("call_type") or ""), fields.get("again") is True))
+                if path == "/api/queue/cancel-all" or (path.startswith("/api/calls/") and path.endswith("/cancel")):
+                    by, _ = actor_from_request(self.headers)     # cancel waiting calls (user, 7 Dec 2026)
+                    fields = json.loads(body or "{}")
+                    reason = str((fields.get("reason") if isinstance(fields, dict) else "") or "")[:200]
+                    if path == "/api/queue/cancel-all":
+                        n = visits.cancel_all(by, reason) + service.cancel_all_queued(by, reason)
+                        return self._send(200, {"cancelled": n})
+                    cid = urllib.parse.unquote(path[len("/api/calls/"):-len("/cancel")])
+                    if visits._row(cid):
+                        visits.cancel(cid, by, reason)
+                        return self._send(200, {"cancelled": ["visit call"], "call_id": cid})
+                    if len(cid) > 11 and cid[-11] == "-":      # a weather call: <farmer>-<YYYY-MM-DD>
+                        return self._send(200, {"cancelled": service.cancel_queued(cid[:-11], cid[-10:], by, reason),
+                                                "call_id": cid})
+                    raise ValueError("unknown call")
                 if path.startswith("/api/cases/"):
                     actor_id, actor_role = actor_from_request(self.headers)
                     fields = json.loads(body or "{}")

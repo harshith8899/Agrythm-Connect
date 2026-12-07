@@ -263,6 +263,7 @@ class DashboardService:
             pass
         self.settings = Settings.from_env()
         self.tick_jobs: list = []                          # more due work run on every tick (visit call retries, ACK-79)
+        self._cancelled: set = set()                       # (farmer, day) taken out of a running send by a person
         self.dialler, self.note = (dialler, note) if dialler else make_dialler(env)
         self.mailer = mailer or make_mailer(env)
         self._sim_dialler = MockDialler()                 # demo (test) farmers: their calls are always simulated
@@ -1203,6 +1204,54 @@ class DashboardService:
             self.db.commit()
         return True
 
+    # -- cancelling calls that are waiting (user, 7 Dec 2026) ----------------------------------------------------------------
+    def cancel_queued(self, fid: str, day: date | str, by: str = "", reason: str = "") -> list[str]:
+        """Takes one farmer's waiting weather call out of the queue: a retry still to come, or their place in a send that
+        is running. A call already on the phone is not stopped. Booked callbacks have their own cancel (ACK-76).
+        Returns what was cancelled; ValueError when nothing of this farmer's is waiting."""
+        day_iso = day.isoformat() if isinstance(day, date) else str(day)
+        note = f"cancelled by {by or 'the team'}" + (f": {reason}" if reason else "")
+        done = []
+        with self.lock:
+            n = self.db.execute("UPDATE dash_retries SET status='cancelled', note=? WHERE farmer_id=? AND call_date=? "
+                                "AND status='pending'", (note[:200], fid, day_iso)).rowcount
+            self.db.commit()
+            queued = self.db.execute("SELECT 1 FROM dash_live WHERE farmer_id=? AND call_date=? AND kind='daily' "
+                                     "AND state='queued'", (fid, day_iso)).fetchone() if self.running else None
+        if n:
+            done.append("retry")
+            try:
+                self.state_store.transition(f"{fid}-{day_iso}", CallState.NO_ANSWER, reason=f"retry_{note}"[:200],
+                                            actor_id=by or "system", actor_role="ops_manager", event_source="cancel",
+                                            updates={"pending_retry_at": ""})
+            except Exception:
+                pass                                       # the call state is shown as it was; the retry no longer runs
+            self._finalize_outcome(fid, day_iso)
+        if queued:
+            self._cancelled.add((fid, day_iso))
+            self._live_clear(fid)
+            self._save(fid, date.fromisoformat(day_iso), status="skipped", note=note[:120], mode=self.dialler.mode,
+                       outcome=CallOutcome.UNRESOLVED.value)
+            done.append("queued call")
+        if not done:
+            raise ValueError("nothing of this farmer's is waiting in the queue")
+        return done
+
+    def cancel_all_queued(self, by: str = "", reason: str = "") -> int:
+        """Every weather call waiting today: pending retries and the farmers not yet called in a running send."""
+        with self.lock:
+            rows = {(f, d) for f, d in self.db.execute("SELECT farmer_id, call_date FROM dash_retries WHERE status='pending'")}
+            if self.running:
+                rows |= {(f, d) for f, d in self.db.execute("SELECT farmer_id, call_date FROM dash_live WHERE kind='daily' "
+                                                            "AND state='queued'")}
+        count = 0
+        for fid, day in sorted(rows):
+            try:
+                count += len(self.cancel_queued(fid, day, by, reason))
+            except ValueError:
+                pass
+        return count
+
     def _retry_update(self, fid: str, day: str, attempt_no: int, status: str, note: str = "") -> None:
         with self.lock:
             self.db.execute("UPDATE dash_retries SET status=?, note=? WHERE farmer_id=? AND call_date=? AND attempt_no=?",
@@ -1345,6 +1394,9 @@ class DashboardService:
             def work(fid: str) -> str | None:               # every farmer is called at the same time
                 if self.draining:                           # stopping: the rest stay In Queue and are reported after the restart
                     return None
+                if (fid, day.isoformat()) in self._cancelled:   # taken out of the queue by a person: never dialled
+                    self._live_clear(fid)
+                    return "cancelled"
                 try:
                     return self.fire_one(fid, day)
                 except Exception as exc:                    # one farmer never stops the others

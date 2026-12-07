@@ -606,6 +606,35 @@ class VisitCalls:
                             (status, note[:200], event_id, attempt_no))
             self.db.commit()
 
+    def cancel(self, event_id: str, by: str = "", reason: str = "") -> str:
+        """Takes a waiting visit or advisory call out of the queue: a retry still to come, or a call held until 05:00.
+        A call on the phone is not stopped. Trust AI is told it was cancelled. ValueError when nothing is waiting."""
+        ev = self._row(event_id)
+        if not ev:
+            raise KeyError(event_id)
+        note = f"Cancelled by {by or 'the team'}" + (f": {reason}" if reason else "")
+        with self.lock:
+            n = self.db.execute("UPDATE visit_retries SET status='cancelled', note=? WHERE event_id=? AND status='pending'",
+                                (note[:200], event_id)).rowcount
+            self.db.commit()
+        if not n:
+            raise ValueError("this call is not waiting in the queue")
+        self._safe_state(event_id, CallState.NO_ANSWER, f"cancelled: {note}"[:200], pending_retry_at="")
+        self._update(event_id, next_try_at="")
+        return self._finish(ev, "cancelled", UNRESOLVED, note)
+
+    def cancel_all(self, by: str = "", reason: str = "") -> int:
+        with self.lock:
+            ids = [r[0] for r in self.db.execute("SELECT DISTINCT event_id FROM visit_retries WHERE status='pending'")]
+        count = 0
+        for eid in ids:
+            try:
+                self.cancel(eid, by, reason)
+                count += 1
+            except (KeyError, ValueError):
+                pass
+        return count
+
     def run_due_retries(self, now: datetime | None = None) -> int:
         """Places the visit and advisory attempts whose time has come (retries, and first calls held until 05:00). Like
         Gate 0: one missed by more than 30 minutes is dropped, not placed late; the farmer is read and checked again

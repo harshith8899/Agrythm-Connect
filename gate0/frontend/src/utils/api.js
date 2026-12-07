@@ -356,3 +356,17 @@ export const resumeFarmerCalls = (farmerId, payload) =>
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
+
+// Cancel calls waiting in the queue (user, 7 Dec 2026): one call (weather retry, a farmer still in today's send, or a
+// visit/advisory call that is retrying or held), or everything waiting. A call on the phone is not stopped.
+export const cancelQueuedCall = (callId, reason = '') =>
+  postJson(`/api/calls/${encodeURIComponent(callId)}/cancel`, {
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+
+export const cancelAllQueued = (reason = '') =>
+  postJson('/api/queue/cancel-all', {
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });

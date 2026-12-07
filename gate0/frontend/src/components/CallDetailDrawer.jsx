@@ -17,6 +17,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import CallPacketPanel from './CallPacketPanel';
+import CancelQueuedCall from './CancelQueuedCall';
 
 import {
   maskPhoneNumber,
@@ -912,6 +913,8 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
               </div>
             </div>
           </div>
+
+          <CancelQueuedCall call={call} />
 
           <CallPacketPanel packet={call.call_packet} />
 

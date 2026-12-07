@@ -1,5 +1,6 @@
 import React from 'react';
 import { RefreshCw, Play, Clock, LogOut } from 'lucide-react';
+import CancelQueueButton from './CancelQueueButton';
 
 export const Header = ({ 
   syncStatus: _syncStatus, 
@@ -102,6 +103,8 @@ export const Header = ({
               </>
             )}
           </button>
+
+          <CancelQueueButton disabled={!isBackendOnline} />
 
           {/* Logout Button */}
           {onLogout && (
