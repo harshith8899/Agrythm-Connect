@@ -56,7 +56,7 @@ from .adapters.dialers import ScenarioVisitDialler, make_visit_dialler
 from .adapters.sarvam_campaign import scrub
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .advisory_guardrail import evaluate_advisory_reply
-from .call_packet import (NO_OBSERVATIONS, RECENT_CALLS, CallPacket, RecentCall, can_wait, check as check_packet,
+from .call_packet import (RECENT_CALLS, CallPacket, RecentCall, can_wait, check as check_packet,
                           from_profile, from_trust_ai, visit_max_age_days, with_event)
 from .call_states import CallStateStore, migrate_call_states
 from .contracts import AttemptStatus, CallOutcome, CallState, Language
@@ -93,6 +93,7 @@ WAITING, RETRYING = "waiting", "retrying"     # visit_calls.status while a first
 # when the event came in, then a person is asked to look. It never loops for ever. GATE0_VISIT_DATA_WAIT_HOURS sets the 4.
 DATA_WAIT_HOURS = 4
 DATA_RECHECK_MIN = 30
+CALL_NAMES = {"visit_completed": "Visit acknowledgement call", "prescription_approved": "Advisory call"}
 DATA_WAIT = "waiting_for_data"     # visit_retries.error of a re-check (not an attempt: the attempt number does not move)
 
 _SCHEMA = """
@@ -590,18 +591,18 @@ class VisitCalls:
         secs = self.data_wait.total_seconds()
         hours = f"{secs / 3600:g} hours" if secs >= 3600 else f"{round(secs / 60)} minutes"
         self._update(ev["event_id"], next_try_at="")
-        if reason == NO_OBSERVATIONS:                  # nothing new to tell the farmer: no call, and nothing for a person
-            self._safe_state(ev["event_id"], CallState.CLOSED, "precheck_skipped: no observations")
-            return self._finish(ev, "skipped", UNRESOLVED, f"No call: no observations were recorded within {hours} of "
-                                "the visit, so there is nothing new to tell the farmer")
         self._safe_state(ev["event_id"], CallState.PROCESSING_FAILED, f"data_missing: {reason}"[:200])
         try:
             self.state_store.route_to_awaiting_human(ev["event_id"], escalation_kind="ops",
                                                      reason=f"Data still missing after {hours}: {reason}"[:200])
         except Exception:
             pass
-        return self._finish(ev, "failed", ESCALATION, f"Data still missing after {hours}: {reason}. "
-                            "Please check it in Trust AI, then call from the Farmer Directory", write_back=write_back)
+        text = f"Data still missing after {hours}: {reason}. Please check it in Trust AI, then call from the Farmer Directory"
+        try:                                           # the same alert as in Trust AI, on Agrythm Connect's alert list
+            self._service._alert("visit_data_missing", ev["farmer_id"], f"{CALL_NAMES.get(ev['event_type'], 'Visit call')}: {text}")
+        except Exception:
+            pass
+        return self._finish(ev, "failed", ESCALATION, text, write_back=write_back)
 
     def _plan_retry(self, ev: dict, attempt_no: int, status: AttemptStatus, out: dict, error: str = "") -> datetime | None:
         """The time of the next attempt, or None when none is due. Gate 0 rules (service._plan_retry): not picked up,

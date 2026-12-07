@@ -13,8 +13,11 @@ visit agent declares the variable observations_text (SARVAM_VISIT_OBSERVATIONS=o
 No products or advice are spoken in a visit call. An advisory packet also carries the approved prescription, which only
 the advisory call reads out.
 
-Missing data is not the same as wrong data (user, 7 Dec 2026): a reason in WAIT_REASONS may still arrive (observations
-not entered yet, no phone yet, Trust AI not answering), so the call waits and checks again; wrong data (no consent, wrong
+The agronomist does not add observations after pressing Visit done (user, 7 Dec 2026): a visit has them or not, so no
+observations means no call at once, never a wait.
+
+Missing data is not the same as wrong data (user, 7 Dec 2026): a reason in WAIT_REASONS may still arrive (no phone yet,
+Trust AI not answering), so the call waits and checks again; wrong data (no consent, wrong
 crop cycle, a visit too old) is skipped at once.
 
 The phone is in the packet for the dialler only: never in repr(), the saved record, a log or an error.
@@ -30,9 +33,9 @@ from .contracts import FarmerProfile, Language
 VISIT_MAX_AGE_DAYS = 7          # team, 6 Dec 2026: a visit older than this is not acknowledged by phone (GATE0_VISIT_MAX_AGE_DAYS)
 OUR_AGRONOMIST = "our agronomist"   # said when the agronomist's name is missing: never a made-up name
 RECENT_CALLS = 3
-NO_OBSERVATIONS = "No observations recorded for this visit yet"
+NO_OBSERVATIONS = "No call: no observations were recorded at this visit, so there is nothing new to tell the farmer"
 # reasons that may clear up on their own (the data may still arrive): waited for, not skipped at once
-WAIT_REASONS = (NO_OBSERVATIONS, "Visit date missing", "No phone number on file", "No approved prescription")
+WAIT_REASONS = ("Visit date missing", "No phone number on file", "No approved prescription")
 
 
 def can_wait(reason: str) -> bool:

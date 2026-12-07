@@ -24,15 +24,17 @@ tables. Both give the same packet.
 
 ## No observations, no acknowledgement call (7 Dec 2026, after the Sprint 1 review)
 A call only to say "we visited" tells the farmer nothing new, and each call costs money. So the acknowledgement call goes
-only when the visit has observations. If none are recorded yet, the call waits and checks again every 30 minutes; if none
-come within 4 hours, there is no call and nothing is flagged. Reading the observations aloud needs one new variable in
+only when the visit has observations. The agronomist types them when pressing Visit done and does not add them later, so
+there are only two cases: with observations the call goes; without them there is no call at once, nothing is flagged,
+and Trust AI is told "No call: no observations". Reading the observations aloud needs one new variable in
 the Sarvam visit agent (`observations_text`); Agrythm Connect sends it once `SARVAM_VISIT_OBSERVATIONS=on`.
 
 ## Missing data waits up to 4 hours, then goes to a person (7 Dec 2026)
 Data that may still arrive is not skipped at once: Trust AI not answering, no phone number, visit date missing, or the
 prescription not approved yet. The call checks again every 30 minutes for up to 4 hours from when the visit came in
 (`GATE0_VISIT_DATA_WAIT_HOURS`). Still missing after that: **Needs Attention** with what is missing, so the loop never
-runs for ever.
+runs for ever. The alert shows in both places: in Trust AI (the mock's farmer timeline: red Human Escalation with the
+reason) and in Agrythm Connect (System Status, Needs Attention list, and the call in Call Logs).
 
 ## When the call is skipped at once (wrong data, the reason is saved)
 | Wrong | What happens |
