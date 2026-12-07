@@ -15,17 +15,31 @@ call never guesses.
 - the visit: which agronomist and on what date
 - the farmer's last 3 calls (weather, visit or advisory) and how they ended
 
-It holds no observations, products or advice, because the visit call does not speak them.
+- the observations the agronomist recorded at this visit
+
+It holds no products or advice: the visit call does not speak them.
 
 It is read from Trust AI when Trust AI is connected (the mock, in the demo), otherwise from Agrythm Connect's own farmer
 tables. Both give the same packet.
 
-## When the call is skipped (the reason is saved)
-| Missing or wrong | What happens |
+## No observations, no acknowledgement call (7 Dec 2026, after the Sprint 1 review)
+A call only to say "we visited" tells the farmer nothing new, and each call costs money. So the acknowledgement call goes
+only when the visit has observations. If none are recorded yet, the call waits and checks again every 30 minutes; if none
+come within 4 hours, there is no call and nothing is flagged. Reading the observations aloud needs one new variable in
+the Sarvam visit agent (`observations_text`); Agrythm Connect sends it once `SARVAM_VISIT_OBSERVATIONS=on`.
+
+## Missing data waits up to 4 hours, then goes to a person (7 Dec 2026)
+Data that may still arrive is not skipped at once: Trust AI not answering, no phone number, visit date missing, or the
+prescription not approved yet. The call checks again every 30 minutes for up to 4 hours from when the visit came in
+(`GATE0_VISIT_DATA_WAIT_HOURS`). Still missing after that: **Needs Attention** with what is missing, so the loop never
+runs for ever.
+
+## When the call is skipped at once (wrong data, the reason is saved)
+| Wrong | What happens |
 |---|---|
-| No consent, inactive farmer, or no phone | Skipped |
+| No consent or inactive farmer | Skipped |
 | The visit's crop cycle is not the farmer's current one | Skipped |
-| Visit date missing, in the future, or more than 7 days old | Skipped (7 days is a setting, `GATE0_VISIT_MAX_AGE_DAYS`) |
+| Visit date in the future, or more than 7 days old | Skipped (7 days is a setting, `GATE0_VISIT_MAX_AGE_DAYS`) |
 | Farmer not found | Skipped, no number in the log |
 | Agronomist name missing | Not skipped: the agent says "our agronomist", never a made-up name |
 

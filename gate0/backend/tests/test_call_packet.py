@@ -20,7 +20,7 @@ def profile(**over):
     base = dict(farmer_id="TA-F001", display_name="Ravi Kumar Patil", language=Language.KN, village="Halbarga",
                 district="Bidar", state="Karnataka", consent=True, active=True, is_demo=False, agronomist="Chetan Dabke",
                 crop_cycle=CropCycleRecord("TA-C001", "Ginger"),
-                last_visit=VisitRecord("V-1", "Chetan Dabke", "2026-12-02T11:00:00+05:30"), phone="9876543210")
+                last_visit=VisitRecord("V-1", "Chetan Dabke", "2026-12-02T11:00:00+05:30", "Leaf spots on the lower leaves"), phone="9876543210")
     return FarmerProfile(**{**base, **over})
 
 
@@ -301,6 +301,6 @@ def test_a_farmer_trust_ai_does_not_know_is_not_found_not_failed(tmp_path):
     v.handle_event(*event())
     assert dial.placed == [] and v.calls()[0]["status"] == "skipped" and v.calls()[0]["next_action"] == "Farmer not found"
     (tmp_path / "b").mkdir()
-    v2 = make(tmp_path / "b", Dial(), FakeTrustAI(fail="HTTP 503"))      # Trust AI down: a failure, not a missing farmer
+    v2 = make(tmp_path / "b", Dial(), FakeTrustAI(fail="HTTP 503"))      # Trust AI down: not a missing farmer, checked again
     v2.handle_event(*event())
-    assert v2.calls()[0]["status"] == "failed"
+    assert v2.calls()[0]["status"] == "waiting"

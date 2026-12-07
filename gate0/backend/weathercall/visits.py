@@ -56,8 +56,8 @@ from .adapters.dialers import ScenarioVisitDialler, make_visit_dialler
 from .adapters.sarvam_campaign import scrub
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .advisory_guardrail import evaluate_advisory_reply
-from .call_packet import (RECENT_CALLS, CallPacket, RecentCall, check as check_packet, from_profile, from_trust_ai,
-                          visit_max_age_days, with_event)
+from .call_packet import (NO_OBSERVATIONS, RECENT_CALLS, CallPacket, RecentCall, can_wait, check as check_packet,
+                          from_profile, from_trust_ai, visit_max_age_days, with_event)
 from .call_states import CallStateStore, migrate_call_states
 from .contracts import AttemptStatus, CallOutcome, CallState, Language
 from .db import migrate_call_outcomes, validate_outcome
@@ -89,6 +89,11 @@ NETWORK_RETRY_MIN = 5
 GRACE_MINUTES = 30                 # a retry not placed within this long after its time is dropped, not placed late
 MAX_ATTEMPTS = 3
 WAITING, RETRYING = "waiting", "retrying"     # visit_calls.status while a first call or a retry waits for its time
+# Missing data (user, 7 Dec 2026, after Sai's Sprint 1 review): checked again every 30 minutes for up to 4 hours from
+# when the event came in, then a person is asked to look. It never loops for ever. GATE0_VISIT_DATA_WAIT_HOURS sets the 4.
+DATA_WAIT_HOURS = 4
+DATA_RECHECK_MIN = 30
+DATA_WAIT = "waiting_for_data"     # visit_retries.error of a re-check (not an attempt: the attempt number does not move)
 
 _SCHEMA = """
 -- one row per Trust AI event; the event id stops the same event from causing a second call
@@ -172,6 +177,13 @@ class VisitCalls:
         self.farmers = farmers                             # ACK-106 farmer data reader: used when Trust AI is not connected
         self.max_visit_age = visit_max_age_days(e)
         self.call_hours = str(e.get("GATE0_VISIT_CALL_HOURS") or "").strip().lower() in ("1", "on", "true", "yes")
+        try:
+            hours = float(str(e.get("GATE0_VISIT_DATA_WAIT_HOURS") or DATA_WAIT_HOURS).strip())
+        except ValueError:
+            hours = DATA_WAIT_HOURS
+        self.data_wait = timedelta(hours=hours if hours >= 0 else DATA_WAIT_HOURS)
+        # the observations are spoken only once the Sarvam visit agent declares observations_text (it refuses others)
+        self.send_observations = str(e.get("SARVAM_VISIT_OBSERVATIONS") or "").strip().lower() in ("1", "on", "true", "yes")
         self.max_attempts = getattr(getattr(service, "settings", None), "max_attempts", MAX_ATTEMPTS)
         if hasattr(service, "tick_jobs"):                  # visit retries run on the dashboard service's tick
             service.tick_jobs.append(self.run_due_retries)
@@ -331,16 +343,16 @@ class VisitCalls:
             try:
                 packet = self._packet(ev)
             except Exception as exc:
-                self.state_store.transition(event_id, CallState.PROCESSING_FAILED, reason="context_fetch_failed", actor_id="system", actor_role="system")
-                self.state_store.route_to_awaiting_human(event_id, escalation_kind="ops", reason=f"Trust AI context failed: {type(exc).__name__}")
-                return self._finish(ev, "failed", UNRESOLVED, f"Could not read the farmer's details ({getattr(exc, 'safe_text', type(exc).__name__)})",
-                                    write_back=False)
+                why = f"Could not read the farmer's details ({getattr(exc, 'safe_text', type(exc).__name__)})"
+                return self._missing_data(ev, attempt_no, why, write_back=False)
             if packet is not None:                          # saved with the call: what it was based on (never the phone)
                 self._update(event_id, farmer_name=packet.name[:80], packet=json.dumps(packet.record(), ensure_ascii=False))
             if self.state_store.is_suspended(ev["farmer_id"]):
                 self.state_store.transition(event_id, CallState.CLOSED, reason="stop_suppressed: farmer suspended", actor_id="system", actor_role="system")
                 return self._finish(ev, "skipped", UNRESOLVED, "Calls suspended pending stop-call decision")
             reason = self._why_not(ev, packet)
+            if reason and can_wait(reason) and attempt_no == 1:
+                return self._missing_data(ev, attempt_no, reason)
             if reason:
                 self.state_store.transition(event_id, CallState.CLOSED, reason=f"precheck_skipped: {reason}", actor_id="system", actor_role="system")
                 return self._finish(ev, "skipped", UNRESOLVED, reason)
@@ -351,7 +363,7 @@ class VisitCalls:
             language, call_type = packet.language, packet.call_type
             dialler = ScenarioVisitDialler(packet.call_scenario or "completed") if demo else self.dialler
             phone = "" if demo else (self.test_phone or packet.phone)
-            variables = packet.variables(format_now(self._now()))   # only the packet's values, nothing looked up now
+            variables = packet.variables(format_now(self._now()), self.send_observations)   # only the packet's values, nothing looked up now
             self._update(event_id, status="calling", attempts=attempt_no, next_try_at="",
                          note="simulated (demo farmer)" if demo else "test number" if self.test_phone else "")
             self.state_store.transition(event_id, CallState.CALLING, reason="dialling_begins (visit)", actor_id="system", actor_role="scheduler", event_source="visit_calls", attempt_no=1)
@@ -493,6 +505,8 @@ class VisitCalls:
         if not packet.farmer_id:
             packet = replace(packet, farmer_id=ev["farmer_id"])
         if call_type == CALL_TYPE and ev.get("visit_id"):
+            if packet.visit_id and packet.visit_id != ev["visit_id"]:
+                packet = replace(packet, observations="")                # those were recorded at another visit
             packet = replace(packet, visit_id=ev["visit_id"])            # the event's own visit wins over the last one
         if call_type == CALL_TYPE and (ev.get("occurred_at") or "")[:10]:
             packet = replace(packet, visit_date=ev["occurred_at"][:10])   # and so does its date
@@ -555,6 +569,39 @@ class VisitCalls:
         self._update(ev["event_id"], status=WAITING, outcome=UNRESOLVED, next_try_at=due.isoformat(timespec="seconds"),
                      next_action=f"Outside calling hours (05:00 to 22:00): calling at {due:%d %b %H:%M}")
         return WAITING
+
+    def _missing_data(self, ev: dict, attempt_no: int, reason: str, write_back: bool = True) -> str:
+        """Data the call needs is missing but may still arrive. Checked again every 30 minutes until 4 hours after the
+        event came in; then no observations means no acknowledgement call, and anything else goes to a person."""
+        now = self._now()
+        with self.lock:
+            r = self.db.execute("SELECT received_at FROM visit_calls WHERE event_id=?", (ev["event_id"],)).fetchone()
+        try:
+            started = datetime.fromisoformat(r[0]) if r and r[0] else now
+        except ValueError:
+            started = now
+        deadline = started + self.data_wait
+        if now < deadline:
+            due = min(now + timedelta(minutes=DATA_RECHECK_MIN), deadline)
+            self._queue(ev["event_id"], attempt_no, due, DATA_WAIT)
+            self._update(ev["event_id"], status=WAITING, outcome=UNRESOLVED, next_try_at=due.isoformat(timespec="seconds"),
+                         next_action=f"Waiting: {reason}. Checking again at {due:%H:%M} (until {deadline:%H:%M})"[:300])
+            return WAITING
+        secs = self.data_wait.total_seconds()
+        hours = f"{secs / 3600:g} hours" if secs >= 3600 else f"{round(secs / 60)} minutes"
+        self._update(ev["event_id"], next_try_at="")
+        if reason == NO_OBSERVATIONS:                  # nothing new to tell the farmer: no call, and nothing for a person
+            self._safe_state(ev["event_id"], CallState.CLOSED, "precheck_skipped: no observations")
+            return self._finish(ev, "skipped", UNRESOLVED, f"No call: no observations were recorded within {hours} of "
+                                "the visit, so there is nothing new to tell the farmer")
+        self._safe_state(ev["event_id"], CallState.PROCESSING_FAILED, f"data_missing: {reason}"[:200])
+        try:
+            self.state_store.route_to_awaiting_human(ev["event_id"], escalation_kind="ops",
+                                                     reason=f"Data still missing after {hours}: {reason}"[:200])
+        except Exception:
+            pass
+        return self._finish(ev, "failed", ESCALATION, f"Data still missing after {hours}: {reason}. "
+                            "Please check it in Trust AI, then call from the Farmer Directory", write_back=write_back)
 
     def _plan_retry(self, ev: dict, attempt_no: int, status: AttemptStatus, out: dict, error: str = "") -> datetime | None:
         """The time of the next attempt, or None when none is due. Gate 0 rules (service._plan_retry): not picked up,
@@ -641,13 +688,18 @@ class VisitCalls:
         first. Runs on every tick of the dashboard service. Returns how many calls were placed."""
         now = now or self._now()
         with self.lock:
-            due = self.db.execute("SELECT event_id, attempt_no, due_at FROM visit_retries WHERE status='pending' AND due_at<=? "
-                                  "ORDER BY due_at", (now.isoformat(timespec="seconds"),)).fetchall()
+            due = self.db.execute("SELECT event_id, attempt_no, due_at, error FROM visit_retries WHERE status='pending' "
+                                  "AND due_at<=? ORDER BY due_at", (now.isoformat(timespec="seconds"),)).fetchall()
         placed = 0
-        for event_id, attempt_no, due_at in due:
+        for event_id, attempt_no, due_at, kind in due:
             ev = self._row(event_id)
             if not ev:
                 self._retry_set(event_id, attempt_no, "dropped", "call record not found")
+                continue
+            if kind == DATA_WAIT:          # a re-check for missing data: the whole call is run again (it may wait again)
+                self._retry_set(event_id, attempt_no, "done", "data checked again")
+                if self.process(event_id, attempt_no) not in (WAITING, "skipped", "failed"):
+                    placed += 1
                 continue
             if datetime.fromisoformat(due_at) < now - timedelta(minutes=GRACE_MINUTES):
                 self._retry_set(event_id, attempt_no, "missed", f"not placed within {GRACE_MINUTES} min")

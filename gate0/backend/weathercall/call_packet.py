@@ -7,8 +7,15 @@ show exactly what the call was based on.
 Where the farmer comes from: Trust AI when it is connected (TRUST_AI_BASE_URL, the mock in the demo), otherwise
 Agrythm Connect's own farmer tables through the farmer data reader (ACK-106). Both give the same packet.
 
-The visit call speaks no observations, products or advice, so a visit packet carries none. An advisory packet also
-carries the approved prescription, which only the advisory call reads out.
+A visit packet carries the visit's observations: the acknowledgement call goes only when there are some (Sai, Sprint 1
+review, 7 Dec 2026: a call only to say "we visited" tells the farmer nothing new). They are spoken only once the Sarvam
+visit agent declares the variable observations_text (SARVAM_VISIT_OBSERVATIONS=on): Sarvam refuses any other variable.
+No products or advice are spoken in a visit call. An advisory packet also carries the approved prescription, which only
+the advisory call reads out.
+
+Missing data is not the same as wrong data (user, 7 Dec 2026): a reason in WAIT_REASONS may still arrive (observations
+not entered yet, no phone yet, Trust AI not answering), so the call waits and checks again; wrong data (no consent, wrong
+crop cycle, a visit too old) is skipped at once.
 
 The phone is in the packet for the dialler only: never in repr(), the saved record, a log or an error.
 """
@@ -23,6 +30,13 @@ from .contracts import FarmerProfile, Language
 VISIT_MAX_AGE_DAYS = 7          # team, 6 Dec 2026: a visit older than this is not acknowledged by phone (GATE0_VISIT_MAX_AGE_DAYS)
 OUR_AGRONOMIST = "our agronomist"   # said when the agronomist's name is missing: never a made-up name
 RECENT_CALLS = 3
+NO_OBSERVATIONS = "No observations recorded for this visit yet"
+# reasons that may clear up on their own (the data may still arrive): waited for, not skipped at once
+WAIT_REASONS = (NO_OBSERVATIONS, "Visit date missing", "No phone number on file", "No approved prescription")
+
+
+def can_wait(reason: str) -> bool:
+    return reason.startswith(WAIT_REASONS)
 
 VISIT_ACK = "visit_acknowledgement"
 PRESCRIPTION = "prescription"
@@ -60,6 +74,7 @@ class CallPacket:
     agronomist: str = ""            # as recorded; empty when unknown (the call then says OUR_AGRONOMIST)
     visit_id: str = ""
     visit_date: str = ""            # YYYY-MM-DD of the visit, empty when unknown
+    observations: str = ""          # what the agronomist recorded at this visit; empty: no acknowledgement call
     is_demo: bool = False
     call_scenario: str = ""         # demo farmers only: which simulated result their call gives
     source: str = ""                # trust_ai | farmer_tables
@@ -79,10 +94,12 @@ class CallPacket:
     def agronomist_spoken(self) -> str:
         return self.agronomist or OUR_AGRONOMIST
 
-    def variables(self, now_text: str) -> dict:
+    def variables(self, now_text: str, with_observations: bool = False) -> dict:
         """The agent's variables: only the packet's values, nothing looked up during the call. Only names the Sarvam
-        visit agent declares: it refuses a call with any other (422). The visit date is checked and saved, not sent."""
-        return {"farmer_name": self.name, "agronomist_name": self.agronomist_spoken, "crop_name": self.crop or "crop",
+        visit agent declares: it refuses a call with any other (422). The visit date is checked and saved, not sent;
+        the observations only when the agent declares observations_text (with_observations)."""
+        extra = {"observations_text": self.observations} if with_observations and self.call_type == VISIT_ACK else {}
+        return {**extra, "farmer_name": self.name, "agronomist_name": self.agronomist_spoken, "crop_name": self.crop or "crop",
                 "village_name": self.place, "call_type": self.call_type, "now_text": now_text,
                 "prescription_text": self.prescription_text if self.call_type == PRESCRIPTION else ""}
 
@@ -92,6 +109,7 @@ class CallPacket:
                "language": self.language.value, "consent": self.consent, "active": self.active,
                "phone_on_file": bool(self.phone), "place": self.place, "crop": self.crop, "cycle_id": self.cycle_id,
                "agronomist": self.agronomist_spoken, "visit_id": self.visit_id, "visit_date": self.visit_date,
+               "observations": self.observations,
                "is_demo": self.is_demo,
                "recent_calls": [{"when": c.when, "kind": c.kind, "outcome": c.outcome} for c in self.recent_calls]}
         if self.call_type == PRESCRIPTION:
@@ -114,7 +132,7 @@ def from_trust_ai(ctx: dict, call_type: str, recent: tuple = ()) -> CallPacket:
         active=bool(ctx.get("active")), village=str(ctx.get("village") or ""), district=str(ctx.get("district") or ""),
         crop=str(ctx.get("crop") or ""), cycle_id=str(ctx.get("cycle_id") or ""),
         agronomist=str(ctx.get("agronomist") or ""), visit_id=str(ctx.get("visit_id") or ""),
-        visit_date=str(ctx.get("visit_date") or "")[:10],
+        visit_date=str(ctx.get("visit_date") or "")[:10], observations=str(ctx.get("observations") or "").strip(),
         is_demo=bool(ctx.get("is_demo")), call_scenario=str(ctx.get("call_scenario") or ""), source="trust_ai",
         recent_calls=tuple(recent), prescription_id=str(ctx.get("prescription_id") or ""),
         prescription_status=str(ctx.get("prescription_status") or ""),
@@ -129,7 +147,7 @@ def from_profile(p: FarmerProfile, call_type: str, recent: tuple = (), prescript
         language=p.language, consent=p.consent, active=p.active, village=p.village, district=p.district,
         crop=cyc.crop if cyc else "", cycle_id=cyc.cycle_id if cyc else "",
         agronomist=(v.visited_by if v else "") or p.agronomist, visit_id=v.visit_id if v else "",
-        visit_date=(v.done_at if v else "")[:10], is_demo=p.is_demo, source="farmer_tables", recent_calls=tuple(recent),
+        visit_date=(v.done_at if v else "")[:10], observations=(v.observation if v else "").strip(), is_demo=p.is_demo, source="farmer_tables", recent_calls=tuple(recent),
         prescription_id=rx.advisory_id if rx else "", prescription_status=rx.status if rx else "",
         prescription_text=prescription_text, phone=p.phone)
 
@@ -180,6 +198,8 @@ def check(packet: CallPacket | None, *, event_farmer_id: str, event_cycle_id: st
         problem = visit_age_problem(packet.visit_date, today, max_age_days)
         if problem:
             return problem
+        if not packet.observations:
+            return NO_OBSERVATIONS
     if packet.is_demo:
         return ""                                   # simulated: no phone needed, none is ever dialled
     if not (test_phone or packet.phone):
