@@ -44,7 +44,7 @@ def test_a_complete_packet_passes_and_the_call_uses_only_its_values():
     assert checked(p) == ""
     assert p.variables("now") == {"farmer_name": "Ravi Kumar Patil", "agronomist_name": "Chetan Dabke", "crop_name": "Ginger",
                                   "village_name": "Halbarga", "call_type": "visit_acknowledgement", "now_text": "now",
-                                  "visit_date": "2026-12-02", "prescription_text": ""}
+                                  "prescription_text": ""}
 
 
 def test_the_phone_is_never_in_the_record_or_the_repr():
@@ -112,7 +112,17 @@ def test_the_events_own_visit_time_is_the_visit_date(tmp_path):
     dial = Dial()
     v = make(tmp_path, dial, FakeTrustAI(context(visit_date="")))
     v.handle_event(*event(occurred_at="2026-12-01T16:00:00+05:30"))
-    assert dial.placed[0][2]["visit_date"] == "2026-12-01"
+    assert v.calls()[0]["packet"]["visit_date"] == "2026-12-01"
+
+
+def test_only_the_visit_agents_declared_variables_are_sent(tmp_path):
+    """Sarvam refuses a call that carries a variable the agent does not declare (422): the visit date is checked and
+    saved with the call, but never sent to the agent (found 7 Dec 2026: every real visit call failed)."""
+    dial = Dial()
+    v = make(tmp_path, dial, FakeTrustAI(context()))
+    v.handle_event(*event())
+    assert set(dial.placed[0][2]) == {"farmer_name", "agronomist_name", "crop_name", "village_name", "call_type",
+                                      "now_text", "prescription_text"}
 
 
 def test_an_old_visit_is_not_acknowledged(tmp_path):

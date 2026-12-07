@@ -116,7 +116,7 @@ def test_a_visit_event_calls_the_farmer_once_in_their_language_with_only_the_vis
                                                       "crop_name": "Ginger", "village_name": "Halbarga",
                                                       "call_type": "visit_acknowledgement",
                                                       "now_text": "Wednesday, 2 December 2026, 11:30 AM",
-                                                      "visit_date": "2026-12-02", "prescription_text": ""})]
+                                                      "prescription_text": ""})]
     row = v.calls()[0]
     assert row["status"] == "completed" and row["outcome"] == COMPLETED and row["acknowledged"] == "yes"
     assert row["next_action"].startswith("Advisory pending") and row["written_back"] == "sent" and row["duration_s"] == 41

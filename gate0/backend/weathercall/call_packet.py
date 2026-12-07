@@ -80,10 +80,10 @@ class CallPacket:
         return self.agronomist or OUR_AGRONOMIST
 
     def variables(self, now_text: str) -> dict:
-        """The agent's variables: only the packet's values, nothing looked up during the call."""
+        """The agent's variables: only the packet's values, nothing looked up during the call. Only names the Sarvam
+        visit agent declares: it refuses a call with any other (422). The visit date is checked and saved, not sent."""
         return {"farmer_name": self.name, "agronomist_name": self.agronomist_spoken, "crop_name": self.crop or "crop",
                 "village_name": self.place, "call_type": self.call_type, "now_text": now_text,
-                "visit_date": self.visit_date,
                 "prescription_text": self.prescription_text if self.call_type == PRESCRIPTION else ""}
 
     def record(self) -> dict:
