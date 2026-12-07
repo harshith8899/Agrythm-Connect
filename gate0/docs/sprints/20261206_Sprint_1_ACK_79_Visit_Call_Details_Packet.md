@@ -69,7 +69,7 @@ shows the packet.
 
 ## How to try it
 Run `python mock-trust-ai/run_demo.py --dashboard --simulate`, open the mock (http://127.0.0.1:8090), choose a demo
-farmer and click **Visit done · call farmer**, then open the call in Agrythm Connect's **Call Logs**
+farmer and click **Visit done**, then open the call in Agrythm Connect's **Call Logs**
 (http://127.0.0.1:5174, login demo / demo123).
 
 ## Still open

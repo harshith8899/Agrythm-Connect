@@ -314,7 +314,7 @@ def test_a_farmer_added_in_the_form_gets_the_visit_acknowledgement_call(tmp_path
 
     dial = Dial()
     service = DashboardService(str(tmp_path / "connect.db"), env={"GATE0_TELEPHONY": "mock"}, now=lambda: T0)   # in calling hours
-    holder["visits"] = VisitCalls(service, env={"TRUST_AI_WEBHOOK_SECRET": "s3"}, dialler=dial, trust_ai=TrustAI(),
+    holder["visits"] = VisitCalls(service, env={"TRUST_AI_WEBHOOK_SECRET": "s3", "GATE0_VISIT_CALL_DELAY_HOURS": "0"}, dialler=dial, trust_ai=TrustAI(),
                                   background=False)
     fid = a.add_farmer("Demo Tester", "Bhalki", "Bidar", "9000000002", "kn", consent=True)["farmer_id"]
     a.complete_visit(fid, "Chetan Dabke", "Leaf spots near the drain")

@@ -10,10 +10,11 @@
 4 hours is a setting (`GATE0_VISIT_DATA_WAIT_HOURS`). For the demo it is set to 3 minutes so the end of the wait can be seen live.
 
 ## Setup (no real calls, no Sarvam credits)
-Start the test demo with a 3-minute wait:
+Start the test demo with both waits at 3 minutes (in production they are 4 hours), from `mock-trust-ai`:
 ```
-$env:GATE0_VISIT_DATA_WAIT_HOURS = '0.05'; python mock-trust-ai/run_demo.py --dashboard --simulate
+$env:GATE0_VISIT_DATA_WAIT_HOURS = '0.05'; $env:GATE0_VISIT_CALL_DELAY_HOURS = '0.05'; python .un_demo.py --dashboard --simulate
 ```
+Run it between 09:00 and 18:00: a call planned later moves to 09:00 next morning (ACK-80).
 Open the mock Trust AI (http://127.0.0.1:8090) and Agrythm Connect (http://127.0.0.1:5174) side by side.
 
 ## The cases to show
@@ -29,3 +30,11 @@ Open the mock Trust AI (http://127.0.0.1:8090) and Agrythm Connect (http://127.0
 - Is 4 hours right for every call, or should an advisory wait less (for example 2 hours, so it still goes the same day)?
 - Who looks at Needs Attention: the agronomist of that farmer, or an operations person?
 - Should the agent read the observations aloud? It needs one new variable in the Sarvam visit agent (`observations_text`); Agrythm Connect sends it once `SARVAM_VISIT_OBSERVATIONS=on`.
+
+## ACK-80 cases (event planner, branch `feat/ack-80`)
+| # | Do this in the mock | What Agrythm Connect shows |
+|---|---|---|
+| 6 | Ravi (TA-F001): **Visit done** with observations | *In Queue*: "Visit done: calling at HH:MM, unless the advisory is approved before then". After 3 minutes: called, *Completed*. |
+| 7 | TA-F003: **Visit done** with observations, then **approve and send the advisory** within 3 minutes | The advisory call goes at once. After 3 minutes the acknowledgement is *Skipped*: "the advisory call tells the farmer instead". |
+| 8 | Any farmer: **Call** button in the Farmer Directory | Called at once (the manual "call now"). |
+

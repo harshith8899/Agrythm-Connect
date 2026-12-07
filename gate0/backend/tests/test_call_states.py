@@ -370,7 +370,7 @@ def test_human_escalation_resolution_verification_and_reopen_workflow(tmp_path):
     )
     visits = VisitCalls(
         svc,
-        env={"TRUST_AI_WEBHOOK_SECRET": SECRET},
+        env={"TRUST_AI_WEBHOOK_SECRET": SECRET, "GATE0_VISIT_CALL_DELAY_HOURS": "0"},   # ACK-80: call at once here
         dialler=dial,
         trust_ai=FakeTrustAI(),
         background=False,

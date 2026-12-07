@@ -93,6 +93,14 @@ WAITING, RETRYING = "waiting", "retrying"     # visit_calls.status while a first
 # when the event came in, then a person is asked to look. It never loops for ever. GATE0_VISIT_DATA_WAIT_HOURS sets the 4.
 DATA_WAIT_HOURS = 4
 DATA_RECHECK_MIN = 30
+# ACK-80, the event planner (user, 7 Dec 2026): one button in Trust AI (Visit done), the rest automatic. The visit
+# acknowledgement waits CALL_DELAY_HOURS; if the advisory is approved by then it is skipped (the advisory call tells the
+# farmer instead); otherwise it is placed (with observations, ACK-79) between PLAN_FROM and PLAN_TO (Sai: no calls at
+# night), a later time moving to PLAN_FROM the next morning. GATE0_VISIT_CALL_DELAY_HOURS=0 calls at once. The advisory
+# call and the Call button are never delayed.
+CALL_DELAY_HOURS = 4
+PLAN_FROM, PLAN_TO = dtime(9, 0), dtime(18, 0)
+VISIT_DELAY = "planned_visit_call"   # visit_retries.error of the planned first call
 CALL_NAMES = {"visit_completed": "Visit acknowledgement call", "prescription_approved": "Advisory call"}
 DATA_WAIT = "waiting_for_data"     # visit_retries.error of a re-check (not an attempt: the attempt number does not move)
 
@@ -183,6 +191,11 @@ class VisitCalls:
         except ValueError:
             hours = DATA_WAIT_HOURS
         self.data_wait = timedelta(hours=hours if hours >= 0 else DATA_WAIT_HOURS)
+        try:
+            delay = float(str(e.get("GATE0_VISIT_CALL_DELAY_HOURS") or CALL_DELAY_HOURS).strip())
+        except ValueError:
+            delay = CALL_DELAY_HOURS
+        self.call_delay = timedelta(hours=delay if delay >= 0 else CALL_DELAY_HOURS)
         # the observations are spoken only once the Sarvam visit agent declares observations_text (it refuses others)
         self.send_observations = str(e.get("SARVAM_VISIT_OBSERVATIONS") or "").strip().lower() in ("1", "on", "true", "yes")
         self.max_attempts = getattr(getattr(service, "settings", None), "max_attempts", MAX_ATTEMPTS)
@@ -359,6 +372,19 @@ class VisitCalls:
                 return self._finish(ev, "skipped", UNRESOLVED, reason)
             demo = packet.is_demo                           # a demo (test) farmer is never really called: simulated result
             by_hand = ev["event_id"].startswith("AC-") and attempt_no == 1   # the Call button: any time (team, 15 Nov)
+            if EVENT_CALLS.get(ev["event_type"]) == CALL_TYPE and attempt_no == 1 and not by_hand and self.call_delay:
+                planned = self._planned_time(self._received(event_id))       # ACK-80: not at once
+                if self._now() < planned:
+                    self._queue(event_id, 1, planned, VISIT_DELAY)
+                    self._update(event_id, status=WAITING, outcome=UNRESOLVED, next_try_at=planned.isoformat(timespec="seconds"),
+                                 next_action=f"Visit done: calling at {planned:%d %b %H:%M}, unless the advisory is "
+                                             "approved before then (the advisory call then tells the farmer)")
+                    return WAITING
+                if self._advisory_since(ev):
+                    self._safe_state(event_id, CallState.CLOSED, "precheck_skipped: advisory ready")
+                    self._update(event_id, next_try_at="")
+                    return self._finish(ev, "skipped", UNRESOLVED, "No call: the advisory was approved before this call "
+                                        "was due, so the advisory call tells the farmer instead")
             if not demo and not by_hand and not self._in_hours(self._now()):
                 return self._hold(ev, attempt_no)           # Gate 0: what the system places itself, 05:00 to 22:00 only
             language, call_type = packet.language, packet.call_type
@@ -571,17 +597,38 @@ class VisitCalls:
                      next_action=f"Outside calling hours (05:00 to 22:00): calling at {due:%d %b %H:%M}")
         return WAITING
 
+    def _received(self, event_id: str) -> datetime:
+        """When the event came in (the start of the 4-hour waits)."""
+        with self.lock:
+            r = self.db.execute("SELECT received_at FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()
+        try:
+            return datetime.fromisoformat(r[0]) if r and r[0] else self._now()
+        except ValueError:
+            return self._now()
+
+    def _planned_time(self, received: datetime) -> datetime:
+        """ACK-80: CALL_DELAY_HOURS after Visit done, moved inside PLAN_FROM to PLAN_TO (a later time: next morning)."""
+        at = received + self.call_delay
+        clock = at.timetz().replace(tzinfo=None)
+        if clock < PLAN_FROM:
+            return datetime.combine(at.date(), PLAN_FROM, tzinfo=at.tzinfo)
+        if clock > PLAN_TO:
+            return datetime.combine(at.date() + timedelta(days=1), PLAN_FROM, tzinfo=at.tzinfo)
+        return at
+
+    def _advisory_since(self, ev: dict) -> bool:
+        """An advisory (prescription) call for the same farmer and crop cycle came in after this visit."""
+        with self.lock:
+            r = self.db.execute("SELECT received_at FROM visit_calls WHERE event_id=?", (ev["event_id"],)).fetchone()
+            return bool(r and self.db.execute(
+                "SELECT 1 FROM visit_calls WHERE farmer_id=? AND cycle_id=? AND event_type='prescription_approved' "
+                "AND received_at>=? AND event_id<>?", (ev["farmer_id"], ev["cycle_id"], r[0], ev["event_id"])).fetchone())
+
     def _missing_data(self, ev: dict, attempt_no: int, reason: str, write_back: bool = True) -> str:
         """Data the call needs is missing but may still arrive. Checked again every 30 minutes until 4 hours after the
         event came in; then no observations means no acknowledgement call, and anything else goes to a person."""
         now = self._now()
-        with self.lock:
-            r = self.db.execute("SELECT received_at FROM visit_calls WHERE event_id=?", (ev["event_id"],)).fetchone()
-        try:
-            started = datetime.fromisoformat(r[0]) if r and r[0] else now
-        except ValueError:
-            started = now
-        deadline = started + self.data_wait
+        deadline = self._received(ev["event_id"]) + self.data_wait
         if now < deadline:
             due = min(now + timedelta(minutes=DATA_RECHECK_MIN), deadline)
             self._queue(ev["event_id"], attempt_no, due, DATA_WAIT)
@@ -697,7 +744,7 @@ class VisitCalls:
             if not ev:
                 self._retry_set(event_id, attempt_no, "dropped", "call record not found")
                 continue
-            if kind == DATA_WAIT:          # a re-check for missing data: the whole call is run again (it may wait again)
+            if kind in (DATA_WAIT, VISIT_DELAY):   # a re-check for missing data, or the planned call: run the call again
                 self._retry_set(event_id, attempt_no, "done", "data checked again")
                 if self.process(event_id, attempt_no) not in (WAITING, "skipped", "failed"):
                     placed += 1

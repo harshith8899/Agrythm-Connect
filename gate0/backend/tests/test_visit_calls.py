@@ -74,7 +74,7 @@ class Clock:
 
 def make(tmp_path, dial=None, trust=None, env=None, now=None):
     s = DashboardService(str(tmp_path / "v.db"), env={"GATE0_WEATHER": "mock"}, now=now or (lambda: T0), mailer=RecordingMailer())
-    v = VisitCalls(s, env={"TRUST_AI_WEBHOOK_SECRET": SECRET, **(env or {})}, dialler=dial or Dial(),
+    v = VisitCalls(s, env={"TRUST_AI_WEBHOOK_SECRET": SECRET, "GATE0_VISIT_CALL_DELAY_HOURS": "0", **(env or {})}, dialler=dial or Dial(),
                    trust_ai=trust if trust is not None else FakeTrustAI(), background=False)
     return v
 
@@ -249,7 +249,8 @@ def test_visit_calls_use_their_own_sarvam_agent_or_are_simulated():
 # ---- over HTTP ------------------------------------------------------------------------------------------------------
 def test_the_event_route_checks_the_signature_not_the_dashboard_token(tmp_path):
     s = DashboardService(str(tmp_path / "h.db"), env={"GATE0_WEATHER": "mock"}, now=lambda: T0, mailer=RecordingMailer())
-    v = VisitCalls(s, env={"TRUST_AI_WEBHOOK_SECRET": SECRET}, dialler=Dial(), trust_ai=FakeTrustAI(), background=False)
+    v = VisitCalls(s, env={"TRUST_AI_WEBHOOK_SECRET": SECRET, "GATE0_VISIT_CALL_DELAY_HOURS": "0"}, dialler=Dial(),
+                   trust_ai=FakeTrustAI(), background=False)
     srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(s, {"*"}, token="DASH", require_auth=True, visits=v))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"

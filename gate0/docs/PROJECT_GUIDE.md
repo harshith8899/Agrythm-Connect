@@ -74,12 +74,15 @@ once after 30 min; network drop after 5 min (not counted, twice). No retry on an
      approved yet): checked again every 30 min for up to **4 hours** from the event (`GATE0_VISIT_DATA_WAIT_HOURS`).
      Still missing: **Needs Attention**, with an alert in Trust AI (the outcome) and in Agrythm Connect (System Status).
    - A missing agronomist name is not a skip: the agent says "our agronomist".
-4. **Call:** the same retry rules as the weather call. Calling hours (05:00 to 22:00) are **off until production**
+4. **When (ACK-80):** one button in Trust AI, Visit done. The acknowledgement call is planned 4 hours later
+   (`GATE0_VISIT_CALL_DELAY_HOURS`), between 09:00 and 18:00 (later: 09:00 next morning). If the advisory is approved
+   before then, it is skipped (the advisory call tells the farmer). The advisory call and the Call button are never delayed.
+5. **Call:** the same retry rules as the weather call. Calling hours (05:00 to 22:00) are **off until production**
    (`GATE0_VISIT_CALL_HOURS=on`); Sai asked for a window (about 09:00 to 18:00), still to be agreed (ACK-80). The
    Call button in the Farmer Directory places a call at any hour (id `AC-...`).
-5. **Outcome (4 standard ones, ACK-75):** Completed, Follow-up Required, Human Escalation, Unresolved. Written back to
+6. **Outcome (4 standard ones, ACK-75):** Completed, Follow-up Required, Human Escalation, Unresolved. Written back to
    Trust AI once, after the last attempt. WhatsApp message after the last attempt (when set up).
-6. **Cancel:** any call waiting in the queue can be cancelled from its details or all at once from the header ("Cancel
+7. **Cancel:** any call waiting in the queue can be cancelled from its details or all at once from the header ("Cancel
    queue"). Calls on the phone and booked callbacks are not touched.
 
 Demo farmers (TA-F001 to TA-F003 in the mock) are always simulated with a fixed result: completed, no answer then
@@ -111,17 +114,18 @@ Sarvam: `SARVAM_API_KEY`, org/workspace/app ids, `SARVAM_VISIT_APP_ID`, `SARVAM_
 (`sarvam_agent` for real calls). Trust AI: `TRUST_AI_BASE_URL`, `TRUST_AI_TOKEN`, `TRUST_AI_WEBHOOK_SECRET`. Database:
 `GATE0_DATABASE_URL`. Testing: `GATE0_VISIT_TEST_PHONE` (every visit call goes to this number).
 ACK-79: `GATE0_VISIT_MAX_AGE_DAYS` (7), `GATE0_VISIT_DATA_WAIT_HOURS` (4), `GATE0_VISIT_CALL_HOURS` (off),
-`SARVAM_VISIT_OBSERVATIONS` (off: turn on only after adding `observations_text` to the Sarvam advisory agent).
+`GATE0_VISIT_CALL_DELAY_HOURS` (4, ACK-80), `SARVAM_VISIT_OBSERVATIONS` (off: turn on only after adding `observations_text` to the Sarvam advisory agent).
 
 ## 7. Where the work stands (7 Dec 2026, end of Sprint 1)
 Branches (never commit to `main`; one `feat/` branch per change; merge only with the user's approval):
 - `feat/mock-trust-ai`: mock Trust AI, ACK-74 webhook, Neha's ACK-76/81. Pushed.
 - `feat/ack-79`: call packet, checks, retries, the Sarvam variable fix, observations rule, 4-hour wait, alerts.
-- `feat/cancel-call-queue`: built on `feat/ack-79` plus Cancel. Merging this one brings both.
+- `feat/cancel-call-queue`: built on `feat/ack-79` plus Cancel.
+- `feat/ack-80`: built on `feat/cancel-call-queue` plus the event planner. Merging this one brings all three.
 Check `git log origin/<branch>..<branch>` to see what is not pushed yet.
 
 Jira (agrythm.atlassian.net, project ACK). Sprint 1: ACK-74, 75, 76, 81, 104, 105, 106 done; ACK-79 in progress (ready
-to test with Sai); ACK-80 (event planner, call window, skip the acknowledgement when the advisory is ready) to do;
+to test with Sai); ACK-80 (event planner) built on `feat/ack-80`, to test with Sai;
 ACK-82 (Neha) testing; ACK-108 (incoming calls) to do. ACK-116 and ACK-117 are covered by ACK-79 and can be closed.
 
 Open items:

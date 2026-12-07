@@ -10,7 +10,7 @@ For each demo farmer: land record (village, survey number), farm (acres, land ty
 planned and actual planting date), basal inputs (DAP, Urea, Potash, FYM), seed treatment, sprays and irrigation.
 
 ## The flow
-1. **Visit done · call farmer**: records the visit and sends a signed `visit_completed` event to Agrythm Connect. Agrythm Connect reads
+1. **Visit done**: records the visit (with its observations) and sends a signed `visit_completed` event to Agrythm Connect. Agrythm Connect reads
    the farmer from the mock, checks consent and crop cycle, and calls them with the Sarvam **Advisory** agent: who
    visited, and that the advisory is being prepared.
 2. **Send advisory call** (once the advisory is approved): the button sends a signed

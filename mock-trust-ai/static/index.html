@@ -153,8 +153,9 @@ async function show(id) {
         <input id="phone" placeholder="Mobile number (10 digits)" style="width:200px">
         <button class="ghost" id="savephone">Save phone</button>`}
       </div>
-      <textarea id="obs" placeholder="Observations (stay in Trust AI; not read out on the call)">${esc(f.scenario ? f.scenario.observation : '')}</textarea>
-      <div class="row" style="margin-top:8px"><button id="visit">Visit done · call farmer</button><span id="visitmsg" class="msg"></span></div>
+      <textarea id="obs" placeholder="Observations from the visit (without them Agrythm Connect makes no acknowledgement call)">${esc(f.scenario ? f.scenario.observation : '')}</textarea>
+      <div class="row" style="margin-top:8px"><button id="visit">Visit done</button><span id="visitmsg" class="msg"></span></div>
+      <div class="muted" style="font-size:12px;margin-top:4px">Agrythm Connect does the rest: it calls the farmer about 4 hours later (between 9:00 and 18:00) if there are observations, and skips the call if the advisory is approved before then.</div>
     </div>
     ${advisoryCard(f)}
     <div class="grid">
@@ -235,7 +236,7 @@ async function approveAdvisory() {
 
 const EVENT_LABEL ={ visit_completed: 'Visit done', prescription_approved: 'Advisory (prescription) call' };
 function timeline(f) {
-  if (!f.events.length) return '<span class="muted">Nothing yet. Press "Visit done · call farmer" or "Send advisory call".</span>';
+  if (!f.events.length) return '<span class="muted">Nothing yet. Press "Visit done" or "Send advisory call".</span>';
   return `<ul class="timeline">${f.events.map((ev) => {
     const v = f.visits.find((x) => x.visit_id && x.visit_id === ev.visit_id);
     const o = f.outcomes.find((x) => x.event_id === ev.event_id);
@@ -250,7 +251,7 @@ function timeline(f) {
         ${o.summary ? `<div style="font-size:13px">${esc(o.summary)}</div>` : ''}
         ${o.farmer_issue ? `<div style="font-size:13px"><b>Farmer reported:</b> ${esc(o.farmer_issue)}</div>` : ''}
         ${o.next_action ? `<div class="muted" style="font-size:12px">Next: ${esc(o.next_action)}</div>` : ''}</div>`
-        : ev.delivery === 'delivered' ? '<div class="muted" style="margin-top:4px">Call in progress or waiting for its result…</div>' : ''}
+        : ev.delivery === 'delivered' ? '<div class="muted" style="margin-top:4px">Agrythm Connect has the event: the call is planned or in progress (see its Call Logs).</div>' : ''}
     </li>`; }).join('')}</ul>`;
 }
 
@@ -283,7 +284,7 @@ async function completeVisit() {
   $('#visitmsg').textContent = 'Recording…';
   try {
     await api(`/api/farmers/${encodeURIComponent(current)}/visits`, { agronomist: $('#agro').value, observations: $('#obs').value });
-    $('#visitmsg').textContent = 'Visit recorded. Event sent to Agrythm Connect; the call result shows below when the call ends.';
+    $('#visitmsg').textContent = 'Visit recorded and sent to Agrythm Connect. It plans the call; the result shows below when the call ends.';
     setTimeout(refresh, 1200);
   } catch (e) { $('#visitmsg').textContent = e.message; btn.disabled = false; }
 }
