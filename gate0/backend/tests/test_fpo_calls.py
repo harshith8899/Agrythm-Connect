@@ -169,3 +169,16 @@ def test_the_call_window_is_a_setting(tmp_path):
     assert len(dial.placed) == 1                                          # 19:00 is inside 06:00 to 21:00
     from weathercall.visits import call_window
     assert call_window("bad") == call_window("") == call_window("18:00-09:00") == call_window(None)
+
+
+def test_products_ready_without_a_time_moves_the_advisory_to_next_morning_not_minutes_later(tmp_path):
+    """Seen in the 8 Dec demo: the FPO pressed Products ready during the wait, the farmer gave no time, and the advisory
+    call went a few minutes after the products-ready call. Now it waits for the next morning, as the agent says."""
+    v, dial, clock = setup(tmp_path, out=heard(procure_date=""), env={"GATE0_ADVISORY_FPO_WAIT": "0.05"})
+    v.handle_event(*ev())
+    v.handle_event(*bill())
+    assert [p[2]["call_type"] for p in dial.placed] == ["fpo_ready"]
+    assert row(v, "EV-RX")["next_try_at"] == NEXT_9
+    clock.at = T0 + timedelta(minutes=10)
+    v.run_due_retries()
+    assert [p[2]["call_type"] for p in dial.placed] == ["fpo_ready"]

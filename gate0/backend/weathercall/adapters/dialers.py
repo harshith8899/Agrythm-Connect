@@ -254,49 +254,76 @@ def _products(prescription_text: str) -> str:
     return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names) or "the products"
 
 
+def _spoken_step(item: str) -> str:
+    """'1. Mancozeb 75% WP; 2.5 g per litre; spray.' -> 'Step 1: Mancozeb 75% WP. 2.5 g per litre, spray.' The same
+    product, numbers and units as approved, said as a sentence."""
+    text = item.strip()
+    head, _, rest = text.partition(". ") if text[:1].isdigit() else ("", "", text)
+    parts = [x.strip().rstrip(".") for x in rest.split(";") if x.strip()]
+    if not parts:
+        return text
+    lead = f"Step {head}: " if head.isdigit() else ""
+    return f"{lead}{parts[0]}." + (f" {', '.join(parts[1:])}." if parts[1:] else "")
+
+
 def simulated_transcript(v: dict, scenario: str = "completed") -> list[dict]:
     """A short scripted conversation for a simulated visit, advisory or products-ready call, built from the call's own
-    variables, so the flow can be followed on the dashboard without a phone ringing. Marked as simulated in the first
-    line. No answer: no transcript."""
+    variables, so the flow can be followed on the dashboard without a phone ringing. It follows how the agent should
+    talk (user, 8 Dec 2026): open with a plain greeting from Agrythm and wait for the farmer to answer; ask once whether
+    it is the farmer (a second time only if the answer is unclear); then give the message in small pieces, letting the
+    farmer answer in between. Marked as simulated in the first line. No answer: no transcript."""
     if scenario == "no_answer":
         return []
-    name, crop = v.get("farmer_name") or "the farmer", v.get("crop_name") or "crop"
+    name, crop = v.get("farmer_name") or "the farmer", (v.get("crop_name") or "crop").lower()
     agro = v.get("agronomist_name") or "our agronomist"
     ct = v.get("call_type") or "visit_acknowledgement"
-    turns = [("Agent", f"(simulated call) Namaste, I am calling from Agrythm about your {crop} field. Am I speaking with {name}?"),
+    ji = f"{name} ji"
+    turns = [("Agent", "(simulated call) Namaste! I am calling from Agrythm."),
+             ("Farmer", "Haan, namaste. Who is this?"),
+             ("Agent", f"I am calling from Agrythm about your {crop} field. Am I speaking with {ji}?"),
              ("Farmer", "Yes, speaking.")]
     if scenario == "callback":
         return [{"speaker": s, "text": t} for s, t in turns + [
-            ("Farmer", "I am busy in the field now. Please call me at 5 PM."),
-            ("Agent", "No problem at all. We will call you today at 17:00. Thank you, and have a good day.")]]
+            ("Farmer", "I am busy in the field now. Can you call me at 5 PM?"),
+            ("Agent", "Sure. I will call you today at 17:00, in the evening."),
+            ("Farmer", "Okay."),
+            ("Agent", "Thank you! Have a good day from Agrythm.")]]
+    issue = [("Farmer", "Yes, the leaves are turning yellow in one corner of the field."),
+             ("Agent", "I am sorry to hear that. I will pass this to the team, and your agronomist will look into it."),
+             ("Farmer", "Okay, thank you.")]
     if ct == "fpo_ready":
-        turns += [("Agent", f"Good news: the products for the advisory from {agro} are ready: {_products(v.get('prescription_text'))}. "
-                            f"The bill is {v.get('bill_amount') or '-'} rupees. {v.get('fulfilment_text') or ''}".strip()),
-                  ("Agent", "When will you collect them?"),
+        turns += [("Agent", f"Thank you, {ji}. Good news: the products for the advisory from {agro} are ready."),
+                  ("Farmer", "Oh, good. Which ones?"),
+                  ("Agent", f"{_products(v.get('prescription_text'))}."),
+                  ("Agent", f"The bill is {v.get('bill_amount') or '-'} rupees. {v.get('fulfilment_text') or ''}".strip()),
+                  ("Farmer", "Okay."),
+                  ("Agent", "When will you be able to collect them?"),
                   ("Farmer", "Tomorrow morning."),
-                  ("Agent", "Thank you. Once you have them, we will call you to explain how to use them. Have a good day.")]
+                  ("Agent", "That is fine. Once you have them, we will call you to explain how to use them."),
+                  ("Farmer", "Okay, thank you.")]
     elif ct == "prescription":
         steps = [x.strip() for x in str(v.get("prescription_text") or "").splitlines() if x.strip()]
-        turns += [("Agent", f"{agro} has approved the advisory for your {crop}. Is now a good time to hear it?"),
-                  ("Farmer", "Yes, please tell me."),
-                  ("Agent", f"Before the steps, do you already have {_products(v.get('prescription_text'))}?"),
-                  ("Farmer", "Yes, I have them."),
-                  *(("Agent", s) for s in steps),
-                  ("Agent", "Would you like any part repeated?")]
-        turns += [("Farmer", "Leaves are turning yellow in one corner."),
-                  ("Agent", "Thank you for telling us. I will pass this to the team and your agronomist will look into it.")] \
-            if scenario == "farmer_issue" else [("Farmer", "No, I understood."),
-                                                ("Agent", "Thank you for your time. Have a good day.")]
+        turns += [("Agent", f"Thank you, {ji}. {agro} has approved the advisory for your {crop}. Is this a good time to hear it?"),
+                  ("Farmer", "Yes, tell me."),
+                  ("Agent", f"First, do you already have {_products(v.get('prescription_text'))} with you?"),
+                  ("Farmer", "Yes, I bought them yesterday."),
+                  ("Agent", "Very good. I will tell you one step at a time.")]
+        for step in steps:
+            turns += [("Agent", _spoken_step(step)), ("Farmer", "Okay.")]
+        turns += [("Agent", "That is all. Would you like me to repeat any part?")]
+        turns += [("Farmer", "No. But one more thing.")] + issue if scenario == "farmer_issue" else [
+            ("Farmer", "No, I understood.")]
     else:
         obs = (v.get("observations_text") or "").strip()
-        turns += [("Agent", f"{agro} visited your {crop} field." + (f" At the visit {agro} noted: {obs}." if obs else "")
-                            + " Your advisory is being prepared and we will share it soon. Did the visit happen?"),
-                  ("Farmer", "Yes, it happened."),
+        turns += [("Agent", f"Thank you, {ji}. {agro} from Agrythm visited your {crop} field."),
+                  ("Farmer", "Yes, he came.")]
+        if obs:
+            turns += [("Agent", f"At the visit, {agro} noted: {obs}."), ("Farmer", "Okay.")]
+        turns += [("Agent", "Your advisory is being prepared. We will share it with you soon."),
+                  ("Farmer", "Okay, good."),
                   ("Agent", "Is there anything about the crop or the field you would like the team to know?")]
-        turns += [("Farmer", "Leaves are turning yellow in one corner."),
-                  ("Agent", "Thank you for telling us. I will pass this to the team and they will look into it.")] \
-            if scenario == "farmer_issue" else [("Farmer", "No, everything is fine."),
-                                                ("Agent", "Thank you for your time. Have a good day.")]
+        turns += issue if scenario == "farmer_issue" else [("Farmer", "No, everything is fine.")]
+    turns += [("Agent", f"Thank you for your time, {ji}. Have a good day from Agrythm.")]
     return [{"speaker": s, "text": t} for s, t in turns]
 
 

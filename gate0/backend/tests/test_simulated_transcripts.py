@@ -15,8 +15,11 @@ def said(turns, who):
 
 def test_the_visit_transcript_gives_the_visit_and_the_observations():
     t = simulated_transcript({**BASE, "call_type": "visit_acknowledgement", "observations_text": "Leaf spot on lower leaves"})
-    assert t[0]["speaker"] == "Agent" and "Ravi" in t[0]["text"] and "(simulated" in t[0]["text"]
-    assert "Chetan Dabke visited your Ginger field" in said(t, "Agent") and "Leaf spot on lower leaves" in said(t, "Agent")
+    assert t[0] == {"speaker": "Agent", "text": "(simulated call) Namaste! I am calling from Agrythm."}
+    assert t[1]["speaker"] == "Farmer"                         # the farmer answers before anything else is said
+    assert said(t, "Agent").count("Am I speaking with Ravi ji?") == 1   # asked once, then the call goes on
+    assert "Chetan Dabke from Agrythm visited your ginger field" in said(t, "Agent")
+    assert "Leaf spot on lower leaves" in said(t, "Agent")
     assert {x["speaker"] for x in t} == {"Agent", "Farmer"}
 
 
@@ -24,7 +27,10 @@ def test_the_advisory_transcript_checks_the_products_then_reads_each_step():
     t = simulated_transcript({**BASE, "call_type": "prescription", "prescription_text": RX})
     agent = said(t, "Agent")
     assert "do you already have Mancozeb 75% WP and Neem oil 1500 ppm" in agent
-    assert "1. Mancozeb 75% WP; 2.5 g per litre of water; spray on the leaves." in agent and "2. Neem oil 1500 ppm" in agent
+    i = next(n for n, x in enumerate(t) if x["text"].startswith("Step 1: Mancozeb"))
+    assert t[i + 1]["speaker"] == "Farmer"                     # one step at a time, the farmer answers in between
+    assert "Step 1: Mancozeb 75% WP. 2.5 g per litre of water, spray on the leaves." in agent   # same numbers, spoken
+    assert "Step 2: Neem oil 1500 ppm. 3 ml per litre, spray." in agent
     assert agent.index("already have") < agent.index("2.5 g per litre")
 
 
@@ -59,4 +65,4 @@ def test_the_dashboard_list_carries_the_transcript(tmp_path):
     v = make(tmp_path, MockVisitDialler(), FakeTrustAI(context()))
     v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1", "Chetan Dabke")
     row = visit_call_rows(v.calls(), [])[0]
-    assert row["transcript"] and "visited your Ginger field" in said(row["transcript"], "Agent")
+    assert row["transcript"] and "visited your ginger field" in said(row["transcript"], "Agent")

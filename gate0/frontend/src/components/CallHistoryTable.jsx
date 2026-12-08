@@ -21,6 +21,16 @@ import { SliderLoader } from './SliderLoader';
 import { CallDirectionBadge } from './CallDirectionBadge';
 import { WeatherVisualBadge } from './WeatherVisualBadge';
 
+/** What the badge says: only a message that really went, and how (SMS, WhatsApp or email). */
+function messageSentLabel(call) {
+  const ch = String(call.message_sent || '').toLowerCase();
+  if (Number(call.messages_sent || 0) > 0 && !ch) return 'SMS sent';
+  if (ch.endsWith('email')) return 'Email sent';
+  if (ch.includes('whatsapp')) return 'WhatsApp sent';
+  if (ch.includes('sms')) return 'SMS sent';
+  return 'Message sent';
+}
+
 // Shorten verbose dispositions so log rows remain neat, compact and identical in height
 function shortenDisposition(text) {
   if (!text) return 'Delivered';
@@ -403,7 +413,8 @@ export const CallHistoryTable = ({
           const distinctOutcome = getDistinctOutcome(call);
           const ownerLabel = getActionOwnerLabel(call);
           const secondaryReason = getSecondaryReason(call, isToday, isPastMissedCb, hasCallback);
-          const showSmsSent = Number(call.messages_sent || 0) > 0 || call.status === 'Completed' || call.disposition === 'Weather Delivered' || call.understood_weather === 'yes';
+          const showSmsSent = Number(call.messages_sent || 0) > 0 || Boolean(call.message_sent);
+          const sentLabel = messageSentLabel(call);
           return (
             <button
               key={call.call_id}
@@ -434,7 +445,7 @@ export const CallHistoryTable = ({
                   {showSmsSent && (
                     <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 shrink-0">
                       <MessageSquare className="w-2.5 h-2.5 text-sky-600 shrink-0" />
-                      <span>SMS Sent</span>
+                      <span>{sentLabel}</span>
                     </span>
                   )}
                   {call.is_test && (
@@ -581,7 +592,8 @@ export const CallHistoryTable = ({
                       const distinctOutcome = getDistinctOutcome(call);
                       const ownerLabel = getActionOwnerLabel(call);
                       const secondaryReason = getSecondaryReason(call, isToday, isPastMissedCb, hasCallback);
-                      const showSmsSent = Number(call.messages_sent || 0) > 0 || call.status === 'Completed' || call.disposition === 'Weather Delivered' || call.understood_weather === 'yes';
+                      const showSmsSent = Number(call.messages_sent || 0) > 0 || Boolean(call.message_sent);
+          const sentLabel = messageSentLabel(call);
                       const hasSecondary = Boolean(distinctOutcome || ownerLabel || secondaryReason);
                       return (
                         <div>
@@ -608,9 +620,9 @@ export const CallHistoryTable = ({
                               )}
                             </div>
                             {showSmsSent && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 whitespace-nowrap shrink-0 ml-auto" title="Weather advisory SMS sent to farmer">
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 whitespace-nowrap shrink-0 ml-auto" title={`${sentLabel} to the farmer`}>
                                 <MessageSquare className="w-2.5 h-2.5 text-sky-600 shrink-0" />
-                                <span>SMS Sent</span>
+                                <span>{sentLabel}</span>
                               </span>
                             )}
                           </div>

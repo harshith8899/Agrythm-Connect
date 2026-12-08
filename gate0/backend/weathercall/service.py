@@ -2936,6 +2936,9 @@ class DashboardService:
                                   "WHERE status IN ('pending','calling')").fetchall()
             sms_rows = self.db.execute("SELECT farmer_id, call_date, COUNT(*) FROM dash_messages WHERE status='sent' "
                                        "AND channel='sms' GROUP BY farmer_id, call_date").fetchall()
+            sent_rows = self.db.execute("SELECT farmer_id, call_date, channel FROM dash_messages WHERE status='sent' "
+                                        "AND kind NOT LIKE '%:%' ORDER BY at").fetchall()
+        sent_by = {(fid, day): ch for fid, day, ch in sent_rows}     # the weather message actually sent, and how
         retry_due = {(fid, day): due for fid, day, due in rts}
         sms_sent = {(fid, day): n for fid, day, n in sms_rows}        # SMS cost money; email does not, so only SMS is counted
         all_attempts = self._all_attempts()
@@ -2973,7 +2976,7 @@ class DashboardService:
                 "callback_status": cb[1] if cb else None, "callback_requested_text": cb_text or "",
                 "summary": summary or "", "understood_weather": understood or "", "stop_calls_requested": stop or "",
                 "transcript": json.loads(transcript) if transcript else [], "attempts_log": attempts,
-                "call_mode": mode or "", "attempt_id": attempt_id or "", "messages_sent": sms_sent.get((fid, day), 0),
+                "call_mode": mode or "", "attempt_id": attempt_id or "", "messages_sent": sms_sent.get((fid, day), 0), "message_sent": sent_by.get((fid, day), ""),
                 "outcome": "" if retry_at is not None else (stored_outcome or ""),
                 "direction": "incoming" if attempts and attempts[-1].get("incoming") else "outgoing",
                 "has_inbound_callback": any(a.get("incoming") for a in attempts), "is_today": day == self._now().date().isoformat()})

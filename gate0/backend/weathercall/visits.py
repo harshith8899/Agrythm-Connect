@@ -755,9 +755,8 @@ class VisitCalls:
         return self._window_fit(at)
 
     def _move_advisory(self, ev: dict, said: str) -> datetime | None:
-        """After the products-ready call: the farmer's collection time moves the waiting advisory call to then."""
-        if not said.strip():
-            return None
+        """After the products-ready call: the farmer's collection time moves the waiting advisory call to then. No time
+        given: the next morning, as the agent tells him, never straight after the products-ready call."""
         with self.lock:
             r = self.db.execute("SELECT c.event_id FROM visit_calls c JOIN visit_retries r ON r.event_id=c.event_id "
                                 "WHERE c.farmer_id=? AND c.cycle_id=? AND c.visit_id=? AND c.event_type='prescription_approved' "
@@ -1120,6 +1119,14 @@ class VisitCalls:
                 "farmer_utterance, proposed_reply, acknowledgement, reason, next_step, safe_reply, violations, created_at "
                 "FROM advisory_decisions ORDER BY turn_no ASC, decision_id ASC"
             ).fetchall()
+        sent: dict[str, str] = {}                        # event id -> how its written message went (email, whatsapp)
+        try:
+            with self._service.lock:
+                for kind, ch in self._service.db.execute("SELECT kind, channel FROM dash_messages WHERE status='sent' "
+                                                         "AND kind LIKE '%:%'"):
+                    sent[kind.split(":", 1)[1]] = ch
+        except Exception:
+            pass
         by_event: dict[str, list[dict]] = {}
         for dr in dec_rows:
             d = self._decision_row(dr)
@@ -1136,6 +1143,7 @@ class VisitCalls:
                 item["assigned_owner"] = c["assigned_owner"]
                 item["assigned_role"] = c["assigned_role"]
             item["advisory_decisions"] = by_event.get(item["event_id"], [])
+            item["message_sent"] = sent.get(item["event_id"], "")
             try:
                 item["packet"] = json.loads(item["packet"]) if item["packet"] else None   # ACK-79: what the call was based on
             except ValueError:

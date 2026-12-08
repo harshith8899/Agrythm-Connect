@@ -159,7 +159,7 @@ def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
             "weather_temp": None, "callback_requested_text": c.get("callback_time") or "", "transcript": c.get("transcript") or [],
             "attempts_log": [], "is_test": False, "direction": "outgoing", "agronomist": c.get("agronomist") or "",
             "farmer_issue": c.get("farmer_issue") or "", "written_back": c.get("written_back") or "",
-            "is_today": False, "messages_sent": 0})
+            "is_today": False, "messages_sent": 0, "message_sent": c.get("message_sent") or ""})
     return out
 
 
