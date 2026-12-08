@@ -65,11 +65,13 @@ from .messages import KIND_ADVISORY, KIND_VISIT, trust_ai_whatsapp_values
 
 CALL_TYPE = "visit_acknowledgement"
 PRESCRIPTION = "prescription"
-EVENT_CALLS = {"visit_completed": CALL_TYPE, "prescription_approved": PRESCRIPTION}   # Trust AI event -> call_type
+FPO_READY = "fpo_ready"
+EVENT_CALLS = {"visit_completed": CALL_TYPE, "prescription_approved": PRESCRIPTION,   # Trust AI event -> call_type
+               "bill_ready": FPO_READY}                                           # ACK-118: the FPO has the products ready
 EVENT_ALIASES = {"advisory_approved": "prescription_approved"}                     # the same event under the ticket's name
 # FPO events (ACK-74): checked, stored with their source and time, never stored twice; no call yet (calls 02 to 04 are
 # not built), so they go in their own table, fpo_events, and never into visit_calls or Call Logs
-STORED_ONLY = {"bill_ready": "fpo", "handover_confirmed": "fpo"}
+STORED_ONLY = {"handover_confirmed": "fpo"}       # bill_ready became a call (ACK-118, 8 Dec 2026)
 STORED = "stored"
 COMPLETED, FOLLOW_UP, ESCALATION, UNRESOLVED = (
     CallOutcome.COMPLETED.value,
@@ -99,9 +101,28 @@ DATA_RECHECK_MIN = 30
 # night), a later time moving to PLAN_FROM the next morning. GATE0_VISIT_CALL_DELAY_HOURS=0 calls at once. The advisory
 # call and the Call button are never delayed.
 CALL_DELAY_HOURS = 4
-PLAN_FROM, PLAN_TO = dtime(9, 0), dtime(18, 0)
+PLAN_FROM, PLAN_TO = dtime(9, 0), dtime(18, 0)   # the default; GATE0_CALL_WINDOW="HH:MM-HH:MM" changes it
+
+
+def call_window(text) -> tuple:
+    """GATE0_CALL_WINDOW, e.g. "09:00-18:00": when planned visit, FPO and advisory calls may go. Bad or missing: default."""
+    try:
+        a, b = (dtime.fromisoformat(x.strip()) for x in str(text or "").split("-", 1))
+        return (a, b) if a < b else (PLAN_FROM, PLAN_TO)
+    except ValueError:
+        return PLAN_FROM, PLAN_TO
 VISIT_DELAY = "planned_visit_call"   # visit_retries.error of the planned first call
-CALL_NAMES = {"visit_completed": "Visit acknowledgement call", "prescription_approved": "Advisory call"}
+CALL_NAMES = {"visit_completed": "Visit acknowledgement call", "prescription_approved": "Advisory call",
+              "bill_ready": "FPO products-ready call"}
+# ACK-118 (agreed 8 Dec 2026): an approved advisory first waits for the FPO until the next morning (FPO_WAIT, setting
+# GATE0_ADVISORY_FPO_WAIT: "morning", a number of hours, or 0). The FPO's "Products ready" (bill_ready) calls the farmer
+# with the bill; the time he gives to collect moves the advisory call to then. The advisory call always asks first
+# whether the farmer has the products (guardrails GR-07 to GR-10): no -> called again when he says he will have them
+# (next morning if he gives no time); after PROCURE_MAX_CHECKS "not yet" a person is asked to help.
+WAIT_FPO = "waiting_for_fpo"            # visit_retries.error of the advisory's wait for the FPO
+PROCURE_CHECK = "procurement_follow_up" # visit_retries.error of the next advisory call after "not yet"
+IN_WINDOW = "planned_in_window"         # visit_retries.error of a call moved into 09:00 to 18:00
+PROCURE_MAX_CHECKS = 3
 DATA_WAIT = "waiting_for_data"     # visit_retries.error of a re-check (not an attempt: the attempt number does not move)
 
 _SCHEMA = """
@@ -165,6 +186,8 @@ def classify(status: AttemptStatus, out: dict, call_type: str = CALL_TYPE) -> tu
     if str(out.get("acknowledged") or "").lower() == "yes":
         if call_type == PRESCRIPTION:
             return COMPLETED, "Prescription understood: next, inputs to the farmer and the spray plan"
+        if call_type == FPO_READY:
+            return COMPLETED, "Farmer told the products are ready and the bill"
         return COMPLETED, "Advisory pending: approve the prescription"
     return FOLLOW_UP, "Farmer did not confirm: call again"
 
@@ -196,6 +219,12 @@ class VisitCalls:
         except ValueError:
             delay = CALL_DELAY_HOURS
         self.call_delay = timedelta(hours=delay if delay >= 0 else CALL_DELAY_HOURS)
+        self.fpo_wait = str(e.get("GATE0_ADVISORY_FPO_WAIT") or "morning").strip().lower()
+        self.plan_from, self.plan_to = call_window(e.get("GATE0_CALL_WINDOW"))   # 09:00-18:00 unless set (MoM 7 Dec)
+        try:
+            self.procure_max = max(1, int(str(e.get("GATE0_PROCURE_MAX_CHECKS") or PROCURE_MAX_CHECKS).strip()))
+        except ValueError:
+            self.procure_max = PROCURE_MAX_CHECKS
         # the observations are spoken only once the Sarvam visit agent declares observations_text (it refuses others)
         self.send_observations = str(e.get("SARVAM_VISIT_OBSERVATIONS") or "").strip().lower() in ("1", "on", "true", "yes")
         self.max_attempts = getattr(getattr(service, "settings", None), "max_attempts", MAX_ATTEMPTS)
@@ -205,7 +234,8 @@ class VisitCalls:
         with self.lock:
             self.db.executescript(_SCHEMA)
             have = {r[1] for r in self.db.execute("PRAGMA table_info(visit_calls)").fetchall()}
-            for col in ("source TEXT", "packet TEXT", "attempts INT", "next_try_at TEXT", "occurred_at TEXT"):
+            for col in ("source TEXT", "packet TEXT", "attempts INT", "next_try_at TEXT", "occurred_at TEXT",
+                        "details TEXT", "procure_checks INT", "waited TEXT"):
                 if col.split()[0] not in have:             # source: where the event came from; the rest: ACK-79
                     self.db.execute(f"ALTER TABLE visit_calls ADD COLUMN {col}")
             self.db.commit()
@@ -231,10 +261,18 @@ class VisitCalls:
             return 422, {"error": f"event type {str(etype)[:40]!r} is not handled"}
         fields = {k: str(ev.get(k) or "").strip()[:80] for k in ("event_id", "farmer_id", "cycle_id", "visit_id", "prescription_id",
                                                                   "agronomist_name", "occurred_at")}
-        if etype == "prescription_approved":
+        if etype in ("prescription_approved", "bill_ready"):
             fields["visit_id"] = fields["prescription_id"]   # the column keeps the event's reference: visit or prescription id
+        details = ""
+        if etype == "bill_ready":                            # the FPO's bill: digits only, pickup or delivery
+            amount = "".join(ch for ch in str(ev.get("bill_amount") or "") if ch.isdigit() or ch == ".").strip(".")
+            fields["bill_amount"] = amount[:12]
+            details = json.dumps({"bill_amount": amount[:12], "fulfilment": str(ev.get("fulfilment") or "pickup").strip().lower()[:20],
+                                  "ready_on": str(ev.get("ready_on") or "").strip()[:10],
+                                  "fpo_name": str(ev.get("fpo_name") or "").strip()[:60]})
         needed = ("event_id", "farmer_id") if etype in STORED_ONLY else \
-            ("event_id", "farmer_id", "cycle_id") + (("prescription_id",) if etype == "prescription_approved" else ())
+            ("event_id", "farmer_id", "cycle_id") + (("prescription_id",) if etype in ("prescription_approved", "bill_ready") else ()) \
+            + (("bill_amount",) if etype == "bill_ready" else ())
         missing = [k for k in needed if not fields[k]]
         if missing:
             return 400, {"error": f"missing {', '.join(missing)}"}
@@ -251,10 +289,10 @@ class VisitCalls:
         with self.lock:
             new = self.db.execute(
                 "INSERT OR IGNORE INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, agronomist, "
-                "status, call_state, updated_at, source, occurred_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                "status, call_state, updated_at, source, occurred_at, details) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (fields["event_id"], now, etype, fields["farmer_id"], fields["cycle_id"], fields["visit_id"],
                  fields["agronomist_name"], "received", CallState.SCHEDULED.value, now, "trust_ai",
-                 fields["occurred_at"])).rowcount
+                 fields["occurred_at"], details)).rowcount
             self.db.commit()
         if new != 1:
             self.state_store.record_ignored_event(
@@ -385,6 +423,21 @@ class VisitCalls:
                     self._update(event_id, next_try_at="")
                     return self._finish(ev, "skipped", UNRESOLVED, "No call: the advisory was approved before this call "
                                         "was due, so the advisory call tells the farmer instead")
+            etype_call = EVENT_CALLS.get(ev["event_type"])
+            if etype_call == PRESCRIPTION and attempt_no == 1 and not by_hand and not self._waited(event_id):
+                until = self._fpo_deadline(self._received(event_id))         # ACK-118: the FPO gets a chance first
+                if until is not None and self._now() < until:
+                    self._queue(event_id, 1, until, WAIT_FPO)
+                    self._update(event_id, status=WAITING, outcome=UNRESOLVED, next_try_at=until.isoformat(timespec="seconds"),
+                                 waited="fpo", next_action=f"Waiting for the FPO to get the products ready (until "
+                                 f"{until:%d %b %H:%M}); then the advisory call checks with the farmer")
+                    return WAITING
+            if etype_call == FPO_READY and attempt_no == 1 and not self._in_plan_window(self._now()):
+                at = self._window_fit(self._now())                           # products ready late: next morning
+                self._queue(event_id, 1, at, IN_WINDOW)
+                self._update(event_id, status=WAITING, outcome=UNRESOLVED, next_try_at=at.isoformat(timespec="seconds"),
+                             next_action=f"Products ready: calling the farmer at {at:%d %b %H:%M} (calls 09:00 to 18:00)")
+                return WAITING
             if not demo and not by_hand and not self._in_hours(self._now()):
                 return self._hold(ev, attempt_no)           # Gate 0: what the system places itself, 05:00 to 22:00 only
             language, call_type = packet.language, packet.call_type
@@ -405,16 +458,23 @@ class VisitCalls:
                 return self._finish(ev, "failed", UNRESOLVED, f"The call could not be placed ({type(exc).__name__})")
             out = {}
             if res.status is AttemptStatus.ANSWERED:
+                with self.lock:
+                    rnd = self.db.execute("SELECT procure_checks FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()
+                rnd = int((rnd[0] if rnd else 0) or 0)          # a new advisory call after "not yet" is a new event
                 self.state_store.transition(
                     event_id, CallState.CONNECTED, reason="farmer_answered_visit",
                     actor_id="system", actor_role="telephony", event_source="telephony",
-                    provider_event_id=res.provider_call_id or f"visit-{event_id}", attempt_no=1, is_provider_event=True,
+                    provider_event_id=(res.provider_call_id or f"visit-{event_id}") + (f"#{rnd}" if rnd else ""),
+                    attempt_no=1, is_provider_event=True,
                 )
             if res.status is AttemptStatus.ANSWERED and res.provider_call_id:
                 try:
                     out = dialler.outputs(res.provider_call_id) or {}
                 except Exception:
                     out = {}
+            if (res.status is AttemptStatus.ANSWERED and call_type == PRESCRIPTION
+                    and str(out.get("procured") or "").strip().lower() == "no" and not str(out.get("farmer_issue") or "").strip()):
+                return self._not_procured(ev, res, out)                       # GR-09 / GR-10: no advice read yet
             due = self._plan_retry(ev, attempt_no, res.status, out, res.error)   # Gate 0 retry rules
             if not demo and res.status is not AttemptStatus.FAILED and not due:
                 # the written copy: a real farmer only, answered or after the last attempt; none after a provider
@@ -477,6 +537,10 @@ class VisitCalls:
                 )
             if due:
                 return self._retry_later(ev, attempt_no, due, outcome, res.error)
+            if call_type == FPO_READY and res.status is AttemptStatus.ANSWERED:
+                moved = self._move_advisory(ev, str(out.get("procure_date") or ""))
+                if moved:
+                    next_action = f"{next_action}; advisory call at {moved:%d %b %H:%M}"
             return self._finish(ev, status, outcome, next_action, error=res.error)
         except Exception as exc:                            # a bug must not leave the row stuck at 'calling'
             try:
@@ -491,6 +555,8 @@ class VisitCalls:
     def _whatsapp_after(self, ev: dict, packet: CallPacket, call_type: str) -> None:
         """After a visit call: 'the agronomist visited, the advisory is coming'. After an advisory call: the approved
         steps in writing. Off until WhatsApp is set up; a message problem never disturbs the call."""
+        if call_type == FPO_READY:
+            return                                         # no written copy for the products-ready call yet
         try:
             kind = KIND_ADVISORY if call_type == PRESCRIPTION else KIND_VISIT
             try:
@@ -537,6 +603,17 @@ class VisitCalls:
             packet = replace(packet, visit_id=ev["visit_id"])            # the event's own visit wins over the last one
         if call_type == CALL_TYPE and (ev.get("occurred_at") or "")[:10]:
             packet = replace(packet, visit_date=ev["occurred_at"][:10])   # and so does its date
+        if call_type == FPO_READY:                              # the FPO's bill, from its bill_ready event
+            with self.lock:
+                r = self.db.execute("SELECT details FROM visit_calls WHERE event_id=?", (ev["event_id"],)).fetchone()
+            try:
+                d = json.loads(r[0]) if r and r[0] else {}
+            except ValueError:
+                d = {}
+            when = f" on {d['ready_on']}" if d.get("ready_on") else ""
+            how = (f"Will be delivered to the farm{when}" if d.get("fulfilment") == "delivery"
+                   else f"Ready to pick up at the FPO{when}")
+            packet = replace(packet, bill_amount=str(d.get("bill_amount") or ""), fulfilment_text=how)
         return with_event(packet, ev.get("agronomist") or "")
 
     def _recent_calls(self, farmer_id: str, exclude_event: str) -> tuple:
@@ -607,13 +684,13 @@ class VisitCalls:
             return self._now()
 
     def _planned_time(self, received: datetime) -> datetime:
-        """ACK-80: CALL_DELAY_HOURS after Visit done, moved inside PLAN_FROM to PLAN_TO (a later time: next morning)."""
+        """ACK-80: CALL_DELAY_HOURS after Visit done, moved inside the call window (a later time: next morning)."""
         at = received + self.call_delay
         clock = at.timetz().replace(tzinfo=None)
-        if clock < PLAN_FROM:
-            return datetime.combine(at.date(), PLAN_FROM, tzinfo=at.tzinfo)
-        if clock > PLAN_TO:
-            return datetime.combine(at.date() + timedelta(days=1), PLAN_FROM, tzinfo=at.tzinfo)
+        if clock < self.plan_from:
+            return datetime.combine(at.date(), self.plan_from, tzinfo=at.tzinfo)
+        if clock > self.plan_to:
+            return datetime.combine(at.date() + timedelta(days=1), self.plan_from, tzinfo=at.tzinfo)
         return at
 
     def _advisory_since(self, ev: dict) -> bool:
@@ -623,6 +700,112 @@ class VisitCalls:
             return bool(r and self.db.execute(
                 "SELECT 1 FROM visit_calls WHERE farmer_id=? AND cycle_id=? AND event_type='prescription_approved' "
                 "AND received_at>=? AND event_id<>?", (ev["farmer_id"], ev["cycle_id"], r[0], ev["event_id"])).fetchone())
+
+    # -- ACK-118: the FPO, and the procurement check -------------------------------------------------------------------
+    def _waited(self, event_id: str) -> bool:
+        with self.lock:
+            r = self.db.execute("SELECT waited FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()
+        return bool(r and r[0])
+
+    def _fpo_deadline(self, received: datetime) -> datetime | None:
+        """Until when an approved advisory waits for the FPO: the start of the call window next morning by default."""
+        if self.fpo_wait in ("0", "off", "no", ""):
+            return None
+        if self.fpo_wait == "morning":
+            return datetime.combine(received.date() + timedelta(days=1), self.plan_from, tzinfo=received.tzinfo)
+        try:
+            return self._window_fit(received + timedelta(hours=float(self.fpo_wait)))
+        except ValueError:
+            return datetime.combine(received.date() + timedelta(days=1), self.plan_from, tzinfo=received.tzinfo)
+
+    def _in_plan_window(self, at: datetime) -> bool:
+        return self.plan_from <= at.timetz().replace(tzinfo=None) <= self.plan_to
+
+    def _window_fit(self, at: datetime) -> datetime:
+        """The same time if inside the call window; earlier -> its start that day; later -> its start next day."""
+        clock = at.timetz().replace(tzinfo=None)
+        if clock < self.plan_from:
+            return datetime.combine(at.date(), self.plan_from, tzinfo=at.tzinfo)
+        if clock > self.plan_to:
+            return datetime.combine(at.date() + timedelta(days=1), self.plan_from, tzinfo=at.tzinfo)
+        return at
+
+    def _when_farmer_said(self, text: str) -> datetime:
+        """The time the farmer gave ('2026-12-04', '2026-12-04 10:30', '16:30'), inside the calling window. Nothing
+        usable or already past: the next morning."""
+        now = self._now()
+        text = (text or "").strip()
+        at = None
+        for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M", "%Y-%m-%d", "%H:%M"):
+            try:
+                d = datetime.strptime(text[:16], fmt)
+            except ValueError:
+                continue
+            if fmt == "%H:%M":
+                d = datetime.combine(now.date(), d.time())
+            elif fmt == "%Y-%m-%d":
+                d = datetime.combine(d.date(), self.plan_from)
+            at = d.replace(tzinfo=now.tzinfo)
+            break
+        if at is None or at <= now:
+            at = datetime.combine(now.date() + timedelta(days=1), self.plan_from, tzinfo=now.tzinfo)
+        return self._window_fit(at)
+
+    def _move_advisory(self, ev: dict, said: str) -> datetime | None:
+        """After the products-ready call: the farmer's collection time moves the waiting advisory call to then."""
+        if not said.strip():
+            return None
+        with self.lock:
+            r = self.db.execute("SELECT c.event_id FROM visit_calls c JOIN visit_retries r ON r.event_id=c.event_id "
+                                "WHERE c.farmer_id=? AND c.cycle_id=? AND c.visit_id=? AND c.event_type='prescription_approved' "
+                                "AND r.status='pending' AND r.error=? ORDER BY c.received_at DESC LIMIT 1",
+                                (ev["farmer_id"], ev["cycle_id"], ev["visit_id"], WAIT_FPO)).fetchone()
+        if not r:
+            return None
+        at = self._when_farmer_said(said)
+        with self.lock:
+            self.db.execute("UPDATE visit_retries SET due_at=? WHERE event_id=? AND status='pending' AND error=?",
+                            (at.isoformat(timespec="seconds"), r[0], WAIT_FPO))
+            self.db.commit()
+        self._update(r[0], next_try_at=at.isoformat(timespec="seconds"),
+                     next_action=f"Products ready at the FPO: the advisory call goes at {at:%d %b %H:%M}, when the farmer "
+                                 "said he will have them")
+        return at
+
+    def _not_procured(self, ev: dict, res, out: dict) -> str:
+        """The farmer has not got the products yet: no advice now (it could not be used). Called again when he said he
+        will have them; after procure_max such answers a person is asked to help (guardrails GR-09, GR-10)."""
+        event_id = ev["event_id"]
+        transcript = out.get("transcript") or []
+        with self.lock:
+            r = self.db.execute("SELECT procure_checks FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()
+        checks = int((r[0] if r else 0) or 0) + 1
+        self._update(event_id, call_id=res.provider_call_id or "", duration_s=int(res.duration_s or 0), procure_checks=checks,
+                     acknowledged=str(out.get("acknowledged") or ""), summary=scrub(str(out.get("call_summary") or ""))[:1000],
+                     transcript=json.dumps(transcript, ensure_ascii=False) if transcript else "")
+        if checks >= self.procure_max:
+            text = (f"Farmer still does not have the products after {checks} calls: please contact them to see what is "
+                    "stopping them")
+            self._safe_state(event_id, CallState.HUMAN_ESCALATION, "not_procured_after_checks")
+            try:
+                self.state_store.route_to_awaiting_human(event_id, escalation_kind="ops", reason=text[:200])
+            except Exception:
+                pass
+            try:
+                self._service._alert("advisory_not_procured", ev["farmer_id"], f"Advisory call: {text}")
+            except Exception:
+                pass
+            self._update(event_id, next_try_at="")
+            return self._finish(ev, "failed", ESCALATION, text)
+        due = self._when_farmer_said(str(out.get("procure_date") or ""))
+        self._queue(event_id, 1, due, PROCURE_CHECK)
+        self._safe_state(event_id, CallState.CLARIFICATION_REQUIRED, "products_not_procured")
+        self._safe_state(event_id, CallState.RETRY_SCHEDULED, f"procurement_follow_up: {due:%d %b %H:%M}",
+                         pending_retry_at=due.isoformat(timespec="seconds"))
+        self._update(event_id, status=WAITING, outcome=FOLLOW_UP, next_try_at=due.isoformat(timespec="seconds"),
+                     next_action=f"Farmer has not got the products yet (check {checks} of {self.procure_max}): calling "
+                                 f"again at {due:%d %b %H:%M} to read the advisory")
+        return WAITING
 
     def _missing_data(self, ev: dict, attempt_no: int, reason: str, write_back: bool = True) -> str:
         """Data the call needs is missing but may still arrive. Checked again every 30 minutes until 4 hours after the
@@ -744,7 +927,7 @@ class VisitCalls:
             if not ev:
                 self._retry_set(event_id, attempt_no, "dropped", "call record not found")
                 continue
-            if kind in (DATA_WAIT, VISIT_DELAY):   # a re-check for missing data, or the planned call: run the call again
+            if kind in (DATA_WAIT, VISIT_DELAY, WAIT_FPO, PROCURE_CHECK, IN_WINDOW):   # a re-check for missing data, or the planned call: run the call again
                 self._retry_set(event_id, attempt_no, "done", "data checked again")
                 if self.process(event_id, attempt_no) not in (WAITING, "skipped", "failed"):
                     placed += 1

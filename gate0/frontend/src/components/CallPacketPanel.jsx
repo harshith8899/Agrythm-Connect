@@ -14,7 +14,11 @@ export default function CallPacketPanel({ packet }) {
     ['Place', packet.place || 'Not recorded'],
     ['Crop', packet.crop ? `${packet.crop} (cycle ${packet.cycle_id || '?'})` : 'Not recorded'],
     ['Agronomist', packet.agronomist],
-    ...(packet.call_type === 'prescription'
+    ...(packet.call_type === 'fpo_ready'
+      ? [['Advisory', `${packet.prescription_id || '?'} (${packet.prescription_status || 'unknown'})`],
+         ['Bill', packet.bill_amount ? `₹${packet.bill_amount}` : 'Not given'],
+         ['Products', packet.fulfilment || 'Not given']]
+      : packet.call_type === 'prescription'
       ? [['Advisory', `${packet.prescription_id || '?'} (${packet.prescription_status || 'unknown'})`]]
       : [['Visit', `${packet.visit_date || 'date missing'}${packet.visit_id ? ` · ${packet.visit_id}` : ''}`],
          ['Observations', packet.observations || 'None recorded yet (no call without them)']]),

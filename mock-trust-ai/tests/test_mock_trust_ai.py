@@ -336,3 +336,48 @@ def test_a_browser_that_leaves_before_the_answer_is_not_an_error():
     h._headers_buffer = []
     h._send(200, {"ok": True})                          # no exception
     assert h.close_connection is True
+
+
+# ---- ACK-118: the FPO -------------------------------------------------------------------------------------------------
+def test_approving_tells_the_fpo_and_sends_the_advisory_once(tmp_path):
+    op = Opener()
+    a = app(tmp_path, opener=op)
+    a.save_advisory("TA-F001", STEPS, "")                                     # a new draft (the demo one was approved)
+    rx = a.approve_advisory("TA-F001", "Chetan Dabke")
+    assert rx["event"]["type"] == "prescription_approved" and len(op.requests) == 1
+    orders = a.fpo_orders()
+    assert [o["prescription_id"] for o in orders] == ["RX-001"] and orders[0]["status"] == "new"
+    assert orders[0]["farmer"] and orders[0]["items"] == STEPS
+    a.approve_advisory("TA-F001", "Chetan Dabke")                             # approved again: nothing more is sent
+    assert len(op.requests) == 1 and len(a.fpo_orders()) == 1
+
+
+def test_products_ready_sends_the_bill_to_agrythm_connect(tmp_path):
+    op = Opener()
+    a = app(tmp_path, opener=op)
+    a.save_advisory("TA-F001", STEPS, "")
+    a.approve_advisory("TA-F001", "Chetan Dabke")
+    out = a.fpo_ready("RX-001", "₹1,250", "delivery", "2026-12-03")
+    ev = json.loads(op.requests[-1].data)
+    assert ev["type"] == "bill_ready" and ev["prescription_id"] == "RX-001" and ev["bill_amount"] == "1250"
+    assert ev["fulfilment"] == "delivery" and ev["ready_on"] == "2026-12-03" and ev["cycle_id"] == "TA-C001"
+    assert out["order"]["status"] == "ready" and a.fpo_orders()[0]["bill_amount"] == "1250"
+    for bad in ("", "abc", "0", "-5"):
+        with pytest.raises(ValueError):
+            a.fpo_ready("RX-001", bad)
+    with pytest.raises(KeyError):
+        a.fpo_ready("RX-NOPE", "100")
+
+
+def test_the_dashboard_script_parses(tmp_path):
+    """A JavaScript syntax error blanks the whole mock page (found 8 Dec). Checked with node when it is installed."""
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    html = (HERE / "static" / "index.html").read_text(encoding="utf-8")
+    js = tmp_path / "page.js"
+    js.write_text(html[html.index("<script>") + 8:html.rindex("</script>")], encoding="utf-8")
+    r = subprocess.run([node, "--check", str(js)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[:500]

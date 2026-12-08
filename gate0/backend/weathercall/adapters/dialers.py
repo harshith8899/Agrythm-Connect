@@ -236,7 +236,8 @@ def make_dialler(env: dict | None = None):
 
 
 # ---- call 01: visit acknowledgement (Connect 2.0) --------------------------------------------------------------------
-VISIT_OUTPUT_VARS = ("call_summary", "acknowledged", "farmer_issue", "callback_time")
+VISIT_OUTPUT_VARS = ("call_summary", "acknowledged", "farmer_issue", "callback_time",
+                     "procured", "procure_date")   # ACK-118: has the farmer got the products, and when he will
 
 
 class MockVisitDialler(MockDialler):

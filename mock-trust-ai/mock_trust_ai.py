@@ -85,6 +85,7 @@ _MOCK_SCHEMA = """
 -- mock only (dropped with the mock): what Trust AI itself would hold, the events it sent and the outcomes it received
 CREATE TABLE IF NOT EXISTS mock_trust_ai_events(event_id TEXT PRIMARY KEY, farmer_id TEXT, at TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS mock_trust_ai_outcomes(event_id TEXT PRIMARY KEY, farmer_id TEXT, at TEXT, data TEXT);
+CREATE TABLE IF NOT EXISTS mock_fpo_orders(prescription_id TEXT PRIMARY KEY, farmer_id TEXT, at TEXT, data TEXT);
 """
 _PHONE_IN_TEXT = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)")
 
@@ -567,11 +568,14 @@ class MockTrustAI:
                                     "source": "connect"})
         return self._record(fid)["prescription"]
 
-    def approve_advisory(self, fid: str, approved_by: str = "") -> dict:
+    def approve_advisory(self, fid: str, approved_by: str = "", notify: bool = True) -> dict:
+        """Approves the advisory. The first approval of a version also tells the FPO (an order on the FPO page) and
+        sends the 'prescription_approved' event to Agrythm Connect (ACK-118: one button; approving again sends nothing)."""
         rec = self._record(fid)
         if not rec:
             raise KeyError(fid)
         rx = rec["prescription"]
+        was = (rx or {}).get("status")
         if not rx or not rx["items"]:
             raise ValueError("write the advisory steps first")
         by = str(approved_by or rec["team"]["agronomist"] or "").strip()[:60]
@@ -579,7 +583,52 @@ class MockTrustAI:
             raise ValueError("who approves it? (the agronomist)")
         self._upsert("advisories", {"advisory_id": rx["prescription_id"], "status": "approved", "approved_by": by,
                                     "approved_on": self._now().date().isoformat()})
-        return self._record(fid)["prescription"]
+        out = self._record(fid)["prescription"]
+        if notify and was != "approved":
+            self._exec("INSERT OR REPLACE INTO mock_fpo_orders(prescription_id, farmer_id, at, data) VALUES(?,?,?,?)",
+                       (rx["prescription_id"], fid, self._stamp(), json.dumps({"status": "new", "notified_at": self._stamp()})))
+            out = {**out, "event": self.send_advisory(fid)["event"]}
+        return out
+
+    # -- the FPO (ACK-118) -----------------------------------------------------------------------------------------------
+    def fpo_orders(self) -> list[dict]:
+        """What the FPO sees: each approved prescription, its products, and whether the products are ready."""
+        out = []
+        for o in self._rows("SELECT * FROM mock_fpo_orders ORDER BY at DESC"):
+            rec = self._record(o["farmer_id"])
+            if not rec:
+                continue
+            rx, data = rec["prescription"] or {}, json.loads(o["data"] or "{}")
+            out.append({"prescription_id": o["prescription_id"], "farmer_id": o["farmer_id"], "farmer": rec["name"],
+                        "village": rec["location"].get("village", ""), "crop": rec["crop_cycle"].get("crop", ""),
+                        "items": rx.get("items") or [], "rx_status": rx.get("status"), "notified_at": o["at"], **data})
+        return out
+
+    def fpo_ready(self, prescription_id: str, bill_amount, fulfilment: str = "pickup", ready_on: str = "") -> dict:
+        """The FPO has the products ready: records the bill and sends a signed 'bill_ready' event to Agrythm Connect,
+        which calls the farmer: products ready, the bill, pickup or delivery."""
+        o = self._one("SELECT * FROM mock_fpo_orders WHERE prescription_id=?", (prescription_id,))
+        if not o:
+            raise KeyError(prescription_id)
+        try:
+            amount = round(float(str(bill_amount).replace(",", "").replace("₹", "").strip()), 2)
+        except ValueError:
+            raise ValueError("bill amount must be a number of rupees")
+        if amount <= 0:
+            raise ValueError("bill amount must be more than 0")
+        fulfilment = "delivery" if str(fulfilment).strip().lower() == "delivery" else "pickup"
+        rec = self._record(o["farmer_id"])
+        data = {**json.loads(o["data"] or "{}"), "status": "ready", "bill_amount": f"{amount:g}", "fulfilment": fulfilment,
+                "ready_on": str(ready_on or self._now().date().isoformat())[:10], "ready_at": self._stamp()}
+        self._exec("UPDATE mock_fpo_orders SET data=? WHERE prescription_id=?", (json.dumps(data), prescription_id))
+        event = {"event_id": "EV-" + uuid.uuid4().hex[:12].upper(), "type": "bill_ready", "occurred_at": self._stamp(),
+                 "farmer_id": o["farmer_id"], "cycle_id": rec["crop_cycle"]["cycle_id"], "prescription_id": prescription_id,
+                 "visit_id": "", "agronomist_name": rec["team"].get("agronomist", ""), "bill_amount": data["bill_amount"],
+                 "fulfilment": fulfilment, "ready_on": data["ready_on"], "fpo_name": rec["team"].get("fpo_operator", ""),
+                 "delivery": "pending", "delivery_note": ""}
+        self._log_event(event)
+        self._deliver_later(event["event_id"])
+        return {"order": data, "event": event}
 
     def send_advisory(self, fid: str) -> dict:
         """The approved advisory is ready: sends a signed 'prescription_approved' event to Agrythm Connect, which calls the
@@ -619,6 +668,7 @@ class MockTrustAI:
         ev = found[0]
         payload = {k: ev.get(k, "") for k in ("event_id", "type", "occurred_at", "farmer_id", "cycle_id", "visit_id",
                                               "prescription_id", "agronomist_name")}
+        payload.update({k: ev[k] for k in ("bill_amount", "fulfilment", "ready_on", "fpo_name") if k in ev})   # bill_ready
         if not self.events_url:
             status, note = "not sent", "CONNECT_EVENTS_URL is not set"
         elif not self.secret:

@@ -111,7 +111,8 @@ def trust_ai_directory_rows(summaries: list[dict], own_ids: set[str]) -> list[di
             for s in summaries if s["farmer_id"] not in own_ids]
 
 
-_VISIT_LABEL = {"visit_completed": "Visit acknowledgement call", "prescription_approved": "Advisory call"}
+_VISIT_LABEL = {"visit_completed": "Visit acknowledgement call", "prescription_approved": "Advisory call",
+                "bill_ready": "FPO products-ready call"}
 
 
 def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:

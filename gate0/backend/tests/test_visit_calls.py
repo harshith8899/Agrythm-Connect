@@ -74,7 +74,8 @@ class Clock:
 
 def make(tmp_path, dial=None, trust=None, env=None, now=None):
     s = DashboardService(str(tmp_path / "v.db"), env={"GATE0_WEATHER": "mock"}, now=now or (lambda: T0), mailer=RecordingMailer())
-    v = VisitCalls(s, env={"TRUST_AI_WEBHOOK_SECRET": SECRET, "GATE0_VISIT_CALL_DELAY_HOURS": "0", **(env or {})}, dialler=dial or Dial(),
+    v = VisitCalls(s, env={"TRUST_AI_WEBHOOK_SECRET": SECRET, "GATE0_VISIT_CALL_DELAY_HOURS": "0",
+                                    "GATE0_ADVISORY_FPO_WAIT": "0", **(env or {})}, dialler=dial or Dial(),
                    trust_ai=trust if trust is not None else FakeTrustAI(), background=False)
     return v
 
@@ -352,7 +353,7 @@ def test_advisory_approved_is_the_same_as_prescription_approved(tmp_path):
     assert v.calls()[0]["event_type"] == "prescription_approved"
 
 
-@pytest.mark.parametrize("etype", ["bill_ready", "handover_confirmed"])
+@pytest.mark.parametrize("etype", ["handover_confirmed"])   # bill_ready calls the farmer since ACK-118 (8 Dec)
 def test_fpo_events_are_checked_stored_once_and_never_call(tmp_path, etype):
     dial = Dial()
     v = make(tmp_path, dial)

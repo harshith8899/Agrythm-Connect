@@ -1,0 +1,59 @@
+# ACK-118 · FPO trigger and call, and the procurement check of the advisory call
+
+**Sprint 2 · 8 Dec 2026 · Harshith · Branch `feat/ack-118` (built on `feat/ack-80`), not merged**
+
+## What was agreed (8 Dec 2026)
+After the advisory is approved, the products have to reach the farmer before the advice is useful. Two ways:
+
+- **(A) The FPO marks the products ready.** The FPO gets the approved prescription, prepares the products and presses
+  **Products ready** with the bill. Agrythm Connect calls the farmer: "your products are ready, the bill is ₹X, pick
+  up at the FPO / delivery on DATE", and asks when he will collect them.
+- **(B) The FPO does not press it** (it forgot, or the farmer buys elsewhere: the FPO step is optional, Sai 8 Dec).
+  Agrythm Connect does not wait for ever: the next morning it calls the farmer anyway.
+
+In both ways **the advisory call first asks whether the farmer has the products** (guardrail GR-07). This follows Sai's
+8 Dec rule: check procurement before giving the advice.
+- **Yes** → the approved advisory is read, word for word (GR-08).
+- **Not yet** → no advice now. The agent asks when he will have them, and Agrythm Connect calls again then (GR-09).
+  If he gives no time, it calls again the next morning.
+- **Still not after 3 calls** → a person is asked to help (Needs Attention, alert), and the calls stop (GR-10).
+
+## How it works
+1. The agronomist presses **Approve** in Trust AI. The first approval of a version tells the FPO (the order appears on
+   the FPO page) and sends `prescription_approved` to Agrythm Connect. Approving again sends nothing.
+2. Agrythm Connect waits for the FPO until the **next morning** at the start of the call window (setting
+   `GATE0_ADVISORY_FPO_WAIT`: `morning`, a number of hours, or `0` for no wait). The call shows **In Queue** meanwhile.
+3. **FPO presses Products ready** (bill amount, pickup or delivery, date) → a `bill_ready` event → the
+   **products-ready call** to the farmer, inside the call window. The time the farmer gives to collect moves the
+   advisory call to then.
+4. The **advisory call** goes at the end of the wait (or at the farmer's time) and starts with the procurement check.
+5. Calls are placed only inside the **call window**, 09:00 to 18:00 by default (setting `GATE0_CALL_WINDOW`, for
+   example `06:00-21:00`, as asked on 7 Dec: timings as settings, not fixed). This window also applies to the visit
+   acknowledgement call (ACK-80).
+
+Not changed: the **Call** button in the Farmer Directory reads the advisory at once (no FPO wait). Unanswered calls are
+retried by the usual rules.
+
+## For the Sarvam advisory agent
+New input variables: `bill_amount`, `fulfilment_text` (products-ready call only). New outputs: `procured` (yes/no),
+`procure_date` (when the farmer will have or collect the products: `YYYY-MM-DD`, `YYYY-MM-DD HH:MM` or `HH:MM`).
+`call_type` gets a new value, `fpo_ready`. The prompt text is in `gate0/docs/SARVAM_VISIT_AGENT.md`.
+
+## The mock (Trust AI)
+- **Approve** now tells the FPO and sends the advisory (the separate "Send advisory call" button is gone).
+- A new **FPO page** button in the header: each approved advisory, its products, and a form for the bill, pickup or
+  delivery and date, with **Products ready**.
+
+## Tested on 8 Dec 2026 (simulated calls, no Sarvam)
+- 14 new tests in `gate0/backend/tests/test_fpo_calls.py`, 3 new mock tests. All suites pass: gate0 595 (+9 skipped),
+  mock 22, Pilot 184.
+- Live in the test demo, with every wait at 3 minutes:
+  - Ravi, path A: approve → FPO **Products ready** (₹1250, pickup) → products-ready call → advisory call → *Completed*.
+  - Lakshmi, path B: approve, no FPO action → advisory call at the end of the wait. Its result is the demo farmer's
+    fixed test result, "farmer reports a problem" → *Human Escalation*.
+
+## Still open
+- The FPO is told on the mock page only. A WhatsApp message to the FPO (MoM 8 Dec) comes with the WhatsApp set-up (ACK-71).
+- Sai's 8 Dec note that calls should go before 9:30 AM or the evening before: possible with `GATE0_CALL_WINDOW`, to
+  agree the exact window.
+- The guardrails sheet: "Coverage Summary" shows #REF! errors and counts 18 although 19 guardrails are listed.

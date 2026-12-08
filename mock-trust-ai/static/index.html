@@ -70,7 +70,7 @@
 </style>
 </head>
 <body>
-<header><h1>Trust AI</h1><span class="tag">MOCK · DEMO DATA</span><span id="mode" class="mode" style="margin-left:auto"></span><span style="font-size:12px;opacity:.85">Stand-in for the real Trust AI, not the final product.</span></header>
+<header><h1>Trust AI</h1><span class="tag">MOCK · DEMO DATA</span><button class="ghost" id="fpotoggle" style="margin-left:12px">FPO page</button><span id="mode" class="mode" style="margin-left:auto"></span><span style="font-size:12px;opacity:.85">Stand-in for the real Trust AI, not the final product.</span></header>
 <main>
   <nav class="list">
     <div class="listhead"><h2>Farmers</h2><button class="ghost" id="addtoggle">+ Add farmer</button></div>
@@ -121,7 +121,7 @@ async function loadList() {
 }
 
 async function show(id) {
-  current = id;
+  current = id; fpoView = false;
   document.querySelectorAll('.farmer').forEach((el) => el.classList.toggle('on', el.dataset.id === id));
   const f = await api(`/api/farmers/${encodeURIComponent(id)}`);
   const c = f.crop_cycle, farm = f.farm, loc = f.location;
@@ -188,7 +188,7 @@ async function show(id) {
   $('#addstep').onclick = () => $('#steps').insertAdjacentHTML('beforeend', stepRow({}));
   $('#saverx').onclick = saveAdvisory;
   $('#approverx').onclick = approveAdvisory;
-  $('#advisory').onclick = sendAdvisory;
+  if ($('#advisory')) $('#advisory').onclick = sendAdvisory;
   if ($('#remove')) $('#remove').onclick = removeFarmer;
   loadWeather(id);
   clearTimeout(timer);
@@ -205,7 +205,7 @@ function advisoryCard(f) {
   return `<div class="visit" style="border-color:var(--blue)">
     <h3>Advisory → advisory call</h3>
     ${f.scenario ? `<p style="color:var(--ink);margin-bottom:6px"><b>Demo scenario: ${esc(f.scenario.title)}.</b> ${esc(f.scenario.observation)}</p>` : ''}
-    <p>Write the steps, <b>Approve</b>, then <b>Send advisory call</b>. Agrythm Connect reads out only an approved advisory, word for word. Any change makes it a new draft that must be approved again.</p>
+    <p>Write the steps, then <b>Approve</b>. Approving tells the FPO (FPO page) to get the products ready and sends the advisory to Agrythm Connect, which waits for the FPO until the next morning and then calls the farmer. Only an approved advisory is read out, word for word. Any change makes it a new draft that must be approved again.</p>
     <div class="row" style="margin-bottom:6px"><span class="pill ${RX_CLASS[rx.status] || 'info'}">${esc(rx.status)}</span>
       <span class="muted" style="font-size:12px">${esc(rx.prescription_id || 'new')} · version ${esc(rx.version)}${rx.status === 'approved' ? ' · approved by ' + esc(rx.approved_by) + ' on ' + esc(rx.approved_on) : ''}</span></div>
     <table><thead><tr><th>What</th><th>How much</th><th>How</th><th>When</th></tr></thead><tbody id="steps">${(rx.items.length ? rx.items : [{}]).map(stepRow).join('')}</tbody></table>
@@ -214,7 +214,6 @@ function advisoryCard(f) {
       <button class="ghost" id="addstep">+ Step</button><button class="ghost" id="saverx">Save draft</button>
       <input id="approver" value="${esc(f.team.agronomist)}" placeholder="Approved by" style="width:180px">
       <button id="approverx">Approve</button>
-      <button id="advisory" style="background:var(--blue)" ${rx.status === 'approved' ? '' : 'disabled title="Approve it first"'}>Send advisory call</button>
       <span id="advmsg" class="msg"></span></div>
   </div>`;
 }
@@ -231,7 +230,9 @@ async function approveAdvisory() {
     await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, { items: rxSteps(), notes: $('#rxnotes').value });
     const rx = await api(`/api/farmers/${encodeURIComponent(current)}/advisory/approve`, { approved_by: $('#approver').value });
     await refresh();
-    $('#advmsg').textContent = `Approved by ${rx.approved_by} on ${rx.approved_on}. Now press "Send advisory call".`;
+    $('#advmsg').textContent = rx.event
+      ? `Approved by ${rx.approved_by}. The FPO is told (FPO page) and the advisory is sent to Agrythm Connect.`
+      : `Already approved by ${rx.approved_by} on ${rx.approved_on}: nothing new is sent.`;
   } catch (e) { $('#advmsg').textContent = e.message; }
 }
 
@@ -337,7 +338,45 @@ async function loadInfo() {
 }
 
 async function resend(eventId) { await api(`/api/events/${encodeURIComponent(eventId)}/resend`, {}); setTimeout(refresh, 1200); }
-async function refresh() { await loadList(); if (current) await show(current); }
+async function refresh() { await loadList(); if (current) await show(current); else if (fpoView) await showFpo(); }
+
+// ---- the FPO page (ACK-118): approved advisories, products ready -> Agrythm Connect calls the farmer with the bill ----
+let fpoView = false;
+async function showFpo() {
+  fpoView = true; current = null; clearTimeout(timer);
+  document.querySelectorAll('.farmer').forEach((el) => el.classList.remove('on'));
+  const orders = await api('/api/fpo/orders');
+  const today = new Date().toISOString().slice(0, 10);
+  $('#detail').innerHTML = `<div class="visit" style="border-color:var(--green)">
+    <h3>FPO · products for approved advisories</h3>
+    <p class="muted" style="font-size:13px">Each approved advisory appears here. Get the products ready, enter the bill and press <b>Products ready</b>: Agrythm Connect calls the farmer with the bill and asks when he will collect. If nothing is pressed by the next morning, Agrythm Connect calls the farmer anyway and asks whether he has the products.</p>
+    ${orders.length ? orders.map((o) => `
+      <div class="visit" style="margin-top:10px">
+        <b>${esc(o.farmer)}</b> <span class="muted">${esc(o.village)} · ${esc(o.crop)} · ${esc(o.prescription_id)} · told ${esc(when(o.notified_at))}</span>
+        <ul style="margin:6px 0 6px 18px">${(o.items || []).map((i) => `<li>${esc(i.product)} · ${esc(i.dose || '')}</li>`).join('')}</ul>
+        ${o.status === 'ready'
+          ? `<span class="pill ok">Ready · ₹${esc(o.bill_amount)} · ${esc(o.fulfilment)} · ${esc(o.ready_on)}</span> <span class="muted" style="font-size:12px">Sent to Agrythm Connect: the farmer gets the call.</span>`
+          : `<span class="pill warn">New: prepare the products</span>
+             <div class="row" style="margin-top:6px">
+               <input class="fpoamt" placeholder="Bill amount (₹)" style="width:150px">
+               <select class="fpohow"><option value="pickup">Pickup at FPO</option><option value="delivery">Delivery to farm</option></select>
+               <input class="fpodate" type="date" value="${today}">
+               <button class="fporeadybtn" data-rx="${esc(o.prescription_id)}">Products ready</button><span class="msg fpomsg"></span></div>`}
+      </div>`).join('') : '<p class="muted">No approved advisories yet. Approve one on the farmer page.</p>'}
+  </div>`;
+  document.querySelectorAll('.fporeadybtn').forEach((btn) => btn.onclick = async () => {
+    const box = btn.closest('.visit');
+    const msg = box.querySelector('.fpomsg');
+    btn.disabled = true; msg.textContent = 'Sending…';
+    try {
+      await api(`/api/fpo/orders/${encodeURIComponent(btn.dataset.rx)}/ready`, {
+        bill_amount: box.querySelector('.fpoamt').value, fulfilment: box.querySelector('.fpohow').value,
+        ready_on: box.querySelector('.fpodate').value });
+      await showFpo();
+    } catch (e) { msg.textContent = e.message; btn.disabled = false; }
+  });
+}
+$('#fpotoggle').onclick = showFpo;
 $('#addtoggle').onclick = () => $('#addform').classList.toggle('open');
 $('#addform').onsubmit = addFarmer;
 loadInfo();

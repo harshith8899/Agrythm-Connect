@@ -11,7 +11,10 @@
   POST /api/farmers/{id}/phone             {"phone": "98xxxxxxxx"}  a team test phone ('' removes it)
   POST /api/farmers/{id}/visits            {"agronomist": "...", "observations": "..."}  marks a visit complete -> event to Connect
   POST /api/farmers/{id}/advisory/save     {"items": [{"product", "dose", "method", "timing"}], "notes"}  saves a draft
-  POST /api/farmers/{id}/advisory/approve  {"approved_by": "..."}  approves the advisory
+  POST /api/farmers/{id}/advisory/approve  {"approved_by": "..."}  approves the advisory; the first approval also tells
+                                           the FPO and sends 'prescription_approved' to Agrythm Connect (ACK-118)
+  GET  /api/fpo/orders                     the FPO page: approved prescriptions and whether the products are ready
+  POST /api/fpo/orders/{rx_id}/ready       {"bill_amount", "fulfilment": "pickup"|"delivery", "ready_on"} -> 'bill_ready'
   POST /api/farmers/{id}/advisory          the approved advisory is ready -> 'prescription_approved' event to Agrythm Connect
   POST /api/events/{event_id}/resend       sends an event to Connect again
   GET  /api/v1/context/{id}                for Agrythm Connect (Bearer TRUST_AI_TOKEN when set): the farmer's context, with phone
@@ -84,6 +87,8 @@ def make_handler(app: MockTrustAI):
                     return self._send(200, index, "text/html")
                 if path == "/api/farmers":
                     return self._send(200, app.summaries())
+                if path == "/api/fpo/orders":                       # the FPO page (ACK-118)
+                    return self._send(200, app.fpo_orders())
                 if path == "/api/info":
                     return self._send(200, {"call_mode": app.call_mode, "events_url_set": bool(app.events_url),
                                             "signing": bool(app.secret), "team_phones": len(app.team),
@@ -131,6 +136,9 @@ def make_handler(app: MockTrustAI):
                                                               str(body.get("observations") or "")))
                 if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "advisory":
                     return self._send(201, app.send_advisory(parts[2]))
+                if len(parts) == 5 and parts[:3] == ["api", "fpo", "orders"] and parts[4] == "ready":
+                    return self._send(201, app.fpo_ready(parts[3], body.get("bill_amount"), str(body.get("fulfilment") or "pickup"),
+                                                         str(body.get("ready_on") or "")))
                 if len(parts) == 4 and parts[:2] == ["api", "events"] and parts[3] == "resend":
                     return self._send(202, app.resend(parts[2]))
                 if path == "/api/v1/outcomes":

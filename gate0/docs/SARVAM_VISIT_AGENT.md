@@ -84,3 +84,35 @@ dose; method; timing; then 'Also:' notes) and calls with `call_type=prescription
 pauses after each, repeats on request with the same words and numbers, and refuses any change, substitute or extra
 advice. Tested by text chat; a real phone test is next. Outcome next step: 'Prescription understood: next, inputs to the
 farmer and the spray plan'.
+
+## Version 3 (8 Dec 2026): products-ready call and the procurement check (ACK-118)
+New input variables (add them to the agent, all text): `bill_amount` (rupees, digits), `fulfilment_text` (for example
+"Ready to pick up at the FPO on 2026-12-08" or "Will be delivered to the farm on 2026-12-09"). Connect sends them only
+with `call_type=fpo_ready`; `prescription_text` is also sent with that call so the agent can name the products.
+New output variables: `procured` (`yes`, `no` or empty) and `procure_date` (when the farmer will have or collect the
+products: `YYYY-MM-DD HH:MM`, `YYYY-MM-DD` or `HH:MM`; empty if he gives no time).
+
+Prompt sections to add (tone for every section: warm, like a friend who wants to help, short sentences; never "I don't
+know": acknowledge, give the reason, say who will follow up):
+```
+CALL TYPE fpo_ready (the products are ready at the FPO)
+1. Greet {{farmer_name}} by name and ask if it is a good time.
+2. Say the products for the advisory from {{agronomist_name}} are ready. Name only the products from
+   {{prescription_text}} (not doses or steps).
+3. Say the bill is {{bill_amount}} rupees, and: {{fulfilment_text}}.
+4. Ask when he will collect them (or when he will be at the farm for delivery). Put the answer in procure_date as
+   YYYY-MM-DD HH:MM (today is {{now_text}}). If he is not sure, leave it empty and say we will call tomorrow morning.
+5. Say we will call him then to explain how to use them. Do not give doses or spraying steps in this call.
+6. Price questions, discounts or a different product: say you will pass it to the team and they will get back to him.
+
+CALL TYPE prescription: FIRST CHECK THE PRODUCTS (before reading anything)
+1. Ask kindly whether he already has the products: name them from {{prescription_text}}.
+2. If yes: procured = yes. Read the advisory exactly as before.
+3. If no or not all: procured = no. Do not read the steps. Say "No problem at all." Ask when he expects to have them
+   and put it in procure_date (YYYY-MM-DD HH:MM; today is {{now_text}}). Say we will call him then to explain the
+   steps. Never scold or push.
+4. If he reports a crop problem, note it in farmer_issue as before.
+```
+After adding: commit a new agent version, then set `SARVAM_VISIT_APP_VERSION` to it in `gate0/.env`. Until then a
+`fpo_ready` call fails (the agent does not know `bill_amount`), and the procurement answers come back empty (an empty
+`procured` is treated as "has the products", the old behaviour).

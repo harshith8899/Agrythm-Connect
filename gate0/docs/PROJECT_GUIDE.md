@@ -77,6 +77,10 @@ once after 30 min; network drop after 5 min (not counted, twice). No retry on an
 4. **When (ACK-80):** one button in Trust AI, Visit done. The acknowledgement call is planned 4 hours later
    (`GATE0_VISIT_CALL_DELAY_HOURS`), between 09:00 and 18:00 (later: 09:00 next morning). If the advisory is approved
    before then, it is skipped (the advisory call tells the farmer). The advisory call and the Call button are never delayed.
+   **FPO and procurement (ACK-118):** approving an advisory tells the FPO and Agrythm Connect waits for it until the
+   next morning (`GATE0_ADVISORY_FPO_WAIT`). The FPO's Products ready (`bill_ready`) calls the farmer with the bill; the
+   advisory call always asks first whether he has the products (not yet → called again when he will; 3 times → a person).
+   All planned calls stay inside `GATE0_CALL_WINDOW` (default 09:00-18:00).
 5. **Call:** the same retry rules as the weather call. Calling hours (05:00 to 22:00) are **off until production**
    (`GATE0_VISIT_CALL_HOURS=on`); Sai asked for a window (about 09:00 to 18:00), still to be agreed (ACK-80). The
    Call button in the Farmer Directory places a call at any hour (id `AC-...`).
@@ -121,7 +125,8 @@ Branches (never commit to `main`; one `feat/` branch per change; merge only with
 - `feat/mock-trust-ai`: mock Trust AI, ACK-74 webhook, Neha's ACK-76/81. Pushed.
 - `feat/ack-79`: call packet, checks, retries, the Sarvam variable fix, observations rule, 4-hour wait, alerts.
 - `feat/cancel-call-queue`: built on `feat/ack-79` plus Cancel.
-- `feat/ack-80`: built on `feat/cancel-call-queue` plus the event planner. Merging this one brings all three.
+- `feat/ack-80`: built on `feat/cancel-call-queue` plus the event planner.
+- `feat/ack-118` (Sprint 2): built on `feat/ack-80` plus the FPO trigger and the procurement check. Merging this one brings all four.
 Check `git log origin/<branch>..<branch>` to see what is not pushed yet.
 
 Jira (agrythm.atlassian.net, project ACK). Sprint 1: ACK-74, 75, 76, 81, 104, 105, 106 done; ACK-79 in progress (ready

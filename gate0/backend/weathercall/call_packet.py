@@ -43,6 +43,8 @@ def can_wait(reason: str) -> bool:
 
 VISIT_ACK = "visit_acknowledgement"
 PRESCRIPTION = "prescription"
+FPO_READY = "fpo_ready"          # ACK-118: the FPO has the products ready: a short call with the bill
+ADVISORY_TYPES = (PRESCRIPTION, FPO_READY)   # calls about one approved prescription
 
 
 def visit_max_age_days(env: dict | None = None) -> int:
@@ -86,6 +88,9 @@ class CallPacket:
     prescription_id: str = ""
     prescription_status: str = ""
     prescription_text: str = ""
+    # FPO products-ready call only (ACK-118): from the FPO's bill_ready event
+    bill_amount: str = ""           # rupees, digits only
+    fulfilment_text: str = ""       # pickup or delivery, in plain words
     returned_farmer_id: str = ""    # what the source said the farmer is (a different one means a mix-up)
     phone: str = field(default="", repr=False)   # sensitive: for the dialler only
 
@@ -102,9 +107,11 @@ class CallPacket:
         visit agent declares: it refuses a call with any other (422). The visit date is checked and saved, not sent;
         the observations only when the agent declares observations_text (with_observations)."""
         extra = {"observations_text": self.observations} if with_observations and self.call_type == VISIT_ACK else {}
+        if self.call_type == FPO_READY:
+            extra = {"bill_amount": self.bill_amount, "fulfilment_text": self.fulfilment_text}
         return {**extra, "farmer_name": self.name, "agronomist_name": self.agronomist_spoken, "crop_name": self.crop or "crop",
                 "village_name": self.place, "call_type": self.call_type, "now_text": now_text,
-                "prescription_text": self.prescription_text if self.call_type == PRESCRIPTION else ""}
+                "prescription_text": self.prescription_text if self.call_type in ADVISORY_TYPES else ""}
 
     def record(self) -> dict:
         """What is saved with the call and shown on the dashboard. Never the phone: only whether one is on file."""
@@ -115,8 +122,10 @@ class CallPacket:
                "observations": self.observations,
                "is_demo": self.is_demo,
                "recent_calls": [{"when": c.when, "kind": c.kind, "outcome": c.outcome} for c in self.recent_calls]}
-        if self.call_type == PRESCRIPTION:
+        if self.call_type in ADVISORY_TYPES:
             out.update(prescription_id=self.prescription_id, prescription_status=self.prescription_status)
+        if self.call_type == FPO_READY:
+            out.update(bill_amount=self.bill_amount, fulfilment=self.fulfilment_text)
         return out
 
 
@@ -192,7 +201,7 @@ def check(packet: CallPacket | None, *, event_farmer_id: str, event_cycle_id: st
         return "Farmer is inactive"
     if packet.cycle_id != event_cycle_id:
         return "The event's crop cycle is not the farmer's current one"
-    if call_type == PRESCRIPTION:
+    if call_type in ADVISORY_TYPES:
         if packet.prescription_id != event_ref:
             return "The event's prescription is not the farmer's current one in Trust AI"
         if packet.prescription_status != "approved" or not packet.prescription_text:
