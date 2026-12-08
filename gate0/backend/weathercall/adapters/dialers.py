@@ -21,6 +21,7 @@ import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from ..call_packet import call_topic
 from ..contracts import AttemptStatus, ProviderCallResult
 from .mock import MockTelephony
 from .sarvam_agent import BASE, SarvamAgentTelephony, _result_from, to_e164
@@ -269,19 +270,25 @@ def _spoken_step(item: str) -> str:
 def simulated_transcript(v: dict, scenario: str = "completed") -> list[dict]:
     """A short scripted conversation for a simulated visit, advisory or products-ready call, built from the call's own
     variables, so the flow can be followed on the dashboard without a phone ringing. It follows how the agent should
-    talk (user, 8 Dec 2026): open with a plain greeting from Agrythm and wait for the farmer to answer; ask once whether
-    it is the farmer (a second time only if the answer is unclear); then give the message in small pieces, letting the
-    farmer answer in between. Marked as simulated in the first line. No answer: no transcript."""
+    talk (user, 8 Dec 2026): on the farmer's first calls (identity_check yes) ask once 'am I speaking with ...'; on later
+    calls never ask it, open with 'Namaste, we are calling from Agrythm. Do you have a few minutes to talk about ...?'
+    and wait for the farmer to answer; then give the message in small pieces, letting the farmer answer in between.
+    Marked as simulated in the first line. No answer: no transcript."""
     if scenario == "no_answer":
         return []
     name, crop = v.get("farmer_name") or "the farmer", (v.get("crop_name") or "crop").lower()
     agro = v.get("agronomist_name") or "our agronomist"
     ct = v.get("call_type") or "visit_acknowledgement"
     ji = f"{name} ji"
-    turns = [("Agent", "(simulated call) Namaste! I am calling from Agrythm."),
-             ("Farmer", "Haan, namaste. Who is this?"),
-             ("Agent", f"I am calling from Agrythm about your {crop} field. Am I speaking with {ji}?"),
-             ("Farmer", "Yes, speaking.")]
+    few = f"Do you have a few minutes to talk about {v.get('call_topic') or call_topic(ct, crop)}?"
+    if str(v.get("identity_check") or "yes").strip().lower() == "no":
+        # the farmer's number is confirmed by earlier calls: no 'am I speaking with', just ask for a few minutes and
+        # wait for him to answer, so we know he is listening before the message starts
+        turns = [("Agent", f"(simulated call) Namaste, we are calling from Agrythm. {few}")]
+    else:                                           # one of the farmer's first calls: ask once who it is
+        turns = [("Agent", f"(simulated call) Namaste, we are calling from Agrythm. Am I speaking with {ji}?"),
+                 ("Farmer", f"Haan, this is {name}."),
+                 ("Agent", f"Thank you, {ji}. {few}")]
     if scenario == "callback":
         return [{"speaker": s, "text": t} for s, t in turns + [
             ("Farmer", "I am busy in the field now. Can you call me at 5 PM?"),
@@ -292,7 +299,8 @@ def simulated_transcript(v: dict, scenario: str = "completed") -> list[dict]:
              ("Agent", "I am sorry to hear that. I will pass this to the team, and your agronomist will look into it."),
              ("Farmer", "Okay, thank you.")]
     if ct == "fpo_ready":
-        turns += [("Agent", f"Thank you, {ji}. Good news: the products for the advisory from {agro} are ready."),
+        turns += [("Farmer", "Haan, tell me."),
+                  ("Agent", f"Good news: the products for the advisory from {agro} are ready."),
                   ("Farmer", "Oh, good. Which ones?"),
                   ("Agent", f"{_products(v.get('prescription_text'))}."),
                   ("Agent", f"The bill is {v.get('bill_amount') or '-'} rupees. {v.get('fulfilment_text') or ''}".strip()),
@@ -303,9 +311,9 @@ def simulated_transcript(v: dict, scenario: str = "completed") -> list[dict]:
                   ("Farmer", "Okay, thank you.")]
     elif ct == "prescription":
         steps = [x.strip() for x in str(v.get("prescription_text") or "").splitlines() if x.strip()]
-        turns += [("Agent", f"Thank you, {ji}. {agro} has approved the advisory for your {crop}. Is this a good time to hear it?"),
-                  ("Farmer", "Yes, tell me."),
-                  ("Agent", f"First, do you already have {_products(v.get('prescription_text'))} with you?"),
+        turns += [("Farmer", "Yes, tell me."),
+                  ("Agent", f"{agro} has approved the advisory for your {crop}. Before the steps, do you already "
+                            f"have {_products(v.get('prescription_text'))} with you?"),
                   ("Farmer", "Yes, I bought them yesterday."),
                   ("Agent", "Very good. I will tell you one step at a time.")]
         for step in steps:
@@ -315,7 +323,8 @@ def simulated_transcript(v: dict, scenario: str = "completed") -> list[dict]:
             ("Farmer", "No, I understood.")]
     else:
         obs = (v.get("observations_text") or "").strip()
-        turns += [("Agent", f"Thank you, {ji}. {agro} from Agrythm visited your {crop} field."),
+        turns += [("Farmer", "Haan, tell me."),
+                  ("Agent", f"{agro} from Agrythm visited your {crop} field."),
                   ("Farmer", "Yes, he came.")]
         if obs:
             turns += [("Agent", f"At the visit, {agro} noted: {obs}."), ("Farmer", "Okay.")]

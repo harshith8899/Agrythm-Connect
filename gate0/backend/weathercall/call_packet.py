@@ -102,13 +102,17 @@ class CallPacket:
     def agronomist_spoken(self) -> str:
         return self.agronomist or OUR_AGRONOMIST
 
-    def variables(self, now_text: str, with_observations: bool = False) -> dict:
+    def variables(self, now_text: str, with_observations: bool = False, identity_check: bool | None = None) -> dict:
         """The agent's variables: only the packet's values, nothing looked up during the call. Only names the Sarvam
         visit agent declares: it refuses a call with any other (422). The visit date is checked and saved, not sent;
-        the observations only when the agent declares observations_text (with_observations)."""
+        the observations only when the agent declares observations_text (with_observations). identity_check (None: not
+        sent): whether to ask 'am I speaking with ...' (the farmer's first calls only), with call_topic, what the call is
+        about, for 'do you have a few minutes to talk about ...'."""
         extra = {"observations_text": self.observations} if with_observations and self.call_type == VISIT_ACK else {}
         if self.call_type == FPO_READY:
             extra = {"bill_amount": self.bill_amount, "fulfilment_text": self.fulfilment_text}
+        if identity_check is not None:
+            extra.update(identity_check="yes" if identity_check else "no", call_topic=call_topic(self.call_type, self.crop))
         return {**extra, "farmer_name": self.name, "agronomist_name": self.agronomist_spoken, "crop_name": self.crop or "crop",
                 "village_name": self.place, "call_type": self.call_type, "now_text": now_text,
                 "prescription_text": self.prescription_text if self.call_type in ADVISORY_TYPES else ""}
@@ -127,6 +131,16 @@ class CallPacket:
         if self.call_type == FPO_READY:
             out.update(bill_amount=self.bill_amount, fulfilment=self.fulfilment_text)
         return out
+
+
+def call_topic(call_type: str, crop: str) -> str:
+    """What the call is about, for the opening 'Do you have a few minutes to talk about ...?'."""
+    crop = (crop or "crop").strip().lower()
+    if call_type == FPO_READY:
+        return f"the products for your {crop} crop"
+    if call_type == PRESCRIPTION:
+        return f"the advisory for your {crop} crop"
+    return f"the visit to your {crop} field"
 
 
 def _language(value) -> Language:

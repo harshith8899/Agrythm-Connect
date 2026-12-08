@@ -70,3 +70,16 @@ New input variables: `bill_amount`, `fulfilment_text` (products-ready call only)
 - Tests: `tests/test_visit_messages_email.py` (10) and `tests/test_simulated_transcripts.py` (6). All suites pass:
   gate0 611 (+9 skipped), mock 22, Pilot 184; the frontend builds.
 - When SMS is set up, it replaces email in the same place (`DashboardService.send_whatsapp_once`).
+
+## Added 8 Dec 2026 (late): ask who it is only on the first calls
+- Asking "Am I speaking with ...?" on every call frustrates the farmer. Now it is asked only until the farmer has
+  answered 3 calls of any kind (weather, visit, advisory, products ready; setting `GATE0_IDENTITY_CHECK_CALLS`).
+  After that the call opens with "Namaste, we are calling from Agrythm. Do you have a few minutes to talk about
+  <the visit to your ginger field / the advisory for your ginger crop / the products for your ginger crop>?" and waits
+  for the farmer to answer before giving the message, so we know he is listening.
+- The call gets two new details for this: `identity_check` (yes/no) and `call_topic`. Simulated calls use them now
+  (the dashboard transcript shows both openings). The real Sarvam agents get them only after the agents declare them and
+  `SARVAM_VISIT_IDENTITY=on` is set, because Sarvam refuses a call with an undeclared detail.
+- Also: with no collection time on the products-ready call, the advisory call now moves to the next morning (it went
+  minutes later before). The dashboard's message badge shows only a message that really went, and how.
+- Test emails now go to the Agrythm account (`GATE0_MAIL_TEST_TO` in `gate0/.env`).

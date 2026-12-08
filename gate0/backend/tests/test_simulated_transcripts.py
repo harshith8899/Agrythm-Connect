@@ -15,7 +15,7 @@ def said(turns, who):
 
 def test_the_visit_transcript_gives_the_visit_and_the_observations():
     t = simulated_transcript({**BASE, "call_type": "visit_acknowledgement", "observations_text": "Leaf spot on lower leaves"})
-    assert t[0] == {"speaker": "Agent", "text": "(simulated call) Namaste! I am calling from Agrythm."}
+    assert t[0] == {"speaker": "Agent", "text": "(simulated call) Namaste, we are calling from Agrythm. Am I speaking with Ravi ji?"}
     assert t[1]["speaker"] == "Farmer"                         # the farmer answers before anything else is said
     assert said(t, "Agent").count("Am I speaking with Ravi ji?") == 1   # asked once, then the call goes on
     assert "Chetan Dabke from Agrythm visited your ginger field" in said(t, "Agent")

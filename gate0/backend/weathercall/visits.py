@@ -52,7 +52,7 @@ from dataclasses import replace
 from .script import format_now
 from datetime import date, datetime, time as dtime, timedelta
 
-from .adapters.dialers import ScenarioVisitDialler, make_visit_dialler
+from .adapters.dialers import MockVisitDialler, ScenarioVisitDialler, make_visit_dialler
 from .adapters.sarvam_campaign import scrub
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .advisory_guardrail import evaluate_advisory_reply
@@ -123,6 +123,7 @@ WAIT_FPO = "waiting_for_fpo"            # visit_retries.error of the advisory's 
 PROCURE_CHECK = "procurement_follow_up" # visit_retries.error of the next advisory call after "not yet"
 IN_WINDOW = "planned_in_window"         # visit_retries.error of a call moved into 09:00 to 18:00
 PROCURE_MAX_CHECKS = 3
+IDENTITY_CHECK_CALLS = 3               # ask 'am I speaking with ...' on the first 3 answered calls only
 DATA_WAIT = "waiting_for_data"     # visit_retries.error of a re-check (not an attempt: the attempt number does not move)
 
 _SCHEMA = """
@@ -227,6 +228,14 @@ class VisitCalls:
             self.procure_max = PROCURE_MAX_CHECKS
         # the observations are spoken only once the Sarvam visit agent declares observations_text (it refuses others)
         self.send_observations = str(e.get("SARVAM_VISIT_OBSERVATIONS") or "").strip().lower() in ("1", "on", "true", "yes")
+        # ask 'am I speaking with ...' only on a farmer's first calls (user, 8 Dec 2026): after this many answered calls
+        # of any kind the call opens with 'do you have a few minutes to talk about ...'. Sent to the Sarvam agent only
+        # once it declares identity_check and call_topic (SARVAM_VISIT_IDENTITY=on); simulated calls always get them.
+        try:
+            self.identity_calls = max(0, int(str(e.get("GATE0_IDENTITY_CHECK_CALLS") or IDENTITY_CHECK_CALLS).strip()))
+        except ValueError:
+            self.identity_calls = IDENTITY_CHECK_CALLS
+        self.send_identity = str(e.get("SARVAM_VISIT_IDENTITY") or "").strip().lower() in ("1", "on", "true", "yes")
         self.max_attempts = getattr(getattr(service, "settings", None), "max_attempts", MAX_ATTEMPTS)
         if hasattr(service, "tick_jobs"):                  # visit retries run on the dashboard service's tick
             service.tick_jobs.append(self.run_due_retries)
@@ -443,7 +452,10 @@ class VisitCalls:
             language, call_type = packet.language, packet.call_type
             dialler = ScenarioVisitDialler(packet.call_scenario or "completed") if demo else self.dialler
             phone = "" if demo else (self.test_phone or packet.phone)
-            variables = packet.variables(format_now(self._now()), self.send_observations)   # only the packet's values, nothing looked up now
+            identity = None
+            if self.send_identity or isinstance(dialler, MockVisitDialler):   # simulated calls script both openings
+                identity = self._confirmed_calls(ev["farmer_id"], event_id) < self.identity_calls
+            variables = packet.variables(format_now(self._now()), self.send_observations, identity)   # only the packet's values
             self._update(event_id, status="calling", attempts=attempt_no, next_try_at="",
                          note="simulated (demo farmer)" if demo else "test number" if self.test_phone else "")
             self.state_store.transition(event_id, CallState.CALLING, reason="dialling_begins (visit)", actor_id="system", actor_role="scheduler", event_source="visit_calls", attempt_no=1)
@@ -639,6 +651,25 @@ class VisitCalls:
                 pass                                        # no weather calls table here: nothing to add
         found.sort(key=lambda c: c.when, reverse=True)
         return tuple(found[:RECENT_CALLS])
+
+    def _confirmed_calls(self, farmer_id: str, exclude_event: str) -> int:
+        """How many earlier calls of any kind (weather, visit, advisory, products ready) the farmer answered and took
+        part in: the person on this number has been the farmer that many times."""
+        n = 0
+        with self.lock:
+            try:
+                n += self.db.execute(
+                    "SELECT COUNT(*) FROM visit_calls WHERE farmer_id=? AND event_id<>? AND status='completed' "
+                    "AND (LOWER(COALESCE(acknowledged,'')) IN ('yes','no') OR outcome='Completed')",
+                    (farmer_id, exclude_event)).fetchone()[0]
+            except Exception:
+                pass
+            try:
+                n += self.db.execute("SELECT COUNT(*) FROM dash_results WHERE farmer_id=? AND "
+                                     "LOWER(COALESCE(understood_weather,'')) IN ('yes','no')", (farmer_id,)).fetchone()[0]
+            except Exception:
+                pass                                        # no weather calls table here: nothing to add
+        return n
 
     def _why_not(self, ev: dict, packet: CallPacket | None) -> str:
         return check_packet(packet, event_farmer_id=ev["farmer_id"], event_cycle_id=ev["cycle_id"], event_ref=ev["visit_id"],
