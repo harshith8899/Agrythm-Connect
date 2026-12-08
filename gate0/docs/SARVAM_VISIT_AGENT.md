@@ -11,7 +11,7 @@ and tested by text chat (visit message, no advice, honest 'automated call' answe
 Not yet tested on a real phone call. The intro and prompt wording in Kannada, Hindi and Telugu still needs native review.
 
 ## Settings
-In `gate0/.env`: `SARVAM_VISIT_APP_ID=Agrythm-con-342cced9-b26f`, `SARVAM_VISIT_APP_VERSION=8` (8 Dec 2026), `SARVAM_VISIT_OBSERVATIONS=on`, and
+In `gate0/.env`: `SARVAM_VISIT_APP_ID=Agrythm-con-342cced9-b26f`, `SARVAM_VISIT_APP_VERSION=9` (8 Dec 2026), `SARVAM_VISIT_OBSERVATIONS=on`, `SARVAM_VISIT_IDENTITY=on`, and
 `GATE0_VISIT_TEST_PHONE=<your own number>` while testing. Real calls also need `GATE0_TELEPHONY=sarvam_agent` and the
 usual `SARVAM_*` settings (same phone connection as the weather agent). Without `SARVAM_VISIT_APP_ID` visit calls are simulated.
 After editing the agent in Sarvam, commit a new version and update `SARVAM_VISIT_APP_VERSION`.
@@ -133,3 +133,19 @@ Tested by text chat on 8 Dec: products-ready call (bill, pickup, kind answer to 
 prescription call where the farmer has only one product (no steps read, "no problem at all", `procured=no`,
 `procure_date=2026-12-09 09:00`); visit call with empty `visit_*` inputs (visit message given, no hang-up). Not yet
 tested on a real phone call. `gate0/.env` now uses `SARVAM_VISIT_APP_VERSION=8` and `SARVAM_VISIT_OBSERVATIONS=on`.
+
+## Version 9 (8 Dec 2026): ask who it is only on the first calls
+- Intro (spoken by Sarvam, translated for every language): "Namaste, we are calling from Agrythm." The agent then
+  waits for the farmer's hello.
+- New inputs `identity_check` (yes/no) and `call_topic` (for example "the advisory for your ginger crop"). Agrythm
+  Connect sends `identity_check=yes` until the farmer has answered `GATE0_IDENTITY_CHECK_CALLS` (3) calls of any kind,
+  then `no`, and sends both only with `SARVAM_VISIT_IDENTITY=on`.
+- yes: "Am I speaking with <farmer>?" (a second time only if the answer is unclear), then "Do you have a few minutes to
+  talk about <call_topic>?". no: never asks who it is; the first question is "Do you have a few minutes to talk about
+  <call_topic>?", and nothing about the crop is said until the farmer answers. The advisory call no longer asks again
+  "is this a good time".
+- Tested by text chat on 8 Dec: with `no` the agent went straight to the few-minutes question, then the products check
+  and the steps; with `yes` it asked once who it is, then the few-minutes question. The first wording was not strong
+  enough (it still asked who it is with `no`); the rule now names the value for the call and gives an example.
+- `gate0/.env`: `SARVAM_VISIT_APP_VERSION=9`, `SARVAM_VISIT_IDENTITY=on`. Not yet tested on a real phone call. The weather
+  agent is unchanged: it still asks who it is on every call.
