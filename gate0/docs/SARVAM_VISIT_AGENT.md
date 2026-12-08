@@ -11,7 +11,7 @@ and tested by text chat (visit message, no advice, honest 'automated call' answe
 Not yet tested on a real phone call. The intro and prompt wording in Kannada, Hindi and Telugu still needs native review.
 
 ## Settings
-In `gate0/.env`: `SARVAM_VISIT_APP_ID=Agrythm-con-342cced9-b26f`, `SARVAM_VISIT_APP_VERSION=2`, and
+In `gate0/.env`: `SARVAM_VISIT_APP_ID=Agrythm-con-342cced9-b26f`, `SARVAM_VISIT_APP_VERSION=8` (8 Dec 2026), `SARVAM_VISIT_OBSERVATIONS=on`, and
 `GATE0_VISIT_TEST_PHONE=<your own number>` while testing. Real calls also need `GATE0_TELEPHONY=sarvam_agent` and the
 usual `SARVAM_*` settings (same phone connection as the weather agent). Without `SARVAM_VISIT_APP_ID` visit calls are simulated.
 After editing the agent in Sarvam, commit a new version and update `SARVAM_VISIT_APP_VERSION`.
@@ -116,3 +116,20 @@ CALL TYPE prescription: FIRST CHECK THE PRODUCTS (before reading anything)
 After adding: commit a new agent version, then set `SARVAM_VISIT_APP_VERSION` to it in `gate0/.env`. Until then a
 `fpo_ready` call fails (the agent does not know `bill_amount`), and the procurement answers come back empty (an empty
 `procured` is treated as "has the products", the old behaviour).
+
+### Done: committed as agent version 8 (8 Dec 2026)
+Versions 3 to 7 (6 Dec) and an uncommitted draft (7 Dec) had been added by the team through the Sarvam tools. The draft
+added four optional localized inputs for call 01 (`visit_opening`, `visit_message`, `visit_confirmation`,
+`visit_feedback`) and the `observations_text` part. Nothing was dropped: the ACK-118 parts were added on top of that
+draft and it was committed as **version 8** (Sarvam then opens an empty draft numbered 9). Changes made on top:
+- `call_type` now allows `fpo_ready`; new inputs `bill_amount`, `fulfilment_text`; new outputs `procured`, `procure_date`
+  (`procure_date` is the agreed call-back time if one was settled, else when the farmer will have the products).
+- The four `visit_*` inputs are optional (Agrythm Connect does not send them yet). When they are empty the agent uses the
+  normal greeting and says the visit message in its own simple words, instead of ending the call as "registered farmers only".
+- The draft both said "say the observations" and "withhold the observations"; now it shares only `observations_text`.
+- New sections: CALL TYPE fpo_ready, and FIRST CHECK THE PRODUCTS inside CALL TYPE prescription.
+
+Tested by text chat on 8 Dec: products-ready call (bill, pickup, kind answer to a discount request, no dose given);
+prescription call where the farmer has only one product (no steps read, "no problem at all", `procured=no`,
+`procure_date=2026-12-09 09:00`); visit call with empty `visit_*` inputs (visit message given, no hang-up). Not yet
+tested on a real phone call. `gate0/.env` now uses `SARVAM_VISIT_APP_VERSION=8` and `SARVAM_VISIT_OBSERVATIONS=on`.
