@@ -156,7 +156,7 @@ def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
             "duration_seconds": c.get("duration_s") or 0, "attempts_used": c.get("attempts") or (0 if st in ("received", "waiting") else 1),
             "max_attempts": 3, "retry_count": max(0, (c.get("attempts") or 1) - 1),
             "next_attempt_at": next_at[11:16] if next_at else None, "call_packet": c.get("packet"),
-            "weather_temp": None, "callback_requested_text": c.get("callback_time") or "", "transcript": [],
+            "weather_temp": None, "callback_requested_text": c.get("callback_time") or "", "transcript": c.get("transcript") or [],
             "attempts_log": [], "is_test": False, "direction": "outgoing", "agronomist": c.get("agronomist") or "",
             "farmer_issue": c.get("farmer_issue") or "", "written_back": c.get("written_back") or "",
             "is_today": False, "messages_sent": 0})

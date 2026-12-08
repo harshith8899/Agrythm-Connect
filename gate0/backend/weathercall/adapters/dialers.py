@@ -240,13 +240,92 @@ VISIT_OUTPUT_VARS = ("call_summary", "acknowledged", "farmer_issue", "callback_t
                      "procured", "procure_date")   # ACK-118: has the farmer got the products, and when he will
 
 
+def _products(prescription_text: str) -> str:
+    """'Mancozeb 75% WP and Neem oil 1500 ppm' from numbered items 'product; dose; method; timing'."""
+    names = []
+    for line in str(prescription_text or "").splitlines():
+        line = line.strip()
+        if not line or line.lower().startswith("also"):
+            continue
+        name = line.split(";")[0].strip()
+        name = name.split(".", 1)[1].strip() if name[:1].isdigit() and "." in name[:4] else name
+        if name:
+            names.append(name)
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names) or "the products"
+
+
+def simulated_transcript(v: dict, scenario: str = "completed") -> list[dict]:
+    """A short scripted conversation for a simulated visit, advisory or products-ready call, built from the call's own
+    variables, so the flow can be followed on the dashboard without a phone ringing. Marked as simulated in the first
+    line. No answer: no transcript."""
+    if scenario == "no_answer":
+        return []
+    name, crop = v.get("farmer_name") or "the farmer", v.get("crop_name") or "crop"
+    agro = v.get("agronomist_name") or "our agronomist"
+    ct = v.get("call_type") or "visit_acknowledgement"
+    turns = [("Agent", f"(simulated call) Namaste, I am calling from Agrythm about your {crop} field. Am I speaking with {name}?"),
+             ("Farmer", "Yes, speaking.")]
+    if scenario == "callback":
+        return [{"speaker": s, "text": t} for s, t in turns + [
+            ("Farmer", "I am busy in the field now. Please call me at 5 PM."),
+            ("Agent", "No problem at all. We will call you today at 17:00. Thank you, and have a good day.")]]
+    if ct == "fpo_ready":
+        turns += [("Agent", f"Good news: the products for the advisory from {agro} are ready: {_products(v.get('prescription_text'))}. "
+                            f"The bill is {v.get('bill_amount') or '-'} rupees. {v.get('fulfilment_text') or ''}".strip()),
+                  ("Agent", "When will you collect them?"),
+                  ("Farmer", "Tomorrow morning."),
+                  ("Agent", "Thank you. Once you have them, we will call you to explain how to use them. Have a good day.")]
+    elif ct == "prescription":
+        steps = [x.strip() for x in str(v.get("prescription_text") or "").splitlines() if x.strip()]
+        turns += [("Agent", f"{agro} has approved the advisory for your {crop}. Is now a good time to hear it?"),
+                  ("Farmer", "Yes, please tell me."),
+                  ("Agent", f"Before the steps, do you already have {_products(v.get('prescription_text'))}?"),
+                  ("Farmer", "Yes, I have them."),
+                  *(("Agent", s) for s in steps),
+                  ("Agent", "Would you like any part repeated?")]
+        turns += [("Farmer", "Leaves are turning yellow in one corner."),
+                  ("Agent", "Thank you for telling us. I will pass this to the team and your agronomist will look into it.")] \
+            if scenario == "farmer_issue" else [("Farmer", "No, I understood."),
+                                                ("Agent", "Thank you for your time. Have a good day.")]
+    else:
+        obs = (v.get("observations_text") or "").strip()
+        turns += [("Agent", f"{agro} visited your {crop} field." + (f" At the visit {agro} noted: {obs}." if obs else "")
+                            + " Your advisory is being prepared and we will share it soon. Did the visit happen?"),
+                  ("Farmer", "Yes, it happened."),
+                  ("Agent", "Is there anything about the crop or the field you would like the team to know?")]
+        turns += [("Farmer", "Leaves are turning yellow in one corner."),
+                  ("Agent", "Thank you for telling us. I will pass this to the team and they will look into it.")] \
+            if scenario == "farmer_issue" else [("Farmer", "No, everything is fine."),
+                                                ("Agent", "Thank you for your time. Have a good day.")]
+    return [{"speaker": s, "text": t} for s, t in turns]
+
+
 class MockVisitDialler(MockDialler):
-    """Simulated visit acknowledgement call: picked up, the farmer acknowledges and reports nothing new."""
+    """Simulated visit acknowledgement call: picked up, the farmer acknowledges and reports nothing new. Its transcript is
+    scripted from the call's own variables (simulated_transcript)."""
+    scenario = "completed"
+
+    def __init__(self):
+        self._vars: dict[str, dict] = {}
+
+    def place(self, phone, language_name, variables) -> ProviderCallResult:
+        res = super().place(phone, language_name, variables)
+        self._remember(res.provider_call_id, variables)
+        return res
+
+    def _remember(self, call_id: str, variables: dict) -> None:
+        if call_id:
+            self._vars[call_id] = dict(variables or {})
+            while len(self._vars) > 200:                    # a long demo: keep only the latest calls
+                self._vars.pop(next(iter(self._vars)))
+
+    def _transcript(self, attempt_id: str) -> list[dict]:
+        return simulated_transcript(self._vars.get(attempt_id, {}), self.scenario)
 
     def outputs(self, attempt_id: str) -> dict:
         return {"call_summary": "(simulated) the farmer heard the message of this advisory call and said they understood.",
                 "acknowledged": "yes", "farmer_issue": "", "callback_time": "",
-                "transcript": [{"speaker": "Agent", "text": "(simulated call, no real conversation)"}]}
+                "transcript": self._transcript(attempt_id)}
 
 
 class ScenarioVisitDialler(MockVisitDialler):
@@ -267,11 +346,13 @@ class ScenarioVisitDialler(MockVisitDialler):
 
     def place(self, phone: str, language_name: str, variables: dict):
         status = self.SCENARIOS[self.scenario][0]
-        return ProviderCallResult(status, provider_call_id="SIM-" + self.scenario, duration_s=30 if status is AttemptStatus.ANSWERED else 0)
+        res = ProviderCallResult(status, provider_call_id="SIM-" + self.scenario, duration_s=30 if status is AttemptStatus.ANSWERED else 0)
+        self._remember(res.provider_call_id, variables)
+        return res
 
     def outputs(self, attempt_id: str) -> dict:
         out = {"acknowledged": "", "farmer_issue": "", "callback_time": "", "call_summary": "",
-               "transcript": [{"speaker": "Agent", "text": "(simulated call for a demo farmer, no real conversation)"}]}
+               "transcript": self._transcript(attempt_id)}
         return {**out, **self.SCENARIOS[self.scenario][1]}
 
 

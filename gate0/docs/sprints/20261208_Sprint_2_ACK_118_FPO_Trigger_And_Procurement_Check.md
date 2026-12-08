@@ -57,3 +57,16 @@ New input variables: `bill_amount`, `fulfilment_text` (products-ready call only)
 - Sai's 8 Dec note that calls should go before 9:30 AM or the evening before: possible with `GATE0_CALL_WINDOW`, to
   agree the exact window.
 - The guardrails sheet: "Coverage Summary" shows #REF! errors and counts 18 although 19 guardrails are listed.
+
+## Added 8 Dec 2026 (evening): written messages by email, and transcripts of simulated calls
+- **Email until SMS.** After a visit, advisory or products-ready call, the written message goes by WhatsApp when that is
+  set up, and otherwise (or when WhatsApp fails) by email. While testing it goes only to `GATE0_MAIL_TEST_TO`; for real
+  farmers it goes to the email in the farmer tables. A test phone without a test address never emails the farmer. The
+  products-ready message gives the bill and pickup or delivery, no doses. Each message shows in the dashboard's message
+  log as sent, skipped (with the reason) or failed. Demo farmers TA-F001 to TA-F003 get no message, as before.
+- **Transcripts of simulated calls.** A simulated call now writes a short scripted conversation from the call's own
+  details (farmer, crop, observations, the advisory steps, the bill), marked "(simulated call)", and the Agrythm Connect
+  dashboard shows it in the call's details. Real calls show Sarvam's transcript as before.
+- Tests: `tests/test_visit_messages_email.py` (10) and `tests/test_simulated_transcripts.py` (6). All suites pass:
+  gate0 611 (+9 skipped), mock 22, Pilot 184; the frontend builds.
+- When SMS is set up, it replaces email in the same place (`DashboardService.send_whatsapp_once`).

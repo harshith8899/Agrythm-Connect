@@ -2500,35 +2500,75 @@ class DashboardService:
         except Exception as exc:
             return f"error: {type(exc).__name__}"
 
-    def send_whatsapp_once(self, fid: str, day: str, record_kind: str, kind: str, values: list[str], phone: str) -> str:
-        """One WhatsApp for a Trust AI call (visit acknowledgement or advisory), recorded in the message log under
-        record_kind so it is never sent twice. To the test number while testing. Never raises; returns what happened."""
+    def send_whatsapp_once(self, fid: str, day: str, record_kind: str, kind: str, values: list[str], phone: str,
+                           email: tuple[str, str, str] | None = None, test_mode: bool = False) -> str:
+        """One written message for a Trust AI call (visit acknowledgement, advisory or products ready), recorded in the
+        message log under record_kind so it is never sent twice. WhatsApp first when it is set up; otherwise, or when it
+        fails, the email (subject, text, html) until SMS is set up (ACK-118): to the test address while testing, else the
+        farmer's email in the farmer tables. test_mode (a test phone is set): never the farmer's own address.
+        Never raises; returns what happened."""
         try:
-            if not getattr(self.whatsapp, "live", False):
-                return "not sent: WhatsApp is not set up"
-            to = self.whatsapp_test_to or phone
-            if not to:
-                return "not sent: no phone number"
+            whatsapp_on = bool(getattr(self.whatsapp, "live", False))
+            wa_to = (self.whatsapp_test_to or phone) if whatsapp_on else ""
+            if not wa_to and email is None:
+                return "not sent: WhatsApp is not set up" if not whatsapp_on else "not sent: no phone number"
             now = self._now().isoformat(timespec="seconds")
             with self.lock:
                 claimed = self.db.execute("INSERT OR IGNORE INTO dash_messages(farmer_id, call_date, kind, channel, status, note, at) "
-                                          "VALUES(?,?,?,?,?,?,?)", (fid, day, record_kind, "whatsapp", "sending", "", now)).rowcount
+                                          "VALUES(?,?,?,?,?,?,?)", (fid, day, record_kind, "whatsapp" if wa_to else "email",
+                                                                    "sending", "", now)).rowcount
                 self.db.commit()
             if claimed != 1:
                 return "not sent: already sent"
-            status, note = "sent", ""
-            try:
-                self.whatsapp.send(to, kind, values)
-            except Exception as exc:                        # never the number: type, HTTP code and MSG91's error only
-                status, note = "failed", _error_detail(exc)
-                self._alert("message_failed", fid, f"The {kind.replace('_', ' ')} WhatsApp could not be sent ({note}).")
+            status, note, channel, wa_failed = "sent", "", "whatsapp" if wa_to else "email", ""
+            if wa_to:
+                try:
+                    self.whatsapp.send(wa_to, kind, values)
+                except Exception as exc:                    # never the number: type, HTTP code and MSG91's error only
+                    wa_failed = _error_detail(exc)
+            if wa_to and not wa_failed:
+                pass                                        # delivered to MSG91; email not needed
+            elif email is None:
+                status, note = "failed", wa_failed
+            else:
+                if wa_failed:
+                    channel, note = "whatsapp, then email", f"WhatsApp: {wa_failed}"
+                status, extra = self._email_once(fid, email, test_mode)
+                note = "; ".join(x for x in (note, extra) if x)
+            if status == "failed":
+                self._alert("message_failed", fid, f"The {kind.replace('_', ' ')} message could not be sent ({note}).")
             with self.lock:
-                self.db.execute("UPDATE dash_messages SET status=?, note=?, at=? WHERE farmer_id=? AND call_date=? AND kind=?",
-                                (status, note, self._now().isoformat(timespec="seconds"), fid, day, record_kind))
+                self.db.execute("UPDATE dash_messages SET status=?, note=?, channel=?, at=? WHERE farmer_id=? AND call_date=? AND kind=?",
+                                (status, note, channel, self._now().isoformat(timespec="seconds"), fid, day, record_kind))
                 self.db.commit()
             return status
         except Exception as exc:
             return f"error: {type(exc).__name__}"
+
+    def _email_once(self, fid: str, email: tuple[str, str, str], test_mode: bool) -> tuple[str, str]:
+        """Sends one Trust AI call email; returns (status, note). Never the address in the note."""
+        subject, body, html = email
+        test_to = self.mail_test_to
+        to = test_to
+        if not to:
+            if test_mode:
+                return "skipped", "test mode: set GATE0_MAIL_TEST_TO to receive the email (the farmer is never emailed in a test)"
+            with self.lock:
+                r = self.db.execute("SELECT email FROM dash_farmers WHERE farmer_id=?", (fid,)).fetchone()
+            to = _clean_email((r[0] if r else "") or "")
+            if not to:
+                return "skipped", "no email address for this farmer"
+        if test_to:
+            with self.lock:
+                r = self.db.execute("SELECT name FROM dash_farmers WHERE farmer_id=?", (fid,)).fetchone()
+            subject = f"[Test: {(r[0] if r else '') or fid}, {fid}] {subject}"
+        try:
+            self.mailer.send(to, subject, body, html)
+        except MailNotConfigured:
+            return "skipped", "email is not set up (no GATE0_RESEND_API_KEY and no GATE0_SMTP_HOST)"
+        except Exception as exc:                            # type and code only: an error text could quote the address
+            return "failed", _error_detail(exc)
+        return "sent", ""
 
     def mail_status(self) -> dict:
         """How email is set up, for System Status (never the key, never a full address)."""

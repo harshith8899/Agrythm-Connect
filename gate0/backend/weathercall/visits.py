@@ -61,7 +61,7 @@ from .call_packet import (RECENT_CALLS, CallPacket, RecentCall, can_wait, check 
 from .call_states import CallStateStore, migrate_call_states
 from .contracts import AttemptStatus, CallOutcome, CallState, Language
 from .db import migrate_call_outcomes, validate_outcome
-from .messages import KIND_ADVISORY, KIND_VISIT, trust_ai_whatsapp_values
+from .messages import KIND_ADVISORY, KIND_FPO_READY, KIND_VISIT, build_trust_ai_email, trust_ai_whatsapp_values
 
 CALL_TYPE = "visit_acknowledgement"
 PRESCRIPTION = "prescription"
@@ -554,20 +554,23 @@ class VisitCalls:
 
     def _whatsapp_after(self, ev: dict, packet: CallPacket, call_type: str) -> None:
         """After a visit call: 'the agronomist visited, the advisory is coming'. After an advisory call: the approved
-        steps in writing. Off until WhatsApp is set up; a message problem never disturbs the call."""
-        if call_type == FPO_READY:
-            return                                         # no written copy for the products-ready call yet
+        steps in writing. After a products-ready call: the bill and pickup or delivery. WhatsApp when it is set up, email
+        until then (ACK-118); a message problem never disturbs the call."""
         try:
-            kind = KIND_ADVISORY if call_type == PRESCRIPTION else KIND_VISIT
+            kind = {PRESCRIPTION: KIND_ADVISORY, FPO_READY: KIND_FPO_READY}.get(call_type, KIND_VISIT)
             try:
                 visit_day = datetime.fromisoformat(packet.visit_date or "").strftime("%d %b %Y")
             except ValueError:
                 visit_day = self._now().strftime("%d %b %Y")        # an advisory has no visit date of its own
-            values = trust_ai_whatsapp_values(kind, packet.name, packet.crop, packet.agronomist_spoken,
-                                              visit_date=visit_day,
-                                              advisory_text=packet.prescription_text if kind == KIND_ADVISORY else "")
+            facts = dict(visit_date=visit_day,
+                         advisory_text=packet.prescription_text if kind == KIND_ADVISORY else "",
+                         bill_amount=packet.bill_amount if kind == KIND_FPO_READY else "",
+                         fulfilment_text=packet.fulfilment_text if kind == KIND_FPO_READY else "")
+            values = trust_ai_whatsapp_values(kind, packet.name, packet.crop, packet.agronomist_spoken, **facts)
+            email = build_trust_ai_email(kind, packet.name, packet.crop, packet.agronomist_spoken, **facts)
             self._service.send_whatsapp_once(ev["farmer_id"], self._now().date().isoformat(), f"{kind}:{ev['event_id']}", kind,
-                                             values, self.test_phone or packet.phone)   # test mode: never the farmer
+                                             values, self.test_phone or packet.phone,   # test mode: never the farmer
+                                             email=email, test_mode=bool(self.test_phone))
         except Exception:
             pass
 
@@ -1109,7 +1112,7 @@ class VisitCalls:
     def calls(self, limit: int = 100) -> list[dict]:
         cols = ("event_id", "received_at", "event_type", "farmer_id", "farmer_name", "cycle_id", "visit_id", "agronomist", "status", "outcome",
                 "call_state", "acknowledged", "farmer_issue", "callback_time", "summary", "next_action", "call_id", "duration_s", "note",
-                "written_back", "updated_at", "source", "packet", "attempts", "next_try_at")
+                "written_back", "updated_at", "source", "packet", "attempts", "next_try_at", "transcript")
         with self.lock:
             rows = self.db.execute(f"SELECT {', '.join(cols)} FROM visit_calls ORDER BY received_at DESC LIMIT ?", (limit,)).fetchall()
             dec_rows = self.db.execute(
@@ -1137,6 +1140,10 @@ class VisitCalls:
                 item["packet"] = json.loads(item["packet"]) if item["packet"] else None   # ACK-79: what the call was based on
             except ValueError:
                 item["packet"] = None
+            try:                                         # what was said on the call (real or simulated), for the dashboard
+                item["transcript"] = json.loads(item["transcript"]) if item["transcript"] else []
+            except ValueError:
+                item["transcript"] = []
             out.append(item)
         return out
 
