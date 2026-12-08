@@ -5,7 +5,6 @@ import {
   MapPin,
   Languages,
   Filter,
-  UserCheck,
   RotateCcw,
   X as ClearIcon
 } from 'lucide-react';
@@ -41,16 +40,13 @@ export const TopFilterBar = ({
   setLanguageFilter,
   statusFilter,
   setStatusFilter,
-  ownerFilter = 'all',
-  setOwnerFilter,
   totalCount,
   filteredCount,
   resetFilters,
   availableDistricts = [],
   availableLanguages = [],
-  availableOwners = [],
 }) => {
-  const isFiltered = searchQuery || dateFilter !== 'today' || districtFilter !== 'all' || languageFilter !== 'all' || statusFilter !== 'all' || ownerFilter !== 'all';
+  const isFiltered = searchQuery || dateFilter !== 'all' || districtFilter !== 'all' || languageFilter !== 'all' || statusFilter !== 'all';
 
   const handleDatePresetClick = (presetId) => {
     if (presetId === 'today') {
@@ -201,24 +197,6 @@ export const TopFilterBar = ({
             </optgroup>
           </select>
         </div>
-
-        {setOwnerFilter && (
-          <div className={`${box} col-span-2 sm:col-span-1`}>
-            <UserCheck className="w-3.5 h-3.5 text-slate-400" />
-            <select
-              value={ownerFilter}
-              onChange={(e) => setOwnerFilter(e.target.value)}
-              className={select}
-              aria-label="Filter by assigned owner"
-            >
-              <option value="all">All owners</option>
-              <option value="__unassigned__">Unassigned</option>
-              {availableOwners.map((owner) => (
-                <option key={owner} value={owner}>{owner}</option>
-              ))}
-            </select>
-          </div>
-        )}
 
         <div className="col-span-2 flex items-center justify-between gap-2 sm:contents">
         {isFiltered && (

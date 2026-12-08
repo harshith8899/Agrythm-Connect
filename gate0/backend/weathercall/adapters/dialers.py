@@ -80,6 +80,9 @@ class MockDialler:
                 "callback_time": "", "understood_weather": "yes", "stop_calls_requested": "no",
                 "transcript": [{"speaker": "Agent", "text": "(simulated call, no real conversation)"}]}
 
+    def recording(self, attempt_id: str) -> bytes | None:
+        return None
+
 
 class SarvamDialler(SarvamAgentTelephony):
     mode = "Sarvam"
@@ -223,6 +226,43 @@ class SarvamDialler(SarvamAgentTelephony):
             return []
         return [{"speaker": "Agent" if m.get("role") == "assistant" else "Farmer", "text": scrub(m.get("content") or "")}
                 for m in data.get("messages") or [] if m.get("content")]
+
+    def _interaction_id(self, attempt_id: str) -> str:
+        """Resolves a Sarvam attempt_id (or returns an existing YYYYMMDD/... interaction_id)."""
+        aid = str(attempt_id or "").strip()
+        if not aid or aid.startswith("SIM-"):
+            return ""
+        if "/" in aid:
+            return aid
+        filters = json.dumps([{"field": "attempt_id", "operator": "equals", "value": aid}])
+        q = urllib.parse.urlencode({
+            "start_datetime": (self._now() - timedelta(days=30)).isoformat(timespec="seconds"),
+            "end_datetime": (self._now() + timedelta(minutes=5)).isoformat(timespec="seconds"),
+            "filter_conditions": filters, "limit": 5,
+        })
+        items = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.app}/attempts?{q}").get("items", [])
+        item = next((i for i in items if i.get("attempt_id") == aid), {})
+        return str(item.get("interaction_id") or "")
+
+    def _request_bytes(self, url: str) -> bytes:
+        req = urllib.request.Request(url, method="GET", headers={"X-API-Key": self._key})
+        with self._open(req, timeout=30) as resp:
+            return resp.read()
+
+    def recording(self, attempt_id: str) -> bytes | None:
+        """Downloads raw WAV audio for one call from Sarvam's Analytics recordings endpoint, or None when absent."""
+        iid = self._interaction_id(attempt_id)
+        if not iid:
+            return None
+        encoded = urllib.parse.quote(iid, safe="")
+        url = f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.app}/recordings/{encoded}"
+        try:
+            data = self._request_bytes(url)
+            return data or None
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return None
+            raise
 
 
 def make_dialler(env: dict | None = None):

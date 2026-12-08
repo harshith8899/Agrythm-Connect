@@ -67,6 +67,21 @@
   .toolbar { display:flex; gap:8px; align-items:center; margin-left:auto; }
   .mode { font-size:12px; padding:3px 10px; border-radius:99px; background:rgba(255,255,255,.18); }
   .mode.real { background:#ffd9a8; color:#5a3300; font-weight:600; }
+  .casebox { border:1px solid var(--line); border-radius:10px; padding:12px; margin-top:10px; background:#fbfdfb; }
+  .casehead { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; padding-bottom:8px; border-bottom:1px solid var(--line); margin-bottom:10px; }
+  .govbox { padding:10px 12px; border-radius:8px; border:1px solid #f0b9b4; background:#fff5f5; color:#8b1e28; font-size:12px; margin-bottom:8px; }
+  .actionbox { padding:10px 12px; border-radius:8px; border:1px solid var(--line); background:#fff; margin-bottom:8px; display:grid; gap:6px; }
+  .actionbox.resolve { border-color:#d8b4fe; background:#faf5ff; }
+  .actionbox.verify { border-color:#99f6e4; background:#f0fdfa; }
+  .actionbox.stop { border-color:#fecdd3; background:#fff1f2; }
+  .actionbox.esc { border-color:#fde68a; background:#fffbeb; font-size:12px; }
+  .actionbox .lbl { font-size:10px; font-weight:700; letter-spacing:.5px; text-transform:uppercase; color:var(--muted); }
+  button.btn-purple { background:#7e22ce; }
+  button.btn-danger { background:#be123c; }
+  button.btn-teal { background:#0f766e; }
+  button.btn-amber { background:#b45309; }
+  .audit-list { max-height:190px; overflow-y:auto; display:grid; gap:6px; margin-top:6px; }
+  .audit-item { padding:7px 9px; border-radius:7px; border:1px solid var(--line); background:#f8faf9; font-size:12px; display:flex; justify-content:space-between; gap:8px; }
 </style>
 </head>
 <body>
@@ -178,6 +193,7 @@ async function show(id) {
         f.sprays.map((s) => `<tr><td>${esc(s.date)}</td><td>${esc(s.target)}</td><td>${esc(s.product)}<br><span class="muted">${esc(s.note)}</span></td></tr>`).join('')}</table>` : '<span class="muted">None yet</span>'}</div>
       <div class="card"><h3>8 · Irrigation</h3>${dl([['Source', f.irrigation.source], ['Method', f.irrigation.method], ['Notes', f.irrigation.notes]])}</div>
       <div class="card" style="grid-column:1/-1"><h3>Events and Agrythm Connect calls</h3>${timeline(f)}</div>
+      <div class="card" id="casesCard" style="grid-column:1/-1"><h3>Case State &amp; Actions</h3><span class="muted">Loading cases…</span></div>
     </div>`;
   if ($('#savephone')) $('#savephone').onclick = savePhone;
   $('#visit').onclick = completeVisit;
@@ -190,6 +206,7 @@ async function show(id) {
   $('#advisory').onclick = sendAdvisory;
   if ($('#remove')) $('#remove').onclick = removeFarmer;
   loadWeather(id);
+  loadCases(id);
   clearTimeout(timer);
   if (f.events.some((e) => e.delivery === 'pending') || f.events.some((e) => !f.outcomes.find((o) => o.event_id === e.event_id) && e.delivery === 'delivered')) {
     timer = setTimeout(() => current === id && refresh(), 4000);       // waiting for Agrythm Connect: look again shortly
@@ -332,6 +349,192 @@ async function loadInfo() {
 }
 
 async function resend(eventId) { await api(`/api/events/${encodeURIComponent(eventId)}/resend`, {}); setTimeout(refresh, 1200); }
+
+const STATE_CLASS = {
+  S04: 'ok', S13: 'ok', S14: 'info',
+  S11: 'bad', S12: 'warn', S05: 'bad', S07: 'bad', S08: 'bad', S09: 'warn', S10: 'warn',
+};
+async function loadCases(id) {
+  const el = $('#casesCard');
+  if (!el) return;
+  try {
+    const res = await api(`/api/farmers/${encodeURIComponent(id)}/cases`);
+    if (id !== current) return;
+    if (!res.available) {
+      el.innerHTML = `<h3>Case State &amp; Actions</h3><span class="muted">Agrythm Connect case service is unavailable (${esc(res.error || 'not connected')}).</span>`;
+      return;
+    }
+    const cases = res.cases || [];
+    const owners = res.owners || [];
+    if (!cases.length) {
+      el.innerHTML = `<h3>Case State &amp; Actions</h3><span class="muted">No Connect cases recorded for this farmer yet.</span>`;
+      return;
+    }
+    const openCases = cases.filter((c) => (c.call_state || '') !== 'S14');
+    const defaultOwner = res.default_owner || '';
+    const curOwner = (openCases.find((c) => c.assigned_owner) || cases[0] || {}).assigned_owner || defaultOwner;
+    const ownerOpts = (owners.map((o) => `<option value="${esc(o.owner)}" ${o.owner === curOwner ? 'selected' : ''}>${esc(o.owner)} (${esc(o.role || 'owner')})</option>`))
+      .join('');
+    const assignBox = (openCases.length && owners.length) ? `<div class="actionbox" style="margin-top:8px">
+      <div class="lbl">Farmer Case Owner · Default: ${esc(defaultOwner || 'Agronomist')} (Admin can change)</div>
+      <div id="farmer-assign-msg" class="msg" style="margin:0"></div>
+      <div class="row">
+        <select id="farmer-owner-sel">${ownerOpts}</select>
+        <input id="farmer-owner-reason" placeholder="Assignment reason..." value="Changed by Admin in Trust AI" style="flex:1;min-width:160px">
+        <button class="ghost" onclick="assignFarmerOwner('${esc(id)}')">Change Owner</button>
+      </div>
+    </div>` : '';
+    el.innerHTML = `<h3>Case State &amp; Actions (${cases.length})</h3>` + assignBox + cases.map((c) => renderCaseCard(c, id)).join('');
+  } catch (e) {
+    el.innerHTML = `<h3>Case State &amp; Actions</h3><span class="muted">${esc(e.message)}</span>`;
+  }
+}
+
+function renderCaseCard(c, farmerId) {
+  const st = c.call_state || '';
+  const stDisp = c.call_state_display || (st ? `${st} — ${c.call_state_label || ''}` : 'Unmigrated');
+  const stopReq = Boolean(c.stop_request);
+  const stopApp = Boolean(c.stop_request && c.stop_request.status === 'approved');
+  const linked = Array.isArray(c.linked_callbacks) ? c.linked_callbacks : [];
+  const cbS01 = linked.find((x) => x.call_state === 'S01');
+  const cancelCbId = (st === 'S01' && (c.parent_case_id || String(c.case_id || '').startsWith('CB-'))) ? c.case_id : (cbS01 ? cbS01.case_id : '');
+  const hist = Array.isArray(c.history) ? c.history : [];
+  const escDet = c.escalation_detail || null;
+  const cid = esc(c.case_id);
+
+  return `<div class="casebox" id="case-${cid}">
+    <div class="casehead">
+      <div class="row">
+        <span class="pill ${STATE_CLASS[st] || 'info'}">${esc(stDisp)}</span>
+        ${c.outcome ? `<span class="pill ${OUTCOME_CLASS[c.outcome] || 'info'}">Outcome: ${esc(c.outcome)}</span>` : ''}
+        <span class="pill ${c.assigned_owner ? 'ok' : 'warn'}">Owner: ${esc(c.assigned_owner || 'Unassigned')}</span>
+        <span class="muted" style="font-size:12px"><code>${cid}</code></span>
+      </div>
+      <span class="muted" style="font-size:11px">Updated: ${esc(c.updated_at || '')}</span>
+    </div>
+    <div id="casemsg-${cid}" class="msg" style="margin:0 0 8px 0"></div>
+
+    ${escDet ? `<div class="actionbox esc">
+      <div class="lbl" style="color:#92400e">ACK-91 Advisory Escalation Detail</div>
+      <div><b>Farmer question:</b> ${esc(escDet.farmer_question || '')}</div>
+      <div><b>Reason:</b> ${esc(escDet.reason || '')}</div>
+      <div class="muted">Field: ${esc(escDet.field_id || '-')} · Rules: ${esc((escDet.rule_ids || []).join(', ') || escDet.guardrail_decision || '-')} · Call/Transcript: ${esc(escDet.transcript_ref || escDet.call_id || '-')}</div>
+    </div>` : (c.escalation_reason ? `<div class="actionbox esc"><div class="lbl" style="color:#92400e">Escalation Reason</div><div>${esc(c.escalation_reason)}</div></div>` : '')}
+
+    ${(c.fallback_status || c.fallback_error) ? `<div class="actionbox"><div class="lbl">Fallback Channel</div><div>${esc(c.fallback_status || 'sent')}${c.fallback_error ? ' — ' + esc(c.fallback_error) : ''}</div></div>` : ''}
+    ${(c.parent_case_id || cbS01) ? `<div class="actionbox"><div class="lbl">${c.parent_case_id ? 'Linked Parent Case' : 'Linked Scheduled Callback'}</div><div><code>${esc(c.parent_case_id || cbS01.case_id)}</code></div></div>` : ''}
+
+    ${(stopReq || stopApp) ? `<div class="govbox">
+      <div class="lbl" style="color:#8b1e28">Stop-Call Governance</div>
+      <div>${stopApp
+        ? 'Permanently suppressed by Operations approval (CSV imports will not resume automatically).'
+        : 'Stop-call requested by farmer — calls immediately suspended awaiting Operations approval.'}</div>
+    </div>` : ''}
+
+    ${st === 'S12' ? `<div class="actionbox resolve">
+      <div class="lbl" style="color:#6b21a8">Resolve Case (S12 → S13)</div>
+      <div class="row">
+        <input id="res-note-${cid}" placeholder="Mandatory resolution summary..." style="flex:1;min-width:200px">
+        <button class="btn-purple" onclick="caseAct('${cid}','resolve',{resolution_note:$('#res-note-${cid}').value,expected_version:${Number(c.version || 1)}})">Mark Resolved (S13)</button>
+      </div>
+    </div>` : ''}
+
+    ${st === 'S13' ? `<div class="actionbox verify">
+      <div class="lbl" style="color:#0f766e">Final Verification &amp; Closure (S13 → S14 or Reopen → S12)</div>
+      <label style="font-size:12px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="ver-chk-${cid}"> Final verification complete — issue confirmed resolved</label>
+      <div class="row">
+        <input id="ver-note-${cid}" placeholder="Verification note..." style="flex:1;min-width:180px">
+        <button class="btn-teal" onclick="caseAct('${cid}','close',{verified:$('#ver-chk-${cid}').checked,verification_note:$('#ver-note-${cid}').value,expected_version:${Number(c.version || 1)}})">Verify &amp; Close (S14)</button>
+      </div>
+      <div class="row" style="padding-top:6px;border-top:1px solid #ccfbf1">
+        <input id="reopen-note-${cid}" placeholder="Reason to reopen to Awaiting Human (S12)..." style="flex:1;min-width:180px">
+        <button class="btn-amber" onclick="caseAct('${cid}','reopen',{reason:$('#reopen-note-${cid}').value,expected_version:${Number(c.version || 1)}})">Reopen Case (S12)</button>
+      </div>
+    </div>` : ''}
+
+    ${st === 'S09' ? `<div class="actionbox">
+      <div class="lbl">Close Fallback Case (S09 → S14)</div>
+      <div class="row">
+        <input id="fb-note-${cid}" placeholder="Optional note to close after fallback..." style="flex:1;min-width:180px">
+        <button onclick="caseAct('${cid}','close',{verified:true,verification_note:$('#fb-note-${cid}').value||'Fallback acknowledged',expected_version:${Number(c.version || 1)}})">Close Fallback Case (S14)</button>
+      </div>
+    </div>` : ''}
+
+    ${cancelCbId ? `<div class="actionbox">
+      <div class="lbl">Cancel Scheduled Callback</div>
+      <div class="row">
+        <input id="cb-reason-${cid}" placeholder="Mandatory reason to cancel scheduled callback..." style="flex:1;min-width:180px">
+        <button class="btn-amber" onclick="caseAct('${esc(cancelCbId)}','cancel-callback',{reason:$('#cb-reason-${cid}').value},'${cid}')">Cancel Callback</button>
+      </div>
+    </div>` : ''}
+
+    ${stopReq && !stopApp ? `<div class="actionbox stop">
+      <div class="lbl" style="color:#9f1239">Stop-Call Approval</div>
+      <div class="row">
+        <input id="stop-note-${cid}" placeholder="Approval note for permanent suppression..." style="flex:1;min-width:200px">
+        <button class="btn-danger" onclick="caseAct('${cid}','approve-stop',{note:$('#stop-note-${cid}').value||'Ops approved stop request'})">Approve Stop-Call</button>
+      </div>
+    </div>` : ''}
+
+    ${stopApp ? `<div class="actionbox">
+      <div class="lbl">Resume Suppressed Farmer Calls</div>
+      <div class="row">
+        <input id="resume-note-${cid}" placeholder="Mandatory reason to resume suppressed farmer calls..." style="flex:1;min-width:200px">
+        <button onclick="resumeCalls('${esc(farmerId)}','${cid}')">Resume Farmer Calls</button>
+      </div>
+    </div>` : ''}
+
+    ${hist.length ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line)">
+      <div class="lbl">State Transition Audit (${hist.length})</div>
+      <div class="audit-list">${hist.map((h) => `<div class="audit-item">
+        <div><b>${h.previous_state ? `${esc(h.previous_state)} → ${esc(h.new_state || h.requested_state || '')}` : esc(h.new_state || h.requested_state || '')}</b>
+          <span class="muted">(${esc(h.actor_id)} · ${esc(h.actor_role)})</span>
+          <div>${esc(h.reason || '')}</div></div>
+        <span class="muted" style="font-size:11px;white-space:nowrap">${esc(when(h.transition_at))}</span>
+      </div>`).join('')}</div>
+    </div>` : ''}
+  </div>`;
+}
+
+async function assignFarmerOwner(farmerId) {
+  const m = $('#farmer-assign-msg');
+  const sel = $('#farmer-owner-sel');
+  const rsn = $('#farmer-owner-reason');
+  try {
+    if (m) { m.textContent = 'Updating…'; m.style.color = 'var(--muted)'; }
+    await api(`/api/connect/farmers/${encodeURIComponent(farmerId)}/assign`, {
+      owner: sel ? sel.value : '',
+      reason: rsn ? rsn.value : 'Assigned via Trust AI',
+    });
+    if (current) await loadCases(current);
+  } catch (e) {
+    if (m) { m.textContent = e.message; m.style.color = 'var(--red)'; }
+  }
+}
+
+async function caseAct(caseId, action, payload, msgKey) {
+  const m = $(`#casemsg-${msgKey || caseId}`);
+  try {
+    if (m) { m.textContent = 'Updating…'; m.style.color = 'var(--muted)'; }
+    await api(`/api/connect/cases/${encodeURIComponent(caseId)}/${encodeURIComponent(action)}`, payload);
+    if (current) await loadCases(current);
+  } catch (e) {
+    if (m) { m.textContent = e.message; m.style.color = 'var(--red)'; }
+  }
+}
+
+async function resumeCalls(farmerId, msgKey) {
+  const m = $(`#casemsg-${msgKey}`);
+  const inp = $(`#resume-note-${msgKey}`);
+  try {
+    if (m) { m.textContent = 'Updating…'; m.style.color = 'var(--muted)'; }
+    await api(`/api/connect/farmers/${encodeURIComponent(farmerId)}/resume`, { reason: inp ? inp.value : '' });
+    if (current) await loadCases(current);
+  } catch (e) {
+    if (m) { m.textContent = e.message; m.style.color = 'var(--red)'; }
+  }
+}
+
 async function refresh() { await loadList(); if (current) show(current); }
 $('#addtoggle').onclick = () => $('#addform').classList.toggle('open');
 $('#addform').onsubmit = addFarmer;

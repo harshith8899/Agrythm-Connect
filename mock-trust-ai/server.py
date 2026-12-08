@@ -31,7 +31,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from mock_trust_ai import MockTrustAI  # noqa: E402
+from mock_trust_ai import ConnectApiError, MockTrustAI  # noqa: E402
 
 
 def load_env(path: Path) -> None:
@@ -93,6 +93,8 @@ def make_handler(app: MockTrustAI):
                     return self._send(200, f) if f else self._send(404, {"error": "no such farmer"})
                 if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "weather":
                     return self._send(200, app.weather(parts[2]))
+                if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "cases":
+                    return self._send(200, app.farmer_cases(urllib.parse.unquote(parts[2])))
                 if len(parts) == 4 and parts[:3] == ["api", "v1", "context"]:
                     if self._connect_only():
                         return
@@ -137,6 +139,16 @@ def make_handler(app: MockTrustAI):
                     if self._connect_only():
                         return
                     return self._send(200, app.record_outcome(body))
+                if len(parts) == 5 and parts[:3] == ["api", "connect", "cases"]:
+                    cid = urllib.parse.unquote(parts[3])
+                    action = urllib.parse.unquote(parts[4])
+                    return self._send(200, app.connect_case_action(cid, action, body))
+                if len(parts) == 5 and parts[:3] == ["api", "connect", "farmers"] and parts[4] == "resume":
+                    return self._send(200, app.connect_resume_calls(urllib.parse.unquote(parts[3]), body))
+                if len(parts) == 5 and parts[:3] == ["api", "connect", "farmers"] and parts[4] == "assign":
+                    return self._send(200, app.connect_assign_farmer_owner(urllib.parse.unquote(parts[3]), body))
+            except ConnectApiError as exc:
+                return self._send(exc.code, {"error": exc.message})
             except KeyError:
                 return self._send(404, {"error": "not found"})
             except ValueError as exc:

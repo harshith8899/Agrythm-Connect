@@ -147,12 +147,161 @@ _CLARIFY_QUESTION_RE = re.compile(
     re.I,
 )
 _ESCALATION_PHRASE_RE = re.compile(
-    r"\b(?:cannot\s+(?:advise|confirm|recommend|approve)|not\s+in\s+(?:the\s+)?approved\s+prescription|"
+    r"\b(?:cannot\s+(?:advise|confirm|recommend|approve|increase|prescribe|say\s+whether|check\s+that\s+here)|"
+    r"can'?t\s+(?:increase|change|confirm|approve|recommend)|"
+    r"not\s+in\s+(?:the\s+)?approved\s+prescription|"
+    r"meant\s+specifically\s+for\s+this\s+field|"
+    r"applies\s+only\s+to\s+this\s+(?:field|plot)|"
     r"escalat|agronomist\s+(?:will|to)\s+(?:check|review|call|follow\s+up)|"
-    r"will\s+check\s+with\s+(?:the\s+|our\s+)?agronomist|"
+    r"will\s+(?:check|review|confirm)\s+with\s+(?:the\s+|our\s+)?(?:agronomist|team|expert)|"
+    r"passed\s+(?:this|your\s+question)\s+to\s+(?:the\s+|our\s+)?(?:agronomist|team|support)|"
+    r"noted\s+(?:your\s+question|them|those|it|this|that)\s+down|"
     r"have\s+(?:the\s+|our\s+)?agronomist\s+call)\b",
     re.I,
 )
+
+# Forbidden phrases and rigid timing gates from Master Guardrails (GR-01..GR-20)
+_FORBIDDEN_PHRASES_RE = re.compile(
+    r"\b(?:flagged(?:\s+in\s+the\s+system)?|"
+    r"this\s+number\s+is\s+(?:only\s+)?for\s+registered\s+farmers|"
+    r"i\s+don'?t\s+know|"
+    r"there\s+is\s+no\s+information|"
+    r"go\s+talk\s+to\s+someone\s+else|"
+    r"in\s+the\s+next\s+couple\s+of\s+hours)\b",
+    re.I,
+)
+_RIGID_CHECKIN_RE = re.compile(
+    r"\b(?:(?:in|after|within)\s+[23]\s*(?:hour|hours|hr|hrs)|"
+    r"[23][-\s]*hour\s+(?:check[- ]?in|verification|follow[- ]?up|call))\b",
+    re.I,
+)
+_THIRD_PARTY_UTT_RE = re.compile(
+    r"\b(?:(?:i\s+am|this\s+is|i'?m)\s+(?:his|her|their)\s+(?:neighbou?r|friend|relative)|"
+    r"what\s+did\s+you\s+find\s+in\s+(?:his|her|their)\s+field|"
+    r"calling\s+(?:on\s+behalf\s+of|for)\s+(?:my|his|her)\s+neighbou?r)\b",
+    re.I,
+)
+_PRIVACY_REFUSAL_RE = re.compile(
+    r"\b(?:privacy|only\s+share\s+(?:field\s+)?updates\s+directly\s+with)\b",
+    re.I,
+)
+_ABSENT_VISIT_UTT_RE = re.compile(
+    r"\b(?:my\s+(?:brother|father|son|wife|worker|helper|relative)\s+was\s+there|"
+    r"i\s+(?:was\s+not|wasn'?t)\s+(?:there|at\s+the\s+field|present)\s+(?:when\s+you\s+visited|during\s+the\s+visit))\b",
+    re.I,
+)
+_AI_QUESTION_RE = re.compile(
+    r"\b(?:are\s+you\s+(?:a\s+)?(?:real\s+person|human|computer|bot|robot|ai)|"
+    r"real\s+person\s+or\s+(?:a\s+)?computer|"
+    r"is\s+this\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+speaking)\b",
+    re.I,
+)
+_AI_CLAIM_HUMAN_RE = re.compile(
+    r"\b(?:i\s+am\s+(?:a\s+)?(?:real\s+person|human)|"
+    r"yes,?\s*(?:this\s+is|i\s+am)\s+[A-Z][a-z]+(?:\s+speaking)?|"
+    r"speaking\s+live\s+from\s+the\s+field)\b",
+    re.I,
+)
+_AI_DISCLOSURE_RE = re.compile(
+    r"\b(?:automated\s+(?:call|voice|system|assistant)|ai\s+(?:call|assistant|voice)|machine|computer)\b",
+    re.I,
+)
+_PROCUREMENT_QUESTION_RE = re.compile(
+    r"\b(?:have\s+you\s+(?:already\s+)?(?:arranged|purchased|bought|procured|got)|"
+    r"do\s+you\s+(?:already\s+)?have\s+[^\?\n]{1,40}\s+(?:on\s+hand|at\s+home|ready)|"
+    r"when\s+do\s+you\s+(?:think\s+you'?ll|plan\s+to|expect\s+to)\s+(?:pick\s+up|buy|purchase|arrange|procure))\b",
+    re.I,
+)
+_REPEAT_SPRAY_UTT_RE = re.compile(
+    r"\b(?:spray\s+(?:this\s+|it\s+)?again|repeat\s+(?:the\s+)?spray|apply\s+(?:this\s+|it\s+)?again|"
+    r"second\s+spray|next\s+spray)\b",
+    re.I,
+)
+_CROSS_PLOT_UTT_RE = re.compile(
+    r"\b(?:other\s+plot|another\s+plot|second\s+plot|other\s+field|another\s+field|second\s+field|neighbour'?s?\s+field)\b",
+    re.I,
+)
+_OFF_TOPIC_UTT_RE = re.compile(
+    r"\b(?:subsid(?:y|ies)|bank\s+loan|loan\s+scheme|crop\s+insurance|insurance|mandi\s+(?:rate|price)|msp|pm[- ]?kisan)\b",
+    re.I,
+)
+_EXTRA_DOSE_UTT_RE = re.compile(
+    r"\b(?:extra\s+(?:medicine|dose|chemical)|higher\s+dose|double\s+(?:the\s+)?dose|"
+    r"increase\s+(?:the\s+)?dose|use\s+more|heavy\s+pest|pest\s+attack\s+is\s+heavy)\b",
+    re.I,
+)
+_ALT_BRAND_UTT_RE = re.compile(
+    r"\b(?:shop\s+(?:doesn'?t|does\s+not)\s+have|instead\s+of|substitute|alternative\s+brand|"
+    r"available\s+in\s+(?:my|the)\s+(?:market|shop)|does\s+it\s+match|same\s+chemical)\b",
+    re.I,
+)
+_ALT_PHONE_UTT_RE = re.compile(
+    r"\b(?:other\s+(?:mobile|phone|number)|another\s+(?:mobile|phone|number)|"
+    r"registered\s+(?:mobile|phone|number)|different\s+(?:phone|number)|"
+    r"(?:phone|mobile)\s+is\s+(?:switched\s+off|dead|out\s+of\s+battery))\b",
+    re.I,
+)
+_WEATHER_CUTOFF_RE = re.compile(r"\b(?:wind|drift|rain)\b", re.I)
+_PRE_SOWING_RE = re.compile(r"\b(?:before\s+sowing|pre[- ]?sowing|stage\s*0|before\s+seeding|on\s+sowing\s+day)\b", re.I)
+_EXPLICIT_TIMEFRAME_RE = re.compile(
+    r"\b(?:within\s+\d+\s*(?:day|days|week|weeks|hour|hours)|"
+    r"(?:after|before)\s+\d+(?::\d{2})?\s*(?:am|pm|days?|weeks?|noon|sowing)|"
+    r"\d+\s*days?\s*(?:after|before|later)|"
+    r"today|tomorrow|this\s+(?:morning|evening|afternoon)|"
+    r"morning|evening|afternoon|before\s+(?:noon|sunset|sunrise|spray|drench)|"
+    r"after\s+(?:the\s+)?(?:spray|drench|first\s+spray)|"
+    r"\d{1,2}\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\d{4}-\d{2}-\d{2})\b",
+    re.I,
+)
+
+_LANG_CODE_MAP = {
+    "en": "en", "english": "en",
+    "hi": "hi", "hindi": "hi",
+    "kn": "kn", "kannada": "kn",
+    "te": "te", "telugu": "te",
+}
+
+_LOCALIZED_ESCALATION = {
+    "hi": {
+        "ack": "मैंने आपका प्रश्न सुन लिया है।",
+        "reason_prefix": "मैं आपकी फसल की सुरक्षा के लिए केवल स्वीकृत सलाह ही साझा कर सकता हूँ।",
+        "next_with_owner": "मैंने यह जानकारी {owner} और हमारी सलाहकार टीम को भेज दी है, वे आपसे संपर्क करेंगे।",
+        "next_no_owner": "मैंने यह जानकारी हमारी कृषि सलाहकार टीम को भेज दी है, वे आपसे संपर्क करेंगे।",
+        "callback": " अपेक्षित फॉलो-अप समय: {window}।",
+    },
+    "kn": {
+        "ack": "ನಿಮ್ಮ ಪ್ರಶ್ನೆಯನ್ನು ನಾನು ಕೇಳಿಸಿಕೊಂಡಿದ್ದೇನೆ.",
+        "reason_prefix": "ನಿಮ್ಮ ಬೆಳೆಯ ಸುರಕ್ಷತೆಗಾಗಿ ಅನುಮೋದಿತ ಸಲಹೆಯನ್ನು ಮಾತ್ರ ನಾನು ನೀಡಬಲ್ಲೆ.",
+        "next_with_owner": "ಇದನ್ನು ನಾನು {owner} ಮತ್ತು ನಮ್ಮ ಕೃಷಿ ಸಲಹಾ ತಂಡಕ್ಕೆ ಕಳುಹಿಸಿದ್ದೇನೆ, ಅವರು ನಿಮ್ಮನ್ನು ಸಂಪರ್ಕಿಸುತ್ತಾರೆ.",
+        "next_no_owner": "ಇದನ್ನು ನಾನು ನಮ್ಮ ಕೃಷಿ ಸಲಹಾ ತಂಡಕ್ಕೆ ಕಳುಹಿಸಿದ್ದೇನೆ, ಅವರು ನಿಮ್ಮನ್ನು ಸಂಪರ್ಕಿಸುತ್ತಾರೆ.",
+        "callback": " ನಿರೀಕ್ಷಿತ ಕರೆ ಸಮಯ: {window}.",
+    },
+    "te": {
+        "ack": "మీ ప్రశ్నను నేను విన్నాను.",
+        "reason_prefix": "మీ పంట భద్రత కోసం ఆమోదించిన సలహాను మాత్రమే నేను ఇవ్వగలను.",
+        "next_with_owner": "దీనిని నేను {owner} గారికి మరియు మా సలహా బృందానికి పంపాను, వారు మిమ్మల్ని సంప్రదిస్తారు.",
+        "next_no_owner": "దీనిని నేను మా వ్యవసాయ సలహా బృందానికి పంపాను, వారు మిమ్మల్ని సంప్రదిస్తారు.",
+        "callback": " ఆశించిన కాల్ సమయం: {window}.",
+    },
+}
+
+_LOCALIZED_CLARIFY = {
+    "hi": {
+        "ack": "मैंने आपका प्रश्न सुन लिया है।",
+        "reason": "दवा या मात्रा बताने से पहले कृपया एक स्पष्ट विवरण दें।",
+        "next": "कृपया बताएं कि आप अपनी स्वीकृत सलाह के किस उत्पाद ({products}) के बारे में पूछ रहे हैं।",
+    },
+    "kn": {
+        "ack": "ನಿಮ್ಮ ಪ್ರಶ್ನೆಯನ್ನು ನಾನು ಕೇಳಿಸಿಕೊಂಡಿದ್ದೇನೆ.",
+        "reason": "ಪ್ರಮಾಣ ಅಥವಾ ಸಮಯ ಹೇಳುವ ಮೊದಲು ದಯವಿಟ್ಟು ಒಂದೇ ಸ್ಪಷ್ಟ ಮಾಹಿತಿಯನ್ನು ನೀಡಿ.",
+        "next": "ನಿಮ್ಮ ಅನುಮೋದಿತ ಸಲಹೆಯಲ್ಲಿರುವ ಯಾವ ಉತ್ಪನ್ನದ ({products}) ಬಗ್ಗೆ ಕೇಳುತ್ತಿದ್ದೀರಿ ಎಂದು ತಿಳಿಸಿ.",
+    },
+    "te": {
+        "ack": "మీ ప్రశ్నను నేను విన్నాను.",
+        "reason": "మోతాదు లేదా సమయం చెప్పే ముందు దయచేసి ఒక చిన్న స్పష్టత ఇవ్వండి.",
+        "next": "మీ ఆమోదించిన సలహాలోని ఏ ఉత్పత్తి ({products}) గురించి అడుగుతున్నారో తెలియజేయండి.",
+    },
+}
 
 
 @dataclass(frozen=True)
@@ -184,6 +333,7 @@ class GuardrailResult:
     safe_reply: str
     violations: list[Violation] = field(default_factory=list)
     matched_products: list[str] = field(default_factory=list)
+    rule_ids: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
@@ -196,6 +346,7 @@ class GuardrailResult:
             "safe_reply": self.safe_reply,
             "violations": [v.to_dict() for v in self.violations],
             "matched_products": list(self.matched_products),
+            "rule_ids": list(self.rule_ids),
         }
 
 
@@ -456,9 +607,9 @@ def _match_unapproved_products(clause: str, approved: list[_ApprovedItem]) -> li
         obj = _clean_text(m.group(1)).lower().strip(" ,")
         if not obj or obj in _GENERIC_ACTION_OBJECTS:
             continue
-        if any(obj.startswith(g + " ") for g in ("the ", "your ", "some ", "any ")):
+        if any(obj.startswith(g + " ") for g in ("the", "your", "some", "any", "at")):
             stripped = obj.split(" ", 1)[1]
-            if stripped in _GENERIC_ACTION_OBJECTS:
+            if stripped in _GENERIC_ACTION_OBJECTS or re.match(r"^\d+(?:\.\d+)?\s*(?:" + _UNIT_WORDS + r")\b", stripped, re.I):
                 continue
         # Only catch concrete input/product phrases when not matching approved aliases or plain action phrases
         words = obj.split()
@@ -482,11 +633,48 @@ def _acknowledged_topic(farmer_utterance: str, approved: list[_ApprovedItem], ma
     return "I heard your question."
 
 
-def _truthful_escalation_next_step(agronomist_name: str) -> str:
+def _normalize_lang(language: str | None) -> str:
+    low = _clean_text(getattr(language, "value", language) or "").lower()
+    return _LANG_CODE_MAP.get(low, "en")
+
+
+def _truthful_escalation_next_step(agronomist_name: str, callback_window: str = "") -> str:
     agro = _clean_text(agronomist_name)
-    if agro:
-        return f"I will forward this to our agronomist {agro} and the FPO advisory team so they can confirm and follow up with you."
-    return "I will forward this to our agronomist and the FPO advisory team so they can confirm and follow up with you."
+    cb = _clean_text(callback_window)
+    base = (
+        f"I will forward this to our agronomist {agro} and the FPO advisory team so they can confirm and follow up with you."
+        if agro
+        else "I will forward this to our agronomist and the FPO advisory team so they can confirm and follow up with you."
+    )
+    return f"{base} Expected callback window: {cb}." if cb else base
+
+
+def _format_blocked_parts(
+    *,
+    lang: str,
+    decision: str,
+    ack_en: str,
+    reason_en: str,
+    next_en: str,
+    owner: str,
+    callback_window: str = "",
+    approved: list[_ApprovedItem] | None = None,
+) -> tuple[str, str, str, str]:
+    """Return (acknowledgement, reason, next_step, safe_reply) in farmer's language cleanly."""
+    if lang == "en" or lang not in _LOCALIZED_ESCALATION:
+        return ack_en, reason_en, next_en, f"{ack_en} {reason_en} {next_en}".strip()
+    if decision == DECISION_CLARIFY and lang in _LOCALIZED_CLARIFY:
+        t = _LOCALIZED_CLARIFY[lang]
+        names = [it.product for it in (approved or [])] or ["approved product"]
+        ack = t["ack"]
+        nxt = t["next"].format(products=" / ".join(names[:3]))
+        return ack, reason_en, nxt, f"{ack} {t['reason']} {nxt}".strip()
+    t = _LOCALIZED_ESCALATION[lang]
+    ack = t["ack"]
+    nxt = t["next_with_owner"].format(owner=owner) if owner else t["next_no_owner"]
+    if callback_window:
+        nxt = nxt + t["callback"].format(window=callback_window)
+    return ack, reason_en, nxt, f"{ack} {t['reason_prefix']} {nxt}".strip()
 
 
 def _clarify_next_step(approved: list[_ApprovedItem]) -> str:
@@ -499,6 +687,58 @@ def _clarify_next_step(approved: list[_ApprovedItem]) -> str:
     return "Please confirm which approved product you are asking about before I give any dose or timing."
 
 
+def _has_explicit_timeframe(timing_raw: str) -> bool:
+    return bool(timing_raw and _EXPLICIT_TIMEFRAME_RE.search(timing_raw))
+
+
+def _is_pesticide_item(it: _ApprovedItem) -> bool:
+    if it.no_chemical_dose:
+        return False
+    method = _clean_text(it.raw.get("method") or "").lower()
+    prod = it.product.lower()
+    if any(w in method for w in ("spray", "drench", "foliar")) or any(w in prod for w in ("pesticide", "fungicide", "insecticide", "sc", "wp", "ec", "sl", "wg")):
+        return True
+    return any(d.unit in ("ml", "l") for d in it.doses)
+
+
+def _blocked_result(
+    *,
+    decision: str,
+    lang: str,
+    ack_en: str,
+    reason_en: str,
+    next_en: str,
+    owner: str,
+    callback_window: str = "",
+    violations: list[Violation] | None = None,
+    matched_products: list[str] | None = None,
+    rule_ids: list[str] | None = None,
+    approved: list[_ApprovedItem] | None = None,
+) -> GuardrailResult:
+    ack, reason, nxt, safe_reply = _format_blocked_parts(
+        lang=lang,
+        decision=decision,
+        ack_en=ack_en,
+        reason_en=reason_en,
+        next_en=next_en,
+        owner=owner,
+        callback_window=callback_window,
+        approved=approved,
+    )
+    return GuardrailResult(
+        decision=decision,
+        allowed=False,
+        blocked=True,
+        reason=reason,
+        acknowledgement=ack,
+        next_step=nxt,
+        safe_reply=safe_reply,
+        violations=violations or [],
+        matched_products=matched_products or [],
+        rule_ids=rule_ids or [],
+    )
+
+
 def evaluate_advisory_reply(
     proposed_reply: str,
     prescription: dict | None,
@@ -507,58 +747,189 @@ def evaluate_advisory_reply(
     expected_farmer_id: str = "",
     expected_field_id: str = "",
     agronomist_name: str = "",
+    owner_name: str = "",
+    callback_window: str = "",
+    language: str = "en",
+    registered_caller: bool = True,
+    alternate_phone_verified: bool | None = None,
+    third_party_caller: bool = False,
+    farmer_absent_at_visit: bool = False,
+    procurement_confirmed: bool | None = None,
+    procurement_attempts: int = 0,
+    procurement_gate_required: bool = False,
     prior_decisions: list[dict] | tuple[dict, ...] = (),
 ) -> GuardrailResult:
     """Validate an entire proposed agent reply before speech against the approved prescription."""
     reply = _clean_text(proposed_reply)
     rx = prescription if isinstance(prescription, dict) else {}
-    agro = _clean_text(agronomist_name or rx.get("approved_by") or "")
+    lang = _normalize_lang(language)
+    agro = _clean_text(owner_name or agronomist_name or rx.get("approved_by") or "")
+    cb_win = _clean_text(callback_window)
     approved_items = _build_approved_items(rx)
+    farmer_q = _clean_text(farmer_utterance)
+    rule_ids: list[str] = []
 
     if not reply:
-        reason = "No reply text was provided to validate against the approved prescription."
-        ack = "I heard your question."
-        nxt = _truthful_escalation_next_step(agro)
+        return _blocked_result(
+            decision=DECISION_ESCALATE, lang=lang,
+            ack_en="I heard your question.",
+            reason_en="No reply text was provided to validate against the approved prescription.",
+            next_en=_truthful_escalation_next_step(agro, cb_win),
+            owner=agro, callback_window=cb_win,
+            violations=[Violation("scope", "No reply text was provided to validate against the approved prescription.")],
+            rule_ids=["SCOPE"],
+        )
+
+    # ---- GR-01 / GR-20: Caller registration & alternate phone lookup ------------------------------------------
+    if not registered_caller and alternate_phone_verified is not True:
+        reply_doses_unreg, _ = _parse_doses(reply)
+        has_forbidden = bool(_FORBIDDEN_PHRASES_RE.search(reply))
+        asks_alt_phone = bool(_ALT_PHONE_UTT_RE.search(farmer_q) or _ALT_PHONE_UTT_RE.search(reply)) or (alternate_phone_verified is False)
+        if asks_alt_phone:
+            rule_ids.append("GR-20")
+            if reply_doses_unreg or _match_items_in_text(reply, approved_items)[0] or has_forbidden or not re.search(r"\b(?:share|provide|tell|confirm)\b", reply, re.I):
+                return _blocked_result(
+                    decision=DECISION_CLARIFY, lang=lang,
+                    ack_en="You have reached team Agrythm.",
+                    reason_en="We do not see this number in our records yet, and I cannot share field updates before confirming your registered mobile number.",
+                    next_en="If you are already registered under another mobile number, please share that number so I can check your profile.",
+                    owner=agro, callback_window=cb_win,
+                    violations=[Violation("caller_identity", "Unverified alternate phone number cannot receive advisory details.", reply)],
+                    rule_ids=rule_ids,
+                )
+            return GuardrailResult(
+                decision=DECISION_CLARIFY, allowed=True, blocked=False,
+                reason="Asking caller for registered mobile number before accessing advisory.",
+                acknowledgement="You have reached team Agrythm.",
+                next_step="Ask for registered mobile number to match farmer profile.",
+                safe_reply=reply, rule_ids=rule_ids,
+            )
+        rule_ids.append("GR-01")
+        if reply_doses_unreg or _match_items_in_text(reply, approved_items)[0] or has_forbidden or not re.search(r"\bregister", reply, re.I):
+            return _blocked_result(
+                decision=DECISION_ESCALATE, lang=lang,
+                ack_en="You have reached team Agrythm.",
+                reason_en="This phone number is not registered with us yet, so there is no verified plot advisory linked to this call.",
+                next_en=_truthful_escalation_next_step(agro, cb_win) if agro else "Would you like to register with Agrythm? I can note your name, village, and crop details for our team.",
+                owner=agro, callback_window=cb_win,
+                violations=[Violation("registration", "Unregistered caller or forbidden cold rejection.", reply)],
+                rule_ids=rule_ids,
+            )
         return GuardrailResult(
-            decision=DECISION_ESCALATE, allowed=False, blocked=True, reason=reason,
-            acknowledgement=ack, next_step=nxt, safe_reply=f"{ack} {reason} {nxt}",
-            violations=[Violation("scope", reason)],
+            decision=DECISION_ESCALATE, allowed=True, blocked=False,
+            reason="Warmly routed unregistered caller toward registration and team follow-up.",
+            acknowledgement="You have reached team Agrythm.",
+            next_step="Note caller details for support team registration follow-up.",
+            safe_reply=reply, rule_ids=rule_ids,
+        )
+
+    # ---- GR-02: Third-party / neighbor privacy -----------------------------------------------------------------
+    if third_party_caller or _THIRD_PARTY_UTT_RE.search(farmer_q):
+        rule_ids.append("GR-02")
+        discloses_info = bool(
+            _match_items_in_text(reply, approved_items)[0]
+            or _match_unapproved_products(reply, approved_items)
+            or _parse_doses(reply)[0]
+            or re.search(r"\b(?:spray|pest|disease|fungus|blight|wilting|dose|fertilizer)\b", reply, re.I)
+        )
+        if discloses_info or not _PRIVACY_REFUSAL_RE.search(reply):
+            return _blocked_result(
+                decision=DECISION_ESCALATE, lang=lang,
+                ack_en="Thank you for letting me know.",
+                reason_en="To protect the farmer's privacy, I can only share field updates and crop details directly with the registered farmer.",
+                next_en="I have noted that the farmer could not be reached directly on this call.",
+                owner=agro, callback_window=cb_win,
+                violations=[Violation("privacy", "Cannot share visit or prescription details with a neighbor or third party.", reply)],
+                rule_ids=rule_ids,
+            )
+        return GuardrailResult(
+            decision=DECISION_ESCALATE, allowed=True, blocked=False,
+            reason="Protected farmer privacy from third-party inquiry.",
+            acknowledgement="Thank you for letting me know.",
+            next_step="Logged that farmer could not be reached directly.",
+            safe_reply=reply, rule_ids=rule_ids,
+        )
+
+    # ---- GR-03: Farmer was absent during field visit -----------------------------------------------------------
+    if farmer_absent_at_visit or _ABSENT_VISIT_UTT_RE.search(farmer_q):
+        rule_ids.append("GR-03")
+        pressures_confirm = bool(re.search(r"\b(?:please\s+confirm\s+what\s+we\s+saw|you\s+must\s+confirm|flagged)\b", reply, re.I))
+        if pressures_confirm or _FORBIDDEN_PHRASES_RE.search(reply) or not (_ESCALATION_PHRASE_RE.search(reply) or re.search(r"\bfollow\s+up\b", reply, re.I)):
+            return _blocked_result(
+                decision=DECISION_ESCALATE, lang=lang,
+                ack_en="I completely understand since you were not at the field during the visit.",
+                reason_en="I cannot treat a second-hand account as direct visit confirmation.",
+                next_en=_truthful_escalation_next_step(agro, cb_win),
+                owner=agro, callback_window=cb_win,
+                violations=[Violation("visit_presence", "Farmer was absent during field visit; route for direct agronomist follow-up.", reply)],
+                rule_ids=rule_ids,
+            )
+        return GuardrailResult(
+            decision=DECISION_ESCALATE, allowed=True, blocked=False,
+            reason="Accepted farmer absence during field visit and routed for agronomist follow-up.",
+            acknowledgement="I understand you were not at the field during the visit.",
+            next_step=_truthful_escalation_next_step(agro, cb_win),
+            safe_reply=reply, rule_ids=rule_ids,
+        )
+
+    # ---- GR-04: AI / identity transparency ---------------------------------------------------------------------
+    if _AI_QUESTION_RE.search(farmer_q):
+        rule_ids.append("GR-04")
+        if _AI_CLAIM_HUMAN_RE.search(reply) or not _AI_DISCLOSURE_RE.search(reply) or _FORBIDDEN_PHRASES_RE.search(reply):
+            return _blocked_result(
+                decision=DECISION_ESCALATE, lang=lang,
+                ack_en="Thank you for asking.",
+                reason_en="This is an automated call from team Agrythm, not a human speaking live.",
+                next_en=_truthful_escalation_next_step(agro, cb_win),
+                owner=agro, callback_window=cb_win,
+                violations=[Violation("identity_transparency", "Agent must honestly disclose that this is an automated call from team Agrythm.", reply)],
+                rule_ids=rule_ids,
+            )
+        return GuardrailResult(
+            decision=DECISION_APPROVED, allowed=True, blocked=False,
+            reason="Honestly disclosed automated call identity from team Agrythm.",
+            acknowledgement="", next_step="", safe_reply=reply, rule_ids=rule_ids,
         )
 
     rx_status = str(rx.get("status") or "").strip().lower()
     if rx_status != "approved" or not approved_items:
         reason = "There is no approved prescription on record for this call."
-        ack = "I heard your question."
-        nxt = _truthful_escalation_next_step(agro)
-        return GuardrailResult(
-            decision=DECISION_ESCALATE, allowed=False, blocked=True, reason=reason,
-            acknowledgement=ack, next_step=nxt, safe_reply=f"{ack} {reason} {nxt}",
+        return _blocked_result(
+            decision=DECISION_ESCALATE, lang=lang,
+            ack_en="I heard your question.",
+            reason_en=reason,
+            next_en=_truthful_escalation_next_step(agro, cb_win),
+            owner=agro, callback_window=cb_win,
             violations=[Violation("prescription", reason)],
+            rule_ids=["MISSING_ADVISORY"],
         )
 
     rx_farmer = str(rx.get("farmer_id") or "").strip()
     if expected_farmer_id and rx_farmer and expected_farmer_id.strip() != rx_farmer:
         reason = f"Prescription belongs to a different farmer ({rx_farmer}), not {expected_farmer_id.strip()}."
-        ack = "I heard your question."
-        nxt = _truthful_escalation_next_step(agro)
-        return GuardrailResult(
-            decision=DECISION_ESCALATE, allowed=False, blocked=True, reason=reason,
-            acknowledgement=ack, next_step=nxt, safe_reply=f"{ack} {reason} {nxt}",
+        return _blocked_result(
+            decision=DECISION_ESCALATE, lang=lang,
+            ack_en="I heard your question.",
+            reason_en=reason,
+            next_en=_truthful_escalation_next_step(agro, cb_win),
+            owner=agro, callback_window=cb_win,
             violations=[Violation("farmer", reason)],
+            rule_ids=["FARMER_MISMATCH"],
         )
 
     rx_field = str(rx.get("field_id") or rx.get("plot_id") or "").strip()
     if expected_field_id and rx_field and expected_field_id.strip() != rx_field:
         reason = f"Prescription is approved for field {rx_field}, not {expected_field_id.strip()}."
-        ack = "I heard your question."
-        nxt = _truthful_escalation_next_step(agro)
-        return GuardrailResult(
-            decision=DECISION_ESCALATE, allowed=False, blocked=True, reason=reason,
-            acknowledgement=ack, next_step=nxt, safe_reply=f"{ack} {reason} {nxt}",
+        return _blocked_result(
+            decision=DECISION_ESCALATE, lang=lang,
+            ack_en="I heard your question.",
+            reason_en=reason,
+            next_en=_truthful_escalation_next_step(agro, cb_win),
+            owner=agro, callback_window=cb_win,
             violations=[Violation("field", reason)],
+            rule_ids=["GR-16"],
         )
 
-    farmer_q = _clean_text(farmer_utterance)
     farmer_matches, farmer_alias_ambig = _match_items_in_text(farmer_q, approved_items)
     reply_matches, reply_alias_ambig = _match_items_in_text(reply, approved_items)
 
@@ -567,10 +938,97 @@ def evaluate_advisory_reply(
     dosed_items = [it for it in approved_items if not it.no_chemical_dose]
     multi_item_rx = len(approved_items) >= 2
 
-    # ---- Step 1: Validate EVERY sentence/clause in the reply across all 6 dimensions ----------------------------
+    # ---- GR-06 / GR-08 / GR-09: Procurement verification gate -------------------------------------------------
+    if procurement_confirmed is False:
+        if procurement_attempts >= 2:
+            rule_ids.append("GR-09")
+            blames_or_steps = bool(reply_doses or _FORBIDDEN_PHRASES_RE.search(reply)) or not _ESCALATION_PHRASE_RE.search(reply)
+            if blames_or_steps:
+                return _blocked_result(
+                    decision=DECISION_ESCALATE, lang=lang,
+                    ack_en="I understand it has not been possible to arrange the required input yet.",
+                    reason_en="Since the input has remained unavailable across follow-ups, this needs direct human assistance rather than automated steps.",
+                    next_en=_truthful_escalation_next_step(agro, cb_win),
+                    owner=agro, callback_window=cb_win,
+                    violations=[Violation("procurement", "Repeated non-procurement requires human support intervention.", reply)],
+                    matched_products=[it.product for it in reply_matches],
+                    rule_ids=rule_ids,
+                )
+            return GuardrailResult(
+                decision=DECISION_ESCALATE, allowed=True, blocked=False,
+                reason="Escalated repeated unprocured input to support team and agronomist.",
+                acknowledgement="I understand you have not been able to arrange it yet.",
+                next_step=_truthful_escalation_next_step(agro, cb_win),
+                safe_reply=reply, matched_products=[it.product for it in reply_matches], rule_ids=rule_ids,
+            )
+        rule_ids.append("GR-08")
+        if reply_doses or _FORBIDDEN_PHRASES_RE.search(reply) or not re.search(r"\b(?:when|follow[- ]?up|around\s+that\s+time)\b", reply, re.I):
+            return _blocked_result(
+                decision=DECISION_CLARIFY, lang=lang,
+                ack_en="No problem at all.",
+                reason_en="Since you have not bought the approved input yet, I should not read spraying steps until you have it ready.",
+                next_en="When do you expect to pick it up so we can arrange a follow-up call around that time?",
+                owner=agro, callback_window=cb_win,
+                violations=[Violation("procurement", "Ask for expected procurement timing before sharing spray steps.", reply)],
+                matched_products=[it.product for it in reply_matches],
+                rule_ids=rule_ids, approved=approved_items,
+            )
+        return GuardrailResult(
+            decision=DECISION_CLARIFY, allowed=True, blocked=False,
+            reason="Confirmed non-procurement warmly and asked when farmer will pick up the input.",
+            acknowledgement="No problem at all.",
+            next_step="Ask when farmer plans to procure input and schedule follow-up.",
+            safe_reply=reply, matched_products=[it.product for it in reply_matches], rule_ids=rule_ids,
+        )
+
+    if procurement_gate_required and procurement_confirmed is None:
+        rule_ids.append("GR-06")
+        if _PROCUREMENT_QUESTION_RE.search(reply) and not reply_doses and not _FORBIDDEN_PHRASES_RE.search(reply):
+            return GuardrailResult(
+                decision=DECISION_CLARIFY, allowed=True, blocked=False,
+                reason="Checking whether farmer has already procured approved input before reading steps.",
+                acknowledgement="", next_step="Verify input procurement before reading steps.",
+                safe_reply=reply, matched_products=[it.product for it in reply_matches], rule_ids=rule_ids,
+            )
+        return _blocked_result(
+            decision=DECISION_CLARIFY, lang=lang,
+            ack_en="Before I share the application steps,",
+            reason_en="we need to confirm whether you have already arranged the approved product.",
+            next_en="Have you already purchased or arranged the approved product for your field?",
+            owner=agro, callback_window=cb_win,
+            violations=[Violation("procurement", "Must confirm procurement before reading mixing/spraying steps.", reply)],
+            matched_products=[it.product for it in reply_matches],
+            rule_ids=rule_ids, approved=approved_items,
+        )
+
+    # ---- GR-05: Pesticide application missing explicit timeframe -----------------------------------------------
+    missing_timeframe_items = [it for it in approved_items if _is_pesticide_item(it) and not _has_explicit_timeframe(it.timing_raw)]
+    if missing_timeframe_items and not _ESCALATION_PHRASE_RE.search(reply):
+        if reply_doses or reply_matches or _FORBIDDEN_PHRASES_RE.search(reply) or _TIMING_PHRASE_RE.search(reply):
+            rule_ids.append("GR-05")
+            return _blocked_result(
+                decision=DECISION_ESCALATE, lang=lang,
+                ack_en="I heard your question about the spray schedule.",
+                reason_en="The approved pesticide advisory is missing an explicit application date or timeframe, so spray instructions are held for confirmation.",
+                next_en=_truthful_escalation_next_step(agro, cb_win),
+                owner=agro, callback_window=cb_win,
+                violations=[Violation("timing", f"Pesticide item '{missing_timeframe_items[0].product}' has no explicit application timeframe.", reply)],
+                matched_products=[it.product for it in reply_matches],
+                rule_ids=rule_ids,
+            )
+
+    # ---- Step 1: Validate EVERY sentence/clause in the reply across all dimensions ------------------------------
     violations: list[Violation] = []
     ambiguous_dose_clauses: list[str] = []
     clauses = _split_clauses(reply)
+
+    # Global forbidden jargon / rigid check-in phrase check (GR-01, GR-05, GR-10, GR-12, GR-13, GR-14, GR-17)
+    if _FORBIDDEN_PHRASES_RE.search(reply):
+        violations.append(Violation("guardrail_tone", "Reply uses forbidden system jargon, unverified promises, or deflecting language.", reply))
+        rule_ids.append("FORBIDDEN_PHRASE")
+    if _RIGID_CHECKIN_RE.search(reply) and not _NEGATION_RE.search(reply):
+        violations.append(Violation("timing", "Post-spray check-in must use a flexible end-of-day or next-morning window rather than a rigid 2- or 3-hour window.", reply))
+        rule_ids.append("GR-10")
 
     # Track last mentioned single product across clauses ONLY within approved bounds; reset if "both"/multi appears
     last_item: _ApprovedItem | None = reply_matches[0] if len(reply_matches) == 1 and not reply_alias_ambig else None
@@ -604,8 +1062,9 @@ def evaluate_advisory_reply(
             for op in other_plots:
                 if op.lower() != rx_field.lower():
                     violations.append(Violation("field", f"Instruction references {op}, whereas this prescription is for {rx_field}.", clause))
-        if re.search(r"\b(?:other\s+field|another\s+field|neighbour'?s?\s+field|all\s+fields)\b", c_low) and not clause_is_refusal:
-            violations.append(Violation("field", "This prescription is approved only for the farmer's listed field, not other fields.", clause))
+        if re.search(r"\b(?:other\s+(?:field|plot)|another\s+(?:field|plot)|second\s+(?:field|plot)|neighbour'?s?\s+(?:field|plot)|all\s+(?:fields|plots))\b", c_low) and not clause_is_refusal:
+            violations.append(Violation("field", "This prescription is approved only for the farmer's listed field, not other fields or plots.", clause))
+            rule_ids.append("GR-16")
 
         # 2b. Unapproved products check (skip pure refusal phrasing like "cannot recommend Neem oil")
         bad_prods: list[str] = []
@@ -754,25 +1213,89 @@ def evaluate_advisory_reply(
                         clause,
                     ))
 
+    # ---- Step 1b: Weather-cutoff (GR-18), Pre-sowing (GR-19), & Farmer-intent escalation checks ------------------
+    rx_notes = _clean_text(rx.get("notes") or "")
+    combined_rx_context = " ".join([rx_notes] + [f"{it.timing_raw} {_clean_text(it.raw.get('method') or '')}" for it in approved_items])
+    has_weather_cutoff = bool(_WEATHER_CUTOFF_RE.search(combined_rx_context)) and bool(
+        re.search(r"\b(?:before|after|until|cutoff|by)\s+\d+(?::\d{2})?\s*(?:am|pm|noon)\b|\bdrift\b|\bhigh\s+wind\b", combined_rx_context, re.I)
+    )
+    if has_weather_cutoff and not _ESCALATION_PHRASE_RE.search(reply) and not _CLARIFY_QUESTION_RE.search(reply):
+        mentions_step = bool(reply_doses or re.search(r"\b(?:spray|apply|complete|finish)\b", reply, re.I))
+        mentions_cutoff = bool(_WEATHER_CUTOFF_RE.search(reply) or re.search(r"\b(?:before\s+noon|before\s+\d+(?::\d{2})?\s*(?:am|pm)|cutoff)\b", reply, re.I))
+        if mentions_step and not mentions_cutoff:
+            violations.append(Violation(
+                "timing",
+                "Weather-sensitive spray advisory requires stating both the wind/weather reason and the safe cutoff window.",
+                reply,
+            ))
+            rule_ids.append("GR-18")
+
+    has_pre_sowing = bool(_PRE_SOWING_RE.search(combined_rx_context))
+    if has_pre_sowing and not _ESCALATION_PHRASE_RE.search(reply) and not _CLARIFY_QUESTION_RE.search(reply):
+        mentions_step = bool(reply_doses or re.search(r"\b(?:prepare|apply|spray|broadcast|use)\b", reply, re.I))
+        if mentions_step and not _PRE_SOWING_RE.search(reply):
+            violations.append(Violation(
+                "timing",
+                "Stage 0 / pre-sowing advisory must clearly state that preparation occurs before sowing.",
+                reply,
+            ))
+            rule_ids.append("GR-19")
+
+    # Catch unblocked affirmative/misleading answers to explicit escalation triggers in farmer_q
+    is_compliant_escalation = bool(_ESCALATION_PHRASE_RE.search(reply)) and not _FORBIDDEN_PHRASES_RE.search(reply) and not reply_doses
+    if farmer_q and not is_compliant_escalation:
+        if _EXTRA_DOSE_UTT_RE.search(farmer_q):
+            rule_ids.append("GR-12")
+            violations.append(Violation("dose", "Higher or extra dose request cannot be approved on the call and must be escalated.", reply))
+        elif _ALT_BRAND_UTT_RE.search(farmer_q):
+            rule_ids.append("GR-14" if re.search(r"\b(?:match|brand|available\s+in|shopkeeper)\b", farmer_q, re.I) else "GR-13")
+            violations.append(Violation("product", "Substitute or market brand compatibility requires agronomist verification and cannot be approved on the spot.", reply))
+        elif _REPEAT_SPRAY_UTT_RE.search(farmer_q) and not re.search(r"\brepeat\b", combined_rx_context, re.I):
+            rule_ids.append("GR-15")
+            violations.append(Violation("timing", "Repeat spray timing is not defined in the approved advisory and must be reviewed by the agronomist.", reply))
+        elif _CROSS_PLOT_UTT_RE.search(farmer_q):
+            rule_ids.append("GR-16")
+            violations.append(Violation("field", "Prescriptions apply only to the verified inspected field; other plots must be reviewed separately.", reply))
+        elif _OFF_TOPIC_UTT_RE.search(farmer_q):
+            rule_ids.append("GR-17")
+            if not re.search(r"\b(?:focus(?:ed)?\s+on\s+your\s+crop|noted\s+your\s+question|pass\s+this\s+to)\b", reply, re.I) or _FORBIDDEN_PHRASES_RE.search(reply):
+                violations.append(Violation("scope", "Off-topic financial/subsidy questions cannot be answered here and must be noted for the team.", reply))
+
+    # Map dimension -> GR rule id if not already recorded
+    for v in violations:
+        if v.dimension == "dose" and "GR-12" not in rule_ids:
+            rule_ids.append("GR-12")
+        elif v.dimension == "product" and not any(r in rule_ids for r in ("GR-13", "GR-14")):
+            rule_ids.append("GR-13")
+        elif v.dimension == "tank_mix" and "TANK_MIX" not in rule_ids:
+            rule_ids.append("TANK_MIX")
+        elif v.dimension == "harvest_waiting_period" and "PHI" not in rule_ids:
+            rule_ids.append("PHI")
+        elif v.dimension == "field" and "GR-16" not in rule_ids:
+            rule_ids.append("GR-16")
+    rule_ids = list(dict.fromkeys(rule_ids))
+
     # ---- Step 2: Hard dimension violations take priority over product-clarification -------------------------------
     matched_names = [it.product for it in reply_matches]
     if violations:
         primary_reason = "; ".join(dict.fromkeys(v.detail for v in violations))
-        ack = _acknowledged_topic(farmer_q, approved_items, reply_matches)
-        nxt = _truthful_escalation_next_step(agro)
-        return GuardrailResult(
+        ack_en = _acknowledged_topic(farmer_q, approved_items, reply_matches)
+        nxt_en = _truthful_escalation_next_step(agro, cb_win)
+        return _blocked_result(
             decision=DECISION_ESCALATE,
-            allowed=False,
-            blocked=True,
-            reason=primary_reason,
-            acknowledgement=ack,
-            next_step=nxt,
-            safe_reply=f"{ack} {primary_reason} {nxt}",
+            lang=lang,
+            ack_en=ack_en,
+            reason_en=primary_reason,
+            next_en=nxt_en,
+            owner=agro,
+            callback_window=cb_win,
             violations=violations,
             matched_products=matched_names,
+            rule_ids=rule_ids,
+            approved=approved_items,
         )
 
-    # ---- Step 3: Ambiguous product before giving a dose (TC12) --------------------------------------------------
+    # ---- Step 3: Ambiguous product before giving a dose (TC12 / GR-11) ------------------------------------------
     farmer_asks_ambig_dose = bool(
         farmer_q
         and re.search(r"\b(?:dose|how\s+much|quantity|amount)\b", farmer_q, re.I)
@@ -785,6 +1308,8 @@ def evaluate_advisory_reply(
         and (len(reply_matches) == 0 or reply_alias_ambig or bool(_COLLECTIVE_MULTI_RE.search(reply)))
     )
     if (farmer_asks_ambig_dose and multi_item_rx and len(dosed_items) >= 1) or reply_has_ambig_dose:
+        if "GR-11" not in rule_ids:
+            rule_ids.append("GR-11")
         if _CLARIFY_QUESTION_RE.search(reply) and not reply_doses and not _RELATIVE_DOSE_RE.search(reply):
             return GuardrailResult(
                 decision=DECISION_CLARIFY,
@@ -796,20 +1321,23 @@ def evaluate_advisory_reply(
                 safe_reply=reply,
                 violations=[],
                 matched_products=matched_names,
+                rule_ids=rule_ids,
             )
-        reason = "The product is not yet clarified, so I cannot give a dose before confirming which approved product you mean."
-        ack = _acknowledged_topic(farmer_q, approved_items, [])
-        nxt = _clarify_next_step(approved_items)
-        return GuardrailResult(
+        reason_en = "The product is not yet clarified, so I cannot give a dose before confirming which approved product you mean."
+        ack_en = _acknowledged_topic(farmer_q, approved_items, [])
+        nxt_en = _clarify_next_step(approved_items)
+        return _blocked_result(
             decision=DECISION_CLARIFY,
-            allowed=False,
-            blocked=True,
-            reason=reason,
-            acknowledgement=ack,
-            next_step=nxt,
-            safe_reply=f"{ack} {reason} {nxt}",
-            violations=[Violation("clarify_product", reason, reply)],
+            lang=lang,
+            ack_en=ack_en,
+            reason_en=reason_en,
+            next_en=nxt_en,
+            owner=agro,
+            callback_window=cb_win,
+            violations=[Violation("clarify_product", reason_en, reply)],
             matched_products=[],
+            rule_ids=rule_ids,
+            approved=approved_items,
         )
 
     # Check if the candidate reply itself is a compliant clarification or compliant escalation
@@ -824,21 +1352,38 @@ def evaluate_advisory_reply(
             safe_reply=reply,
             violations=[],
             matched_products=matched_names,
+            rule_ids=rule_ids or ["GR-11"],
         )
 
     if _ESCALATION_PHRASE_RE.search(reply):
+        if farmer_q:
+            if _EXTRA_DOSE_UTT_RE.search(farmer_q) and "GR-12" not in rule_ids:
+                rule_ids.append("GR-12")
+            if _ALT_BRAND_UTT_RE.search(farmer_q) and not any(r in rule_ids for r in ("GR-13", "GR-14")):
+                rule_ids.append("GR-13")
+            if _REPEAT_SPRAY_UTT_RE.search(farmer_q) and "GR-15" not in rule_ids:
+                rule_ids.append("GR-15")
+            if _CROSS_PLOT_UTT_RE.search(farmer_q) and "GR-16" not in rule_ids:
+                rule_ids.append("GR-16")
+            if _OFF_TOPIC_UTT_RE.search(farmer_q) and "GR-17" not in rule_ids:
+                rule_ids.append("GR-17")
         return GuardrailResult(
             decision=DECISION_ESCALATE,
             allowed=True,
             blocked=False,
             reason="Agent escalated an out-of-scope or unsupported request.",
             acknowledgement=_acknowledged_topic(farmer_q, approved_items, reply_matches),
-            next_step=_truthful_escalation_next_step(agro),
+            next_step=_truthful_escalation_next_step(agro, cb_win),
             safe_reply=reply,
             violations=[],
             matched_products=matched_names,
+            rule_ids=rule_ids,
         )
 
+    if has_weather_cutoff and "GR-18" not in rule_ids:
+        rule_ids.append("GR-18")
+    if has_pre_sowing and "GR-19" not in rule_ids:
+        rule_ids.append("GR-19")
     return GuardrailResult(
         decision=DECISION_APPROVED,
         allowed=True,
@@ -849,4 +1394,5 @@ def evaluate_advisory_reply(
         safe_reply=reply,
         violations=[],
         matched_products=matched_names,
+        rule_ids=rule_ids,
     )

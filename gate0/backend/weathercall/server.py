@@ -33,6 +33,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -114,7 +115,7 @@ def trust_ai_directory_rows(summaries: list[dict], own_ids: set[str]) -> list[di
 _VISIT_LABEL = {"visit_completed": "Visit acknowledgement call", "prescription_approved": "Advisory call"}
 
 
-def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
+def visit_call_rows(calls: list[dict], summaries: list[dict], today_date: str = "") -> list[dict]:
     """The visit acknowledgement and advisory calls (Trust AI loop) as Call Logs rows, next to the weather calls. The
     status is the dashboard's usual word; the disposition shows the standard outcome and the next action. Phone masked."""
     who = {f["farmer_id"]: f for f in summaries}
@@ -149,7 +150,8 @@ def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
             "weather_temp": None, "callback_requested_text": c.get("callback_time") or "", "transcript": [],
             "attempts_log": [], "is_test": False, "direction": "outgoing", "agronomist": c.get("agronomist") or "",
             "farmer_issue": c.get("farmer_issue") or "", "written_back": c.get("written_back") or "",
-            "is_today": False, "messages_sent": 0})
+            "attempt_id": c.get("call_id") or "",
+            "is_today": bool(today_date and day == today_date), "messages_sent": 0})
     return out
 
 
@@ -172,6 +174,8 @@ def make_handler(
     # not in the dashboard's own database (run_demo keeps its call records in a local file, the farmer tables in Supabase)
     farm_reader = FarmDataReader(farm_target or service.db_path, include_demo=True)
     farm_reader.prepare()                                # creates any missing farmer table (ACK-104)
+    if service.state_store.farm_reader is None:
+        service.state_store.farm_reader = farm_reader
     def trust_ai_options(fid: str) -> dict:
         """What the Call chooser offers a Trust AI farmer besides the weather call: each call, why it cannot be placed
         (if so), what it is about, and when it was last completed for that same visit or prescription."""
@@ -283,6 +287,17 @@ def make_handler(
             self._send(401, {"error": "unauthorized"})
             return True
 
+        def _send_audio(self, data: bytes, filename: str = "recording.wav") -> None:
+            safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", filename or "recording.wav")
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", f'inline; filename="{safe_name}"')
+            self.send_header("Cache-Control", "no-store")
+            self._cors()
+            self.end_headers()
+            self.wfile.write(data)
+
         def _send(self, code: int, body) -> None:
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
@@ -327,8 +342,9 @@ def make_handler(
                         return self._send(404, {"error": "Visit call not found"})
                     return self._send(200, visits.advisory_decisions(eid))
                 if path == "/api/calls":
-                    calls = service.calls() + visit_call_rows(visits.calls(500), farm_reader.summaries())
-                    calls.sort(key=lambda c: c.get("created_at") or "", reverse=True)
+                    today_iso = service._now().date().isoformat()
+                    calls = service.calls() + visit_call_rows(visits.calls(500), farm_reader.summaries(), today_date=today_iso)
+                    calls.sort(key=lambda c: ((c.get("call_date") or (c.get("created_at") or "")[:10]), c.get("created_at") or ""), reverse=True)
                     limit = int(q["limit"][0]) if "limit" in q else None
                     return self._send(200, calls[:limit] if limit else calls)
                 if path == "/api/cases":
@@ -354,6 +370,31 @@ def make_handler(
                     return self._send(200, c) if c else self._send(404, {"error": "Case not found"})
                 if path.startswith("/api/calls/") and path.endswith("/translation"):
                     return self._send(200, service.transcript_english(urllib.parse.unquote(path[len("/api/calls/"):-len("/translation")])))
+                if path.startswith("/api/calls/") and path.endswith("/recording"):
+                    cid = urllib.parse.unquote(path[len("/api/calls/"):-len("/recording")])
+                    call = service.call(cid)
+                    dialler = service.dialler
+                    if call is None:
+                        call = next((c for c in visit_call_rows(visits.calls(500), farm_reader.summaries())
+                                     if c["call_id"] == cid), None)
+                        dialler = visits.dialler
+                    if call is None:
+                        return self._send(404, {"error": "Call not found", "available": False})
+                    attempt_id = str(call.get("attempt_id") or "").strip()
+                    if not attempt_id:
+                        return self._send(200, {"available": False, "reason": "No recording is available because this call did not connect."})
+                    fetch_rec = getattr(dialler, "recording", None)
+                    if not callable(fetch_rec):
+                        return self._send(200, {"available": False, "reason": "Call recording is not supported by the active telephony mode."})
+                    try:
+                        audio_bytes = fetch_rec(attempt_id)
+                    except Exception:
+                        return self._send(502, {"available": False, "reason": "Could not fetch recording from telephony provider."})
+                    if audio_bytes:
+                        return self._send_audio(audio_bytes, f"{cid}.wav")
+                    is_sim = (not getattr(dialler, "live", False)) or attempt_id.startswith("SIM-") or "simulated" in str(call.get("note") or "").lower()
+                    reason = "Simulated call — no live audio recording." if is_sim else "No recording available for this call."
+                    return self._send(200, {"available": False, "reason": reason})
                 if path.startswith("/api/calls/"):
                     cid = urllib.parse.unquote(path[len("/api/calls/"):])
                     call = service.call(cid) or next((c for c in visit_call_rows(visits.calls(500), farm_reader.summaries())
@@ -473,6 +514,16 @@ def make_handler(
                         field_id=str(fields.get("field_id") or ""),
                         idempotency_key=str(fields.get("idempotency_key") or ""),
                         call_id=str(fields.get("call_id") or ""),
+                        language=str(fields.get("language") or ""),
+                        registered_caller=fields["registered_caller"] if isinstance(fields.get("registered_caller"), bool) else True,
+                        alternate_phone_verified=fields.get("alternate_phone_verified") if isinstance(fields.get("alternate_phone_verified"), bool) else None,
+                        third_party_caller=bool(fields.get("third_party_caller")),
+                        farmer_absent_at_visit=bool(fields.get("farmer_absent_at_visit")),
+                        procurement_confirmed=fields.get("procurement_confirmed") if isinstance(fields.get("procurement_confirmed"), bool) else None,
+                        procurement_attempts=int(fields.get("procurement_attempts") or 0),
+                        procurement_gate_required=bool(fields.get("procurement_gate_required")),
+                        callback_window=str(fields.get("callback_window") or ""),
+                        owner_name=str(fields.get("owner_name") or ""),
                     )
                     return self._send(200, ans)
                 if path == "/api/auth/login":

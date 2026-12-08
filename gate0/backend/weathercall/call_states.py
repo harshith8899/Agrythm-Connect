@@ -294,7 +294,7 @@ class CallStateStore:
             except OperationalError:
                 pass
 
-        if escalation_kind == "agronomy" and agro:
+        if agro:
             return agro, "agronomist", f"Auto-assigned to farmer's agronomist ({agro})"
 
         if _table_exists(self.db, "dash_settings"):
@@ -1319,6 +1319,34 @@ class CallStateStore:
         "last_event_id, last_event_ts, last_attempt_no, migration_flag, created_at, updated_at"
     )
 
+    def _advisory_escalation_map(self, case_id: str | None = None) -> dict[str, list[dict]]:
+        if not _table_exists(self.db, "advisory_escalations"):
+            return {}
+        cols = (
+            "escalation_id", "case_id", "event_id", "decision_id", "idempotency_key",
+            "guardrail_decision", "rule_ids", "reason", "farmer_question", "call_id",
+            "transcript_ref", "farmer_id", "field_id", "farm_context",
+            "assigned_owner", "assigned_role", "alert_sent", "email_status", "post_call_audit", "created_at",
+        )
+        sql = f"SELECT {', '.join(cols)} FROM advisory_escalations"
+        params: tuple = ()
+        if case_id is not None:
+            sql += " WHERE case_id=?"
+            params = (case_id,)
+        sql += " ORDER BY escalation_id ASC"
+        out: dict[str, list[dict]] = {}
+        for row in self.db.execute(sql, params).fetchall():
+            item = dict(zip(cols, row))
+            item["alert_sent"] = bool(item["alert_sent"])
+            item["post_call_audit"] = bool(item["post_call_audit"])
+            for jkey in ("rule_ids", "farm_context"):
+                try:
+                    item[jkey] = json.loads(item[jkey] or ("[]" if jkey == "rule_ids" else "{}"))
+                except (ValueError, TypeError):
+                    item[jkey] = [] if jkey == "rule_ids" else {}
+            out.setdefault(item["case_id"], []).append(item)
+        return out
+
     def get_case(self, case_id: str) -> dict | None:
         with self.lock:
             row = self.db.execute(f"SELECT {self._CASE_COLS} FROM call_cases WHERE case_id=?", (case_id,)).fetchone()
@@ -1339,9 +1367,13 @@ class CallStateStore:
                     "FROM stop_call_requests WHERE case_id=? ORDER BY requested_at DESC LIMIT 1",
                     (case_id,),
                 ).fetchone()
+            esc_items = self._advisory_escalation_map(case_id).get(case_id, [])
         case["history"] = self.history(case_id)
         case["assignment_history"] = self.assignment_history(case_id)
         case["linked_callbacks"] = linked
+        case["advisory_escalations"] = esc_items
+        if esc_items:
+            case["escalation_detail"] = esc_items[-1]
         if sr:
             case["stop_request"] = dict(
                 zip(
@@ -1451,6 +1483,7 @@ class CallStateStore:
                         farmer_names.setdefault(fid, name or f"Farmer {fid}")
                 except OperationalError:
                     pass
+            esc_map = self._advisory_escalation_map()
         if self.farm_reader is not None:
             try:
                 for row in (self.farm_reader.summaries() or ()):
@@ -1463,6 +1496,10 @@ class CallStateStore:
             c["outcome"] = outcomes_map.get(c["case_id"]) or ""
             c["farmer_name"] = farmer_names.get(c["farmer_id"], f"Farmer {c['farmer_id']}")
             c["stop_request_status"] = stop_map.get(c["case_id"], "")
+            esc_items = esc_map.get(c["case_id"], [])
+            if esc_items:
+                c["advisory_escalations"] = esc_items
+                c["escalation_detail"] = esc_items[-1]
         return cases
 
 

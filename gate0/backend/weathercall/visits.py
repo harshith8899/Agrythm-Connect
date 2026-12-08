@@ -97,6 +97,29 @@ CREATE TABLE IF NOT EXISTS advisory_decisions(
   created_at TEXT NOT NULL,
   UNIQUE(event_id, turn_no),
   UNIQUE(event_id, idempotency_key));
+-- ACK-91 escalated advisory cases: exact farmer question, call & transcript refs, plot context, owner & alert state
+CREATE TABLE IF NOT EXISTS advisory_escalations(
+  escalation_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  case_id TEXT NOT NULL,
+  event_id TEXT NOT NULL,
+  decision_id INT,
+  idempotency_key TEXT NOT NULL,
+  guardrail_decision TEXT NOT NULL,
+  rule_ids TEXT,
+  reason TEXT NOT NULL,
+  farmer_question TEXT NOT NULL,
+  call_id TEXT,
+  transcript_ref TEXT,
+  farmer_id TEXT NOT NULL,
+  field_id TEXT,
+  farm_context TEXT,
+  assigned_owner TEXT,
+  assigned_role TEXT,
+  alert_sent INT DEFAULT 0,
+  email_status TEXT DEFAULT '',
+  post_call_audit INT DEFAULT 0,
+  created_at TEXT NOT NULL,
+  UNIQUE(event_id, idempotency_key));
 """
 
 
@@ -290,7 +313,11 @@ class VisitCalls:
                 ctx = self.trust_ai.context(ev["farmer_id"])
             except Exception as exc:
                 self.state_store.transition(event_id, CallState.PROCESSING_FAILED, reason="context_fetch_failed", actor_id="system", actor_role="system")
-                self.state_store.route_to_awaiting_human(event_id, escalation_kind="ops", reason=f"Trust AI context failed: {type(exc).__name__}")
+                self.state_store.route_to_awaiting_human(
+                    event_id, escalation_kind="ops",
+                    agronomist_hint=ev.get("agronomist") or "",
+                    reason=f"Trust AI context failed: {type(exc).__name__}",
+                )
                 return self._finish(ev, "failed", UNRESOLVED, f"Could not read the farmer's context ({getattr(exc, 'safe_text', type(exc).__name__)})",
                                     write_back=False)
             self._update(event_id, farmer_name=ctx["name"][:80])
@@ -320,7 +347,11 @@ class VisitCalls:
                 res = dialler.place(phone, _LANG_NAMES[language], variables)
             except Exception as exc:
                 self.state_store.transition(event_id, CallState.PROCESSING_FAILED, reason=f"provider_call_failed: {type(exc).__name__}", actor_id="system", actor_role="telephony")
-                self.state_store.route_to_awaiting_human(event_id, escalation_kind="ops", reason=f"Visit call failed: {type(exc).__name__}")
+                self.state_store.route_to_awaiting_human(
+                    event_id, escalation_kind="ops",
+                    agronomist_hint=ev.get("agronomist") or ctx.get("agronomist") or "",
+                    reason=f"Visit call failed: {type(exc).__name__}",
+                )
                 return self._finish(ev, "failed", UNRESOLVED, f"The call could not be placed ({type(exc).__name__})")
             out = {}
             if res.status is AttemptStatus.ANSWERED:
@@ -355,6 +386,31 @@ class VisitCalls:
                         agronomist_hint=ev.get("agronomist") or ctx.get("agronomist") or "",
                         reason=scrub(str(out.get("farmer_issue") or "Farmer reported crop issue"))[:300],
                     )
+                    self._record_ack91_escalation(
+                        event_id=event_id,
+                        case_id=event_id,
+                        decision_id=None,
+                        idempotency_key=f"postcall-issue-{event_id}",
+                        guardrail_decision="Escalate",
+                        rule_ids=["FARMER_ISSUE"],
+                        reason=scrub(str(out.get("farmer_issue") or "Farmer reported crop issue"))[:500],
+                        farmer_question=scrub(str(out.get("farmer_issue") or ""))[:1000],
+                        call_id=res.provider_call_id or "",
+                        transcript=transcript,
+                        farmer_id=ev["farmer_id"],
+                        field_id=str(ctx.get("field_id") or ""),
+                        farm_context={
+                            "cycle_id": ev.get("cycle_id") or "",
+                            "visit_id": ev.get("visit_id") or "",
+                            "field_id": ctx.get("field_id") or "",
+                            "crop": ctx.get("crop") or "",
+                            "village": ctx.get("village") or ctx.get("district") or "",
+                            "prescription_id": ctx.get("prescription_id") or "",
+                        },
+                        agronomist_hint=ev.get("agronomist") or ctx.get("agronomist") or "",
+                        farmer_name=ctx.get("name") or "",
+                        post_call_audit=True,
+                    )
                 elif str(out.get("callback_time") or "").strip():
                     cb_time = str(out.get("callback_time") or "").strip()[:20]
                     self.state_store.create_callback_case(
@@ -384,20 +440,28 @@ class VisitCalls:
                     actor_id="system", actor_role="telephony", event_source="visit_calls",
                 )
                 self.state_store.route_to_awaiting_human(
-                    event_id, escalation_kind="ops", reason=f"Visit call failed: {res.error or 'provider_error'}",
+                    event_id, escalation_kind="ops",
+                    agronomist_hint=ev.get("agronomist") or ctx.get("agronomist") or "",
+                    reason=f"Visit call failed: {res.error or 'provider_error'}",
                 )
             else:
                 self.state_store.transition(
                     event_id, CallState.NO_ANSWER, reason=f"visit_{res.status.value}",
                     actor_id="system", actor_role="telephony", event_source="visit_calls",
                 )
+            if res.status is AttemptStatus.ANSWERED and call_type == PRESCRIPTION and transcript and outcome != ESCALATION:
+                self._audit_completed_transcript(event_id, ev, ctx, res.provider_call_id or "", transcript)
             return self._finish(ev, status, outcome, next_action, error=res.error)
         except Exception as exc:                            # a bug must not leave the row stuck at 'calling'
             try:
                 c = self.state_store.get_case(event_id)
                 if c and c["call_state"] in (CallState.CALLING.value, CallState.CONNECTED.value, CallState.SCHEDULED.value):
                     self.state_store.transition(event_id, CallState.PROCESSING_FAILED, reason=f"visit_exception: {type(exc).__name__}", actor_id="system", actor_role="system")
-                    self.state_store.route_to_awaiting_human(event_id, escalation_kind="ops", reason=f"Visit processing error: {type(exc).__name__}")
+                    self.state_store.route_to_awaiting_human(
+                        event_id, escalation_kind="ops",
+                        agronomist_hint=ev.get("agronomist") or "",
+                        reason=f"Visit processing error: {type(exc).__name__}",
+                    )
             except Exception:
                 pass
             return self._finish(ev, "failed", UNRESOLVED, f"Processing failed ({type(exc).__name__})", write_back=False)
@@ -494,6 +558,295 @@ class VisitCalls:
             ).fetchall()
         return [self._decision_row(r) for r in rows]
 
+    def _escalation_row(self, r) -> dict:
+        cols = (
+            "escalation_id", "case_id", "event_id", "decision_id", "idempotency_key",
+            "guardrail_decision", "rule_ids", "reason", "farmer_question", "call_id",
+            "transcript_ref", "farmer_id", "field_id", "farm_context",
+            "assigned_owner", "assigned_role", "alert_sent", "email_status",
+            "post_call_audit", "created_at",
+        )
+        d = dict(zip(cols, r))
+        d["alert_sent"] = bool(d["alert_sent"])
+        d["post_call_audit"] = bool(d["post_call_audit"])
+        for k, default in (("rule_ids", "[]"), ("farm_context", "{}")):
+            try:
+                d[k] = json.loads(d[k] or default)
+            except (ValueError, TypeError):
+                d[k] = [] if default == "[]" else {}
+        return d
+
+    def _route_escalation_case(
+        self,
+        *,
+        event_id: str,
+        turn_no: int,
+        farmer_id: str,
+        agronomist_hint: str,
+        reason: str,
+        idempotency_key: str,
+        now: str,
+    ) -> tuple[str, str, str]:
+        """Ensure an ACK-91 case enters S11 -> S12 Awaiting Human cleanly without duplicating or breaking outcomes."""
+        parent = self.state_store.get_case(event_id)
+        parent_state = parent["call_state"] if parent else ""
+        if parent and parent_state in (
+            CallState.SCHEDULED.value,
+            CallState.CALLING.value,
+            CallState.CONNECTED.value,
+            CallState.CLARIFICATION_REQUIRED.value,
+            CallState.HUMAN_ESCALATION.value,
+            CallState.AWAITING_HUMAN.value,
+        ):
+            case_id = event_id
+        else:
+            esc_cid = f"ESC-{event_id}"
+            existing_esc = self.state_store.get_case(esc_cid)
+            if existing_esc and existing_esc["call_state"] in (CallState.RESOLVED.value, CallState.CLOSED.value):
+                esc_cid = f"ESC-{event_id}-T{turn_no}"
+            self.state_store.ensure_case(
+                esc_cid,
+                source_table="advisory_escalations",
+                farmer_id=farmer_id,
+                call_date=now[:10],
+                parent_case_id=event_id,
+                record_kind="advisory_escalation",
+                initial_state=CallState.CONNECTED,
+                reason=reason[:200] or "advisory_guardrail_escalated",
+                actor_id="system",
+                actor_role="agent",
+                event_source="advisory_guardrail",
+                correlation_id=event_id,
+            )
+            case_id = esc_cid
+
+        cur = self.state_store.get_case(case_id)
+        cur_state = cur["call_state"] if cur else ""
+        prov_id = f"ack91:{event_id}:{idempotency_key}"[:120]
+        if cur_state == CallState.SCHEDULED.value:
+            self.state_store.transition(
+                case_id, CallState.CONNECTED, reason="inbound_matched",
+                actor_id="system", actor_role="system", event_source="advisory_guardrail",
+            )
+            cur_state = CallState.CONNECTED.value
+        elif cur_state == CallState.CALLING.value:
+            self.state_store.transition(
+                case_id, CallState.CONNECTED, reason="farmer_answered",
+                actor_id="system", actor_role="telephony", event_source="advisory_guardrail",
+            )
+            cur_state = CallState.CONNECTED.value
+        if cur_state in (CallState.CONNECTED.value, CallState.CLARIFICATION_REQUIRED.value):
+            self.state_store.transition(
+                case_id,
+                CallState.HUMAN_ESCALATION,
+                reason=reason[:200] or "safety_gate_escalated",
+                actor_id="system",
+                actor_role="agent",
+                event_source="advisory_guardrail",
+                provider_event_id=f"{prov_id}:s11"[:120],
+            )
+            cur_state = CallState.HUMAN_ESCALATION.value
+        if cur_state == CallState.HUMAN_ESCALATION.value:
+            self.state_store.route_to_awaiting_human(
+                case_id,
+                escalation_kind="agronomy",
+                agronomist_hint=agronomist_hint,
+                reason=reason[:300] or "Advisory guardrail escalation",
+                actor_id="system",
+                actor_role="agent",
+                event_source="advisory_guardrail",
+                provider_event_id=f"{prov_id}:s12"[:120],
+            )
+        final_case = self.state_store.get_case(case_id) or {}
+        return case_id, final_case.get("assigned_owner", ""), final_case.get("assigned_role", "")
+
+    def _record_ack91_escalation(
+        self,
+        *,
+        event_id: str,
+        case_id: str | None = None,
+        decision_id: int | None,
+        idempotency_key: str,
+        guardrail_decision: str,
+        rule_ids: list[str],
+        reason: str,
+        farmer_question: str,
+        call_id: str,
+        transcript: list | str,
+        farmer_id: str,
+        field_id: str,
+        farm_context: dict,
+        agronomist_hint: str,
+        farmer_name: str = "",
+        turn_no: int = 1,
+        post_call_audit: bool = False,
+    ) -> dict:
+        """Persist ACK-91 escalation idempotently, route owner, and dispatch configured alerts once."""
+        idem = str(idempotency_key or "").strip()[:120] or f"esc-{turn_no}"
+        esc_cols = (
+            "escalation_id, case_id, event_id, decision_id, idempotency_key, "
+            "guardrail_decision, rule_ids, reason, farmer_question, call_id, "
+            "transcript_ref, farmer_id, field_id, farm_context, "
+            "assigned_owner, assigned_role, alert_sent, email_status, post_call_audit, created_at"
+        )
+        with self.lock:
+            existing = self.db.execute(
+                f"SELECT {esc_cols} FROM advisory_escalations WHERE event_id=? AND idempotency_key=?",
+                (event_id, idem),
+            ).fetchone()
+        if existing:
+            return {**self._escalation_row(existing), "duplicate": True}
+
+        now = self._now().isoformat(timespec="seconds")
+        target_case = case_id
+        if target_case:
+            assigned_case = self.state_store.get_case(target_case) or {}
+            owner = assigned_case.get("assigned_owner", "")
+            role = assigned_case.get("assigned_role", "")
+        else:
+            target_case, owner, role = self._route_escalation_case(
+                event_id=event_id,
+                turn_no=turn_no,
+                farmer_id=farmer_id,
+                agronomist_hint=agronomist_hint,
+                reason=reason,
+                idempotency_key=idem,
+                now=now,
+            )
+
+        transcript_ref = f"/api/calls/{call_id}" if call_id else f"/api/visit-calls/{event_id}"
+        if isinstance(transcript, list) and transcript:
+            transcript_ref += f"#turns={len(transcript)}"
+        elif isinstance(transcript, str) and transcript.strip():
+            transcript_ref += f"#turn={turn_no}"
+
+        alert_sent = 0
+        email_status = "skipped: mail_test_to not set"
+        who = farmer_name or farmer_id
+        owner_tag = owner or "Unassigned Ops"
+        alert_text = f"Advisory escalation ({target_case}) for {who} [{field_id or 'plot'} -> {owner_tag}]: {reason[:160]}"
+        if hasattr(self._service, "_alert"):
+            self._service._alert("advisory_escalation", farmer_id, alert_text)
+            alert_sent = 1
+        recipient = getattr(self._service, "mail_test_to", "")
+        mailer = getattr(self._service, "mailer", None)
+        if recipient and mailer is not None:
+            subj = f"[Agrythm Escalation {target_case}] {who} -> {owner_tag}"
+            body = (
+                f"Case ID: {target_case}\n"
+                f"Assigned Owner: {owner_tag} ({role or 'owner'})\n"
+                f"Farmer: {who} ({farmer_id})\n"
+                f"Field/Plot: {field_id or 'unspecified'}\n"
+                f"Call Ref: {call_id or event_id}\n"
+                f"Transcript Ref: {transcript_ref}\n"
+                f"Guardrail Rules: {', '.join(rule_ids) if rule_ids else guardrail_decision}\n"
+                f"Farmer Question: {farmer_question}\n"
+                f"Reason: {reason}\n"
+            )
+            html = f"<pre>{body}</pre>"
+            try:
+                mailer.send(recipient, subj, body, html)
+                email_status = "sent"
+            except Exception as exc:
+                email_status = f"failed: {getattr(exc, 'safe_text', type(exc).__name__)}"[:80]
+
+        with self.lock:
+            cur = self.db.execute(
+                "INSERT OR IGNORE INTO advisory_escalations("
+                "case_id, event_id, decision_id, idempotency_key, guardrail_decision, rule_ids, "
+                "reason, farmer_question, call_id, transcript_ref, farmer_id, field_id, farm_context, "
+                "assigned_owner, assigned_role, alert_sent, email_status, post_call_audit, created_at"
+                ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    target_case,
+                    event_id,
+                    decision_id,
+                    idem,
+                    guardrail_decision,
+                    json.dumps(rule_ids, ensure_ascii=False),
+                    reason[:1000],
+                    farmer_question[:1000],
+                    call_id[:120],
+                    transcript_ref[:300],
+                    farmer_id[:80],
+                    field_id[:80],
+                    json.dumps(farm_context, ensure_ascii=False),
+                    owner[:120],
+                    role[:60],
+                    alert_sent,
+                    email_status[:120],
+                    1 if post_call_audit else 0,
+                    now,
+                ),
+            )
+            inserted = cur.rowcount == 1
+            self.db.commit()
+            stored = self.db.execute(
+                f"SELECT {esc_cols} FROM advisory_escalations WHERE event_id=? AND idempotency_key=?",
+                (event_id, idem),
+            ).fetchone()
+        return {**self._escalation_row(stored), "duplicate": not inserted}
+
+    def _audit_completed_transcript(self, event_id: str, ev: dict, ctx: dict, call_id: str, transcript: list) -> None:
+        """Post-call audit fallback when telephony (Sarvam) spoke autonomously without pre-speech hooks."""
+        rx = {
+            "prescription_id": ctx.get("prescription_id") or "",
+            "status": ctx.get("prescription_status") or "",
+            "farmer_id": ctx.get("farmer_id") or ev["farmer_id"],
+            "field_id": ctx.get("field_id") or "",
+            "approved_by": ctx.get("prescription_approved_by") or ev["agronomist"] or ctx.get("agronomist") or "",
+            "notes": ctx.get("prescription_notes") or "",
+            "harvest_waiting_period": ctx.get("prescription_harvest_waiting_period") or "",
+            "items": ctx.get("prescription_items") or [],
+        }
+        last_farmer = ""
+        for idx, turn in enumerate(transcript, start=1):
+            if not isinstance(turn, dict):
+                continue
+            speaker = str(turn.get("speaker") or "").strip().lower()
+            text = str(turn.get("text") or "").strip()
+            if not text:
+                continue
+            if speaker in ("farmer", "user", "caller"):
+                last_farmer = text
+                continue
+            if speaker in ("agent", "bot", "assistant", "sarvam"):
+                res = evaluate_advisory_reply(
+                    text,
+                    rx,
+                    farmer_utterance=last_farmer,
+                    expected_farmer_id=ev["farmer_id"],
+                    expected_field_id=str(rx.get("field_id") or ""),
+                    agronomist_name=ev["agronomist"] or ctx.get("agronomist") or "",
+                )
+                if res.decision == "Escalate":
+                    self._record_ack91_escalation(
+                        event_id=event_id,
+                        decision_id=None,
+                        idempotency_key=f"postcall-audit-{event_id}-t{idx}",
+                        guardrail_decision=res.decision,
+                        rule_ids=res.rule_ids,
+                        reason=f"Post-call transcript audit: {res.reason}",
+                        farmer_question=last_farmer or text,
+                        call_id=call_id,
+                        transcript=transcript,
+                        farmer_id=ev["farmer_id"],
+                        field_id=str(rx.get("field_id") or ""),
+                        farm_context={
+                            "cycle_id": ev.get("cycle_id") or "",
+                            "visit_id": ev.get("visit_id") or "",
+                            "field_id": rx.get("field_id") or "",
+                            "crop": ctx.get("crop") or "",
+                            "village": ctx.get("village") or ctx.get("district") or "",
+                            "prescription_id": rx.get("prescription_id") or "",
+                        },
+                        agronomist_hint=ev.get("agronomist") or ctx.get("agronomist") or "",
+                        farmer_name=ctx.get("name") or "",
+                        turn_no=idx,
+                        post_call_audit=True,
+                    )
+                    break
+
     def evaluate_advisory_turn(
         self,
         event_id: str,
@@ -505,8 +858,22 @@ class VisitCalls:
         field_id: str = "",
         idempotency_key: str = "",
         call_id: str = "",
+        language: str = "",
+        registered_caller: bool = True,
+        alternate_phone_verified: bool | None = None,
+        third_party_caller: bool = False,
+        farmer_absent_at_visit: bool = False,
+        procurement_confirmed: bool | None = None,
+        procurement_attempts: int = 0,
+        procurement_gate_required: bool = False,
+        callback_window: str = "",
+        owner_name: str = "",
     ) -> dict:
         """Validate one proposed agent reply pre-speech and record Approved / Clarify / Escalate idempotently.
+
+        When the decision is Escalate, routes ACK-91 human escalation (S11 -> S12 Awaiting Human),
+        assigns an owner via existing routing, persists question/transcript/plot context idempotently,
+        and dispatches configured alerts.
 
         Note on live Sarvam boundary: Sarvam Samvaad outbound calls currently speak from initial
         agent_variables without invoking a pre-speech turn hook on Connect. This method enforces
@@ -518,7 +885,7 @@ class VisitCalls:
         idem = str(idempotency_key or "").strip()[:120] or f"turn-{turn_no}"
         with self.lock:
             ev_row = self.db.execute(
-                "SELECT event_id, farmer_id, cycle_id, visit_id, agronomist, event_type, call_id "
+                "SELECT event_id, farmer_id, cycle_id, visit_id, agronomist, event_type, call_id, farmer_name, transcript "
                 "FROM visit_calls WHERE event_id=?",
                 (event_id,),
             ).fetchone()
@@ -531,9 +898,25 @@ class VisitCalls:
                 (event_id, turn_no, idem),
             ).fetchone()
             if existing:
-                return {**self._decision_row(existing), "duplicate": True}
+                row_d = self._decision_row(existing)
+                esc_existing = self.db.execute(
+                    "SELECT escalation_id, case_id, event_id, decision_id, idempotency_key, "
+                    "guardrail_decision, rule_ids, reason, farmer_question, call_id, "
+                    "transcript_ref, farmer_id, field_id, farm_context, "
+                    "assigned_owner, assigned_role, alert_sent, email_status, post_call_audit, created_at "
+                    "FROM advisory_escalations WHERE event_id=? AND (idempotency_key=? OR decision_id=?)",
+                    (event_id, row_d["idempotency_key"], row_d["decision_id"]),
+                ).fetchone()
+                out = {**row_d, "duplicate": True}
+                if esc_existing:
+                    out["escalation"] = {**self._escalation_row(esc_existing), "duplicate": True}
+                return out
 
-        ev = dict(zip(("event_id", "farmer_id", "cycle_id", "visit_id", "agronomist", "event_type", "call_id"), ev_row))
+        ev = dict(zip(
+            ("event_id", "farmer_id", "cycle_id", "visit_id", "agronomist", "event_type", "call_id", "farmer_name", "transcript"),
+            ev_row,
+        ))
+        ctx: dict = {}
         if prescription is not None:
             rx = dict(prescription)
         elif self.trust_ai is not None:
@@ -555,13 +938,24 @@ class VisitCalls:
             rx = {}
 
         prior = self.advisory_decisions(event_id)
+        agro_hint = ev["agronomist"] or str(rx.get("approved_by") or "") or str(ctx.get("agronomist") or "")
         result = evaluate_advisory_reply(
             proposed_reply,
             rx,
             farmer_utterance=farmer_utterance,
             expected_farmer_id=ev["farmer_id"],
             expected_field_id=field_id or str(rx.get("field_id") or ""),
-            agronomist_name=ev["agronomist"] or str(rx.get("approved_by") or ""),
+            agronomist_name=agro_hint,
+            owner_name=owner_name,
+            callback_window=callback_window,
+            language=language or str(ctx.get("language") or "en"),
+            registered_caller=registered_caller,
+            alternate_phone_verified=alternate_phone_verified,
+            third_party_caller=third_party_caller,
+            farmer_absent_at_visit=farmer_absent_at_visit,
+            procurement_confirmed=procurement_confirmed,
+            procurement_attempts=procurement_attempts,
+            procurement_gate_required=procurement_gate_required,
             prior_decisions=prior,
         )
         now = self._now().isoformat(timespec="seconds")
@@ -590,7 +984,40 @@ class VisitCalls:
                 "FROM advisory_decisions WHERE event_id=? AND (turn_no=? OR idempotency_key=?)",
                 (event_id, turn_no, idem),
             ).fetchone()
-        return {**self._decision_row(stored), "duplicate": not inserted}
+        row_out = self._decision_row(stored)
+        row_out["rule_ids"] = list(result.rule_ids)
+        row_out["duplicate"] = not inserted
+
+        if result.decision == "Escalate":
+            resolved_field = field_id or str(rx.get("field_id") or "")
+            farm_ctx = {
+                "cycle_id": ev.get("cycle_id") or "",
+                "visit_id": ev.get("visit_id") or "",
+                "field_id": resolved_field,
+                "crop": ctx.get("crop") or "",
+                "village": ctx.get("village") or ctx.get("district") or "",
+                "prescription_id": rx.get("prescription_id") or "",
+            }
+            esc = self._record_ack91_escalation(
+                event_id=event_id,
+                decision_id=row_out["decision_id"],
+                idempotency_key=row_out["idempotency_key"],
+                guardrail_decision=result.decision,
+                rule_ids=result.rule_ids,
+                reason=result.reason,
+                farmer_question=str(farmer_utterance or proposed_reply or "")[:1000],
+                call_id=cid,
+                transcript=ev.get("transcript") or "",
+                farmer_id=ev["farmer_id"],
+                field_id=resolved_field,
+                farm_context=farm_ctx,
+                agronomist_hint=owner_name or agro_hint,
+                farmer_name=ev.get("farmer_name") or ctx.get("name") or "",
+                turn_no=row_out["turn_no"],
+                post_call_audit=False,
+            )
+            row_out["escalation"] = esc
+        return row_out
 
     # -- what the dashboard reads -------------------------------------------------------------------------------------
     def calls(self, limit: int = 100) -> list[dict]:

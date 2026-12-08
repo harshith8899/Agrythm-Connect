@@ -106,6 +106,8 @@ def main(argv: list[str] | None = None) -> None:
 
     mock = MockTrustAI(db_target=farm_target,           # the same tables Agrythm Connect uses (ACK-105)
                        env={"CONNECT_EVENTS_URL": f"http://127.0.0.1:{args.port}/api/trust-ai/events",
+                            "CONNECT_BASE_URL": f"http://127.0.0.1:{args.port}",
+                            "CONNECT_API_TOKEN": env.get("GATE0_API_TOKEN", ""),
                             "TRUST_AI_WEBHOOK_SECRET": secret, "TRUST_AI_TOKEN": token, "MOCK_CALL_MODE": mode,
                             "TEAM_TEST_PHONES": env.get("TEAM_TEST_PHONES", ""),
                             "GATE0_VISIT_TEST_PHONE": env.get("GATE0_VISIT_TEST_PHONE", "")})

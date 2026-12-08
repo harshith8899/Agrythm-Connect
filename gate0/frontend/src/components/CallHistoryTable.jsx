@@ -12,46 +12,39 @@ import {
   Calendar,
   RefreshCw,
   PhoneCall,
-  MessageSquare,
-  UserCheck
+  MessageSquare
 } from 'lucide-react';
 import { API_CONFIG, getCallStateBadgeClass, getOutcomeBadgeClass } from '../utils/constants';
-import { maskPhoneNumber, isTodayDateStr, isCallToday, callDirections } from '../utils';
+import { maskPhoneNumber, isTodayDateStr, isCallToday, callDirections, clampShort, shortenDisposition } from '../utils';
 import { SliderLoader } from './SliderLoader';
 import { CallDirectionBadge } from './CallDirectionBadge';
 import { WeatherVisualBadge } from './WeatherVisualBadge';
 
-// Shorten verbose dispositions so log rows remain neat, compact and identical in height
-function shortenDisposition(text) {
-  if (!text) return 'Delivered';
-  const str = String(text).trim();
+const localTodayKey = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
-  // "Callback requested for in 2 hours (not booked: time not understood)" -> "Callback: in 2 hours"
-  // "Callback requested for at 3 PM (not booked: time not understood)" -> "Callback: at 3 PM"
-  if (/callback requested/i.test(str)) {
-    const timeMatch = str.match(/for\s+(?:at\s+)?([^()]+?)(?:\s*\(|$)/i);
-    if (timeMatch && timeMatch[1]) {
-      return `Callback: ${timeMatch[1].trim()}`;
-    }
-    return 'Callback requested';
+function getDateKey(call, todayKey) {
+  if (!call) return '';
+  if (call.call_date && /^\d{4}-\d{2}-\d{2}/.test(call.call_date)) return call.call_date.slice(0, 10);
+  if (call.date && /^\d{4}-\d{2}-\d{2}/.test(call.date)) return call.date.slice(0, 10);
+  if (call.created_at && /^\d{4}-\d{2}-\d{2}/.test(call.created_at)) return call.created_at.slice(0, 10);
+  if (call.call_timestamp && /^\d{4}-\d{2}-\d{2}/.test(call.call_timestamp)) return call.call_timestamp.slice(0, 10);
+  if (call.is_today || isTodayDateStr(call.call_date) || isCallToday(call.call_date || call.created_at || call.call_timestamp)) {
+    return todayKey;
   }
+  return '';
+}
 
-  // "Failed: Carrier telecom pulse timeout / network congestion" -> "Carrier timeout / congestion"
-  if (/carrier telecom pulse timeout/i.test(str) || /network congestion/i.test(str)) {
-    return 'Carrier timeout / congestion';
-  }
-
-  // "Callback not placed in time" -> "Missed callback window"
-  if (/callback not placed in time/i.test(str)) {
-    return 'Missed callback window';
-  }
-
-  // "No Answer or Rejected" -> "No answer / rejected"
-  if (/no answer or rejected/i.test(str)) {
-    return 'No answer / rejected';
-  }
-
-  return str;
+function formatDateGroupHeading(dateKey, todayKey) {
+  if (!dateKey) return 'Earlier Calls';
+  if (dateKey === todayKey) return `Today — ${dateKey}`;
+  const d = new Date();
+  d.setDate(d.getDate() - 1);
+  const yKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  if (dateKey === yKey) return `Yesterday — ${dateKey}`;
+  return dateKey;
 }
 
 const REDUNDANT_DISPOSITIONS = new Set([
@@ -61,6 +54,7 @@ const REDUNDANT_DISPOSITIONS = new Set([
   'retrying',
   'retry scheduled',
   'unanswered',
+  'farmer not reached',
   'no answer or rejected',
   'no answer / rejected',
   'failed',
@@ -81,19 +75,20 @@ function getDistinctOutcome(call) {
   return outcome;
 }
 
-function getActionOwnerLabel(call) {
-  if (call.assigned_owner) return call.assigned_owner;
-  if (['S10', 'S11', 'S12', 'S13'].includes(call.call_state)) return 'Needs assignment';
-  return '';
-}
-
 function getSecondaryReason(call, isToday, isPastMissedCb, hasCallback) {
-  if (isPastMissedCb) return { kind: 'error', text: 'Missed callback window' };
-  if (hasCallback) return { kind: 'callback', text: call.scheduled_callback_time || 'Callback pending' };
-  if (call.next_attempt_at && isToday) return { kind: 'retry', text: `Next retry: ${call.next_attempt_at}` };
-  if (call.fallback_error) return { kind: 'error', text: call.fallback_error };
+  if (isPastMissedCb) return { kind: 'error', text: 'Missed callback', full: 'Missed callback window' };
+  if (hasCallback) {
+    const cb = call.scheduled_callback_time || call.callback_requested_text || 'Callback pending';
+    return { kind: 'callback', text: clampShort(cb, 24), full: cb };
+  }
+  if (call.next_attempt_at && isToday) {
+    return { kind: 'retry', text: `Retry: ${call.next_attempt_at}`, full: `Next retry: ${call.next_attempt_at}` };
+  }
+  if (call.fallback_error) {
+    return { kind: 'error', text: shortenDisposition(call.fallback_error), full: call.fallback_error };
+  }
   if ((call.call_state === 'S08' || call.status === 'Failed') && call.note) {
-    return { kind: 'error', text: call.note };
+    return { kind: 'error', text: shortenDisposition(call.note), full: call.note };
   }
   const shortDisp = shortenDisposition(call.disposition);
   if (!shortDisp) return null;
@@ -101,7 +96,7 @@ function getSecondaryReason(call, isToday, isPastMissedCb, hasCallback) {
   if (REDUNDANT_DISPOSITIONS.has(norm)) return null;
   if (norm === String(call.call_state_name || '').toLowerCase()) return null;
   if (norm === String(call.status || '').toLowerCase()) return null;
-  return { kind: 'info', text: shortDisp };
+  return { kind: 'info', text: shortDisp, full: call.disposition || shortDisp };
 }
 
 export const CallHistoryTable = ({ 
@@ -116,6 +111,33 @@ export const CallHistoryTable = ({
   onRefresh,
   onCallBack,
 }) => {
+  // Group call logs separately by date: current date first, then older dates descending
+  const todayKey = localTodayKey();
+  const dateSections = useMemo(() => {
+    const byDate = new Map();
+    (callLogs || []).forEach((c) => {
+      const k = getDateKey(c, todayKey);
+      if (!byDate.has(k)) byDate.set(k, []);
+      byDate.get(k).push(c);
+    });
+    return Array.from(byDate.entries())
+      .sort(([da], [db]) => {
+        if (da === todayKey && db !== todayKey) return -1;
+        if (db === todayKey && da !== todayKey) return 1;
+        if (!da && db) return 1;
+        if (!db && da) return -1;
+        return db.localeCompare(da);
+      })
+      .map(([dateKey, items]) => ({
+        dateKey,
+        isTodayGroup: dateKey === todayKey,
+        heading: formatDateGroupHeading(dateKey, todayKey),
+        calls: [...items].sort((a, b) =>
+          String(b.created_at || b.call_timestamp || '').localeCompare(String(a.created_at || a.call_timestamp || ''))
+        ),
+      }));
+  }, [callLogs, todayKey]);
+
   // Compute outgoing and incoming counts dynamically from current scoped call logs
   const { outgoingCount, incomingCount } = useMemo(() => {
     let outCount = 0;
@@ -391,303 +413,328 @@ export const CallHistoryTable = ({
         </div>
       </div>
 
-      {/* Mobile Cards */}
-      <div className="md:hidden divide-y divide-slate-100">
-        {callLogs.map((call) => {
-          const isToday = call.is_today ?? (isTodayDateStr(call.call_date) || isCallToday(call.call_date || call.created_at || call.call_timestamp));
-          const isPendingCb = isToday && (call.status === 'Callback Scheduled' || call.callback_status === 'pending');
-          const hasCallback = isPendingCb || (isToday && Boolean(call.scheduled_callback_time));
-          const isPastMissedCb = !isToday && (call.status === 'Callback Scheduled' || call.callback_status === 'missed' || call.callback_status === 'pending');
-          const attemptNumber = call.attempts_log?.length || (call.retry_count ? call.retry_count + 1 : 1);
-          const attemptLabel = call.is_test ? 'Test call' : `Attempt ${attemptNumber}/${call.max_attempts || 3}`;
-          const distinctOutcome = getDistinctOutcome(call);
-          const ownerLabel = getActionOwnerLabel(call);
-          const secondaryReason = getSecondaryReason(call, isToday, isPastMissedCb, hasCallback);
-          const showSmsSent = Number(call.messages_sent || 0) > 0 || call.status === 'Completed' || call.disposition === 'Weather Delivered' || call.understood_weather === 'yes';
-          return (
-            <button
-              key={call.call_id}
-              type="button"
-              onClick={() => onSelectCall(call)}
-              className={`w-full text-left p-4 space-y-2.5 cursor-pointer ${selectedCallId === call.call_id ? 'bg-blue-50/70' : 'active:bg-slate-50'}`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <CallDirectionBadge call={call} compact />
-                  <div className="min-w-0">
-                    <div className="font-bold text-sm text-slate-900 truncate" title={call.farmer_name}>{call.farmer_name}</div>
-                    <div className="text-[11px] text-slate-500 font-mono">{maskPhoneNumber(call.phone_number || call.phone)}</div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {call.call_state ? (
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${getCallStateBadgeClass(call.call_state)}`}>
-                      {call.call_state_display || (call.call_state_name ? `${call.call_state} — ${call.call_state_name}` : call.call_state)}
-                    </span>
-                  ) : (
-                    getStatusBadge(
-                      isPastMissedCb ? 'Callback Missed' : call.status,
-                      isPastMissedCb ? 'Callback not placed in time' : call.disposition,
-                      call.skip_reason
-                    )
-                  )}
-                  {showSmsSent && (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 shrink-0">
-                      <MessageSquare className="w-2.5 h-2.5 text-sky-600 shrink-0" />
-                      <span>SMS Sent</span>
-                    </span>
-                  )}
-                  {call.is_test && (
-                    <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200">TEST</span>
-                  )}
-                </div>
-              </div>
+      {/* Mobile Cards (Separated by date: Today first, older dates below) */}
+      <div className="md:hidden">
+        {dateSections.map((section) => (
+          <div key={`mob-${section.dateKey || 'unknown'}`}>
+            <div className={`px-4 py-2 border-y flex items-center justify-between text-[11px] font-bold ${
+              section.isTodayGroup
+                ? 'bg-emerald-50/70 border-emerald-200/80 text-emerald-900'
+                : 'bg-slate-50 border-slate-200/80 text-slate-600'
+            }`}>
+              <span className="inline-flex items-center gap-1.5">
+                <Calendar className={`w-3.5 h-3.5 ${section.isTodayGroup ? 'text-emerald-600' : 'text-slate-400'}`} />
+                <span>{section.heading}</span>
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-white/90 border border-slate-200/80 text-[10px] font-mono text-slate-700">
+                {section.calls.length} call{section.calls.length === 1 ? '' : 's'}
+              </span>
+            </div>
+            <div className="divide-y divide-slate-100">
+              {section.calls.map((call) => {
+                const isToday = call.is_today ?? (isTodayDateStr(call.call_date) || isCallToday(call.call_date || call.created_at || call.call_timestamp));
+                const isPendingCb = isToday && (call.status === 'Callback Scheduled' || call.callback_status === 'pending');
+                const hasCallback = isPendingCb || (isToday && Boolean(call.scheduled_callback_time));
+                const isPastMissedCb = !isToday && (call.status === 'Callback Scheduled' || call.callback_status === 'missed' || call.callback_status === 'pending');
+                const attemptNumber = call.attempts_log?.length || (call.retry_count ? call.retry_count + 1 : 1);
+                const attemptLabel = call.is_test ? 'Test call' : `Attempt ${attemptNumber}/${call.max_attempts || 3}`;
+                const distinctOutcome = getDistinctOutcome(call);
+                const secondaryReason = getSecondaryReason(call, isToday, isPastMissedCb, hasCallback);
+                const showSmsSent = Number(call.messages_sent || 0) > 0 || call.status === 'Completed' || call.disposition === 'Weather Delivered' || call.understood_weather === 'yes';
+                return (
+                  <button
+                    key={call.call_id}
+                    type="button"
+                    onClick={() => onSelectCall(call)}
+                    className={`w-full text-left p-4 space-y-2.5 cursor-pointer ${selectedCallId === call.call_id ? 'bg-blue-50/70' : 'active:bg-slate-50'}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <CallDirectionBadge call={call} compact />
+                        <div className="min-w-0">
+                          <div className="font-bold text-sm text-slate-900 truncate" title={call.farmer_name}>{call.farmer_name}</div>
+                          <div className="text-[11px] text-slate-500 font-mono">{maskPhoneNumber(call.phone_number || call.phone)}</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {call.call_state ? (
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${getCallStateBadgeClass(call.call_state)}`}>
+                            {call.call_state_display || (call.call_state_name ? `${call.call_state} — ${call.call_state_name}` : call.call_state)}
+                          </span>
+                        ) : (
+                          getStatusBadge(
+                            isPastMissedCb ? 'Callback Missed' : call.status,
+                            isPastMissedCb ? 'Callback not placed in time' : call.disposition,
+                            call.skip_reason
+                          )
+                        )}
+                        {showSmsSent && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 shrink-0">
+                            <MessageSquare className="w-2.5 h-2.5 text-sky-600 shrink-0" />
+                            <span>SMS Sent</span>
+                          </span>
+                        )}
+                        {call.is_test && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200">TEST</span>
+                        )}
+                      </div>
+                    </div>
 
-              <WeatherVisualBadge call={call} compact />
+                    <WeatherVisualBadge call={call} compact />
 
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
-                <span className="inline-flex items-center gap-1"><Clock className="w-3 h-3" />{call.displayDateTime || call.call_timestamp || 'Just now'}</span>
-                <span className="inline-flex items-center gap-1"><MapPin className="w-3 h-3" />{[call.village, call.district].filter(Boolean).join(', ') || 'N/A'}</span>
-                {call.language && <span>{call.language}</span>}
-                <span className="font-mono font-semibold text-slate-700">{attemptLabel}</span>
-                <span className="font-mono">{formatDuration(call.duration_seconds || call.duration_sec)}</span>
-              </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                      <span className="inline-flex items-center gap-1"><Clock className="w-3 h-3" />{call.displayDateTime || call.call_timestamp || 'Just now'}</span>
+                      <span className="inline-flex items-center gap-1"><MapPin className="w-3 h-3" />{[call.village, call.district].filter(Boolean).join(', ') || 'N/A'}</span>
+                      {call.language && <span>{call.language}</span>}
+                      <span className="font-mono font-semibold text-slate-700">{attemptLabel}</span>
+                      <span className="font-mono">{formatDuration(call.duration_seconds || call.duration_sec)}</span>
+                    </div>
 
-              {(distinctOutcome || ownerLabel || secondaryReason) && (
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px]">
-                  {distinctOutcome && (
-                    <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${getOutcomeBadgeClass(distinctOutcome)}`}>
-                      {distinctOutcome}
-                    </span>
-                  )}
-                  {ownerLabel && (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                      <UserCheck className="w-2.5 h-2.5 text-slate-500" />
-                      {ownerLabel}
-                    </span>
-                  )}
-                  {secondaryReason && (
-                    secondaryReason.kind === 'callback' ? (
-                      <span className="inline-flex items-center gap-1 text-amber-900 font-semibold">
-                        <Calendar className="w-3 h-3 text-amber-600" />{secondaryReason.text}
-                      </span>
-                    ) : secondaryReason.kind === 'retry' ? (
-                      <span className="text-amber-700 font-semibold">{secondaryReason.text}</span>
-                    ) : secondaryReason.kind === 'error' ? (
-                      <span className="text-rose-700 font-semibold">{secondaryReason.text}</span>
-                    ) : (
-                      <span className="text-slate-500 font-medium">{secondaryReason.text}</span>
-                    )
-                  )}
-                </div>
-              )}
-            </button>
-          );
-        })}
+                    {(distinctOutcome || secondaryReason) && (
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px]">
+                        {distinctOutcome && (
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${getOutcomeBadgeClass(distinctOutcome)}`}>
+                            {distinctOutcome}
+                          </span>
+                        )}
+                        {secondaryReason && (
+                          secondaryReason.kind === 'callback' ? (
+                            <span className="inline-flex items-center gap-1 text-amber-900 font-semibold max-w-[200px] truncate" title={secondaryReason.full}>
+                              <Calendar className="w-3 h-3 text-amber-600 shrink-0" />
+                              <span className="truncate">{secondaryReason.text}</span>
+                            </span>
+                          ) : secondaryReason.kind === 'retry' ? (
+                            <span className="text-amber-700 font-semibold max-w-[200px] truncate" title={secondaryReason.full}>{secondaryReason.text}</span>
+                          ) : secondaryReason.kind === 'error' ? (
+                            <span className="text-rose-700 font-semibold max-w-[200px] truncate" title={secondaryReason.full}>{secondaryReason.text}</span>
+                          ) : (
+                            <span className="text-slate-500 font-medium max-w-[200px] truncate" title={secondaryReason.full}>{secondaryReason.text}</span>
+                          )
+                        )}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
       </div>
 
-      {/* Desktop Table (Consolidated 8-column layout with clean balance & zero clipping) */}
+      {/* Desktop Table */}
       <div className="hidden md:block overflow-x-auto overflow-y-auto max-h-[calc(100vh-9rem)]">
         <table className="w-full text-left text-xs">
           <thead className="bg-slate-50 sticky top-0 z-10 text-[11px] font-bold tracking-wider text-slate-500 uppercase border-b border-slate-200/80">
             <tr>
-              <th className="px-3.5 py-3 whitespace-nowrap min-w-[130px]">Call & Time</th>
-              <th className="px-3.5 py-3 whitespace-nowrap min-w-[150px]">Farmer & Contact</th>
-              <th className="px-3.5 py-3 whitespace-nowrap min-w-[110px]">District / Village</th>
-              <th className="px-3.5 py-3 whitespace-nowrap text-center min-w-[80px]">Language</th>
-              <th className="px-3.5 py-3 whitespace-nowrap min-w-[195px]">Weather</th>
-              <th className="px-3.5 py-3 whitespace-nowrap text-center min-w-[90px]">Attempts</th>
-              <th className="px-3.5 py-3 whitespace-nowrap text-center min-w-[75px]">Duration</th>
-              <th className="px-3.5 py-3 whitespace-nowrap min-w-[265px]">Call State &amp; Details</th>
-              <th className="px-3.5 py-3 whitespace-nowrap text-right min-w-[130px]">Action</th>
+              <th className="px-2.5 py-3 whitespace-nowrap min-w-[115px]">Call & Time</th>
+              <th className="px-2.5 py-3 whitespace-nowrap min-w-[130px]">Farmer & Contact</th>
+              <th className="px-2.5 py-3 whitespace-nowrap min-w-[95px]">District / Village</th>
+              <th className="px-2 py-3 whitespace-nowrap text-center min-w-[68px]">Language</th>
+              <th className="px-2.5 py-3 whitespace-nowrap min-w-[165px]">Weather</th>
+              <th className="px-2 py-3 whitespace-nowrap text-center min-w-[78px]">Attempts</th>
+              <th className="px-2 py-3 whitespace-nowrap text-center min-w-[64px]">Duration</th>
+              <th className="px-2.5 py-3 whitespace-nowrap min-w-[215px]">Call State &amp; Details</th>
+              <th className="px-2.5 py-3 whitespace-nowrap text-right min-w-[100px]">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
-            {callLogs.map((call) => {
-              const isSelected = selectedCallId === call.call_id;
-              const isToday = call.is_today ?? (isTodayDateStr(call.call_date) || isCallToday(call.call_date || call.created_at || call.call_timestamp));
-              const isPendingCb = isToday && (call.status === 'Callback Scheduled' || call.callback_status === 'pending');
-              const hasCallback = isPendingCb || (isToday && Boolean(call.scheduled_callback_time));
-              const isPastMissedCb = !isToday && (call.status === 'Callback Scheduled' || call.callback_status === 'missed' || call.callback_status === 'pending');
-              const attemptNumber = call.attempts_log?.length || (call.retry_count ? call.retry_count + 1 : 1);
-              const attemptLabel = call.is_test ? 'Test call' : `Attempt ${attemptNumber}/${call.max_attempts || 3}`;
-
-              return (
-                <tr
-                  key={call.call_id}
-                  onClick={() => onSelectCall(call)}
-                  className={`cursor-pointer transition-all h-[62px] ${
-                    isSelected ? 'bg-blue-50/70 hover:bg-blue-50' : 'hover:bg-slate-50/70'
-                  }`}
-                >
-                  {/* Direction Arrow Badge (Arrow Only) + Call ID & Timestamp */}
-                  <td className="px-3.5 py-2.5 whitespace-nowrap align-middle">
-                    <div className="flex items-center gap-1.5">
-                      <CallDirectionBadge call={call} compact />
-                      <span className="font-bold text-slate-900 font-mono text-[11px]">{call.call_id}</span>
-                    </div>
-                    <div className="text-[10px] text-slate-500 flex items-center gap-1 mt-0.5">
-                      <Clock className="w-3 h-3 text-slate-400 shrink-0" />
-                      <span>{call.displayDateTime || call.call_timestamp || 'Just now'}</span>
+            {dateSections.map((section) => (
+              <React.Fragment key={`desk-${section.dateKey || 'unknown'}`}>
+                <tr className={section.isTodayGroup ? 'bg-emerald-50/70' : 'bg-slate-50/95'}>
+                  <td colSpan={9} className={`px-3 py-2 border-y ${
+                    section.isTodayGroup ? 'border-emerald-200/80' : 'border-slate-200/80'
+                  }`}>
+                    <div className="sticky left-3 inline-flex items-center gap-2.5">
+                      <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold ${
+                        section.isTodayGroup ? 'text-emerald-900' : 'text-slate-600'
+                      }`}>
+                        <Calendar className={`w-3.5 h-3.5 ${section.isTodayGroup ? 'text-emerald-600' : 'text-slate-400'}`} />
+                        <span>{section.heading}</span>
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200/80 text-[10px] font-mono font-semibold text-slate-600">
+                        {section.calls.length} call{section.calls.length === 1 ? '' : 's'}
+                      </span>
                     </div>
                   </td>
+                </tr>
+                {section.calls.map((call) => {
+                  const isSelected = selectedCallId === call.call_id;
+                  const isToday = call.is_today ?? (isTodayDateStr(call.call_date) || isCallToday(call.call_date || call.created_at || call.call_timestamp));
+                  const isPendingCb = isToday && (call.status === 'Callback Scheduled' || call.callback_status === 'pending');
+                  const hasCallback = isPendingCb || (isToday && Boolean(call.scheduled_callback_time));
+                  const isPastMissedCb = !isToday && (call.status === 'Callback Scheduled' || call.callback_status === 'missed' || call.callback_status === 'pending');
+                  const attemptNumber = call.attempts_log?.length || (call.retry_count ? call.retry_count + 1 : 1);
+                  const attemptLabel = call.is_test ? 'Test call' : `Attempt ${attemptNumber}/${call.max_attempts || 3}`;
 
-                  {/* Farmer Details */}
-                  <td className="px-3.5 py-2.5 whitespace-nowrap align-middle">
-                    <div className="font-bold text-slate-900">{call.farmer_name}</div>
-                    <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                      {maskPhoneNumber(call.phone_number || call.phone)}
-                    </div>
-                  </td>
+                  return (
+                    <tr
+                      key={call.call_id}
+                      onClick={() => onSelectCall(call)}
+                      className={`cursor-pointer transition-all h-[62px] ${
+                        isSelected ? 'bg-blue-50/70 hover:bg-blue-50' : 'hover:bg-slate-50/70'
+                      }`}
+                    >
+                      {/* Direction Arrow Badge (Arrow Only) + Call ID & Timestamp */}
+                      <td className="px-2.5 py-2.5 whitespace-nowrap align-middle">
+                        <div className="flex items-center gap-1.5">
+                          <CallDirectionBadge call={call} compact />
+                          <span className="font-bold text-slate-900 font-mono text-[11px]">{call.call_id}</span>
+                        </div>
+                        <div className="text-[10px] text-slate-500 flex items-center gap-1 mt-0.5">
+                          <Clock className="w-3 h-3 text-slate-400 shrink-0" />
+                          <span>{call.displayDateTime || call.call_timestamp || 'Just now'}</span>
+                        </div>
+                      </td>
 
-                  {/* District & Village */}
-                  <td className="px-3.5 py-2.5 whitespace-nowrap align-middle">
-                    <div className="font-medium text-slate-800">{call.district || 'Mandya'}</div>
-                    <div className="text-[10px] text-slate-500 flex items-center gap-1 mt-0.5">
-                      <MapPin className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-                      <span>{call.village || 'N/A'}</span>
-                    </div>
-                  </td>
+                      {/* Farmer Details */}
+                      <td className="px-2.5 py-2.5 whitespace-nowrap align-middle">
+                        <div className="font-bold text-slate-900">{call.farmer_name}</div>
+                        <div className="text-[10px] text-slate-500 font-mono mt-0.5">
+                          {maskPhoneNumber(call.phone_number || call.phone)}
+                        </div>
+                      </td>
 
-                  {/* Primary Language (Neutral uniform color) */}
-                  <td className="px-3.5 py-2.5 whitespace-nowrap text-center align-middle">
-                    <span className="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full font-bold text-[10px] bg-slate-100 text-slate-700 border border-slate-200">
-                      {call.primary_language || 'Hindi'}
-                    </span>
-                  </td>
+                      {/* District & Village */}
+                      <td className="px-2.5 py-2.5 whitespace-nowrap align-middle">
+                        <div className="font-medium text-slate-800">{call.district || 'Mandya'}</div>
+                        <div className="text-[10px] text-slate-500 flex items-center gap-1 mt-0.5">
+                          <MapPin className="w-2.5 h-2.5 text-slate-400 shrink-0" />
+                          <span>{call.village || 'N/A'}</span>
+                        </div>
+                      </td>
 
-                  {/* Pictorial 4-Parameter Weather */}
-                  <td className="px-3.5 py-2.5 whitespace-nowrap align-middle min-w-[195px]">
-                    <WeatherVisualBadge call={call} compact />
-                  </td>
+                      {/* Primary Language (Neutral uniform color) */}
+                      <td className="px-2 py-2.5 whitespace-nowrap text-center align-middle">
+                        <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full font-bold text-[10px] bg-slate-100 text-slate-700 border border-slate-200">
+                          {call.primary_language || 'Hindi'}
+                        </span>
+                      </td>
 
-                  {/* Dedicated Attempts Column */}
-                  <td className="px-3.5 py-2.5 whitespace-nowrap text-center align-middle">
-                    <span className={`inline-flex items-center justify-center font-mono text-[11px] font-bold px-2 py-0.5 rounded-md ${
-                      attemptNumber > 1 ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-slate-100 text-slate-700'
-                    }`}>
-                      {attemptLabel}
-                    </span>
-                  </td>
+                      {/* Pictorial 4-Parameter Weather */}
+                      <td className="px-2.5 py-2.5 whitespace-nowrap align-middle min-w-[165px]">
+                        <WeatherVisualBadge call={call} compact />
+                      </td>
 
-                  {/* Dedicated Duration Column */}
-                  <td className="px-3.5 py-2.5 whitespace-nowrap text-center align-middle text-slate-600 font-mono text-[11px] font-medium">
-                    {formatDuration(call.duration_seconds || call.duration_sec)}
-                  </td>
+                      {/* Dedicated Attempts Column */}
+                      <td className="px-2 py-2.5 whitespace-nowrap text-center align-middle">
+                        <span className={`inline-flex items-center justify-center font-mono text-[11px] font-bold px-2 py-0.5 rounded-md ${
+                          attemptNumber > 1 ? 'bg-amber-50 text-amber-800 border border-amber-200' : 'bg-slate-100 text-slate-700'
+                        }`}>
+                          {attemptLabel}
+                        </span>
+                      </td>
 
-                  {/* Unified Call State (ACK-76) or legacy Status fallback, plus non-redundant details */}
-                  <td className="px-3.5 py-2.5 whitespace-nowrap align-middle min-w-[265px]">
-                    {(() => {
-                      const distinctOutcome = getDistinctOutcome(call);
-                      const ownerLabel = getActionOwnerLabel(call);
-                      const secondaryReason = getSecondaryReason(call, isToday, isPastMissedCb, hasCallback);
-                      const showSmsSent = Number(call.messages_sent || 0) > 0 || call.status === 'Completed' || call.disposition === 'Weather Delivered' || call.understood_weather === 'yes';
-                      const hasSecondary = Boolean(distinctOutcome || ownerLabel || secondaryReason);
-                      return (
-                        <div>
-                          <div className="flex items-center justify-between gap-2 flex-nowrap">
-                            <div className="flex items-center gap-1.5 flex-nowrap">
-                              {call.call_state ? (
-                                <span
-                                  className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap shrink-0 ${getCallStateBadgeClass(call.call_state)}`}
-                                  title={call.state_updated_at ? `Updated ${call.state_updated_at}` : 'Current call state'}
-                                >
-                                  {call.call_state_display || (call.call_state_name ? `${call.call_state} — ${call.call_state_name}` : call.call_state)}
-                                </span>
-                              ) : (
-                                getStatusBadge(
-                                  isPastMissedCb ? 'Callback Missed' : call.status,
-                                  isPastMissedCb ? 'Callback not placed in time' : call.disposition,
-                                  call.skip_reason
-                                )
-                              )}
-                              {call.is_test && (
-                                <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-violet-50 text-violet-700 border border-violet-200 whitespace-nowrap shrink-0">
-                                  TEST
-                                </span>
-                              )}
-                            </div>
-                            {showSmsSent && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 whitespace-nowrap shrink-0 ml-auto" title="Weather advisory SMS sent to farmer">
-                                <MessageSquare className="w-2.5 h-2.5 text-sky-600 shrink-0" />
-                                <span>SMS Sent</span>
-                              </span>
-                            )}
-                          </div>
+                      {/* Dedicated Duration Column */}
+                      <td className="px-2 py-2.5 whitespace-nowrap text-center align-middle text-slate-600 font-mono text-[11px] font-medium">
+                        {formatDuration(call.duration_seconds || call.duration_sec)}
+                      </td>
 
-                          {hasSecondary && (
-                            <div className="mt-1.5 flex flex-col items-start gap-1 text-[10px]">
-                              {distinctOutcome && (
-                                <span
-                                  className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${getOutcomeBadgeClass(distinctOutcome)}`}
-                                  title="ACK-75 conversation outcome"
-                                >
-                                  {distinctOutcome}
-                                </span>
-                              )}
-                              {(ownerLabel || secondaryReason) && (
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  {ownerLabel && (
-                                    <span className="inline-flex items-center gap-1 font-semibold text-slate-700">
-                                      <UserCheck className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-                                      <span>{ownerLabel}</span>
+                      {/* Unified Call State (ACK-76) or legacy Status fallback, plus concise details */}
+                      <td className="px-2.5 py-2.5 whitespace-nowrap align-middle min-w-[215px]">
+                        {(() => {
+                          const distinctOutcome = getDistinctOutcome(call);
+                          const secondaryReason = getSecondaryReason(call, isToday, isPastMissedCb, hasCallback);
+                          const showSmsSent = Number(call.messages_sent || 0) > 0 || call.status === 'Completed' || call.disposition === 'Weather Delivered' || call.understood_weather === 'yes';
+                          const hasSecondary = Boolean(distinctOutcome || secondaryReason);
+                          return (
+                            <div>
+                              <div className="flex items-center justify-between gap-2 flex-nowrap">
+                                <div className="flex items-center gap-1.5 flex-nowrap">
+                                  {call.call_state ? (
+                                    <span
+                                      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap shrink-0 ${getCallStateBadgeClass(call.call_state)}`}
+                                      title={call.state_updated_at ? `Updated ${call.state_updated_at}` : 'Current call state'}
+                                    >
+                                      {call.call_state_display || (call.call_state_name ? `${call.call_state} — ${call.call_state_name}` : call.call_state)}
+                                    </span>
+                                  ) : (
+                                    getStatusBadge(
+                                      isPastMissedCb ? 'Callback Missed' : call.status,
+                                      isPastMissedCb ? 'Callback not placed in time' : call.disposition,
+                                      call.skip_reason
+                                    )
+                                  )}
+                                  {call.is_test && (
+                                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-violet-50 text-violet-700 border border-violet-200 whitespace-nowrap shrink-0">
+                                      TEST
+                                    </span>
+                                  )}
+                                </div>
+                                {showSmsSent && (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 whitespace-nowrap shrink-0 ml-auto" title="Weather advisory SMS sent to farmer">
+                                    <MessageSquare className="w-2.5 h-2.5 text-sky-600 shrink-0" />
+                                    <span>SMS Sent</span>
+                                  </span>
+                                )}
+                              </div>
+
+                              {hasSecondary && (
+                                <div className="mt-1.5 flex flex-col items-start gap-1 text-[10px]">
+                                  {distinctOutcome && (
+                                    <span
+                                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${getOutcomeBadgeClass(distinctOutcome)}`}
+                                      title="ACK-75 conversation outcome"
+                                    >
+                                      {distinctOutcome}
                                     </span>
                                   )}
                                   {secondaryReason && (
-                                    secondaryReason.kind === 'callback' ? (
-                                      <span className="inline-flex items-center gap-1 text-amber-800 font-semibold">
-                                        <Calendar className="w-2.5 h-2.5 text-amber-600 shrink-0" />
-                                        <span>{secondaryReason.text}</span>
-                                      </span>
-                                    ) : secondaryReason.kind === 'retry' ? (
-                                      <span className="text-amber-700 font-semibold">{secondaryReason.text}</span>
-                                    ) : secondaryReason.kind === 'error' ? (
-                                      <span className="text-rose-700 font-medium" title={secondaryReason.text}>{secondaryReason.text}</span>
-                                    ) : (
-                                      <span className="text-slate-500 font-medium" title={call.disposition}>{secondaryReason.text}</span>
-                                    )
+                                    <div className="flex items-center gap-2 flex-nowrap">
+                                      {secondaryReason.kind === 'callback' ? (
+                                        <span className="inline-flex items-center gap-1 text-amber-800 font-semibold max-w-[200px] truncate" title={secondaryReason.full}>
+                                          <Calendar className="w-2.5 h-2.5 text-amber-600 shrink-0" />
+                                          <span className="truncate">{secondaryReason.text}</span>
+                                        </span>
+                                      ) : secondaryReason.kind === 'retry' ? (
+                                        <span className="text-amber-700 font-semibold max-w-[200px] truncate" title={secondaryReason.full}>{secondaryReason.text}</span>
+                                      ) : secondaryReason.kind === 'error' ? (
+                                        <span className="text-rose-700 font-medium max-w-[200px] truncate" title={secondaryReason.full}>{secondaryReason.text}</span>
+                                      ) : (
+                                        <span className="text-slate-500 font-medium max-w-[200px] truncate" title={secondaryReason.full}>{secondaryReason.text}</span>
+                                      )}
+                                    </div>
                                   )}
                                 </div>
                               )}
                             </div>
-                          )}
-                        </div>
-                      );
-                    })()}
-                  </td>
+                          );
+                        })()}
+                      </td>
 
-                  {/* Action / Inspect & Call Back */}
-                  <td className="px-3.5 py-2.5 whitespace-nowrap text-right align-middle min-w-[130px]">
-                    <div className="flex items-center justify-end gap-1.5">
-                      {isPendingCb && onCallBack && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onCallBack(call);
-                          }}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-white bg-trust-green hover:bg-emerald-700 shadow-2xs transition-colors cursor-pointer shrink-0"
-                          title="Call back now to fulfill this requested callback"
-                        >
-                          <PhoneCall className="w-3 h-3" />
-                          <span>Call Back</span>
-                        </button>
-                      )}
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectCall(call);
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-trust-navy bg-slate-100 hover:bg-trust-navy hover:text-white transition-colors cursor-pointer shrink-0"
-                      >
-                        <span>Inspect</span>
-                        <ChevronRight className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              );
-            })}
+                      {/* Action / Inspect & Call Back */}
+                      <td className="px-2.5 py-2.5 whitespace-nowrap text-right align-middle min-w-[100px]">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {isPendingCb && onCallBack && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onCallBack(call);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-bold text-white bg-trust-green hover:bg-emerald-700 shadow-2xs transition-colors cursor-pointer shrink-0"
+                              title="Call back now to fulfill this requested callback"
+                            >
+                              <PhoneCall className="w-3 h-3" />
+                              <span>Call Back</span>
+                            </button>
+                          )}
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onSelectCall(call);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-trust-navy bg-slate-100 hover:bg-trust-navy hover:text-white transition-colors cursor-pointer shrink-0"
+                          >
+                            <span>Inspect</span>
+                            <ChevronRight className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </React.Fragment>
+            ))}
           </tbody>
         </table>
       </div>

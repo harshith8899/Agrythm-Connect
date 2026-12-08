@@ -54,12 +54,11 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
-  const [dateFilter, setDateFilter] = useState('today');   // a fresh day starts with an empty overview
-  const [customDate, setCustomDate] = useState(localToday);
+  const [dateFilter, setDateFilter] = useState('all');   // show current date first, then older dates below
+  const [customDate, setCustomDate] = useState('');
   const [districtFilter, setDistrictFilter] = useState('all');
   const [languageFilter, setLanguageFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [ownerFilter, setOwnerFilter] = useState('all');
 
   const autoPollInterval = 15; // seconds between refreshes (3 s while a send is running)
 
@@ -293,14 +292,6 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
     return Array.from(langs);
   }, [farmers]);
 
-  const availableOwners = useMemo(() => {
-    const owners = new Set();
-    enrichedCallLogs.forEach(c => {
-      if (c.assigned_owner) owners.add(c.assigned_owner);
-    });
-    return Array.from(owners).sort();
-  }, [enrichedCallLogs]);
-
   // Filtered Calls
   const filteredCallLogs = useMemo(() => {
     return enrichedCallLogs.filter(call => {
@@ -327,15 +318,6 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
       // Language Filter
       if (languageFilter !== 'all' && call.primary_language !== languageFilter) {
         return false;
-      }
-
-      // Owner Filter
-      if (ownerFilter !== 'all') {
-        if (ownerFilter === '__unassigned__') {
-          if (call.assigned_owner) return false;
-        } else if (call.assigned_owner !== ownerFilter) {
-          return false;
-        }
       }
 
       // Status or State (S01-S14) Filter
@@ -397,8 +379,16 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
       }
 
       return true;
+    }).sort((a, b) => {
+      const todayKey = localToday();
+      const da = (/^\d{4}-\d{2}-\d{2}/.test(a.call_date || '') ? a.call_date.slice(0, 10) : (/^\d{4}-\d{2}-\d{2}/.test(a.created_at || '') ? a.created_at.slice(0, 10) : (a.is_today ? todayKey : '')));
+      const db = (/^\d{4}-\d{2}-\d{2}/.test(b.call_date || '') ? b.call_date.slice(0, 10) : (/^\d{4}-\d{2}-\d{2}/.test(b.created_at || '') ? b.created_at.slice(0, 10) : (b.is_today ? todayKey : '')));
+      if (da === todayKey && db !== todayKey) return -1;
+      if (db === todayKey && da !== todayKey) return 1;
+      if (da !== db) return db.localeCompare(da);
+      return String(b.created_at || b.call_timestamp || '').localeCompare(String(a.created_at || a.call_timestamp || ''));
     });
-  }, [enrichedCallLogs, searchQuery, districtFilter, languageFilter, statusFilter, ownerFilter, dateFilter, customDate]);
+  }, [enrichedCallLogs, searchQuery, districtFilter, languageFilter, statusFilter, dateFilter, customDate]);
 
   // Summary cards: unique farmer counts for the active scope (including test calls, excluding Skipped & live calls)
   const summaryMetrics = useMemo(() => {
@@ -582,12 +572,11 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
   // Reset all filters
   const resetFilters = () => {
     setSearchQuery('');
-    setDateFilter('today');
-    setCustomDate(localToday());
+    setDateFilter('all');
+    setCustomDate('');
     setDistrictFilter('all');
     setLanguageFilter('all');
     setStatusFilter('all');
-    setOwnerFilter('all');
   };
 
   return {
@@ -610,7 +599,6 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
     triggerDemo,
     availableDistricts,
     availableLanguages,
-    availableOwners,
     activeTab,
     setActiveTab,
     selectedCall,
@@ -627,8 +615,6 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
     setLanguageFilter,
     statusFilter,
     setStatusFilter,
-    ownerFilter,
-    setOwnerFilter,
     fetchAllData,
     resetFilters,
   };

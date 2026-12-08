@@ -336,3 +336,102 @@ def test_a_browser_that_leaves_before_the_answer_is_not_an_error():
     h._headers_buffer = []
     h._send(200, {"ok": True})                          # no exception
     assert h.close_connection is True
+
+
+def test_mock_trust_ai_displays_and_acts_on_connect_cases(tmp_path):
+    """Case State & Actions moved to Mock Trust AI: fetch farmer cases and resolve/close S12 -> S13 -> S14."""
+    import threading
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+    import server as mock_server
+    from weathercall.adapters.trust_ai_http import to_context
+    from weathercall.server import make_handler as connect_handler
+    from weathercall.service import DashboardService
+    from weathercall.visits import VisitCalls
+
+    class EscDial:
+        mode, live = "mock", False
+
+        def place(self, phone, language_name, variables):
+            from weathercall.contracts import AttemptStatus, ProviderCallResult
+            return ProviderCallResult(AttemptStatus.ANSWERED, provider_call_id="ATT-MOCK-1", duration_s=12)
+
+        def outputs(self, cid):
+            return {
+                "acknowledged": "no",
+                "farmer_issue": "Can I mix Neem oil with Mancozeb?",
+                "callback_time": "",
+                "call_summary": "Farmer asked about tank mixing.",
+                "transcript": [],
+            }
+
+    holder = {}
+    service = DashboardService(str(tmp_path / "connect.db"), env={"GATE0_TELEPHONY": "mock"})
+    connect_srv = ThreadingHTTPServer(("127.0.0.1", 0), None)
+    cport = connect_srv.server_address[1]
+    mock_env = {
+        "CONNECT_EVENTS_URL": f"http://127.0.0.1:{cport}/api/trust-ai/events",
+        "CONNECT_BASE_URL": f"http://127.0.0.1:{cport}",
+        "TRUST_AI_WEBHOOK_SECRET": "s3",
+        "TRUST_AI_TOKEN": "tok",
+    }
+    a = MockTrustAI(db_target=tmp_path / "connect.db", state_path=tmp_path / "state.json", env=mock_env, background=False)
+
+    class TrustAI:
+        def context(self, fid):
+            return to_context(a.context(fid))
+
+        def post_outcome(self, outcome):
+            a.record_outcome(outcome)
+
+    visits = VisitCalls(service, env={"TRUST_AI_WEBHOOK_SECRET": "s3"}, dialler=EscDial(), trust_ai=TrustAI(), background=False)
+    connect_srv.RequestHandlerClass = connect_handler(service, {"*"}, token="DASH", require_auth=True, visits=visits)
+    threading.Thread(target=connect_srv.serve_forever, daemon=True).start()
+
+    mock_srv = ThreadingHTTPServer(("127.0.0.1", 0), mock_server.make_handler(a))
+    threading.Thread(target=mock_srv.serve_forever, daemon=True).start()
+    mbase = f"http://127.0.0.1:{mock_srv.server_address[1]}"
+
+    def mreq(method, path, payload=None):
+        data = json.dumps(payload).encode() if payload is not None else None
+        req = urllib.request.Request(mbase + path, data=data, method=method, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read().decode())
+
+    try:
+        a.complete_visit("TA-F003", "Chetan Dabke", "Leaf spot check")
+        res = mreq("GET", "/api/farmers/TA-F003/cases")
+        assert res["available"] is True and len(res["cases"]) >= 1
+        c = res["cases"][0]
+        cid = c["case_id"]
+        assert c["call_state"] == "S12"
+        assert c["assigned_owner"] == "Chetan Dabke"
+        assert "Leaves are turning yellow" in c["escalation_detail"]["farmer_question"]
+
+        assigned = mreq("POST", "/api/connect/farmers/TA-F003/assign", {
+            "owner": "Hanumanth",
+            "reason": "Single farmer-level assignment",
+        })
+        assert assigned["owner"] == "Hanumanth" and assigned["updated_count"] >= 1
+        reassigned = mreq("POST", "/api/connect/farmers/TA-F003/assign", {
+            "owner": "Chetan Dabke",
+            "reason": "Assign back for resolution",
+        })
+        assert reassigned["owner"] == "Chetan Dabke"
+
+        assert res["default_owner"] == "Chetan Dabke"
+        resolved = mreq("POST", f"/api/connect/cases/{cid}/resolve", {
+            "resolution_note": "Advised farmer separately.",
+            "expected_version": next(x["version"] for x in reassigned["cases"] if x["case_id"] == cid),
+        })
+        assert resolved["call_state"] == "S13"
+
+        closed = mreq("POST", f"/api/connect/cases/{cid}/close", {
+            "verified": True,
+            "verification_note": "Confirmed complete.",
+            "expected_version": resolved["version"],
+        })
+        assert closed["call_state"] == "S14"
+    finally:
+        mock_srv.shutdown()
+        connect_srv.shutdown()

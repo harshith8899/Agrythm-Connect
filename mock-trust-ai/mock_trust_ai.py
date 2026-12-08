@@ -45,6 +45,7 @@ import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+import urllib.parse
 
 HERE = Path(__file__).resolve().parent
 BACKEND = HERE.parent / "gate0" / "backend"
@@ -154,6 +155,25 @@ def team_phones(env) -> set[str]:
     return out
 
 
+class ConnectApiError(Exception):
+    def __init__(self, code: int, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def _derive_connect_base(env: dict) -> str:
+    explicit = (env.get("CONNECT_BASE_URL") or "").strip().rstrip("/")
+    if explicit:
+        return explicit
+    ev_url = (env.get("CONNECT_EVENTS_URL") or "").strip()
+    if ev_url:
+        p = urllib.parse.urlparse(ev_url)
+        if p.scheme and p.netloc:
+            return f"{p.scheme}://{p.netloc}"
+    return ""
+
+
 class MockTrustAI:
     def __init__(self, db_target=None, data_path: Path = HERE / "demo_data.json",
                  state_path: Path = HERE / "data" / "state.json", env: dict | None = None,
@@ -164,6 +184,8 @@ class MockTrustAI:
         if not db.is_postgres(self.target):
             Path(self.target).parent.mkdir(parents=True, exist_ok=True)
         self.events_url = (e.get("CONNECT_EVENTS_URL") or "").strip()
+        self.connect_base = _derive_connect_base(e)
+        self.connect_token = (e.get("CONNECT_API_TOKEN") or "").strip()
         self.secret = (e.get("TRUST_AI_WEBHOOK_SECRET") or "").strip()
         self.token = (e.get("TRUST_AI_TOKEN") or "").strip()
         self.call_mode = (e.get("MOCK_CALL_MODE") or "").strip()     # shown on the dashboard; set by run_demo.py
@@ -628,7 +650,9 @@ class MockTrustAI:
             req = urllib.request.Request(self.events_url, data=body, method="POST",
                                          headers={"Content-Type": "application/json", "X-TrustAI-Signature": sign(self.secret, body)})
             try:
-                with self._open(req, timeout=20) as r:
+                host = (urllib.parse.urlparse(self.events_url).hostname or "").lower()
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({})).open if (self._open is urllib.request.urlopen and host in ("127.0.0.1", "localhost")) else self._open
+                with opener(req, timeout=20) as r:
                     status, note = "delivered", f"HTTP {r.status}"
             except urllib.error.HTTPError as exc:
                 status, note = "failed", f"HTTP {exc.code}"
@@ -673,3 +697,134 @@ class MockTrustAI:
         self._exec("INSERT OR REPLACE INTO mock_trust_ai_outcomes(event_id, farmer_id, at, data) VALUES(?,?,?,?)",
                    (row["event_id"], row["farmer_id"], row["received_at"], json.dumps(row, ensure_ascii=False)))
         return {"ok": True}
+
+    # -- Connect Case State & Actions proxy (shown inside Mock Trust AI dashboard) -----------------------------------
+    def _connect_headers(self, actor_id: str = "trust_ai_ops", actor_role: str = "ops_manager") -> dict:
+        hdrs = {"Content-Type": "application/json"}
+        if self.connect_token:
+            hdrs["X-API-Token"] = self.connect_token
+        try:
+            from weathercall.server import create_session_token
+            hdrs["Authorization"] = f"Bearer {create_session_token(actor_id, role=actor_role)}"
+        except Exception:
+            if self.connect_token:
+                hdrs["Authorization"] = f"Bearer {self.connect_token}"
+        return hdrs
+
+    def _connect_req(self, method: str, path: str, data: dict | None = None, *,
+                     actor_id: str = "trust_ai_ops", actor_role: str = "ops_manager"):
+        if not self.connect_base:
+            raise ConnectApiError(503, "CONNECT_BASE_URL is not configured")
+        body = json.dumps(data).encode() if data is not None else None
+        req = urllib.request.Request(
+            self.connect_base + path,
+            data=body,
+            method=method,
+            headers=self._connect_headers(actor_id=actor_id, actor_role=actor_role),
+        )
+        try:
+            host = (urllib.parse.urlparse(self.connect_base).hostname or "").lower()
+            if self._open is urllib.request.urlopen and host in ("127.0.0.1", "localhost"):
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+            else:
+                opener = self._open
+            with opener(req, timeout=10) as r:
+                return json.loads(r.read().decode() or "{}")
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode() if exc.fp else ""
+            try:
+                err_msg = json.loads(raw).get("error") or f"HTTP {exc.code}"
+            except ValueError:
+                err_msg = raw or f"HTTP {exc.code}"
+            raise ConnectApiError(exc.code, err_msg) from None
+        except Exception as exc:
+            raise ConnectApiError(502, f"Connect unavailable ({type(exc).__name__})") from None
+
+    def farmer_cases(self, fid: str) -> dict:
+        rec = self._record(fid)
+        default_agro = str(((rec or {}).get("team") or {}).get("agronomist") or "").strip()
+        if not self.connect_base:
+            return {"available": False, "default_owner": default_agro, "cases": [], "owners": []}
+        try:
+            summary_list = self._connect_req("GET", f"/api/cases?farmer_id={urllib.parse.quote(fid)}")
+            owners = self._connect_req("GET", "/api/cases/owners")
+        except ConnectApiError as exc:
+            return {"available": False, "error": exc.message, "default_owner": default_agro, "cases": [], "owners": []}
+        detailed: list[dict] = []
+        for c in (summary_list if isinstance(summary_list, list) else []):
+            cid = str(c.get("case_id") or "")
+            if not cid:
+                continue
+            if default_agro and not (c.get("assigned_owner") or "").strip() and c.get("call_state") != "S14":
+                try:
+                    self._connect_req(
+                        "POST",
+                        f"/api/cases/{urllib.parse.quote(cid)}/assign",
+                        {"owner": default_agro, "reason": "Auto-assigned default owner (agronomist)"},
+                        actor_id="trust_ai_admin",
+                        actor_role="ops_manager",
+                    )
+                except ConnectApiError:
+                    pass
+            try:
+                full = self._connect_req("GET", f"/api/cases/{urllib.parse.quote(cid)}")
+                full.setdefault("farmer_name", c.get("farmer_name") or "")
+                full.setdefault("outcome", c.get("outcome") or "")
+                detailed.append(full)
+            except ConnectApiError:
+                detailed.append(c)
+        owners_list = list(owners) if isinstance(owners, list) else []
+        if default_agro and not any(o.get("owner") == default_agro for o in owners_list):
+            owners_list.insert(0, {"owner": default_agro, "role": "agronomist"})
+        return {"available": True, "default_owner": default_agro, "cases": detailed, "owners": owners_list}
+
+    def connect_case_action(self, case_id: str, action: str, data: dict) -> dict:
+        allowed = {"assign", "resolve", "close", "reopen", "approve-stop", "cancel-callback"}
+        if action not in allowed:
+            raise ValueError(f"unsupported case action: {action}")
+        actor_role = "ops_manager"
+        actor_id = str(data.get("actor_id") or "trust_ai_ops").strip() or "trust_ai_ops"
+        if action in ("resolve", "close"):
+            case = self._connect_req("GET", f"/api/cases/{urllib.parse.quote(case_id)}")
+            actor_id = str(data.get("actor_id") or case.get("assigned_owner") or actor_id).strip()
+            actor_role = "assigned_owner"
+        return self._connect_req(
+            "POST",
+            f"/api/cases/{urllib.parse.quote(case_id)}/{action}",
+            data,
+            actor_id=actor_id,
+            actor_role=actor_role,
+        )
+
+    def connect_resume_calls(self, fid: str, data: dict) -> dict:
+        actor_id = str(data.get("actor_id") or "trust_ai_ops").strip() or "trust_ai_ops"
+        return self._connect_req(
+            "POST",
+            f"/api/farmers/{urllib.parse.quote(fid)}/resume",
+            data,
+            actor_id=actor_id,
+            actor_role="ops_manager",
+        )
+
+    def connect_assign_farmer_owner(self, fid: str, data: dict) -> dict:
+        owner = str(data.get("owner") or "").strip()
+        if not owner:
+            raise ValueError("owner is required")
+        reason = str(data.get("reason") or "Assigned via Trust AI").strip()
+        actor_id = str(data.get("actor_id") or "trust_ai_ops").strip() or "trust_ai_ops"
+        cases = self._connect_req("GET", f"/api/cases?farmer_id={urllib.parse.quote(fid)}")
+        active = [c for c in (cases if isinstance(cases, list) else []) if c.get("call_state") != "S14"]
+        if not active:
+            raise ValueError("No open Connect cases to assign for this farmer")
+        updated = []
+        for c in active:
+            cid = str(c.get("case_id") or "")
+            if cid:
+                updated.append(self._connect_req(
+                    "POST",
+                    f"/api/cases/{urllib.parse.quote(cid)}/assign",
+                    {"owner": owner, "reason": reason},
+                    actor_id=actor_id,
+                    actor_role="ops_manager",
+                ))
+        return {"farmer_id": fid, "owner": owner, "updated_count": len(updated), "cases": updated}
