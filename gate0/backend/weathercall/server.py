@@ -33,6 +33,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -299,6 +300,17 @@ def make_handler(
             self._send(401, {"error": "unauthorized"})
             return True
 
+        def _send_audio(self, data: bytes, filename: str = "recording.wav") -> None:
+            safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", filename or "recording.wav")
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Content-Disposition", f'inline; filename="{safe_name}"')
+            self.send_header("Cache-Control", "no-store")
+            self._cors()
+            self.end_headers()
+            self.wfile.write(data)
+
         def _send(self, code: int, body) -> None:
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
@@ -370,6 +382,26 @@ def make_handler(
                     return self._send(200, c) if c else self._send(404, {"error": "Case not found"})
                 if path.startswith("/api/calls/") and path.endswith("/translation"):
                     return self._send(200, service.transcript_english(urllib.parse.unquote(path[len("/api/calls/"):-len("/translation")])))
+                if path.startswith("/api/calls/") and path.endswith("/recording"):
+                    cid = urllib.parse.unquote(path[len("/api/calls/"):-len("/recording")])
+                    call = service.call(cid)
+                    if call is None:
+                        return self._send(404, {"error": "Call not found", "available": False})
+                    attempt_id = str(call.get("attempt_id") or "").strip()
+                    if not attempt_id:
+                        return self._send(200, {"available": False, "reason": "No recording is available because this call did not connect."})
+                    fetch_rec = getattr(service.dialler, "recording", None)
+                    if not callable(fetch_rec):
+                        return self._send(200, {"available": False, "reason": "Call recording is not supported by the active telephony mode."})
+                    try:
+                        audio_bytes = fetch_rec(attempt_id)
+                    except Exception:
+                        return self._send(502, {"available": False, "reason": "Could not fetch recording from telephony provider."})
+                    if audio_bytes:
+                        return self._send_audio(audio_bytes, f"{cid}.wav")
+                    is_sim = (not getattr(service.dialler, "live", False)) or attempt_id.startswith("SIM-") or "simulated" in str(call.get("note") or "").lower()
+                    reason = "Simulated call — no live audio recording." if is_sim else "No recording available for this call."
+                    return self._send(200, {"available": False, "reason": reason})
                 if path.startswith("/api/calls/"):
                     cid = urllib.parse.unquote(path[len("/api/calls/"):])
                     call = service.call(cid) or next((c for c in visit_call_rows(visits.calls(500), farm_reader.summaries())
