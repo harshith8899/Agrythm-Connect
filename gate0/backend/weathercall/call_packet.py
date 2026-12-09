@@ -108,9 +108,11 @@ class CallPacket:
         the observations only when the agent declares observations_text (with_observations). identity_check (None: not
         sent): whether to ask 'am I speaking with ...' (the farmer's first calls only), with call_topic, what the call is
         about, for 'do you have a few minutes to talk about ...'."""
-        extra = {"observations_text": self.observations} if with_observations and self.call_type == VISIT_ACK else {}
+        # the observations go with the advisory and products calls too, so the agent can answer "what is this product
+        # for?" from what the agronomist saw, never from its own knowledge (user, 9 Dec 2026)
+        extra = {"observations_text": self.observations} if with_observations else {}
         if self.call_type == FPO_READY:
-            extra = {"bill_amount": self.bill_amount, "fulfilment_text": self.fulfilment_text}
+            extra.update(bill_amount=self.bill_amount, fulfilment_text=self.fulfilment_text)
         if identity_check is not None:
             extra.update(identity_check="yes" if identity_check else "no", call_topic=call_topic(self.call_type, self.crop))
         return {**extra, "farmer_name": self.name, "agronomist_name": self.agronomist_spoken, "crop_name": self.crop or "crop",

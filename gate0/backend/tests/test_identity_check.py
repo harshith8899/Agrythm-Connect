@@ -63,18 +63,47 @@ def test_unanswered_or_unconfirmed_calls_do_not_count(tmp_path):
 
 
 # ---- the simulated conversation -----------------------------------------------------------------------------------------
-def test_a_first_call_asks_once_who_it_is_then_asks_for_a_few_minutes():
+def test_a_first_call_asks_who_it_is_in_the_opening_then_goes_straight_to_the_message():
+    # like the weather call (user, 9 Dec 2026): one opening says who and why and asks the one question
     t = simulated_transcript({**BASE, "identity_check": "yes", "call_topic": "the visit to your ginger field"})
     agent = said(t)
-    assert t[0]["speaker"] == "Agent" and "calling from Agrythm" in t[0]["text"] and "Am I speaking with Ravi ji?" in t[0]["text"]
+    assert t[0]["speaker"] == "Agent" and "from Agrythm, calling about the visit to your ginger field" in t[0]["text"]
+    assert t[0]["text"].endswith("Am I speaking with Ravi?")
     assert agent.count("Am I speaking with") == 1
-    assert "Do you have a few minutes to talk about the visit to your ginger field?" in agent
-    assert t[1]["speaker"] == "Farmer"
+    assert "few minutes" not in agent                            # no second 'do you have time' after the name
+    assert t[1]["speaker"] == "Farmer" and "visited your ginger field" in t[2]["text"]
 
 
 def test_a_later_call_never_asks_who_it_is_and_waits_for_the_farmer_first():
     t = simulated_transcript({**BASE, "identity_check": "no", "call_topic": "the visit to your ginger field"})
     assert "Am I speaking with" not in said(t)
-    assert "Do you have a few minutes to talk about the visit to your ginger field?" in t[0]["text"]
+    assert t[0]["text"].endswith("calling about the visit to your ginger field. Do you have a few minutes?")
     assert t[1]["speaker"] == "Farmer"                         # nothing more is said until the farmer answers
     assert "visited your ginger field" in said(t)
+
+
+# ---- the opening sent as the call's greeting ----------------------------------------------------------------------------
+def test_the_opening_is_built_per_language_without_honorifics():
+    from weathercall.call_openings import call_opening
+    for lang in ("English", "Hindi", "Kannada", "Telugu", "Marathi"):
+        for ct in ("visit_acknowledgement", "prescription", "fpo_ready"):
+            for ask in (True, False):
+                text = call_opening(ct, lang, "Ramu", "Chetan Dabke", "Ginger", ask)
+                assert "Agrythm" in text and "Chetan Dabke" in text and "ginger" in text
+                assert ("Ramu" in text) is ask                      # the name only when asking who it is
+                for honorific in (" ji", "जी", "ಅವರೇ", "గారు"):
+                    assert honorific not in text
+
+
+def test_the_sarvam_call_sends_the_opening_as_its_greeting_not_as_a_variable():
+    from weathercall.adapters.dialers import SarvamDialler
+    d = SarvamDialler.__new__(SarvamDialler)
+    d.org, d.ws, d.app, d.app_version, d.connection_id, d.agent_phone = "o", "w", "a", 10, "c", "+911"
+    sent = {}
+    d._request = lambda url, body=None: sent.update(body or {}) or {"attempt_id": "A1"}
+    d._wait_for_outcome = lambda attempt, started: "done"
+    d._now = lambda: None
+    assert d.place("9999999999", "Kannada", {"farmer_name": "Ramu", "_opening": "Namaste ..."}) == "done"
+    cfg = sent["app_config"]
+    assert "_opening" not in cfg["agent_variables"] and cfg["agent_variables"]["farmer_name"] == "Ramu"
+    assert cfg["app_overrides"] == {"initial_language_name": "Kannada", "initial_bot_message": "Namaste ..."}

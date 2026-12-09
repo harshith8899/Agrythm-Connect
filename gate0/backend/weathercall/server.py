@@ -46,7 +46,7 @@ from .service import SIM_PHONE, DashboardService
 from .state_machine import ConcurrencyConflictError, InvalidTransitionError, UnauthorizedTransitionError
 from .system import SystemChecks
 from .adapters.farm_data_reader import FarmDataReader
-from .visits import VisitCalls
+from .visits import ADVISORY_FIRST, VisitCalls
 
 MAX_BODY = 2 * 1024 * 1024
 DEFAULT_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
@@ -123,6 +123,10 @@ def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
     for c in calls:
         f = who.get(c["farmer_id"], {})
         st, outcome = c.get("status") or "", c.get("outcome") or ""
+        if st == "skipped" and (c.get("next_action") or "").startswith(ADVISORY_FIRST):
+            continue                                    # the advisory came first: no call was needed, nothing to log
+        if st in ("received", "calling", "waiting", "retrying") and outcome == "Unresolved":
+            outcome = ""                                # not finished yet: no outcome (it is not "Unresolved")
         if st in ("received", "calling", "waiting"):     # waiting: held until 05:00 (ACK-79)
             status = "In Call" if st == "calling" else "In Queue"
         elif st == "retrying":

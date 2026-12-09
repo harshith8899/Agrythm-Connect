@@ -83,3 +83,30 @@ New input variables: `bill_amount`, `fulfilment_text` (products-ready call only)
 - Also: with no collection time on the products-ready call, the advisory call now moves to the next morning (it went
   minutes later before). The dashboard's message badge shows only a message that really went, and how.
 - Test emails now go to the Agrythm account (`GATE0_MAIL_TEST_TO` in `gate0/.env`).
+- Weather calls follow the same rule (weather agent version 24): one shared count of answered calls across weather,
+  visit, advisory and products-ready calls (`DashboardService.confirmed_calls`), sent with `SARVAM_WEATHER_IDENTITY=on`.
+  Details in `gate0/docs/AGENT_PROMPT_EDITS.md`.
+
+## Added 9 Dec 2026: fixes after the user's test
+- **No "ji".** No call adds "ji" (or "avare", "garu") after anyone's name. The name is said once, when asking who it is.
+  Advisory agent version 10 and weather agent version 25; simulated transcripts too.
+- **No collection date.** The products-ready call and message say only "You can collect them at the FPO" or "It will be
+  delivered to your farm". The FPO's date is not a promise we can make, so it is never said.
+- **Observations are summarised.** On the visit call the agent gives the main finding in one or two short sentences in
+  its own words, not the agronomist's note read out.
+- **"What is this product for?"** The visit's observations now also go with the advisory and products-ready calls. The
+  agent answers only from them ("Chetan Dabke chose it for the brown spots seen on the lower leaves at the visit") and
+  never explains other uses, crops or pests. Without observations it says the question is noted and the agronomist
+  will explain.
+- **Call Logs.** A visit call that was not needed because the advisory came first is no longer listed (it was never a
+  call). A call still waiting (in queue, retrying, on the phone) shows no outcome instead of "Unresolved".
+- Tests: `tests/test_call_log_rows.py` (4), new cases in `test_simulated_transcripts.py` and `test_call_packet.py`.
+  All suites pass: gate0 630 (+9 skipped), mock 22, Pilot 184; the frontend builds.
+- Local `gate0/.env` now points at advisory agent 10 and weather agent 25. Production is unchanged until Render's
+  settings are changed.
+- **Later on 9 Dec, after the first real call:** the observations were not spoken and the opening took three turns.
+  Now the backend builds one opening per call in the farmer's language, like the weather call ("Namaste, I am Chetan
+  Dabke's assistant from Agrythm, calling about the visit to your ginger field. Am I speaking with Ramu?", or "Do you
+  have a few minutes?" from the 4th answered call), and the agent goes straight into the message, observations first.
+  Advisory agent version 11. Tests: openings per language without honorifics, the opening sent as the greeting and not
+  as a variable. gate0 632 (+9 skipped).

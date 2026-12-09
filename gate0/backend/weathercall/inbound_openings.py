@@ -4,7 +4,7 @@ fits what happened today. Sent with the roster as the cohort's initial_bot_messa
 placeholder. Hindi, Kannada and Telugu wording is a draft until a native speaker has reviewed it (rule 6 in CLAUDE.md)."""
 from __future__ import annotations
 
-# kind -> language -> text ({n} is the farmer's name with the respectful ending already attached)
+# kind -> language -> text ({n} is the farmer's name)
 _TEXT = {
     "ask": {
         "English": "Hello, welcome to Agrythm weather information. Am I speaking with {n}?",
@@ -37,8 +37,9 @@ _TEXT = {
         "Telugu": "నమస్కారం, ఈ నంబర్ నమోదైన రైతులకు మాత్రమే. దయచేసి మీ Agrythm సంప్రదింపు వ్యక్తిని సంప్రదించండి. ధన్యవాదాలు.",
     },
 }
-_ENDING = {"Hindi": "{} जी", "Kannada": "{} ಅವರೇ", "Telugu": "{} గారు", "English": "{}"}                 # addressing someone
-_ENDING_WITH = {"Hindi": "{} जी", "Kannada": "{} ಅವರ", "Telugu": "{} గారి", "English": "{}"}           # "speaking with {n}"
+# no honorific ("ji", "avare", "garu") after any name (user, 9 Dec 2026): the name as it is
+_ENDING = {"Hindi": "{}", "Kannada": "{}", "Telugu": "{}", "English": "{}"}                 # addressing someone
+_ENDING_WITH = {"Hindi": "{}", "Kannada": "{}", "Telugu": "{}", "English": "{}"}            # "speaking with {n}"
 _KIND = {"completed": "shared", "declined": "declined", "stopped": "stopped", "unregistered": "unknown"}
 
 

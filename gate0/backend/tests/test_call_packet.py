@@ -304,3 +304,16 @@ def test_a_farmer_trust_ai_does_not_know_is_not_found_not_failed(tmp_path):
     v2 = make(tmp_path / "b", Dial(), FakeTrustAI(fail="HTTP 503"))      # Trust AI down: not a missing farmer, checked again
     v2.handle_event(*event())
     assert v2.calls()[0]["status"] == "waiting"
+
+
+def test_the_advisory_and_products_calls_also_carry_the_observations_when_the_agent_declares_them():
+    # the agent answers "what is this product for?" from what the agronomist saw (user, 9 Dec 2026)
+    from weathercall.call_packet import FPO_READY, PRESCRIPTION, CallPacket
+    for ct in (PRESCRIPTION, FPO_READY):
+        p = CallPacket(call_type=ct, farmer_id="F-1", name="Ravi", language=Language.EN, consent=True, active=True,
+                       observations="Leaf spot on lower leaves")
+        assert p.variables("now", with_observations=True)["observations_text"] == "Leaf spot on lower leaves"
+        assert "observations_text" not in p.variables("now")            # not declared: never sent (Sarvam refuses it)
+    fpo = CallPacket(call_type=FPO_READY, farmer_id="F-1", name="Ravi", language=Language.EN, consent=True, active=True,
+                     bill_amount="1800", fulfilment_text="You can collect them at the FPO")
+    assert fpo.variables("now")["bill_amount"] == "1800"

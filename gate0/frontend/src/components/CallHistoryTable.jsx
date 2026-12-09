@@ -85,6 +85,9 @@ const REDUNDANT_DISPOSITIONS = new Set([
 function getDistinctOutcome(call) {
   const outcome = String(call.outcome || '').trim();
   if (!outcome) return '';
+  // a call still waiting (queued, retrying, on the phone) has no result yet: never show it as Unresolved
+  const st = String(call.status || '').trim().toLowerCase();
+  if (outcome === 'Unresolved' && ['in queue', 'queued', 'retrying', 'in call', 'scheduled', 'pending'].includes(st)) return '';
   if (call.call_state === 'S04' && outcome === 'Completed') return '';
   if (call.call_state === 'S11' && outcome === 'Human Escalation') return '';
   if (!call.call_state && String(call.status || '').trim().toLowerCase() === outcome.toLowerCase()) return '';

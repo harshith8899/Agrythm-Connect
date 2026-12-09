@@ -56,6 +56,7 @@ from .adapters.dialers import MockVisitDialler, ScenarioVisitDialler, make_visit
 from .adapters.sarvam_campaign import scrub
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .advisory_guardrail import evaluate_advisory_reply
+from .call_openings import call_opening
 from .call_packet import (RECENT_CALLS, CallPacket, RecentCall, can_wait, check as check_packet,
                           from_profile, from_trust_ai, visit_max_age_days, with_event)
 from .call_states import CallStateStore, migrate_call_states
@@ -101,6 +102,8 @@ DATA_RECHECK_MIN = 30
 # night), a later time moving to PLAN_FROM the next morning. GATE0_VISIT_CALL_DELAY_HOURS=0 calls at once. The advisory
 # call and the Call button are never delayed.
 CALL_DELAY_HOURS = 4
+# the visit call that was not needed because the advisory came first: not a call, so Call Logs leave it out (user, 9 Dec 2026)
+ADVISORY_FIRST = "No call: the advisory was approved before this call was due, so the advisory call tells the farmer instead"
 PLAN_FROM, PLAN_TO = dtime(9, 0), dtime(18, 0)   # the default; GATE0_CALL_WINDOW="HH:MM-HH:MM" changes it
 
 
@@ -430,8 +433,7 @@ class VisitCalls:
                 if self._advisory_since(ev):
                     self._safe_state(event_id, CallState.CLOSED, "precheck_skipped: advisory ready")
                     self._update(event_id, next_try_at="")
-                    return self._finish(ev, "skipped", UNRESOLVED, "No call: the advisory was approved before this call "
-                                        "was due, so the advisory call tells the farmer instead")
+                    return self._finish(ev, "skipped", UNRESOLVED, ADVISORY_FIRST)
             etype_call = EVENT_CALLS.get(ev["event_type"])
             if etype_call == PRESCRIPTION and attempt_no == 1 and not by_hand and not self._waited(event_id):
                 until = self._fpo_deadline(self._received(event_id))         # ACK-118: the FPO gets a chance first
@@ -456,6 +458,9 @@ class VisitCalls:
             if self.send_identity or isinstance(dialler, MockVisitDialler):   # simulated calls script both openings
                 identity = self._confirmed_calls(ev["farmer_id"], event_id) < self.identity_calls
             variables = packet.variables(format_now(self._now()), self.send_observations, identity)   # only the packet's values
+            if identity is not None:                    # the whole greeting, in the farmer's language, like the weather
+                variables["_opening"] = call_opening(   # call's: who, why, and one question (user, 9 Dec 2026)
+                    call_type, _LANG_NAMES[language], packet.name, packet.agronomist_spoken, packet.crop, identity)
             self._update(event_id, status="calling", attempts=attempt_no, next_try_at="",
                          note="simulated (demo farmer)" if demo else "test number" if self.test_phone else "")
             self.state_store.transition(event_id, CallState.CALLING, reason="dialling_begins (visit)", actor_id="system", actor_role="scheduler", event_source="visit_calls", attempt_no=1)
@@ -625,9 +630,9 @@ class VisitCalls:
                 d = json.loads(r[0]) if r and r[0] else {}
             except ValueError:
                 d = {}
-            when = f" on {d['ready_on']}" if d.get("ready_on") else ""
-            how = (f"Will be delivered to the farm{when}" if d.get("fulfilment") == "delivery"
-                   else f"Ready to pick up at the FPO{when}")
+            # never a date: the FPO's ready_on is not a promise we can make to the farmer (user, 9 Dec 2026)
+            how = ("It will be delivered to your farm" if d.get("fulfilment") == "delivery"
+                   else "You can collect them at the FPO")
             packet = replace(packet, bill_amount=str(d.get("bill_amount") or ""), fulfilment_text=how)
         return with_event(packet, ev.get("agronomist") or "")
 
@@ -653,23 +658,8 @@ class VisitCalls:
         return tuple(found[:RECENT_CALLS])
 
     def _confirmed_calls(self, farmer_id: str, exclude_event: str) -> int:
-        """How many earlier calls of any kind (weather, visit, advisory, products ready) the farmer answered and took
-        part in: the person on this number has been the farmer that many times."""
-        n = 0
-        with self.lock:
-            try:
-                n += self.db.execute(
-                    "SELECT COUNT(*) FROM visit_calls WHERE farmer_id=? AND event_id<>? AND status='completed' "
-                    "AND (LOWER(COALESCE(acknowledged,'')) IN ('yes','no') OR outcome='Completed')",
-                    (farmer_id, exclude_event)).fetchone()[0]
-            except Exception:
-                pass
-            try:
-                n += self.db.execute("SELECT COUNT(*) FROM dash_results WHERE farmer_id=? AND "
-                                     "LOWER(COALESCE(understood_weather,'')) IN ('yes','no')", (farmer_id,)).fetchone()[0]
-            except Exception:
-                pass                                        # no weather calls table here: nothing to add
-        return n
+        """Earlier answered calls of any kind: the one count the weather calls use too (DashboardService)."""
+        return self._service.confirmed_calls(farmer_id, exclude_event)
 
     def _why_not(self, ev: dict, packet: CallPacket | None) -> str:
         return check_packet(packet, event_farmer_id=ev["farmer_id"], event_cycle_id=ev["cycle_id"], event_ref=ev["visit_id"],

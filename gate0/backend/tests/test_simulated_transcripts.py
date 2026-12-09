@@ -15,12 +15,32 @@ def said(turns, who):
 
 def test_the_visit_transcript_gives_the_visit_and_the_observations():
     t = simulated_transcript({**BASE, "call_type": "visit_acknowledgement", "observations_text": "Leaf spot on lower leaves"})
-    assert t[0] == {"speaker": "Agent", "text": "(simulated call) Namaste, we are calling from Agrythm. Am I speaking with Ravi ji?"}
+    assert t[0] == {"speaker": "Agent", "text": "(simulated call) Namaste, I am Chetan Dabke's assistant from Agrythm, "
+                                                "calling about the visit to your ginger field. Am I speaking with Ravi?"}
     assert t[1]["speaker"] == "Farmer"                         # the farmer answers before anything else is said
-    assert said(t, "Agent").count("Am I speaking with Ravi ji?") == 1   # asked once, then the call goes on
+    assert said(t, "Agent").count("Am I speaking with Ravi?") == 1   # asked once, then the call goes on
     assert "Chetan Dabke from Agrythm visited your ginger field" in said(t, "Agent")
-    assert "Leaf spot on lower leaves" in said(t, "Agent")
+    assert "In short, Chetan Dabke saw leaf spot on lower leaves" in said(t, "Agent")   # a summary, not read out
     assert {x["speaker"] for x in t} == {"Agent", "Farmer"}
+    assert " ji" not in said(t, "Agent")                     # no 'ji' for anyone (user, 9 Dec 2026)
+
+
+def test_the_observations_are_summarised_not_read_out():
+    long = ("Small brown spots with yellow edges on lower leaves of about 10% of plants, mostly near the drain. "
+            "Rhizomes healthy. Soil moist.")
+    t = simulated_transcript({**BASE, "call_type": "visit_acknowledgement", "observations_text": long})
+    agent = said(t, "Agent")
+    assert long not in agent and "mostly near the drain" not in agent and "Soil moist" not in agent
+    assert "small brown spots with yellow edges on lower leaves of about 10% of plants, and rhizomes healthy" in agent
+
+
+def test_the_farmer_asks_what_a_product_is_for_and_hears_only_what_was_seen_at_the_visit():
+    rx = "1. Mancozeb 75% WP; 2.5 g per litre; spray; within 2 days"
+    with_obs = said(simulated_transcript({**BASE, "call_type": "prescription", "prescription_text": rx,
+                                          "observations_text": "Leaf spot on lower leaves"}), "Agent")
+    assert "chose it for what was seen at your visit: leaf spot on lower leaves" in with_obs
+    without = said(simulated_transcript({**BASE, "call_type": "prescription", "prescription_text": rx}), "Agent")
+    assert "I have noted your question, and Chetan Dabke will explain it" in without
 
 
 def test_the_advisory_transcript_checks_the_products_then_reads_each_step():

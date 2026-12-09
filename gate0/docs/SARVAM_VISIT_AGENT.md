@@ -149,3 +149,41 @@ tested on a real phone call. `gate0/.env` now uses `SARVAM_VISIT_APP_VERSION=8` 
   enough (it still asked who it is with `no`); the rule now names the value for the call and gives an example.
 - `gate0/.env`: `SARVAM_VISIT_APP_VERSION=9`, `SARVAM_VISIT_IDENTITY=on`. Not yet tested on a real phone call. The weather
   agent is unchanged: it still asks who it is on every call.
+
+## Version 10 (9 Dec 2026): no "ji", observations summarised, product purpose, no date
+Committed as **version 10** of "Agrythm connect - Advisory calls", after the user's test of the demo.
+- ROLE AND LANGUAGE: the farmer's name only when asking who it is; never "ji", "garu", "avare", "saheb" or any other
+  honorific after any name.
+- visit_acknowledgement: a SHORT SUMMARY of `observations_text` in the agent's own words (one or two sentences, the main
+  finding, no exact percentages or positions unless asked, nothing the notes do not say). Never read out word for word.
+- prescription and fpo_ready: if the farmer asks what a product is for, the agent answers only from
+  `observations_text` ("Chetan Dabke chose it for the brown spots seen on the lower leaves at the visit"), never other
+  uses, crops or pests. With no observations: the question is noted and the agronomist will explain.
+  The backend now sends `observations_text` on these calls too (when `SARVAM_VISIT_OBSERVATIONS=on`).
+- fpo_ready: never a date or day for when the products are ready; the backend's `fulfilment_text` is now "You can
+  collect them at the FPO" or "It will be delivered to your farm".
+- Tested by text chat on the draft: visit (summary given, no "ji"), prescription ("what is Mancozeb for?" answered from
+  the notes; a tomato question kept within the advisory), fpo_ready (asked for a date: "whenever it suits you"). Test
+  values reset before the commit. Local `gate0/.env`: `SARVAM_VISIT_APP_VERSION=10`.
+
+## Version 11 (9 Dec 2026): one opening like the weather call, observations first
+Committed as **version 11**, after the user's first real call on version 10. That call had the observations but never
+said them, and the opening took three turns ("Namaste, we are calling from Agrythm." alone, then "Am I speaking with
+Ramu?", then "Do you have some time ...?").
+- **The opening is now set per call by the backend** (`weathercall/call_openings.py`), in the farmer's language, and
+  sent as the call's `initial_bot_message` (the `_opening` value is taken out of the variables by `SarvamDialler`).
+  One sentence says who is calling and what about, and ends with one question:
+  "Namaste, I am Chetan Dabke's assistant from Agrythm, calling about the visit to your ginger field. Am I speaking with
+  Ramu?" on a farmer's first answered calls, "... Do you have a few minutes?" later. Hindi, Kannada and Telugu wording
+  is a draft until a native speaker reviews it.
+- GREETING AND IDENTITY: the opening has already asked its question; never ask "do you have time" again. After a yes
+  the agent thanks the farmer in a few words and starts the message in the same turn.
+- visit_acknowledgement: the first turn after the opening gives the visit and the summary of the observations
+  together; the next turn says the advisory is being prepared and asks if there is anything to tell the team. It no
+  longer asks separately whether the visit happened.
+- The agent's own intro (used only if no opening is sent) is now "Namaste, I am calling from Agrythm about your crop.
+  Am I speaking with {{farmer_name}}?", so a greeting never stands alone.
+- Tested by text chat (identity yes and no): "Thank you. Chetan Dabke visited your ginger field and saw that some
+  leaves have dried up, because the plants are getting less water." Then the advisory and the team question. Test
+  values reset before the commit. Local `gate0/.env`: `SARVAM_VISIT_APP_VERSION=11`.
+- The incoming-call openings of the weather line (`inbound_openings.py`) no longer add "ji", "avare" or "garu".

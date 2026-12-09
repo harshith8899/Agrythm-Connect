@@ -52,6 +52,7 @@ from .messages import (KIND_CALLBACK_MISSED, KIND_CALLBACK_WEATHER, KIND_MISSED,
 from .script import format_now, weather_variables
 
 CALL_FROM, CALL_TO = dtime(5, 0), dtime(22, 0)   # callbacks only inside these hours (IST), set by the team on 5 Nov
+IDENTITY_CHECK_CALLS = 3  # 'Am I speaking with ...' on the first 3 answered calls only (user, 8 Dec 2026)
 GRACE_MINUTES = 30        # a callback not placed within this long after its time is marked missed, not called late
 MAX_RELATIVE_MINUTES = 12 * 60
 NETWORK_DROP = "network_drop"   # set by the Sarvam adapter when a connected call was cut by the network
@@ -271,6 +272,14 @@ class DashboardService:
         self.translator = translator if translator is not None else make_translator(env)
         # testing: every farmer's message goes to this one address (as if it were that farmer's), with the farmer named in the subject
         self.mail_test_to = _clean_email((env if env is not None else os.environ).get("GATE0_MAIL_TEST_TO", ""))
+        # ask 'am I speaking with ...' only on a farmer's first calls (user, 8 Dec 2026). Sent to the weather agent only
+        # once it declares identity_check and call_topic (SARVAM_WEATHER_IDENTITY=on); the count is shared with visit calls
+        _e = env if env is not None else os.environ
+        self.weather_identity = str(_e.get("SARVAM_WEATHER_IDENTITY") or "").strip().lower() in ("1", "on", "true", "yes")
+        try:
+            self.identity_calls = max(0, int(str(_e.get("GATE0_IDENTITY_CHECK_CALLS") or IDENTITY_CHECK_CALLS).strip()))
+        except ValueError:
+            self.identity_calls = IDENTITY_CHECK_CALLS
         # ACK-71: the message goes by WhatsApp first (MSG91), email if WhatsApp is off or fails. Testing: one number for all
         self.whatsapp = whatsapp if whatsapp is not None else make_whatsapp(env)
         try:
@@ -808,7 +817,31 @@ class DashboardService:
 
     def _variables(self, farmer: FarmerContext, w) -> dict:
         # only variables the agent declares (Sarvam returns 422 otherwise); now_text lets it confirm callback days
-        return weather_variables(farmer, w, format_now(self._now()))
+        v = weather_variables(farmer, w, format_now(self._now()))
+        if self.weather_identity:
+            v.update(identity_check="yes" if self.confirmed_calls(farmer.farmer_id) < self.identity_calls else "no",
+                     call_topic=f"today's weather for {w.place_name}")
+        return v
+
+    def confirmed_calls(self, fid: str, exclude_event: str = "") -> int:
+        """How many earlier calls of any kind (weather, visit, advisory, products ready) the farmer answered and took
+        part in: the person on this number has been the farmer that many times. Unanswered calls, a wrong person or
+        silence do not count."""
+        n = 0
+        with self.lock:
+            try:
+                n += self.db.execute("SELECT COUNT(*) FROM dash_results WHERE farmer_id=? AND "
+                                     "LOWER(COALESCE(understood_weather,'')) IN ('yes','no')", (fid,)).fetchone()[0]
+            except Exception:
+                pass
+            try:
+                n += self.db.execute(
+                    "SELECT COUNT(*) FROM visit_calls WHERE farmer_id=? AND event_id<>? AND status='completed' "
+                    "AND (LOWER(COALESCE(acknowledged,'')) IN ('yes','no') OR outcome='Completed')",
+                    (fid, exclude_event)).fetchone()[0]
+            except Exception:
+                pass                                        # no visit calls table yet: nothing to add
+        return n
 
     def fire_one(self, fid: str, day: date, kind: str = "daily", ports: Ports | None = None) -> str:
         case_id = f"{fid}-{day.isoformat()}"
