@@ -18,7 +18,8 @@ app. Instead, **Meta's free test number sends** and **our personal phones receiv
 1. Do steps 1, 2 and 6 of `META_WHATSAPP_SETUP.md` (business account, app, access key).
 2. In the Meta app, open **WhatsApp, API Setup**. Choose the test number under **From**, copy its **Phone number ID**, and add our
    personal numbers under **To**. Each phone gets a code to confirm.
-3. Create the templates below in that WhatsApp account and wait until they are approved.
+3. Put the settings in `gate0/.env` and run, in `gate0/backend`: `python -m weathercall.whatsapp_setup`. It checks the settings
+   and creates the English templates; run it again to see whether Meta has approved them. `--test` sends a first message.
 4. In Render, Environment, add:
 
 | Name | Value |
