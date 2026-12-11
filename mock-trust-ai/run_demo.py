@@ -61,6 +61,7 @@ def mask(phone: str) -> str:
 
 def main(argv: list[str] | None = None) -> None:
     a = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    a.add_argument("--whatsapp", action="store_true", help="soil test messages (Pre-onboarding) go out for real on WhatsApp")
     a.add_argument("--simulate", action="store_true", help="no phone calls: simulated results")
     a.add_argument("--port", type=int, default=8000, help="Connect's port (default 8000)")
     a.add_argument("--mock-port", type=int, default=8090, help="the mock dashboard's port (default 8090)")
@@ -106,8 +107,9 @@ def main(argv: list[str] | None = None) -> None:
                             "TRUST_AI_WEBHOOK_SECRET": secret, "TRUST_AI_TOKEN": token, "MOCK_CALL_MODE": mode,
                             "TEAM_TEST_PHONES": env.get("TEAM_TEST_PHONES", ""),
                             "GATE0_VISIT_TEST_PHONE": env.get("GATE0_VISIT_TEST_PHONE", "")})
-    # soil test messages: always simulated and kept in the local file in this demo, so no farmer gets a message from it
-    mock.pre = PreOnboarding(service.db_path, env={})
+    # soil test messages: kept in the local file, and simulated unless --whatsapp. Replies need a public address, so they
+    # do not reach this demo.
+    mock.pre = PreOnboarding(service.db_path, env={**env, "PREONBOARDING_WHATSAPP": "on"} if args.whatsapp else {})
     connect = ThreadingHTTPServer(("127.0.0.1", args.port),
                                   make_handler(service, origins, token=env.get("GATE0_API_TOKEN", ""), admin_user=demo_user,
                                                admin_password=demo_password, require_auth=True, visits=visits,
@@ -131,6 +133,8 @@ def main(argv: list[str] | None = None) -> None:
                                else "the same local file"))
     print(f"Trust AI mock dashboard: http://127.0.0.1:{args.mock_port}  -"
           " demo farmers (TA-F001..TA-F003): simulated calls; farmers you add: real calls")
+    print("Soil test messages: " + ("REAL WhatsApp messages" if mock.pre.sender else "simulated" + (
+        " (META_WA_TOKEN and META_WA_PHONE_NUMBER_ID are not set)" if args.whatsapp else "")))
     print(mode + (f"  [{note}]" if note else ""))
     web = start_dashboard(args.port, args.dashboard_port) if args.dashboard else None
     if web:
