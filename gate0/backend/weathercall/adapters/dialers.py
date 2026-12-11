@@ -281,7 +281,13 @@ def make_dialler(env: dict | None = None):
 
 # ---- call 01: visit acknowledgement (Connect 2.0) --------------------------------------------------------------------
 VISIT_OUTPUT_VARS = ("call_summary", "acknowledged", "farmer_issue", "callback_time",
-                     "procured", "procure_date")   # ACK-118: has the farmer got the products, and when he will
+                     "procured", "procure_date",   # ACK-118: has the farmer got the products, and when he will
+                     "understood",                 # ACK-83: yes, after_repeat or no (advisory calls only)
+                     "sprayed",                    # the after-spray check: yes, no or unclear (GR-11)
+                     "planned_spray_at",           # ACK-89: advisory call, when he plans to spray (recorded only)
+                     "spray_time", "deviation",    # ACK-89: check call, when he sprayed; a higher dose or another product
+                     "spray_notes",                # smaller differences, recorded only (user, 10 Dec 2026)
+                     "barrier")                    # ACK-89: check call, why he has not sprayed
 
 
 def _products(prescription_text: str) -> str:
@@ -356,10 +362,17 @@ def simulated_transcript(v: dict, scenario: str = "completed") -> list[dict]:
                   ("Farmer", "Tomorrow morning."),
                   ("Agent", "That is fine. Once you have them, we will call you to explain how to use them."),
                   ("Farmer", "Okay, thank you.")]
+    elif ct == "spray_check":
+        turns += [("Agent", f"Yesterday {agro}'s advisory for your {crop} was explained to you. Did you spray "
+                            f"{_products(v.get('prescription_text'))}?"),
+                  ("Farmer", "Yes, I sprayed yesterday evening."),
+                  ("Agent", "Very good. How does the crop look now? Have you seen any problem after spraying?")]
+        turns += [("Farmer", "One thing.")] + issue if scenario == "farmer_issue" else [("Farmer", "No, it looks fine.")]
     elif ct == "prescription":
         steps = [x.strip() for x in str(v.get("prescription_text") or "").splitlines() if x.strip()]
-        turns += [("Agent", f"{agro} has approved the advisory for your {crop}. Before the steps, do you already "
-                            f"have {_products(v.get('prescription_text'))} with you?"),
+        turns += [("Agent", f"{agro} has approved the advisory for your {crop}. It needs "
+                            f"{_products(v.get('prescription_text'))}, which you can get at your FPO. Do you already "
+                            f"have it?"),
                   ("Farmer", "Yes, I bought them yesterday."),
                   ("Agent", "Very good. I will tell you one step at a time.")]
         for step in steps:
@@ -373,9 +386,10 @@ def simulated_transcript(v: dict, scenario: str = "completed") -> list[dict]:
             turns += [("Farmer", f"What is {first} used for?"),
                       ("Agent", f"{why} Please use only the amount I told you."),
                       ("Farmer", "Okay, understood.")]
-        turns += [("Agent", "That is all. Would you like me to repeat any part?")]
-        turns += [("Farmer", "No. But one more thing.")] + issue if scenario == "farmer_issue" else [
-            ("Farmer", "No, I understood.")]
+        turns += [("Agent", "That is all the steps. Did you understand them?"),   # ACK-83: no repeat-back of the plan
+                  ("Farmer", "Yes, I understood.")]
+        turns += [("Agent", "Very good. Is there anything you want to tell the team?")]
+        turns += [("Farmer", "Yes, one more thing.")] + issue if scenario == "farmer_issue" else [("Farmer", "No, that is all.")]
     else:
         obs = (v.get("observations_text") or "").strip()
         seen = f" In short, {agro} saw {_summary(obs)}." if obs else ""     # the observations come first
@@ -410,9 +424,18 @@ class MockVisitDialler(MockDialler):
     def _transcript(self, attempt_id: str) -> list[dict]:
         return simulated_transcript(self._vars.get(attempt_id, {}), self.scenario)
 
+    def _understood(self, attempt_id: str) -> str:
+        """ACK-83: an advisory (prescription) call says whether the farmer understood; other calls say nothing."""
+        return "yes" if self._vars.get(attempt_id, {}).get("call_type") == "prescription" else ""
+
+    def _sprayed(self, attempt_id: str) -> str:
+        """The after-spray check call says whether the farmer sprayed; other calls say nothing."""
+        return "yes" if self._vars.get(attempt_id, {}).get("call_type") == "spray_check" else ""
+
     def outputs(self, attempt_id: str) -> dict:
         return {"call_summary": "(simulated) the farmer heard the message of this advisory call and said they understood.",
-                "acknowledged": "yes", "farmer_issue": "", "callback_time": "",
+                "acknowledged": "yes", "farmer_issue": "", "callback_time": "", "understood": self._understood(attempt_id),
+                "sprayed": self._sprayed(attempt_id),
                 "transcript": self._transcript(attempt_id)}
 
 
@@ -440,6 +463,8 @@ class ScenarioVisitDialler(MockVisitDialler):
 
     def outputs(self, attempt_id: str) -> dict:
         out = {"acknowledged": "", "farmer_issue": "", "callback_time": "", "call_summary": "",
+               "understood": self._understood(attempt_id) if self.scenario in ("completed", "farmer_issue") else "",
+               "sprayed": self._sprayed(attempt_id) if self.scenario in ("completed", "farmer_issue") else "",
                "transcript": self._transcript(attempt_id)}
         return {**out, **self.SCENARIOS[self.scenario][1]}
 

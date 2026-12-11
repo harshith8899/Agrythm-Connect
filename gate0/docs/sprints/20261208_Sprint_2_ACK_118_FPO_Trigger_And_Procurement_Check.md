@@ -1,6 +1,6 @@
 # ACK-118 · FPO trigger and call, and the procurement check of the advisory call
 
-**Sprint 2 · 8 Dec 2026 · Harshith · Branch `feat/ack-118` (built on `feat/ack-80`), not merged**
+**Sprint 2 · 8 to 9 Dec 2026 · Harshith · Branch `feat/ack-118-email`, pull request #88 to main open (not merged)**
 
 ## What was agreed (8 Dec 2026)
 After the advisory is approved, the products have to reach the farmer before the advice is useful. Two ways:

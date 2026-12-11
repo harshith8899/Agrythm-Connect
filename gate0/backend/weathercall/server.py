@@ -47,7 +47,7 @@ from .service import SIM_PHONE, DashboardService
 from .state_machine import ConcurrencyConflictError, InvalidTransitionError, UnauthorizedTransitionError
 from .system import SystemChecks
 from .adapters.farm_data_reader import FarmDataReader
-from .visits import ADVISORY_FIRST, VisitCalls
+from .visits import ADVISORY_FIRST, UNDERSTOOD_LABEL, VisitCalls
 
 MAX_BODY = 2 * 1024 * 1024
 DEFAULT_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
@@ -113,7 +113,7 @@ def trust_ai_directory_rows(summaries: list[dict], own_ids: set[str]) -> list[di
 
 
 _VISIT_LABEL = {"visit_completed": "Visit acknowledgement call", "prescription_approved": "Advisory call",
-                "bill_ready": "FPO products-ready call"}
+                "bill_ready": "FPO products-ready call", "spray_check": "After-spray check call"}
 
 
 def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
@@ -164,8 +164,22 @@ def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
             "weather_temp": None, "callback_requested_text": c.get("callback_time") or "", "transcript": c.get("transcript") or [],
             "attempts_log": [], "is_test": False, "direction": "outgoing", "agronomist": c.get("agronomist") or "",
             "farmer_issue": c.get("farmer_issue") or "", "written_back": c.get("written_back") or "",
-            "is_today": False, "messages_sent": 0, "message_sent": c.get("message_sent") or ""})
+            "is_today": False, "messages_sent": 0, "message_sent": c.get("message_sent") or "",
+            "understood": UNDERSTOOD_LABEL.get(c.get("understood") or "", ""),   # ACK-83, advisory calls only
+            "spray_record": _spray_lines(c.get("spray"))})                     # ACK-89
     return out
+
+
+_SPRAY_LABEL = (("planned_spray_at", "Plans to spray"), ("spray_time", "Sprayed at"),
+                ("deviation", "Not as advised"), ("spray_notes", "Other details"), ("barrier", "Not sprayed because"))
+
+
+def _spray_lines(spray) -> list[str]:
+    """ACK-89: what the farmer said about spraying, as short lines for the call's details."""
+    if not isinstance(spray, dict):
+        return []
+    return [f"{label}: {str(spray[k]).replace('_', ' ')}" for k, label in _SPRAY_LABEL if spray.get(k)]
+
 
 
 def make_handler(
@@ -290,7 +304,7 @@ def make_handler(
 
         def _denied(self, path: str) -> bool:
             """True (after answering 401) when a token is required and the request does not carry it."""
-            if path in ("/api/health", "/api/auth/login", "/api/trust-ai/events"):   # Trust AI events carry their own signature
+            if path in ("/api/health", "/api/auth/login", "/api/trust-ai/events", "/api/agent/weather"):   # own signature / token
                 return False
             if not require_auth:
                 return False
@@ -345,6 +359,10 @@ def make_handler(
                 if path == "/api/farm-data/farmers":     # ACK-106: farmers from the farmer tables, demo ones marked
                     rows = farm_reader.summaries()
                     return self._send(200, {"farmers": rows, "error": farm_reader.last_error})
+                if path == "/api/agent/weather":         # the Sarvam agent, during a call: its own token (user, 10 Dec 2026)
+                    code, answer = visits.weather_for_call((q.get("call_ref") or [""])[0],
+                                                         self.headers.get("X-Agent-Token", "") or self._extract_token())
+                    return self._send(code, answer)
                 if path == "/api/visit-calls":           # call 01 (visit acknowledgement) results, newest first
                     return self._send(200, visits.calls())
                 if path == "/api/visit-calls/status":

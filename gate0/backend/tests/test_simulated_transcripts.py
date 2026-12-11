@@ -46,7 +46,7 @@ def test_the_farmer_asks_what_a_product_is_for_and_hears_only_what_was_seen_at_t
 def test_the_advisory_transcript_checks_the_products_then_reads_each_step():
     t = simulated_transcript({**BASE, "call_type": "prescription", "prescription_text": RX})
     agent = said(t, "Agent")
-    assert "do you already have Mancozeb 75% WP and Neem oil 1500 ppm" in agent
+    assert "It needs Mancozeb 75% WP and Neem oil 1500 ppm, which you can get at your FPO. Do you already have it?" in agent
     i = next(n for n, x in enumerate(t) if x["text"].startswith("Step 1: Mancozeb"))
     assert t[i + 1]["speaker"] == "Farmer"                     # one step at a time, the farmer answers in between
     assert "Step 1: Mancozeb 75% WP. 2.5 g per litre of water, spray on the leaves." in agent   # same numbers, spoken

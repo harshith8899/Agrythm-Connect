@@ -176,3 +176,22 @@ Asked by the team lead (user): the agent said "ji" to everyone. Committed as **v
 - Tested by text chat on the draft in Hindi: no "जी" anywhere. Test values reset to empty before the commit.
 - In use locally (`SARVAM_APP_VERSION=25` with `SARVAM_WEATHER_IDENTITY=on` in `gate0/.env`). Production stays on its
   own version until Render's two settings are changed together.
+
+## v26 (10 Dec 2026): unknown callers are welcomed (guardrails GR-01, GR-02, GR-20)
+- A caller with no farmer name is welcomed and asked whether they would like to register; the agent takes name, village and crop one at a time and says our team will help them get started.
+- Documents or fees: only name, village and crop are needed for now; the agent invents no document list or fee and notes the question for the team.
+- Registered with another phone: name and village only, never a phone number; no weather or field detail on that call.
+- Never says "this number is only for registered farmers".
+- Known issue (also in v25): in a Sarvam text chat with an empty name, the first reply may still ask "Am I speaking with Ramesh?" (an invented name; "Ramesh" is nowhere in the prompt). After the caller answers, the agent follows the registration steps. To check on a real incoming call before the inbound line is moved off v23.
+
+## v27 (10 Dec 2026): an unknown caller never gets weather
+- Chat tests showed v23 (the incoming line) and v26 inventing a full weather report for a caller whose number is not known, once the caller gave a name or insisted.
+- v27 lists the call's values in quotes at the top, so an empty value is visible as "", says example names and places are never real values, removes the Halbarga example, and gives a fixed answer when an unknown caller asks for weather: "I'm sorry, I can't share the weather on this number yet. Our team will check your details and get back to you."
+- Retest passed (see `docs/sarvam_kb/Guardrail_Chat_Tests_10Dec2026.md`). The incoming line still runs v23 until the team moves it.
+
+## v28 (10 Dec 2026): a proper ending after "bye"
+- Found by the user: after the farmer said "bye" the agent said only the fixed goodbye and the call ended.
+- The closing turn now has three parts: "Okay, sure.", what comes next ("The next weather update will come tomorrow
+  morning", the agreed call-back time, or "Our team will contact you" for an unknown caller who gave details), then the
+  goodbye. Chat-tested. The outgoing weather call uses it once `SARVAM_APP_VERSION=28` is set; the incoming line is
+  still on v23 until the team moves it.

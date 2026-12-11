@@ -44,7 +44,8 @@ def can_wait(reason: str) -> bool:
 VISIT_ACK = "visit_acknowledgement"
 PRESCRIPTION = "prescription"
 FPO_READY = "fpo_ready"          # ACK-118: the FPO has the products ready: a short call with the bill
-ADVISORY_TYPES = (PRESCRIPTION, FPO_READY)   # calls about one approved prescription
+SPRAY_CHECK = "spray_check"      # the next morning after an understood advisory: did he spray, how is the crop (GR-11)
+ADVISORY_TYPES = (PRESCRIPTION, FPO_READY, SPRAY_CHECK)   # calls about one approved prescription
 
 
 def visit_max_age_days(env: dict | None = None) -> int:
@@ -142,6 +143,8 @@ def call_topic(call_type: str, crop: str) -> str:
         return f"the products for your {crop} crop"
     if call_type == PRESCRIPTION:
         return f"the advisory for your {crop} crop"
+    if call_type == SPRAY_CHECK:
+        return f"how the spraying went on your {crop} crop"
     return f"the visit to your {crop} field"
 
 

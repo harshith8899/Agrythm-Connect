@@ -116,8 +116,10 @@ def test_a_demo_farmers_visit_call_is_simulated_with_its_test_result(tmp_path, s
     ta = FakeTrustAI(context(phone="", is_demo=True, call_scenario=scenario))
     v = make(tmp_path, dial=dial, trust=ta, now=clock)
     v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1", "Chetan Dabke")
-    for later in (30, 90):                                      # no answer: the Gate 0 retries run (simulated too)
-        clock.at = T0 + timedelta(minutes=later)
+    # no answer: the Gate 0 retries run; "call me at 5 PM": called back at 17:00, then (17:00 passed) next morning
+    for at in (T0 + timedelta(minutes=30), T0 + timedelta(minutes=90), T0.replace(hour=17, minute=0),
+               (T0 + timedelta(days=1)).replace(hour=9, minute=0)):
+        clock.at = at
         v.run_due_retries()
     assert dial.placed == []                                    # the real dialler is never used
     assert ta.outcomes[-1]["outcome"] == outcome and v.calls()[0]["note"] == "simulated (demo farmer)"

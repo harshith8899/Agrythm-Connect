@@ -214,10 +214,11 @@ def test_a_network_drop_is_retried_after_5_minutes_without_counting(tmp_path):
     assert v.calls()[0]["next_try_at"].endswith("11:35:00+05:30")
 
 
-def test_no_retry_after_22_00(tmp_path):
+def test_a_retry_after_the_call_window_moves_to_the_next_morning(tmp_path):
     v = make(tmp_path, Dial(status=A.NO_ANSWER), now=lambda: T0.replace(hour=21, minute=45), env=HOURS)
-    v.handle_event(*event())
-    assert v.calls()[0]["status"] == "no_answer"                  # 22:15 is outside the calling hours
+    v.handle_event(*event())                                      # user, 9 Dec 2026: retries stay inside 09:00-18:00
+    c = v.calls()[0]
+    assert c["status"] == "retrying" and c["next_try_at"] == "2026-12-03T08:00:00+05:30"
 
 
 def test_a_retry_missed_by_more_than_30_minutes_is_dropped(tmp_path):

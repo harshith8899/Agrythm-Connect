@@ -12,7 +12,7 @@ from test_visit_calls import A, IST, SECRET, T0, Clock, Dial, FakeTrustAI, conte
 from weathercall.visits import COMPLETED, ESCALATION, FOLLOW_UP
 
 FPO = {"GATE0_ADVISORY_FPO_WAIT": "morning"}
-NEXT_9 = "2026-12-03T09:00:00+05:30"
+NEXT_9 = "2026-12-03T08:00:00+05:30"   # the call window opens at 08:00 (user, 9 Dec 2026)
 RX = dict(prescription_id="RX-1", prescription_status="approved", prescription_text="1. Mancozeb 75% WP; 2.5 g per litre")
 
 
@@ -92,8 +92,8 @@ def test_the_farmers_collection_time_moves_the_advisory_call_to_then(tmp_path):
     assert [p[2]["call_type"] for p in dial.placed] == ["fpo_ready", "prescription"]
 
 
-def test_products_ready_late_in_the_evening_calls_at_09_00(tmp_path):
-    late = datetime(2026, 12, 2, 19, 0, tzinfo=IST)
+def test_products_ready_late_in_the_evening_calls_at_08_00(tmp_path):
+    late = datetime(2026, 12, 2, 20, 30, tzinfo=IST)
     v, dial, clock = setup(tmp_path, at=late)
     v.handle_event(*bill())
     assert dial.placed == [] and row(v, "EV-BILL")["next_try_at"] == NEXT_9
@@ -120,7 +120,7 @@ def test_not_procured_yet_means_no_advice_now_and_a_call_when_he_will_have_it(tm
     v.handle_event(*ev())
     r = row(v, "EV-RX")
     assert len(dial.placed) == 1 and r["status"] == "waiting" and r["outcome"] == FOLLOW_UP
-    assert r["next_try_at"] == "2026-12-04T09:00:00+05:30" and "not got the products" in r["next_action"]
+    assert r["next_try_at"] == "2026-12-04T08:00:00+05:30" and "not got the products" in r["next_action"]
     dial.out = heard(procured="yes")
     clock.at = datetime(2026, 12, 4, 9, 0, tzinfo=IST)
     v.run_due_retries()

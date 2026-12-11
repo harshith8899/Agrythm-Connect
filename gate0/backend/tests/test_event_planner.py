@@ -57,24 +57,24 @@ def test_an_advisory_of_an_earlier_visit_does_not_skip_the_acknowledgement(tmp_p
     assert [p[2]["call_type"] for p in dial.placed] == ["prescription", "visit_acknowledgement"]
 
 
-def test_a_planned_time_after_18_00_moves_to_09_00_next_morning(tmp_path):
-    late = datetime(2026, 12, 2, 16, 0, tzinfo=IST)                     # 16:00 + 4 h = 20:00
+def test_a_planned_time_after_20_00_moves_to_08_00_next_morning(tmp_path):
+    late = datetime(2026, 12, 2, 17, 0, tzinfo=IST)                     # 17:00 + 4 h = 21:00
     clock, dial = Clock(late), Dial()
     v = make(tmp_path, dial, now=clock, env=PLANNED)
     v.handle_event(*event(occurred_at=late.isoformat()))
-    assert v.calls()[0]["next_try_at"] == "2026-12-03T09:00:00+05:30"
-    _at(v, clock, datetime(2026, 12, 2, 20, 0, tzinfo=IST))
+    assert v.calls()[0]["next_try_at"] == "2026-12-03T08:00:00+05:30"
+    _at(v, clock, datetime(2026, 12, 2, 21, 0, tzinfo=IST))
     assert dial.placed == []
-    _at(v, clock, datetime(2026, 12, 3, 9, 0, tzinfo=IST))
+    _at(v, clock, datetime(2026, 12, 3, 8, 0, tzinfo=IST))
     assert len(dial.placed) == 1
 
 
-def test_a_visit_marked_done_at_night_is_called_at_09_00(tmp_path):
+def test_a_visit_marked_done_at_night_is_called_at_08_00(tmp_path):
     night = datetime(2026, 12, 2, 3, 0, tzinfo=IST)                     # 03:00 + 4 h = 07:00
     clock = Clock(night)
     v = make(tmp_path, Dial(), now=clock, env=PLANNED)
     v.handle_event(*event(occurred_at=night.isoformat()))
-    assert v.calls()[0]["next_try_at"] == "2026-12-02T09:00:00+05:30"
+    assert v.calls()[0]["next_try_at"] == "2026-12-02T08:00:00+05:30"
 
 
 def test_no_observations_is_still_no_call_at_once(tmp_path):
@@ -123,3 +123,13 @@ def test_a_waiting_acknowledgement_can_be_cancelled(tmp_path):
     assert v.cancel("EV-1", "demo") == "cancelled"
     _at(v, clock, T0 + timedelta(hours=4))
     assert dial.placed == []
+
+
+def test_a_call_planned_for_exactly_20_00_is_placed_at_20_00(tmp_path):
+    late = datetime(2026, 12, 2, 16, 0, tzinfo=IST)                     # 16:00 + 4 h = 20:00, the window's last minute
+    clock, dial = Clock(late), Dial()
+    v = make(tmp_path, dial, now=clock, env=PLANNED)                     # user, 9 Dec 2026: dialled at 20:00, may run on
+    v.handle_event(*event(occurred_at=late.isoformat()))
+    assert v.calls()[0]["next_try_at"] == "2026-12-02T20:00:00+05:30"
+    _at(v, clock, datetime(2026, 12, 2, 20, 0, tzinfo=IST))
+    assert len(dial.placed) == 1

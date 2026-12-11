@@ -75,12 +75,15 @@ once after 30 min; network drop after 5 min (not counted, twice). No retry on an
      Still missing: **Needs Attention**, with an alert in Trust AI (the outcome) and in Agrythm Connect (System Status).
    - A missing agronomist name is not a skip: the agent says "our agronomist".
 4. **When (ACK-80):** one button in Trust AI, Visit done. The acknowledgement call is planned 4 hours later
-   (`GATE0_VISIT_CALL_DELAY_HOURS`), between 09:00 and 18:00 (later: 09:00 next morning). If the advisory is approved
+   (`GATE0_VISIT_CALL_DELAY_HOURS`), between 08:00 and 20:00 (later: 08:00 next morning). If the advisory is approved
    before then, it is skipped (the advisory call tells the farmer). The advisory call and the Call button are never delayed.
-   **FPO and procurement (ACK-118):** approving an advisory tells the FPO and Agrythm Connect waits for it until the
-   next morning (`GATE0_ADVISORY_FPO_WAIT`). The FPO's Products ready (`bill_ready`) calls the farmer with the bill; the
+   **FPO and procurement (ACK-118):** approving an advisory tells the FPO and Agrythm Connect waits for it
+   12 hours after the approval (ACK-83, `GATE0_ADVISORY_FPO_WAIT`; in practice the next morning at 08:00). The FPO's Products ready (`bill_ready`) calls the farmer with the bill; the
    advisory call always asks first whether he has the products (not yet → called again when he will; 3 times → a person).
-   All planned calls stay inside `GATE0_CALL_WINDOW` (default 09:00-18:00).
+   All planned calls, retries and call backs stay inside `GATE0_CALL_WINDOW` (default 08:00-20:00, user 9 Dec): a later time
+   moves to 08:00 the next day. A call due at exactly 20:00 is still placed and may run past 20:00: the window limits
+   when we dial, not how long the farmer talks. A farmer who asks to be called back ("in 10 minutes", "at 4 pm") is called again then,
+   up to 2 times per call; after that it is Follow-up Required.
 5. **Call:** the same retry rules as the weather call. Calling hours (05:00 to 22:00) are **off until production**
    (`GATE0_VISIT_CALL_HOURS=on`); Sai asked for a window (about 09:00 to 18:00), still to be agreed (ACK-80). The
    Call button in the Farmer Directory places a call at any hour (id `AC-...`).
@@ -119,10 +122,10 @@ Sarvam: `SARVAM_API_KEY`, org/workspace/app ids, `SARVAM_VISIT_APP_ID`, `SARVAM_
 `GATE0_DATABASE_URL`. Testing: `GATE0_VISIT_TEST_PHONE` (every visit call goes to this number).
 ACK-79: `GATE0_VISIT_MAX_AGE_DAYS` (7), `GATE0_VISIT_DATA_WAIT_HOURS` (4), `GATE0_VISIT_CALL_HOURS` (off),
 `GATE0_VISIT_CALL_DELAY_HOURS` (4, ACK-80), `SARVAM_VISIT_OBSERVATIONS` (off: turn on only after adding `observations_text` to the Sarvam advisory agent).
-ACK-118 (8 Dec): `GATE0_ADVISORY_FPO_WAIT` (morning), `GATE0_PROCURE_MAX_CHECKS` (3), `GATE0_CALL_WINDOW` (09:00-18:00),
+ACK-118 (8 Dec): `GATE0_ADVISORY_FPO_WAIT` (12 hours since 9 Dec; "morning" still works), `GATE0_PROCURE_MAX_CHECKS` (3), `GATE0_CALL_WINDOW` (08:00-20:00),
 `GATE0_MAIL_TEST_TO` (test emails go only here; the Agrythm account). Who-is-it check: `GATE0_IDENTITY_CHECK_CALLS` (3),
 `SARVAM_VISIT_IDENTITY` (on with advisory agent version 9 or later), `SARVAM_WEATHER_IDENTITY` (on only with
-`SARVAM_APP_VERSION=24` or later). Agent versions now (9 Dec 2026): advisory 11 (`SARVAM_VISIT_APP_VERSION=11`, opening set per call, observations first, no "ji"), weather 25 (v24 plus no "ji").
+`SARVAM_APP_VERSION=24` or later). Agent versions now (9 Dec 2026): advisory 14 (`SARVAM_VISIT_APP_VERSION=14`: understanding check, products and FPO explained before asking, call-back time as a date and time, call-back hours 8 AM to 8 PM), weather 25 (v24 plus no "ji").
 
 ## 7. Where the work stands (7 Dec 2026, end of Sprint 1)
 Branches (never commit to `main`; one `feat/` branch per change; merge only with the user's approval):
