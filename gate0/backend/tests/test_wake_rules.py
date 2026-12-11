@@ -65,6 +65,17 @@ def test_a_callback_the_farmer_asked_for_wakes_the_backend(world):
         assert needed(at(16, 31)) is None
 
 
+def test_a_planned_visit_or_advisory_call_wakes_the_backend(world):
+    conn, needed, run = world
+    assert needed(at(9, 0)) is None                         # no such table yet: not an error
+    run("create table visit_retries(event_id text, attempt_no int, due_at text, status text, note text, error text)")
+    run("insert into visit_retries values('EV-1',1,%s,'pending','','')", (at(9, 30),))
+    assert needed(at(9, 10)) is None
+    assert needed(at(9, 18)) == "visit call due" and needed(at(10, 30)) == "visit call due"
+    run("update visit_retries set status='done'")
+    assert needed(at(10, 30)) is None
+
+
 def test_the_daily_send_wakes_the_backend_only_when_auto_send_is_on(world):
     _, needed, run = world
     assert needed(at(8, 58)) is None                        # auto-send is off by default: never wake for the daily send

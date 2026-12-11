@@ -5,9 +5,11 @@ import {
   MapPin,
   Languages,
   Filter,
+  UserCheck,
   RotateCcw,
   X as ClearIcon
 } from 'lucide-react';
+import { CALL_STATE_LIST } from '../utils/constants';
 
 const getTodayStr = () => {
   const d = new Date();
@@ -39,13 +41,16 @@ export const TopFilterBar = ({
   setLanguageFilter,
   statusFilter,
   setStatusFilter,
+  ownerFilter = 'all',
+  setOwnerFilter,
   totalCount,
   filteredCount,
   resetFilters,
   availableDistricts = [],
   availableLanguages = [],
+  availableOwners = [],
 }) => {
-  const isFiltered = searchQuery || dateFilter !== 'today' || districtFilter !== 'all' || languageFilter !== 'all' || statusFilter !== 'all';
+  const isFiltered = searchQuery || dateFilter !== 'today' || districtFilter !== 'all' || languageFilter !== 'all' || statusFilter !== 'all' || ownerFilter !== 'all';
 
   const handleDatePresetClick = (presetId) => {
     if (presetId === 'today') {
@@ -88,7 +93,18 @@ export const TopFilterBar = ({
     { id: 'yesterday', label: 'Yesterday' },
   ];
 
-  const statuses = ['All Status', 'In Call', 'In Queue', 'Completed', 'Callback Scheduled', 'Callback Requested', 'Callback Missed', 'Callback Done', 'Retrying', 'Not Confirmed', 'Declined', 'Unanswered', 'Failed', 'Needs Attention', 'Skipped'];
+  // Distinct follow-up/exception groups not covered 1-to-1 by a single S01-S14 state
+  const distinctGroups = [
+    'Callback Scheduled',
+    'Callback Requested',
+    'Callback Missed',
+    'Callback Done',
+    'Not Confirmed',
+    'Declined',
+    'Needs Attention',
+    'Skipped',
+  ];
+  const isKpiGroupAlias = ['Completed', 'Retrying', 'Unanswered', 'Failed', 'In Call', 'In Queue'].includes(statusFilter);
 
   const box = 'flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-50 border border-slate-200/80 rounded-xl text-xs min-w-0';
   const select = 'bg-transparent text-xs font-medium text-slate-700 focus:outline-hidden cursor-pointer w-full min-w-0 sm:w-auto';
@@ -169,12 +185,40 @@ export const TopFilterBar = ({
             value={statusFilter === 'all' ? 'All Status' : statusFilter}
             onChange={(e) => setStatusFilter(e.target.value === 'All Status' ? 'all' : e.target.value)}
             className={select}
+            aria-label="Filter by status or call state"
           >
-            {statuses.map((s) => (
-              <option key={s} value={s}>{s}</option>
-            ))}
+            <option value="All Status">All Status / States</option>
+            <optgroup label="Call States (S01–S14)">
+              {CALL_STATE_LIST.map((st) => (
+                <option key={st.id} value={st.id}>{st.id} — {st.label}</option>
+              ))}
+            </optgroup>
+            <optgroup label="Follow-up &amp; Exception Groups">
+              {distinctGroups.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+              {isKpiGroupAlias && <option value={statusFilter}>{statusFilter}</option>}
+            </optgroup>
           </select>
         </div>
+
+        {setOwnerFilter && (
+          <div className={`${box} col-span-2 sm:col-span-1`}>
+            <UserCheck className="w-3.5 h-3.5 text-slate-400" />
+            <select
+              value={ownerFilter}
+              onChange={(e) => setOwnerFilter(e.target.value)}
+              className={select}
+              aria-label="Filter by assigned owner"
+            >
+              <option value="all">All owners</option>
+              <option value="__unassigned__">Unassigned</option>
+              {availableOwners.map((owner) => (
+                <option key={owner} value={owner}>{owner}</option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <div className="col-span-2 flex items-center justify-between gap-2 sm:contents">
         {isFiltered && (

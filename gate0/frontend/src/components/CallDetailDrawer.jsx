@@ -11,11 +11,37 @@ import {
   User,
   Bot,
   Info,
+  UserCheck,
+  ShieldCheck,
+  History,
+  AlertTriangle,
   Volume2,
   Download
 } from 'lucide-react';
+import CallPacketPanel from './CallPacketPanel';
+import CancelQueuedCall from './CancelQueuedCall';
 
-import { maskPhoneNumber, getCallTranslation, getCallRecording, hasIndicScript, isTodayDateStr, isCallToday } from '../utils';
+import {
+  maskPhoneNumber,
+  getCallTranslation,
+  getCallRecording,
+  hasIndicScript,
+  isTodayDateStr,
+  isCallToday,
+  getAdminUser,
+  getAdminRole,
+  getCaseDetail,
+  getEligibleOwners,
+  assignCase,
+  resolveCase,
+  closeCase,
+  reopenCase,
+  approveStopRequest,
+  cancelCallbackCase,
+  resumeFarmerCalls,
+  getCallStateBadgeClass,
+  getOutcomeBadgeClass,
+} from '../utils';
 import { CallDirectionBadge } from './CallDirectionBadge';
 import { WeatherVisualBadge } from './WeatherVisualBadge';
 
@@ -129,11 +155,109 @@ const AttemptRowWithHover = ({ attempt, isCurrent, onSelect }) => {
   );
 };
 
-const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onSelectCall }) => {
+const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, allCalls = [], onSelectCall }) => {
   const [callingBack, setCallingBack] = useState(false);
   const [callNote, setCallNote] = useState(null);
   const [transcriptMode, setTranscriptMode] = useState('original');       // 'original' or 'translated'
   const [translation, setTranslation] = useState({ key: '', turns: null, error: '' });   // the English of one call's turns
+  const [caseDetail, setCaseDetail] = useState(null);
+  const [eligibleOwners, setEligibleOwners] = useState([]);
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [ownerInput, setOwnerInput] = useState('');
+  const [resolutionNote, setResolutionNote] = useState('');
+  const [verifyChecked, setVerifyChecked] = useState(false);
+  const [verificationNote, setVerificationNote] = useState('');
+  const [reopenReason, setReopenReason] = useState('');
+  const [cancelReason, setCancelReason] = useState('');
+  const [stopNote, setStopNote] = useState('');
+  const [resumeReason, setResumeReason] = useState('');
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const [actionSuccess, setActionSuccess] = useState('');
+
+  const currentActor = getAdminUser() || '';
+  const currentRole = getAdminRole() || 'ops_manager';
+  const isOpsManager = currentRole === 'ops_manager';
+
+  const loadCaseGovernance = React.useCallback(async () => {
+    if (!call?.call_id) return;
+    try {
+      const [detail, owners] = await Promise.all([
+        getCaseDetail(call.call_id).catch(() => null),
+        getEligibleOwners().catch(() => []),
+      ]);
+      if (detail) setCaseDetail(detail);
+      if (Array.isArray(owners)) setEligibleOwners(owners);
+    } catch {
+      // legacy/unmigrated row without /api/cases record
+    }
+  }, [call?.call_id]);
+
+  React.useEffect(() => {
+    let cancelled = false;
+    if (!call?.call_id) return undefined;
+    Promise.all([
+      getCaseDetail(call.call_id).catch(() => null),
+      getEligibleOwners().catch(() => []),
+    ]).then(([detail, owners]) => {
+      if (cancelled) return;
+      if (detail) setCaseDetail(detail);
+      if (Array.isArray(owners)) setEligibleOwners(owners);
+    });
+    return () => { cancelled = true; };
+  }, [call?.call_id]);
+
+  const currentState = caseDetail?.call_state || call.call_state || '';
+  const currentStateName = caseDetail?.call_state_label || caseDetail?.call_state_name || call.call_state_name || '';
+  const currentOutcome = caseDetail?.outcome ?? call.outcome ?? null;
+  const assignedOwner = caseDetail?.assigned_owner ?? call.assigned_owner ?? '';
+  const ownerOptions = React.useMemo(() => {
+    const opts = [...eligibleOwners];
+    if (currentActor && !opts.some((o) => o.owner === currentActor)) {
+      opts.push({ owner: currentActor, role: currentRole });
+    }
+    return opts;
+  }, [eligibleOwners, currentActor, currentRole]);
+  const selectedNewOwner = ownerInput.trim();
+  const isEligibleNewOwner = Boolean(
+    selectedNewOwner &&
+    selectedNewOwner !== assignedOwner &&
+    ownerOptions.some((o) => o.owner === selectedNewOwner)
+  );
+  const canSaveAssign = !actionBusy && isEligibleNewOwner;
+  const stateUpdatedAt = caseDetail?.updated_at || caseDetail?.state_updated_at || call.state_updated_at || '';
+  const fallbackStatus = caseDetail?.fallback_status || call.fallback_status || '';
+  const fallbackError = caseDetail?.fallback_error || call.fallback_error || '';
+  const stopRequested = Boolean(caseDetail?.stop_request || caseDetail?.stop_requested || call.stop_requested || (call.stop_calls_requested === 'yes'));
+  const stopApproved = Boolean((caseDetail?.stop_request?.status === 'approved') || caseDetail?.stop_approved || call.stop_approved);
+  const linkedCallbacks = Array.isArray(caseDetail?.linked_callbacks)
+    ? caseDetail.linked_callbacks
+    : (Array.isArray(call?.linked_callbacks) ? call.linked_callbacks : []);
+  const scheduledLinkedCb = linkedCallbacks.find((cb) => cb.call_state === 'S01') || linkedCallbacks[0];
+  const linkedCallbackId = scheduledLinkedCb?.case_id || caseDetail?.linked_callback_id || call.linked_callback_id || '';
+  const parentCaseId = caseDetail?.parent_case_id || call.parent_case_id || '';
+  const cancellableCallbackId = (currentState === 'S01' && (Boolean(parentCaseId) || String(call.call_id || '').startsWith('CB-')))
+    ? call.call_id
+    : (scheduledLinkedCb?.call_state === 'S01' ? scheduledLinkedCb.case_id : '');
+  const isAssignedOwner = Boolean(assignedOwner && currentActor && assignedOwner === currentActor);
+  const stateHistory = Array.isArray(caseDetail?.history) ? caseDetail.history : [];
+  const assignmentHistory = Array.isArray(caseDetail?.assignment_history) ? caseDetail.assignment_history : [];
+
+  const runCaseAction = async (fn, successMsg) => {
+    setActionBusy(true);
+    setActionError('');
+    setActionSuccess('');
+    try {
+      await fn();
+      setActionSuccess(successMsg);
+      await loadCaseGovernance();
+      await onRefreshData?.();
+    } catch (err) {
+      setActionError(err?.message || 'Action failed');
+    } finally {
+      setActionBusy(false);
+    }
+  };
   const [recording, setRecording] = useState({ key: '', loading: true, available: false, blobUrl: '', reason: '', error: '' });
 
   // The English is asked from the server when "Translate to English" is chosen. The key names the call and its length, so
@@ -353,6 +477,447 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onS
             </div>
           )}
 
+          {/* ACK-76 Case State, Ownership & Transition Audit */}
+          <div className="p-4 rounded-2xl bg-white border border-slate-200/80 space-y-4 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+              <div>
+                <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-trust-navy" />
+                  <span>Case State &amp; Ownership</span>
+                </span>
+                <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${getCallStateBadgeClass(currentState)}`}>
+                    {currentState ? `${currentState} — ${currentStateName}` : 'Unmigrated'}
+                  </span>
+                  {currentOutcome && (
+                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border ${getOutcomeBadgeClass(currentOutcome)}`}>
+                      Outcome: {currentOutcome}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="text-right text-[11px] text-slate-500">
+                {stateUpdatedAt && (
+                  <div className="font-mono text-[10px] text-slate-400">
+                    Updated: {stateUpdatedAt}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Compact Owner Row & Inline Assign / Change Form (Ops Manager only) */}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+              <div className="flex items-center justify-between gap-3 flex-wrap">
+                <div className="flex items-center gap-2 text-xs min-w-0">
+                  <span className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">Owner</span>
+                  <span className="inline-flex items-center gap-1 font-semibold text-slate-800 truncate">
+                    <UserCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    <span>{assignedOwner || 'Unassigned'}</span>
+                  </span>
+                </div>
+                {caseDetail && isOpsManager && !assignOpen && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActionError('');
+                      setActionSuccess('');
+                      setOwnerInput('');
+                      setAssignOpen(true);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-trust-navy text-xs font-semibold hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+                  >
+                    {assignedOwner ? 'Change' : 'Assign'}
+                  </button>
+                )}
+              </div>
+
+              {caseDetail && isOpsManager && assignOpen && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!canSaveAssign) return;
+                    runCaseAction(
+                      () => assignCase(call.call_id, {
+                        owner: selectedNewOwner,
+                        reason: assignedOwner ? 'Owner changed' : 'Owner assigned',
+                        role: ownerOptions.find((o) => o.owner === selectedNewOwner)?.role || 'ops_manager',
+                      }).then(() => {
+                        setAssignOpen(false);
+                        setOwnerInput('');
+                      }),
+                      `Assigned case to ${selectedNewOwner}`
+                    );
+                  }}
+                  className="space-y-2.5 pt-2 border-t border-slate-200/80"
+                >
+                  <div className="space-y-1">
+                    <label htmlFor="assign-owner-select" className="block text-[10px] font-bold tracking-wider text-slate-500 uppercase">
+                      New Owner
+                    </label>
+                    <select
+                      id="assign-owner-select"
+                      value={ownerInput}
+                      onChange={(e) => setOwnerInput(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800"
+                      aria-label="Select new case owner"
+                    >
+                      <option value="">Select owner...</option>
+                      {ownerOptions.map((o) => (
+                        <option key={o.owner} value={o.owner} disabled={o.owner === assignedOwner}>
+                          {o.owner} ({o.role}){o.owner === assignedOwner ? ' — current' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {actionError && (
+                    <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{actionError}</span>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => {
+                        setAssignOpen(false);
+                        setOwnerInput('');
+                        setActionError('');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!canSaveAssign}
+                      className="px-3 py-1.5 rounded-lg bg-trust-navy text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
+                    >
+                      Save
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+
+            {(fallbackStatus || fallbackError || linkedCallbackId || parentCaseId || stopRequested || stopApproved) && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                {(fallbackStatus || fallbackError) && (
+                  <div className={`p-2.5 rounded-xl border ${fallbackStatus === 'failed' ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-indigo-50 border-indigo-200 text-indigo-800'}`}>
+                    <span className="font-bold uppercase tracking-wider text-[9px] block">Fallback Channel</span>
+                    <span>{fallbackStatus || 'sent'}{fallbackError ? ` — ${fallbackError}` : ''}</span>
+                  </div>
+                )}
+                {(linkedCallbackId || parentCaseId) && (
+                  <div className="p-2.5 rounded-xl border bg-amber-50 border-amber-200 text-amber-900">
+                    <span className="font-bold uppercase tracking-wider text-[9px] block">
+                      {parentCaseId ? 'Linked Parent Case' : 'Linked Scheduled Callback'}
+                    </span>
+                    <span className="font-mono font-semibold">{parentCaseId || linkedCallbackId}</span>
+                  </div>
+                )}
+                {(stopRequested || stopApproved) && (
+                  <div className="p-2.5 rounded-xl border bg-rose-50 border-rose-200 text-rose-900 sm:col-span-2">
+                    <span className="font-bold uppercase tracking-wider text-[9px] block">Stop-Call Governance</span>
+                    <span>
+                      {stopApproved
+                        ? 'Permanently suppressed by Operations approval (CSV imports will not resume automatically).'
+                        : 'Stop-call requested by farmer — calls immediately suspended awaiting Operations approval.'}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {actionError && !assignOpen && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{actionError}</span>
+              </div>
+            )}
+            {actionSuccess && (
+              <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold">
+                {actionSuccess}
+              </div>
+            )}
+
+            {/* Role- & Ownership-Gated Actions */}
+            {caseDetail && (
+              <div className="space-y-3 pt-1">
+
+                {currentState === 'S12' && (
+                  <div className="p-3 rounded-xl bg-purple-50/60 border border-purple-200 space-y-2">
+                    <div className="text-[10px] font-bold tracking-wider text-purple-800 uppercase">
+                      Resolve Case (S12 → S13)
+                    </div>
+                    {isAssignedOwner ? (
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          type="text"
+                          value={resolutionNote}
+                          onChange={(e) => setResolutionNote(e.target.value)}
+                          placeholder="Mandatory resolution summary..."
+                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-purple-200 bg-white text-xs text-slate-800"
+                        />
+                        <button
+                          type="button"
+                          disabled={actionBusy || !resolutionNote.trim()}
+                          onClick={() => runCaseAction(
+                            () => resolveCase(call.call_id, {
+                              resolution_note: resolutionNote.trim(),
+                              expected_version: caseDetail.version,
+                            }).then(() => { setResolutionNote(''); }),
+                            'Case resolved (S13)'
+                          )}
+                          className="px-3 py-1.5 rounded-lg bg-purple-700 text-white text-xs font-semibold hover:bg-purple-800 disabled:opacity-40 cursor-pointer"
+                        >
+                          Mark Resolved (S13)
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-purple-800">
+                        Only the currently assigned owner ({assignedOwner || 'Unassigned'}) can resolve this case.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {currentState === 'S13' && (
+                  <div className="p-3 rounded-xl bg-teal-50/60 border border-teal-200 space-y-2.5">
+                    <div className="text-[10px] font-bold tracking-wider text-teal-800 uppercase">
+                      Final Verification &amp; Closure (S13 → S14 or Reopen → S12)
+                    </div>
+                    {isAssignedOwner ? (
+                      <div className="space-y-2">
+                        <label className="flex items-center gap-2 text-xs text-teal-900 font-medium cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={verifyChecked}
+                            onChange={(e) => setVerifyChecked(e.target.checked)}
+                            className="rounded border-teal-300"
+                          />
+                          <span>Final verification complete — issue confirmed resolved</span>
+                        </label>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <input
+                            type="text"
+                            value={verificationNote}
+                            onChange={(e) => setVerificationNote(e.target.value)}
+                            placeholder="Verification note..."
+                            className="flex-1 px-2.5 py-1.5 rounded-lg border border-teal-200 bg-white text-xs text-slate-800"
+                          />
+                          <button
+                            type="button"
+                            disabled={actionBusy || !verifyChecked}
+                            onClick={() => runCaseAction(
+                              () => closeCase(call.call_id, {
+                                verified: true,
+                                verification_note: verificationNote.trim(),
+                                expected_version: caseDetail.version,
+                              }).then(() => { setVerificationNote(''); setVerifyChecked(false); }),
+                              'Case verified and closed (S14)'
+                            )}
+                            className="px-3 py-1.5 rounded-lg bg-teal-700 text-white text-xs font-semibold hover:bg-teal-800 disabled:opacity-40 cursor-pointer"
+                          >
+                            Verify &amp; Close (S14)
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-teal-800">
+                        Only the currently assigned owner ({assignedOwner || 'Unassigned'}) can verify and close this case.
+                      </p>
+                    )}
+
+                    {(isAssignedOwner || isOpsManager) && (
+                      <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-teal-200/70">
+                        <input
+                          type="text"
+                          value={reopenReason}
+                          onChange={(e) => setReopenReason(e.target.value)}
+                          placeholder="Reason to reopen to Awaiting Human (S12)..."
+                          className="flex-1 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-white text-xs text-slate-800"
+                        />
+                        <button
+                          type="button"
+                          disabled={actionBusy || !reopenReason.trim()}
+                          onClick={() => runCaseAction(
+                            () => reopenCase(call.call_id, {
+                              reason: reopenReason.trim(),
+                              expected_version: caseDetail.version,
+                            }).then(() => { setReopenReason(''); }),
+                            'Case reopened to Awaiting Human (S12)'
+                          )}
+                          className="px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold hover:bg-amber-700 disabled:opacity-40 cursor-pointer"
+                        >
+                          Reopen Case (S12)
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {currentState === 'S09' && (isOpsManager || isAssignedOwner) && (
+                  <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-200 flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={verificationNote}
+                      onChange={(e) => setVerificationNote(e.target.value)}
+                      placeholder="Optional note to close after fallback (S09 → S14)..."
+                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs text-slate-800"
+                    />
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => runCaseAction(
+                        () => closeCase(call.call_id, {
+                          verified: true,
+                          verification_note: verificationNote.trim() || 'Fallback acknowledged',
+                          expected_version: caseDetail.version,
+                        }).then(() => { setVerificationNote(''); }),
+                        'Fallback case closed (S14)'
+                      )}
+                      className="px-3 py-1.5 rounded-lg bg-indigo-700 text-white text-xs font-semibold hover:bg-indigo-800 disabled:opacity-40 cursor-pointer"
+                    >
+                      Close Fallback Case (S14)
+                    </button>
+                  </div>
+                )}
+
+                {cancellableCallbackId && (isOpsManager || isAssignedOwner) && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={cancelReason}
+                      onChange={(e) => setCancelReason(e.target.value)}
+                      placeholder="Mandatory reason to cancel scheduled callback..."
+                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-white text-xs text-slate-800"
+                    />
+                    <button
+                      type="button"
+                      disabled={actionBusy || !cancelReason.trim()}
+                      onClick={() => runCaseAction(
+                        () => cancelCallbackCase(cancellableCallbackId, { reason: cancelReason.trim() })
+                          .then(() => { setCancelReason(''); }),
+                        'Scheduled callback cancelled (S14)'
+                      )}
+                      className="px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-semibold hover:bg-amber-800 disabled:opacity-40 cursor-pointer"
+                    >
+                      Cancel Callback
+                    </button>
+                  </div>
+                )}
+
+                {isOpsManager && stopRequested && !stopApproved && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={stopNote}
+                      onChange={(e) => setStopNote(e.target.value)}
+                      placeholder="Approval note for permanent suppression..."
+                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-white text-xs text-slate-800"
+                    />
+                    <button
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => runCaseAction(
+                        () => approveStopRequest(call.call_id, { note: stopNote.trim() || 'Ops approved stop request' })
+                          .then(() => { setStopNote(''); }),
+                        'Stop-call request approved permanently'
+                      )}
+                      className="px-3 py-1.5 rounded-lg bg-rose-700 text-white text-xs font-semibold hover:bg-rose-800 disabled:opacity-40 cursor-pointer"
+                    >
+                      Approve Stop-Call
+                    </button>
+                  </div>
+                )}
+
+                {isOpsManager && stopApproved && (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={resumeReason}
+                      onChange={(e) => setResumeReason(e.target.value)}
+                      placeholder="Mandatory reason to resume suppressed farmer calls..."
+                      className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800"
+                    />
+                    <button
+                      type="button"
+                      disabled={actionBusy || !resumeReason.trim()}
+                      onClick={() => runCaseAction(
+                        () => resumeFarmerCalls(call.farmer_id, { reason: resumeReason.trim() })
+                          .then(() => { setResumeReason(''); }),
+                        'Farmer calls resumed with audit record'
+                      )}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800 disabled:opacity-40 cursor-pointer"
+                    >
+                      Resume Farmer Calls
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* State Transition & Assignment History */}
+            {(stateHistory.length > 0 || assignmentHistory.length > 0) && (
+              <div className="space-y-3 pt-2 border-t border-slate-100">
+                {stateHistory.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase flex items-center gap-1.5">
+                      <History className="w-3 h-3" />
+                      <span>State Transition Audit ({stateHistory.length})</span>
+                    </div>
+                    <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
+                      {stateHistory.map((h) => (
+                        <div key={h.history_id} className="p-2 rounded-xl bg-slate-50 border border-slate-200/70 text-[11px] flex items-start justify-between gap-2">
+                          <div>
+                            <div className="font-semibold text-slate-800">
+                              {h.previous_state ? `${h.previous_state} → ${h.new_state || h.requested_state || ''}` : (h.new_state || h.requested_state || '')}
+                              {h.record_status && h.record_status !== 'accepted' && (
+                                <span className={`ml-1.5 px-1.5 py-0.2 rounded text-[9px] font-bold uppercase ${h.record_status === 'rejected' ? 'bg-rose-100 text-rose-700' : 'bg-slate-200 text-slate-700'}`}>
+                                  {h.record_status}
+                                </span>
+                              )}
+                              <span className="ml-2 font-normal text-slate-500">({h.actor_id} · {h.actor_role})</span>
+                            </div>
+                            <div className="text-slate-600">{h.reason}</div>
+                          </div>
+                          <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                            {String(h.transition_at || '').slice(0, 19).replace('T', ' ')}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {assignmentHistory.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                      Assignment Audit ({assignmentHistory.length})
+                    </div>
+                    <div className="space-y-1">
+                      {assignmentHistory.map((a) => (
+                        <div key={a.id} className="p-2 rounded-xl bg-slate-50 border border-slate-200/70 text-[11px] flex items-start justify-between gap-2">
+                          <div>
+                            <span className="font-semibold text-slate-800">
+                              {a.previous_owner || 'Unassigned'} → {a.new_owner}
+                            </span>
+                            <span className="text-slate-500"> by {a.changed_by}</span>
+                            {a.reason && <div className="text-slate-600">{a.reason}</div>}
+                          </div>
+                          <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                            {String(a.changed_at || '').slice(0, 19).replace('T', ' ')}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* Farmer Profile Card */}
           <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
             <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
@@ -395,6 +960,10 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onS
               </div>
             </div>
           </div>
+
+          <CancelQueuedCall call={call} />
+
+          <CallPacketPanel packet={call.call_packet} />
 
           {/* Farmer Attempt History (Only attempts for this farmer on the selected day) */}
           {farmerAttempts.length > 0 && (
@@ -496,7 +1065,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onS
             </div>
           )}
 
-          {(call.summary || call.understood_weather || call.note || call.call_mode) && (
+          {(call.summary || call.understood_weather || call.note || call.call_mode || call.spray_record?.length > 0) && (
             <div className="p-4 rounded-2xl bg-white border border-slate-200/80 space-y-2">
               <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
                 Call Result
@@ -510,7 +1079,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onS
                     Understood: {call.understood_weather}
                   </span>
                 )}
-                {call.stop_calls_requested === 'yes' && (
+                {call.stop_calls_requested === 'yes' && !stopRequested && !stopApproved && (
                   <span className="px-2.5 py-0.5 rounded-full border bg-rose-50 border-rose-200 text-rose-700 font-semibold">
                     Asked to stop calls
                   </span>
@@ -521,6 +1090,11 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onS
                   </span>
                 )}
               </div>
+              {call.spray_record?.length > 0 && (
+                <ul className="text-[11px] text-slate-600 space-y-0.5">
+                  {call.spray_record.map((line) => <li key={line}>{line}</li>)}
+                </ul>
+              )}
               {call.note && call.note.trim() !== String(call.summary || '').trim() && (
                 <p className="text-[11px] text-slate-500 break-words">{call.note}</p>
               )}
@@ -700,6 +1274,6 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onS
 };
 
 // the hooks above run only when there is a call: the drawer is closed (null) without them
-export const CallDetailDrawer = (props) => (props.call ? <CallDetailDrawerContent {...props} /> : null);
+export const CallDetailDrawer = (props) => (props.call ? <CallDetailDrawerContent key={props.call.call_id} {...props} /> : null);
 
 export default CallDetailDrawer;

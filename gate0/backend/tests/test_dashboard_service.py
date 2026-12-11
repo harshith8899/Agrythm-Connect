@@ -429,16 +429,19 @@ def test_stop_calling_on_a_second_day_stops_the_calls_and_alerts_the_team(tmp_pa
     s, clock = timed(tmp_path, d)
     s.import_csv(ONE)
     s.fire(D)
-    assert s.alerts() == [] and not s._is_paused("F1")                      # once is not enough
-    s.fire(D)                                                               # same day again: still the same day
-    assert not s._is_paused("F1")
+    # ACK-76 Decisions 8 & 11: immediate temporary suspension on first stop request + alert + escalation to S12
+    assert s._is_paused("F1") and [a["kind"] for a in s.alerts()] == ["stop_calls"]
+    case = s.state_store.get_case("F1-2026-11-05")
+    assert case["call_state"] == "S12" and case["stop_request"]["status"] == "pending_approval"
+    calls_before = len(d.calls)
     clock["now"] = T0 + timedelta(days=1)
     s.fire(D + timedelta(days=1))
-    assert s._is_paused("F1") and [a["kind"] for a in s.alerts()] == ["stop_calls"]
-    calls_before = len(d.calls)
-    s.fire(D + timedelta(days=2))
-    assert len(d.calls) == calls_before                                     # no longer called
-    s.import_csv(ONE)                                                       # a person updated the sheet
+    assert len(d.calls) == calls_before                                     # suspended farmer is not dialled automatically
+    s.import_csv(ONE)                                                       # sheet reimport alone does not clear suspension
+    assert s._is_paused("F1")
+    s.state_store.approve_stop_request("F1", actor_id="ops-admin", actor_role="ops_manager", approval_note="Confirmed")
+    assert s.db.execute("SELECT consent FROM dash_farmers WHERE farmer_id='F1'").fetchone()[0] == 0
+    s.state_store.resume_calls("F1", actor_id="ops-admin", actor_role="ops_manager", reason="Farmer opted back in")
     assert not s._is_paused("F1")
 
 

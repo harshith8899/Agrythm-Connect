@@ -59,6 +59,7 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
   const [districtFilter, setDistrictFilter] = useState('all');
   const [languageFilter, setLanguageFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [ownerFilter, setOwnerFilter] = useState('all');
 
   const autoPollInterval = 15; // seconds between refreshes (3 s while a send is running)
 
@@ -247,6 +248,20 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
         // Status, Dispositions & Attempts
         status: normalizedStatus,
         call_status: normalizedStatus,
+        call_state: call.call_state || '',
+        call_state_name: call.call_state_name || call.call_state_label || '',
+        call_state_display: call.call_state_display || (call.call_state && call.call_state_name ? `${call.call_state} — ${call.call_state_name}` : ''),
+        outcome: call.outcome ?? null,
+        assigned_owner: call.assigned_owner || '',
+        assigned_role: call.assigned_role || '',
+        state_updated_at: call.state_updated_at || call.updated_at || call.created_at || '',
+        fallback_status: call.fallback_status || '',
+        fallback_error: call.fallback_error || '',
+        stop_requested: Boolean(call.stop_requested),
+        stop_approved: Boolean(call.stop_approved),
+        parent_case_id: call.parent_case_id || '',
+        linked_callback_id: call.linked_callback_id || '',
+        state_history_count: call.state_history_count || 0,
         disposition: call.disposition || (normalizedStatus === 'Completed' ? 'Weather Delivered' : normalizedStatus),
         retry_count: retryCount,
         attempt_number: attemptNumber,
@@ -278,6 +293,14 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
     return Array.from(langs);
   }, [farmers]);
 
+  const availableOwners = useMemo(() => {
+    const owners = new Set();
+    enrichedCallLogs.forEach(c => {
+      if (c.assigned_owner) owners.add(c.assigned_owner);
+    });
+    return Array.from(owners).sort();
+  }, [enrichedCallLogs]);
+
   // Filtered Calls
   const filteredCallLogs = useMemo(() => {
     return enrichedCallLogs.filter(call => {
@@ -306,10 +329,24 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
         return false;
       }
 
-      // Status Filter
+      // Owner Filter
+      if (ownerFilter !== 'all') {
+        if (ownerFilter === '__unassigned__') {
+          if (call.assigned_owner) return false;
+        } else if (call.assigned_owner !== ownerFilter) {
+          return false;
+        }
+      }
+
+      // Status or State (S01-S14) Filter
       if (statusFilter !== 'all') {
-        const s = String(statusFilter).toLowerCase();
-        if (s === 'callback requested' || s === 'callback scheduled' || s === 'callbacks pending') {
+        const rawFilter = String(statusFilter).trim();
+        const s = rawFilter.toLowerCase();
+        if (/^s(0[1-9]|1[0-4])$/i.test(rawFilter)) {
+          if (String(call.call_state || '').toUpperCase() !== rawFilter.toUpperCase()) {
+            return false;
+          }
+        } else if (s === 'callback requested' || s === 'callback scheduled' || s === 'callbacks pending') {
           const isCb =
             call.status === 'Callback Scheduled' ||
             call.status === 'Callback Requested' ||
@@ -321,6 +358,7 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
           const isAttn =
             ['Failed', 'Not Confirmed', 'Callback Missed', 'Declined', 'Escalated'].includes(call.status) ||
             ['failed', 'error', 'declined'].includes(String(call.call_status || '').toLowerCase()) ||
+            ['S07', 'S08', 'S10', 'S11', 'S12'].includes(String(call.call_state || '').toUpperCase()) ||
             call.understood_weather === 'declined';
           if (!isAttn) return false;
         } else if (s === 'unanswered' || s === 'retrying') {
@@ -340,7 +378,12 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
             call.disposition === 'Callback placed' ||
             (call.understood_weather === 'yes' && call.callback_status !== 'pending' && call.status !== 'Callback Scheduled');
           if (!isComp) return false;
-        } else if (String(call.status).toLowerCase() !== s && String(call.call_status).toLowerCase() !== s) {
+        } else if (
+          String(call.status).toLowerCase() !== s &&
+          String(call.call_status).toLowerCase() !== s &&
+          String(call.call_state_name || '').toLowerCase() !== s &&
+          String(call.outcome || '').toLowerCase() !== s
+        ) {
           return false;
         }
       }
@@ -355,7 +398,7 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
 
       return true;
     });
-  }, [enrichedCallLogs, searchQuery, districtFilter, languageFilter, statusFilter, dateFilter, customDate]);
+  }, [enrichedCallLogs, searchQuery, districtFilter, languageFilter, statusFilter, ownerFilter, dateFilter, customDate]);
 
   // Summary cards: unique farmer counts for the active scope (including test calls, excluding Skipped & live calls)
   const summaryMetrics = useMemo(() => {
@@ -544,6 +587,7 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
     setDistrictFilter('all');
     setLanguageFilter('all');
     setStatusFilter('all');
+    setOwnerFilter('all');
   };
 
   return {
@@ -566,6 +610,7 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
     triggerDemo,
     availableDistricts,
     availableLanguages,
+    availableOwners,
     activeTab,
     setActiveTab,
     selectedCall,
@@ -582,6 +627,8 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
     setLanguageFilter,
     statusFilter,
     setStatusFilter,
+    ownerFilter,
+    setOwnerFilter,
     fetchAllData,
     resetFilters,
   };

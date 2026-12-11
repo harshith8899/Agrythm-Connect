@@ -29,3 +29,6 @@ dist/
 # IDE
 .vscode/
 .idea/
+
+# Mock Trust AI local state (test phone numbers, visits)
+mock-trust-ai/data/

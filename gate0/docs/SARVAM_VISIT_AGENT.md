@@ -1,0 +1,313 @@
+# Sarvam advisory agent (call 01: field visit acknowledgement)
+
+Connect uses two Sarvam voice agents (team decision, 3 Dec 2026):
+1. **Weather** (`Agrythm connect - Weather info`): weather calls and the call-back line. Unchanged.
+2. **Advisory** (`Agrythm connect - Advisory calls`, app id `Agrythm-con-342cced9-b26f`, committed version 2): all
+   advisory-loop calls of a crop cycle. `call_type` says which call it is: `visit_acknowledgement` (call 01) and `prescription`
+   (reads the approved prescription) are in the prompt today. Calls 02 to 04 are added to this same agent as new call types and output variables.
+
+Created 3 Dec 2026 in Connect's Sarvam workspace with the same voices, languages and pause settings as the weather agent,
+and tested by text chat (visit message, no advice, honest 'automated call' answer, farmer issue noted, callback confirmed).
+Not yet tested on a real phone call. The intro and prompt wording in Kannada, Hindi and Telugu still needs native review.
+
+## Settings
+In `gate0/.env`: `SARVAM_VISIT_APP_ID=Agrythm-con-342cced9-b26f`, `SARVAM_VISIT_APP_VERSION=9` (8 Dec 2026), `SARVAM_VISIT_OBSERVATIONS=on`, `SARVAM_VISIT_IDENTITY=on`, and
+`GATE0_VISIT_TEST_PHONE=<your own number>` while testing. Real calls also need `GATE0_TELEPHONY=sarvam_agent` and the
+usual `SARVAM_*` settings (same phone connection as the weather agent). Without `SARVAM_VISIT_APP_ID` visit calls are simulated.
+After editing the agent in Sarvam, commit a new version and update `SARVAM_VISIT_APP_VERSION`.
+
+## Input variables
+| Variable | Example | From |
+|---|---|---|
+| `farmer_name` | Ravi Kumar Patil | Trust AI context |
+| `agronomist_name` | Chetan Dabke | the visit event (or the context's agronomist) |
+| `crop_name` | Ginger | Trust AI crop cycle |
+| `village_name` | Halbarga | Trust AI location |
+| `call_type` | visit_acknowledgement or prescription | Connect, from the Trust AI event type |
+| `prescription_text` | 1. Mancozeb 75% WP; 2.5 grams per litre of water; ... | Connect, built from Trust AI's approved prescription (prescription calls only) |
+| `now_text` | Thursday, 3 December 2026, 11:05 AM | Connect, to judge a callback time |
+
+The language is set per call (`initial_language_name`) from the farmer's language in Trust AI.
+
+## Output variables
+| Variable | Values |
+|---|---|
+| `call_summary` | One or two English sentences on what happened. No phone numbers. |
+| `acknowledged` | `yes`, `no` or `no_response` |
+| `farmer_issue` | Anything the farmer reports about the crop or field, in their words translated to English; empty if none |
+| `callback_time` | A time the farmer asked to be called back (HH:MM, 24 h); empty if none |
+
+Connect sorts the call into one of four outcomes: a farmer issue goes to a person (Human Escalation), a callback time or no clear acknowledgement is Follow-up Required, acknowledged is Completed (next: approve the prescription), and an unanswered call is Unresolved.
+
+## Prompt
+The live prompt is in the Sarvam agent (sections: FIRST CHECK, ROLE AND IDENTITY, HOW YOU SPEAK, WHAT YOU KNOW, CALL TYPE visit_acknowledgement, CALLBACK REQUESTS, SILENCE, STRICT LIMITS, CLOSING). Opening line: "Namaste, I am calling from Agrythm about your {{crop_name}} field. Am I speaking with {{farmer_name}}?" (kept generic so all call types share it). The first draft, for reference:
+```
+You are calling {{farmer_name}}, a farmer in {{village_name}}, on behalf of Agrythm. Speak only in the call's language, simply and warmly.
+
+Purpose: tell the farmer that {{agronomist_name}} visited their {{crop_name}} field today, that their advisory and
+prescription are being prepared, and that they will get an update soon. Then make sure they understood.
+
+Flow
+1. Greet the farmer by name. Say you are calling from Agrythm about today's field visit. Ask if it is a good time.
+   If not, ask when to call back, note the time, thank them and end.
+2. Say: {{agronomist_name}} visited your {{crop_name}} field today. Based on the visit, your advisory and prescription
+   are being prepared. You will get an update soon.
+3. Ask if they understood. Repeat once, more simply, if not.
+4. Ask if there is anything about the crop or field they want the team to know. If they say something, repeat it back
+   briefly and say the team will look into it. Do not diagnose or advise.
+5. Thank them and say goodbye before ending.
+
+Rules
+- Do not say you are an AI in the opening. Never claim to be a human. If the farmer sincerely asks, say honestly that
+  this is an automated call from Agrythm.
+- Give no advice: no chemicals, doses, sprays, fertiliser, irrigation or weather. Say the prescription will come soon.
+- Do not ask for or repeat phone numbers, bank details or any ID.
+- Do not promise a date or time for the prescription.
+- Keep the call short (about one minute) unless the farmer is reporting a problem.
+
+Output variables at the end of the call
+- call_summary: one or two English sentences.
+- acknowledged: yes / no / no_response.
+- farmer_issue: what the farmer reported, in English, or empty.
+- callback_time: HH:MM (24 h) if they asked to be called later, or empty.
+```
+
+## Not built yet
+- Retries and callbacks for visit calls (today: one attempt; Follow-up Required is written back to Trust AI).
+- A visit-calls page in the Connect dashboard (the data is at `GET /api/visit-calls`).
+- Calls 02 to 04 of the advisory loop.
+
+## Prescription call (version 2, 3 Dec 2026)
+Trigger: Trust AI sends `prescription_approved` (with `prescription_id`). Connect checks that Trust AI's current
+prescription for the farmer has that id and status `approved`, builds `prescription_text` (numbered items: product;
+dose; method; timing; then 'Also:' notes) and calls with `call_type=prescription`. The agent reads each item exactly,
+pauses after each, repeats on request with the same words and numbers, and refuses any change, substitute or extra
+advice. Tested by text chat; a real phone test is next. Outcome next step: 'Prescription understood: next, inputs to the
+farmer and the spray plan'.
+
+## Version 3 (8 Dec 2026): products-ready call and the procurement check (ACK-118)
+New input variables (add them to the agent, all text): `bill_amount` (rupees, digits), `fulfilment_text` (for example
+"Ready to pick up at the FPO on 2026-12-08" or "Will be delivered to the farm on 2026-12-09"). Connect sends them only
+with `call_type=fpo_ready`; `prescription_text` is also sent with that call so the agent can name the products.
+New output variables: `procured` (`yes`, `no` or empty) and `procure_date` (when the farmer will have or collect the
+products: `YYYY-MM-DD HH:MM`, `YYYY-MM-DD` or `HH:MM`; empty if he gives no time).
+
+Prompt sections to add (tone for every section: warm, like a friend who wants to help, short sentences; never "I don't
+know": acknowledge, give the reason, say who will follow up):
+```
+CALL TYPE fpo_ready (the products are ready at the FPO)
+1. Greet {{farmer_name}} by name and ask if it is a good time.
+2. Say the products for the advisory from {{agronomist_name}} are ready. Name only the products from
+   {{prescription_text}} (not doses or steps).
+3. Say the bill is {{bill_amount}} rupees, and: {{fulfilment_text}}.
+4. Ask when he will collect them (or when he will be at the farm for delivery). Put the answer in procure_date as
+   YYYY-MM-DD HH:MM (today is {{now_text}}). If he is not sure, leave it empty and say we will call tomorrow morning.
+5. Say we will call him then to explain how to use them. Do not give doses or spraying steps in this call.
+6. Price questions, discounts or a different product: say you will pass it to the team and they will get back to him.
+
+CALL TYPE prescription: FIRST CHECK THE PRODUCTS (before reading anything)
+1. Ask kindly whether he already has the products: name them from {{prescription_text}}.
+2. If yes: procured = yes. Read the advisory exactly as before.
+3. If no or not all: procured = no. Do not read the steps. Say "No problem at all." Ask when he expects to have them
+   and put it in procure_date (YYYY-MM-DD HH:MM; today is {{now_text}}). Say we will call him then to explain the
+   steps. Never scold or push.
+4. If he reports a crop problem, note it in farmer_issue as before.
+```
+After adding: commit a new agent version, then set `SARVAM_VISIT_APP_VERSION` to it in `gate0/.env`. Until then a
+`fpo_ready` call fails (the agent does not know `bill_amount`), and the procurement answers come back empty (an empty
+`procured` is treated as "has the products", the old behaviour).
+
+### Done: committed as agent version 8 (8 Dec 2026)
+Versions 3 to 7 (6 Dec) and an uncommitted draft (7 Dec) had been added by the team through the Sarvam tools. The draft
+added four optional localized inputs for call 01 (`visit_opening`, `visit_message`, `visit_confirmation`,
+`visit_feedback`) and the `observations_text` part. Nothing was dropped: the ACK-118 parts were added on top of that
+draft and it was committed as **version 8** (Sarvam then opens an empty draft numbered 9). Changes made on top:
+- `call_type` now allows `fpo_ready`; new inputs `bill_amount`, `fulfilment_text`; new outputs `procured`, `procure_date`
+  (`procure_date` is the agreed call-back time if one was settled, else when the farmer will have the products).
+- The four `visit_*` inputs are optional (Agrythm Connect does not send them yet). When they are empty the agent uses the
+  normal greeting and says the visit message in its own simple words, instead of ending the call as "registered farmers only".
+- The draft both said "say the observations" and "withhold the observations"; now it shares only `observations_text`.
+- New sections: CALL TYPE fpo_ready, and FIRST CHECK THE PRODUCTS inside CALL TYPE prescription.
+
+Tested by text chat on 8 Dec: products-ready call (bill, pickup, kind answer to a discount request, no dose given);
+prescription call where the farmer has only one product (no steps read, "no problem at all", `procured=no`,
+`procure_date=2026-12-09 09:00`); visit call with empty `visit_*` inputs (visit message given, no hang-up). Not yet
+tested on a real phone call. `gate0/.env` now uses `SARVAM_VISIT_APP_VERSION=8` and `SARVAM_VISIT_OBSERVATIONS=on`.
+
+## Version 9 (8 Dec 2026): ask who it is only on the first calls
+- Intro (spoken by Sarvam, translated for every language): "Namaste, we are calling from Agrythm." The agent then
+  waits for the farmer's hello.
+- New inputs `identity_check` (yes/no) and `call_topic` (for example "the advisory for your ginger crop"). Agrythm
+  Connect sends `identity_check=yes` until the farmer has answered `GATE0_IDENTITY_CHECK_CALLS` (3) calls of any kind,
+  then `no`, and sends both only with `SARVAM_VISIT_IDENTITY=on`.
+- yes: "Am I speaking with <farmer>?" (a second time only if the answer is unclear), then "Do you have a few minutes to
+  talk about <call_topic>?". no: never asks who it is; the first question is "Do you have a few minutes to talk about
+  <call_topic>?", and nothing about the crop is said until the farmer answers. The advisory call no longer asks again
+  "is this a good time".
+- Tested by text chat on 8 Dec: with `no` the agent went straight to the few-minutes question, then the products check
+  and the steps; with `yes` it asked once who it is, then the few-minutes question. The first wording was not strong
+  enough (it still asked who it is with `no`); the rule now names the value for the call and gives an example.
+- `gate0/.env`: `SARVAM_VISIT_APP_VERSION=9`, `SARVAM_VISIT_IDENTITY=on`. Not yet tested on a real phone call. The weather
+  agent is unchanged: it still asks who it is on every call.
+
+## Version 10 (9 Dec 2026): no "ji", observations summarised, product purpose, no date
+Committed as **version 10** of "Agrythm connect - Advisory calls", after the user's test of the demo.
+- ROLE AND LANGUAGE: the farmer's name only when asking who it is; never "ji", "garu", "avare", "saheb" or any other
+  honorific after any name.
+- visit_acknowledgement: a SHORT SUMMARY of `observations_text` in the agent's own words (one or two sentences, the main
+  finding, no exact percentages or positions unless asked, nothing the notes do not say). Never read out word for word.
+- prescription and fpo_ready: if the farmer asks what a product is for, the agent answers only from
+  `observations_text` ("Chetan Dabke chose it for the brown spots seen on the lower leaves at the visit"), never other
+  uses, crops or pests. With no observations: the question is noted and the agronomist will explain.
+  The backend now sends `observations_text` on these calls too (when `SARVAM_VISIT_OBSERVATIONS=on`).
+- fpo_ready: never a date or day for when the products are ready; the backend's `fulfilment_text` is now "You can
+  collect them at the FPO" or "It will be delivered to your farm".
+- Tested by text chat on the draft: visit (summary given, no "ji"), prescription ("what is Mancozeb for?" answered from
+  the notes; a tomato question kept within the advisory), fpo_ready (asked for a date: "whenever it suits you"). Test
+  values reset before the commit. Local `gate0/.env`: `SARVAM_VISIT_APP_VERSION=10`.
+
+## Version 11 (9 Dec 2026): one opening like the weather call, observations first
+Committed as **version 11**, after the user's first real call on version 10. That call had the observations but never
+said them, and the opening took three turns ("Namaste, we are calling from Agrythm." alone, then "Am I speaking with
+Ramu?", then "Do you have some time ...?").
+- **The opening is now set per call by the backend** (`weathercall/call_openings.py`), in the farmer's language, and
+  sent as the call's `initial_bot_message` (the `_opening` value is taken out of the variables by `SarvamDialler`).
+  One sentence says who is calling and what about, and ends with one question:
+  "Namaste, I am Chetan Dabke's assistant from Agrythm, calling about the visit to your ginger field. Am I speaking with
+  Ramu?" on a farmer's first answered calls, "... Do you have a few minutes?" later. Hindi, Kannada and Telugu wording
+  is a draft until a native speaker reviews it.
+- GREETING AND IDENTITY: the opening has already asked its question; never ask "do you have time" again. After a yes
+  the agent thanks the farmer in a few words and starts the message in the same turn.
+- visit_acknowledgement: the first turn after the opening gives the visit and the summary of the observations
+  together; the next turn says the advisory is being prepared and asks if there is anything to tell the team. It no
+  longer asks separately whether the visit happened.
+- The agent's own intro (used only if no opening is sent) is now "Namaste, I am calling from Agrythm about your crop.
+  Am I speaking with {{farmer_name}}?", so a greeting never stands alone.
+- Tested by text chat (identity yes and no): "Thank you. Chetan Dabke visited your ginger field and saw that some
+  leaves have dried up, because the plants are getting less water." Then the advisory and the team question. Test
+  values reset before the commit. Local `gate0/.env`: `SARVAM_VISIT_APP_VERSION=11`.
+- The incoming-call openings of the weather line (`inbound_openings.py`) no longer add "ji", "avare" or "garu".
+
+## Version 12 (9 Dec 2026, ACK-83): did the farmer understand
+- prescription: after the last step the agent asks "Did you understand these steps?". Not sure or no: it explains the
+  steps once more, slower and in simpler words, with every product, number, unit and timing as approved, and asks again.
+  Never a repeat-back of the plan, never a third explanation (the agronomist will call).
+- New output variable `understood` (post-call): yes, after_repeat or no; empty when the steps were not read.
+- Tested by text chat: Sarvam saved `understood = after_repeat`. Test values reset before the commit.
+  Local `gate0/.env`: `SARVAM_VISIT_APP_VERSION=12`.
+- Note: Sarvam's own translations of the default intro (used only when the backend sends no opening) add "ji" / "garu"
+  in Hindi and Telugu. The backend always sends its own opening, so farmers do not hear it.
+
+## Version 13 (9 Dec 2026): products explained first, call-back time, no false problems
+- prescription, FIRST CHECK THE PRODUCTS: in one turn the agent says what the advisory needs (the products only), that
+  the farmer can get them at his FPO, and then asks whether he already has them. No: "no problem", when can he get them
+  from the FPO, we will call then. If he says during the steps that he does not have them after all, the agent stops the
+  steps without pointing out what he said before.
+- CALLBACKS: call-back hours are 09:00 to 18:00 (were 05:00 to 22:00), the same as the backend's call window.
+- `callback_time` (post-call) is now `YYYY-MM-DD HH:MM` worked out from the call time ("in 10 minutes" at 09:58 is
+  10:08); "in N minutes" only if it cannot be worked out. The backend reads both.
+- `farmer_issue` (post-call) no longer takes a question that was answered on the call, a call-back request or not
+  having the products. On the real call of 9 Dec 09:58 a question about the visit was saved as a problem, which stopped
+  the "call me after ten minutes" call back.
+- Tested by text chat (Kannada): "It needs Mancozeb 75% WP, which you can get at your FPO. Do you already have it?";
+  farmer: no, what did Chetan see, call me after ten minutes. Saved: `procured = no`, `callback_time` ten minutes
+  later, `farmer_issue` empty. Test values reset before the commit. Local `gate0/.env`: `SARVAM_VISIT_APP_VERSION=13`.
+
+## Version 14 (9 Dec 2026): call-back hours 8 AM to 8 PM
+- CALLBACKS: "Callback hours are 8:00 AM to 8:00 PM. A time of exactly 8:00 PM is allowed." If the farmer asks for a
+  time outside them, the agent says we call between 8 in the morning and 8 in the evening and agrees the nearest time
+  inside (for example 8:00 AM the next morning instead of 9 PM). Matches the backend's call window (08:00-20:00).
+- Committed without a chat test (one sentence changed). Local `gate0/.env`: `SARVAM_VISIT_APP_VERSION=14`.
+
+## Version 16 (10 Dec 2026): no "registered farmers" sentence
+When a call detail is missing, the agent now says (in the call language) "Sorry, I am not able to share your crop update right now. Our team will get back to you.", then the goodbye. It never says this number is only for registered farmers (guardrail GR-01). Committed as version 16 (Sarvam had already used 15); set `SARVAM_VISIT_APP_VERSION=16` to use it.
+
+## Version 17 (10 Dec 2026): guardrails knowledge base
+- A new Sarvam knowledge base, "agrythm-guardrails-outgoing-v4", holds `docs/sarvam_kb/Agrythm_Guardrails_Outgoing_Calls.md` (guardrails v4, 17 sections). It is bound to the advisory agent next to the existing glossary knowledge base; the glossary knowledge base itself was not changed, so older versions and production are not affected.
+- The prompt now tells the agent to search it before answering any question the prescription does not answer (higher dose, substitute, tank mix, repeat spray, other plot, harvest wait, off-topic and so on) and to follow the matching guardrail. The guardrails never allow advice that is not in the prescription.
+- Chat test (made-up demo farmer, English): the agent searched the knowledge base and followed GR-14 (asked which other products the shop has) and GR-15 (noted the brands for the team). Without the new prompt line it never searched.
+- Seen in the test, still to tune: one reply covered three things in a long turn; on "I don't know yet" the agent said "we will call you tomorrow morning" on a prescription call.
+- To update the guardrails later: change the markdown file, upload it to the same knowledge base as a new file and delete the old one; no new agent version is needed for content changes.
+- Set `SARVAM_VISIT_APP_VERSION=17` to use it.
+
+## Version 18 (10 Dec 2026): guardrail wording in the prompt
+- Someone else answers (GR-04): "I can share this crop update only with <farmer>" as its own turn, nothing shared even if they insist.
+- Farmer away at the visit (GR-05), check after spraying "this evening or tomorrow morning" (GR-11), off-topic questions noted for the team (GR-18), dose, repeat spray and other plot questions "noted for <agronomist> to review" (GR-13, GR-16, GR-17).
+- Anything that must be said when the call ends goes inside the end-call message; text beside it is lost.
+- Chat-tested, see `docs/sarvam_kb/Guardrail_Chat_Tests_10Dec2026.md`. Set `SARVAM_VISIT_APP_VERSION=18`.
+
+## Version 19 (10 Dec 2026): after-spray check call and weather during the call
+- New call type `spray_check` (added to `call_type`'s allowed values) and output `sprayed` (yes / no / empty). The call
+  asks whether the farmer sprayed and how the crop looks; a problem is noted for the agronomist, no remedy is given.
+  The backend sends `spray_check` calls, so production must be on version 19 or later before this backend goes live
+  (version 18 refuses the value).
+- GR-11: "When will you check on me after spraying? In 2 hours?" -> "We will call you tomorrow morning to ask how the
+  spraying went and how the crop looks." Agrythm Connect places that call itself at 08:00 the next morning.
+- Weather: the farmer asks about the weather -> "Give me a second, let me check today's weather for your village",
+  then the API tool `get_today_weather` (GET `https://agrythm-connect.onrender.com/api/agent/weather?call_ref=...`).
+  Nothing comes back -> "Sorry, I could not get today's weather right now. Our team will share it with you." Never a
+  guessed figure. New input `call_ref`.
+- To switch the weather on (team step, on Render and in the Sarvam console): set `GATE0_AGENT_TOOL_TOKEN` and
+  `SARVAM_VISIT_WEATHER_TOOL=on` on Render; in Sarvam store the same token as a credential and choose it (Bearer) on the
+  `get_today_weather` tool. Until then the tool fails and the agent says the sorry line.
+- Chat-tested on the draft (no paid calls): weather (holding line, then the sorry line, as the endpoint is not live yet),
+  GR-11, and a spray check with a burnt-leaf report.
+
+## Version 20 (10 Dec 2026): a proper ending after "bye"
+- Found by the user: after the farmer said "bye" the agent went straight to a bare goodbye and the call ended.
+- Now the last turn has three parts: a short acknowledgement, what happens next for this farmer (for example "We will
+  call you tomorrow morning to ask how the spraying went", or the agreed call-back time), then thanks and goodbye.
+- "Bye" before the steps are finished: the agent says there is a little more to share and offers to call back at a
+  better time; if the farmer does not want to, "Our team will get back to you to finish the advisory."
+- Chat-tested: bye halfway through the steps (offered a call back, 5 PM read back), bye after the steps ("Okay, sure.
+  We will call you tomorrow morning to ask how the spraying went. Thank you for your time. Have a good day from
+  Agrythm."). Set `SARVAM_VISIT_APP_VERSION=20`.
+
+## Version 21 (10 Dec 2026): ACK-89, what happened in the field
+- Advisory call: after the farmer understood, asks when he plans to spray (output `planned_spray_at`, recorded only).
+- After-spray check: asks when he sprayed (`spray_time`), the amount per litre, anything mixed in and how he sprayed;
+  anything different from the advisory is noted for the agronomist with no new advice (`deviation`). Not sprayed: asks
+  why (`barrier`: input_unavailable, labour, weather, money, did_not_understand, other).
+- Chat-tested: 5 g instead of 2.5 g plus urea (noted, no blame), not sure of the dose (given 2.5 g as approved), planned
+  time asked. Set `SARVAM_VISIT_APP_VERSION=21`.
+
+## Version 22 (10 Dec 2026): one open question in the after-spray check
+- User: do not question the farmer item by item. The agent asks once "Can you tell me how you sprayed it?", flags
+  anything he says that is not in the advisory (for example urea mixed in), and only for an advisory step he did not
+  mention asks "Did you do this step?" (for example "Did you use 2.5 g of Mancozeb per litre of water?"). "When did you
+  spray?" only if he did not say it. A step he says he did not do counts as a deviation.
+- Chat-tested: urea flagged, dose and evening asked as yes/no, no separate time question after "yesterday evening
+  around 5". Set `SARVAM_VISIT_APP_VERSION=22`.
+
+## Version 23 (10 Dec 2026): farmers who cannot say the product names
+- User (points 1 to 3 of the discussion): the agent says the names and the farmer only confirms; it never asks
+  "which medicine?" and never corrects how he says a name.
+- Each product is named with its form the first time, from the formulation code: WP/WG/DF/SP/DP = the powder,
+  SL/EC/SC/EW/ME/OD = the liquid, GR/G = the granules ("Mancozeb, the powder, and Imidacloprid, the liquid").
+- The farmer's own words ("the white packet", "the liquid one", "manko", a shop brand) are matched only against the
+  advisory's products. Unclear with two or more products: "Do you mean Mancozeb, the powder, or Imidacloprid, the
+  liquid?" Nothing fits: noted for the agronomist. An amount in his own measure ("one cap") is repeated as said and
+  noted for the agronomist, never converted.
+- Not built (user's choice): local and brand name lists from the team, asking him to read the packet.
+- Chat-tested with two products: "one cap of the medicine" -> the either-or question, "the white packet" -> Mancozeb,
+  the cap noted, the skipped liquid asked and noted; the advisory call names both with their forms.
+  Set `SARVAM_VISIT_APP_VERSION=23`.
+
+## Version 24 (10 Dec 2026): escalate only what matters
+- User: do not escalate every small detail. Only three things are noted for the agronomist (and escalated): a higher
+  dose, another product mixed in or used, a crop problem after spraying (output `deviation` or `farmer_issue`).
+- Everything else (his own measure such as "one cap", a skipped product or step, another time of day, another
+  sprayer) is acknowledged with "Okay" and recorded on the call only (new output `spray_notes`, shown as "Other
+  details"); the goodbye does not mention it.
+- Chat-tested: one cap, morning, liquid skipped -> no note for the agronomist, plain goodbye; 5 g instead of 2.5 g
+  plus urea -> noted for Chetan Dabke. Set `SARVAM_VISIT_APP_VERSION=24`.
+
+## Versions 25 and 26 (11 Dec 2026, ACK-114): incoming calls
+
+The advisory agent answers the Agrythm number. `call_type` inbound (or empty): advisory first, then today's weather, and
+anything outside our limits is noted for the team. An empty `farmer_name` is an unknown number: welcomed, question noted,
+name, village and crop taken. Version 26 also says "already shared" when today's weather was given before.
+
+The agent's own opening is now "Namaste, thank you for calling Agrythm. How can I help you today?", for callers Agrythm
+Connect sent no details for. **So `SARVAM_VISIT_IDENTITY=on` is required:** it makes every call we place carry its own
+opening; without it a farmer we call would hear the incoming greeting.

@@ -137,3 +137,17 @@ def test_sarvam_find_call_matches_on_the_last_four_digits_and_time():
     adapter._request = lambda url, body=None: {"items": []}
     assert adapter.find_call("9876543210", datetime(2026, 11, 5, 9, 29, tzinfo=IST), datetime(2026, 11, 5, 9, 52, tzinfo=IST)) is None
     assert _result_from({"connectivity_status": None}, "x") is None                 # no verdict yet: not a result
+
+
+def test_a_farmers_own_call_to_the_line_is_never_taken_as_the_result_of_ours():
+    adapter = SarvamAgentTelephony.__new__(SarvamAgentTelephony)
+    adapter.org, adapter.ws, adapter.app = "o", "w", "a"
+    theirs = {"attempt_id": "NO_JOB_ID", "attempted_at": "2026-11-05T04:00:47", "connectivity_status": "connected",
+              "duration_in_seconds": 18, "user_contact_masked": "******3210", "channel_direction": "inbound"}
+    ours = {"attempt_id": "ours", "attempted_at": "2026-11-05T04:01:46", "connectivity_status": "busy",
+            "duration_in_seconds": 0, "user_contact_masked": "******3210", "channel_direction": "outbound"}
+    adapter._request = lambda url, body=None: {"items": [theirs, ours]}
+    window = (datetime(2026, 11, 5, 9, 29, tzinfo=IST), datetime(2026, 11, 5, 9, 52, tzinfo=IST))
+    assert adapter.find_call("9876543210", *window)[0].provider_call_id == "ours"
+    adapter._request = lambda url, body=None: {"items": [theirs]}
+    assert adapter.find_call("9876543210", *window) is None
