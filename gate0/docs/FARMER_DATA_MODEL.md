@@ -173,6 +173,6 @@ The advice for a farmer after a visit. The agent reads out only an `approved` ad
 
 ## Mapping from Trust AI (later)
 
-Field names follow the mock Trust AI (`mock-trust-ai/demo_data.json`), which mirrors what we expect from Trust AI. When
+Field names follow the mock Trust AI (`gate0/backend/trust_ai_demo/demo_data.json`), which mirrors what we expect from Trust AI. When
 the real API contract is agreed (task A1), its field names are mapped here, in the migration script and in the reader,
 not in the rest of Agrythm Connect.

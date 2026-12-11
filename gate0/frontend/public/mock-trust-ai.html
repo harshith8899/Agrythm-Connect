@@ -70,7 +70,7 @@
 </style>
 </head>
 <body>
-<header><h1>Trust AI</h1><span class="tag">MOCK · DEMO DATA</span><button class="ghost" id="fpotoggle" style="margin-left:12px">FPO page</button><span id="mode" class="mode" style="margin-left:auto"></span><span style="font-size:12px;opacity:.85">Stand-in for the real Trust AI, not the final product.</span></header>
+<header><a id="back" href="/" hidden style="color:#fff;text-decoration:none;font-weight:600;white-space:nowrap">&larr; Agrythm Connect</a><h1>Trust AI</h1><span class="tag">MOCK · DEMO DATA</span><button class="ghost" id="fpotoggle" style="margin-left:12px">FPO page</button><span id="mode" class="mode" style="margin-left:auto"></span><span style="font-size:12px;opacity:.85">Stand-in for the real Trust AI, not the final product.</span></header>
 <main>
   <nav class="list">
     <div class="listhead"><h2>Farmers</h2><button class="ghost" id="addtoggle">+ Add farmer</button></div>
@@ -94,8 +94,14 @@ const SCENARIO_LABEL = {completed: 'Completed (farmer understood)', no_answer: '
                         farmer_issue: 'Human Escalation (farmer reports a problem)', callback: 'Follow-up Required (asks for a callback)'};
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// On the live dashboard (/mock-trust-ai) the Agrythm Connect server answers, for someone signed in there; run by itself
+// (run_demo.py) this page's own server does.
+const HOSTED = location.pathname.startsWith('/mock-trust-ai');
+const session = () => { try { return sessionStorage.getItem('gate0_session_token') || ''; } catch { return ''; } };
 const api = async (path, body) => {
-  const r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+  const headers = { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(HOSTED ? { Authorization: `Bearer ${session()}` } : {}) };
+  const r = await fetch((HOSTED ? '/api/mock-trust-ai' : '') + path, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers });
+  if (HOSTED && r.status === 401) { location.href = '/'; throw new Error('Please sign in to Agrythm Connect'); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
   return j;
@@ -107,8 +113,14 @@ const OUTCOME_CLASS = { 'Completed': 'ok', 'Follow-up Required': 'warn', 'Human 
 const DELIVERY_CLASS = { delivered: 'ok', pending: 'info', failed: 'bad', 'not sent': 'warn' };
 let current = null, timer = null;
 
+if (HOSTED) $('#back').hidden = false;
+
 async function loadList() {
-  const list = await api('/api/farmers');
+  let list;
+  try { list = await api('/api/farmers'); } catch (e) {
+    $('#detail').innerHTML = `<div class="empty">Mock Trust AI is not available: ${esc(e.message)}</div>`;
+    return;
+  }
   $('#farmers').innerHTML = list.map((f) => `
     <div class="farmer ${f.farmer_id === current ? 'on' : ''}" data-id="${esc(f.farmer_id)}">
       <b>${esc(f.name)}</b>

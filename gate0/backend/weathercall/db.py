@@ -66,6 +66,7 @@ _OR_IGNORE = re.compile(r"^(\s*INSERT)\s+OR\s+IGNORE(\s+INTO\s+.*)$", re.I | re.
 
 def translate(sql: str, table_info=None) -> str:
     """SQLite SQL -> Postgres SQL. table_info(name) -> (columns, primary key columns), needed for INSERT OR REPLACE."""
+    sql = re.sub(r"\browid\b", "ctid", sql)            # only ever a tie-break: the order the rows were written in
     m = _OR_REPLACE.match(sql)
     if m:
         table, cols_txt, values = m.group(1), m.group(2), m.group(3)
@@ -171,7 +172,8 @@ class PgConnection:
         if key in _ready:
             return
         statements, tables = [], []
-        for stmt in (s.strip() for s in script.split(";")):
+        # comments go first: one that holds a ";" would otherwise be cut in two and its second half run as SQL
+        for stmt in (s.strip() for s in re.sub(r"--[^\n]*", "", script).split(";")):
             if not stmt:
                 continue
             statements.append(translate_ddl(stmt))

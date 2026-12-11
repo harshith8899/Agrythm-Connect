@@ -21,7 +21,7 @@ reviews), Chetan (agronomist, workflow ideas, message templates). GINSERV is the
 | `gate0/backend/weathercall/` | The real backend (Python). Everything below is here. | `cd gate0/backend && python -m pytest -q` (571 + 9 skipped) |
 | `gate0/frontend/` | React + Vite dashboard (Call Logs, Farmer Directory, Cost Analytics, System Status). | `npx vite build` |
 | `gate0/docs/` | Decisions, setup guides, sprint task logs (`sprints/`). | |
-| `mock-trust-ai/` | A stand-in for Trust AI with made-up farmers, to build calls until the real Trust AI API exists. | `python -m pytest -q mock-trust-ai/tests` (19) |
+| `mock-trust-ai/` | A stand-in for Trust AI with made-up farmers, to build calls until the real Trust AI API exists. Live copy: code in `gate0/backend/trust_ai_demo/`, switched on with `MOCK_TRUST_AI=on`. | `python -m pytest -q mock-trust-ai/tests` (19) |
 | `final-product/` | Placeholder. No code yet. | |
 
 `gate0/backend/index.js`, `routes/`, `services/` and `gate0/weathercall/` are old leftovers; the active code is

@@ -185,6 +185,39 @@ def _spray_lines(spray) -> list[str]:
 
 
 
+MOCK_PREFIX = "/api/mock-trust-ai"
+
+
+def mock_settings(env, port: int) -> bool:
+    """MOCK_TRUST_AI=on: the mock Trust AI runs inside this server until the real one is given (user, 11 Dec 2026). Fills in
+    what connects the two, in env, and says whether to start it. A real TRUST_AI_BASE_URL always wins: then no mock."""
+    if str(env.get("MOCK_TRUST_AI") or "").strip().lower() not in ("1", "on", "true", "yes"):
+        return False
+    base = f"http://127.0.0.1:{port}{MOCK_PREFIX}"
+    if (env.get("TRUST_AI_BASE_URL") or "").strip() not in ("", base):
+        return False
+    env["TRUST_AI_BASE_URL"] = base
+    for name in ("TRUST_AI_TOKEN", "TRUST_AI_WEBHOOK_SECRET"):       # between the two halves of this process only
+        if not (env.get(name) or "").strip():
+            env[name] = secrets.token_urlsafe(32)
+    return True
+
+
+def start_mock(db_target: str, env, port: int, dialler):
+    """The mock on the same farmer tables; None (with the reason printed) if it cannot start: never stops the API."""
+    try:
+        from trust_ai_demo.server import MockTrustAI
+        live = bool(getattr(dialler, "live", False))
+        mode = "Calls: REAL for farmers you add" if live else "Calls: simulated (no phone rings)"
+        return MockTrustAI(db_target=db_target, env={
+            "CONNECT_EVENTS_URL": f"http://127.0.0.1:{port}/api/trust-ai/events", "MOCK_CALL_MODE": mode,
+            "TRUST_AI_WEBHOOK_SECRET": env["TRUST_AI_WEBHOOK_SECRET"], "TRUST_AI_TOKEN": env["TRUST_AI_TOKEN"],
+            "GATE0_VISIT_TEST_PHONE": env.get("GATE0_VISIT_TEST_PHONE", "")})
+    except Exception as exc:
+        print(f"Mock Trust AI not started: {type(exc).__name__}", flush=True)
+        return None
+
+
 def make_handler(
     service: DashboardService,
     origins: set[str],
@@ -196,6 +229,7 @@ def make_handler(
     visits: VisitCalls | None = None,
     farm_target: str | None = None,
     operators: dict[str, dict] | None = None,
+    mock=None,
 ):
     """token: when set, every /api call except /api/health must send it as the X-API-Token header or Bearer token."""
     system = system or SystemChecks(service)
@@ -348,10 +382,34 @@ def make_handler(
             self._cors()
             self.end_headers()
 
+        def _mock_trust_ai(self, path: str, post: bool = False) -> None:
+            """The live Mock Trust AI (MOCK_TRUST_AI=on). Its buttons can ring real phones, so it wants the session of
+            someone signed in: the Cloudflare Worker adds the API token to every request, also a stranger's. Connect's own
+            reads (/api/v1/) carry TRUST_AI_TOKEN instead: they hold phone numbers and no browser may ask for them."""
+            sub, auth = path[len(MOCK_PREFIX):], self.headers.get("Authorization", "").strip()
+            if sub.startswith("/api/v1/"):
+                allowed = mock is not None and bool(mock.token) and mock.authorized(auth)
+            else:
+                allowed = not require_auth or (auth.lower().startswith("bearer ") and verify_session_token(auth[7:]))
+            if not allowed:
+                return self._send(401, {"error": "unauthorized"})
+            if mock is None:
+                return self._send(404, {"error": "it is switched off on the server (MOCK_TRUST_AI)"})
+            from trust_ai_demo.server import route_get, route_post
+            if not post:
+                return self._send(*route_get(mock, sub, auth))
+            try:
+                body = json.loads(self._body() or "{}")
+            except ValueError:
+                return self._send(400, {"error": "bad request"})
+            return self._send(*route_post(mock, sub, body if isinstance(body, dict) else {}, auth))
+
         def do_GET(self):
             u = urllib.parse.urlparse(self.path)
             q = urllib.parse.parse_qs(u.query)
             path = u.path.rstrip("/")
+            if path.startswith(MOCK_PREFIX + "/"):
+                return self._mock_trust_ai(path)
             if self._denied(path):
                 return
             try:
@@ -510,6 +568,8 @@ def make_handler(
 
         def do_POST(self):
             path = urllib.parse.urlparse(self.path).path.rstrip("/")
+            if path.startswith(MOCK_PREFIX + "/"):
+                return self._mock_trust_ai(path, post=True)
             if self._denied(path):
                 return
             if path == "/api/trust-ai/events":           # signed by Trust AI: the signature is checked on the exact bytes sent
@@ -790,10 +850,13 @@ def run(port: int | None = None) -> None:
     host = os.environ.get("GATE0_API_HOST", "127.0.0.1")
     if host not in ("127.0.0.1", "localhost", "::1") and not token and not (admin_user and admin_password):
         raise SystemExit("GATE0_API_TOKEN or admin credentials (GATE0_ADMIN_USER/GATE0_ADMIN_PASSWORD) must be set when the API listens on a public address (GATE0_API_HOST).")
-    service = DashboardService(db)
-    origins = {o.strip() for o in os.environ.get("GATE0_CORS_ORIGINS", DEFAULT_ORIGINS).split(",") if o.strip()}
     port = port or int(os.environ.get("PORT", 8000))
-    server = ThreadingHTTPServer((host, port), make_handler(service, origins, token=token, admin_user=admin_user, admin_password=admin_password, require_auth=True))
+    mock_on = mock_settings(os.environ, port)            # before VisitCalls reads the Trust AI settings
+    service = DashboardService(db)
+    visits = VisitCalls(service)
+    mock = start_mock(db, os.environ, port, visits.dialler) if mock_on else None
+    origins = {o.strip() for o in os.environ.get("GATE0_CORS_ORIGINS", DEFAULT_ORIGINS).split(",") if o.strip()}
+    server = ThreadingHTTPServer((host, port), make_handler(service, origins, token=token, admin_user=admin_user, admin_password=admin_password, require_auth=True, visits=visits, mock=mock))
     threading.Thread(target=service.scheduler_loop, daemon=True).start()   # callbacks, and the daily send if switched on
     threading.Thread(target=service.inbound_loop, daemon=True).start()     # calls to the inbound line, looked at every 10 s
     print(f"Agrythm Connect API on http://{host}:{port}  (database: {'Postgres (Supabase)' if is_postgres(db) else 'SQLite file'}; calls: {service.dialler.mode}; "

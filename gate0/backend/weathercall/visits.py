@@ -62,7 +62,7 @@ from .call_packet import (RECENT_CALLS, SPRAY_CHECK, CallPacket, RecentCall, can
                           from_profile, from_trust_ai, visit_max_age_days, with_event)
 from .call_states import CallStateStore, migrate_call_states
 from .contracts import AttemptStatus, CallOutcome, CallState, Language
-from .db import migrate_call_outcomes, validate_outcome
+from .db import migrate_call_outcomes, table_columns, validate_outcome
 from .messages import KIND_ADVISORY, KIND_FPO_READY, KIND_VISIT, build_trust_ai_email, trust_ai_whatsapp_values
 
 CALL_TYPE = "visit_acknowledgement"
@@ -325,7 +325,7 @@ class VisitCalls:
         self.background = background
         with self.lock:
             self.db.executescript(_SCHEMA)
-            have = {r[1] for r in self.db.execute("PRAGMA table_info(visit_calls)").fetchall()}
+            have = table_columns(self.db, "visit_calls")
             for col in ("source TEXT", "packet TEXT", "attempts INT", "next_try_at TEXT", "occurred_at TEXT",
                         "details TEXT", "procure_checks INT", "waited TEXT", "understood TEXT", "callbacks INT", "spray TEXT"):
                 if col.split()[0] not in have:             # source: where the event came from; the rest: ACK-79

@@ -47,7 +47,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-BACKEND = HERE.parent / "gate0" / "backend"
+BACKEND = HERE.parent                     # gate0/backend: Render sees only that folder (12 Dec 2026)
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
@@ -171,7 +171,7 @@ class MockTrustAI:
         self.team = team_phones(e)
         self._open, self._now, self.background = opener, now or (lambda: datetime.now(IST)), background
         self.lock = threading.RLock()
-        self._sqlite = None
+        self._sqlite = self._pg = None
         self._weather_cache: dict[str, tuple[datetime, dict]] = {}
         with self.lock:
             conn = self._db()
@@ -193,7 +193,9 @@ class MockTrustAI:
     # -- database --------------------------------------------------------------------------------------------------------
     def _db(self):
         if db.is_postgres(self.target):
-            return db.connect(self.target)                  # one connection per thread, kept by db.connect
+            if self._pg is None:                            # one connection for all requests: the web server answers each
+                self._pg = db.connect(self.target)          # in its own thread, and one per thread would exhaust Supabase
+            return self._pg
         if self._sqlite is None:
             self._sqlite = db.connect(self.target, check_same_thread=False)
         return self._sqlite

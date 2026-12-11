@@ -15,7 +15,8 @@ from pathlib import Path
 import pytest
 
 HERE_T = Path(__file__).resolve()
-sys.path[:0] = [str(HERE_T.parents[1]), str(HERE_T.parents[2] / "gate0" / "backend")]
+BACKEND_T = HERE_T.parents[2] / "gate0" / "backend"
+sys.path[:0] = [str(BACKEND_T / "trust_ai_demo"), str(BACKEND_T)]
 from mock_trust_ai import HERE, IST, MockTrustAI, clean_phone, mask_phone, sign  # noqa: E402
 from weathercall import db  # noqa: E402
 from weathercall.adapters import farm_data  # noqa: E402
@@ -376,7 +377,7 @@ def test_the_dashboard_script_parses(tmp_path):
     node = shutil.which("node")
     if not node:
         pytest.skip("node is not installed")
-    html = (HERE / "static" / "index.html").read_text(encoding="utf-8")
+    html = (BACKEND_T.parent / "frontend" / "public" / "mock-trust-ai.html").read_text(encoding="utf-8")
     js = tmp_path / "page.js"
     js.write_text(html[html.index("<script>") + 8:html.rindex("</script>")], encoding="utf-8")
     r = subprocess.run([node, "--check", str(js)], capture_output=True, text=True)

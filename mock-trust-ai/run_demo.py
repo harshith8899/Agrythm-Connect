@@ -40,7 +40,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 BACKEND = HERE.parent / "gate0" / "backend"
-sys.path[:0] = [str(BACKEND), str(HERE)]
+sys.path[:0] = [str(BACKEND), str(BACKEND / "trust_ai_demo")]
 
 import server as mock_server                                              # noqa: E402
 from mock_trust_ai import MockTrustAI                                     # noqa: E402
@@ -100,16 +100,15 @@ def main(argv: list[str] | None = None) -> None:
     readable = "abcdefghjkmnpqrstuvwxyz23456789"             # no look-alikes (0/O, 1/l/I): easy to type from the terminal
     demo_password = (env.get("DEMO_ADMIN_PASSWORD") or "").strip() or "".join(secrets.choice(readable) for _ in range(10))
     origins = set(DEFAULT_ORIGINS.split(",")) | {f"http://localhost:{args.dashboard_port}", f"http://127.0.0.1:{args.dashboard_port}"}
-    connect = ThreadingHTTPServer(("127.0.0.1", args.port),
-                                  make_handler(service, origins, token=env.get("GATE0_API_TOKEN", ""), admin_user=demo_user,
-                                               admin_password=demo_password, require_auth=True, visits=visits,
-                                               farm_target=farm_target))
-
     mock = MockTrustAI(db_target=farm_target,           # the same tables Agrythm Connect uses (ACK-105)
                        env={"CONNECT_EVENTS_URL": f"http://127.0.0.1:{args.port}/api/trust-ai/events",
                             "TRUST_AI_WEBHOOK_SECRET": secret, "TRUST_AI_TOKEN": token, "MOCK_CALL_MODE": mode,
                             "TEAM_TEST_PHONES": env.get("TEAM_TEST_PHONES", ""),
                             "GATE0_VISIT_TEST_PHONE": env.get("GATE0_VISIT_TEST_PHONE", "")})
+    connect = ThreadingHTTPServer(("127.0.0.1", args.port),
+                                  make_handler(service, origins, token=env.get("GATE0_API_TOKEN", ""), admin_user=demo_user,
+                                               admin_password=demo_password, require_auth=True, visits=visits,
+                                               farm_target=farm_target, mock=mock))
     dashboard = ThreadingHTTPServer(("127.0.0.1", args.mock_port), mock_server.make_handler(mock))
 
     for srv in (connect, dashboard):
