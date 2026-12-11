@@ -278,6 +278,12 @@ export const saveSarvamBalance = (amount) =>
 export const saveUsageRate = (sarvamRate) =>
   postJson('/api/usage', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sarvam_rate: sarvamRate }) });
 
+/** The Settings page: { values, defaults, limits, can_edit, people, history, ... }. */
+export const getSettings = () => getJson(`${API_BASE}/api/settings`);
+/** Saves all of these settings or none; answers with the whole page again. */
+export const saveSettings = (changes) => sendJson('POST', '/api/settings', { changes });
+export const testEscalationEmail = (email) => sendJson('POST', '/api/settings/test-email', { email });
+
 /** Things the team must act on: farmers who asked to stop, failed calls, skipped runs. */
 export const getAlerts = () => getJson(`${API_BASE}/api/alerts`);
 /** Removes one note for the team (by its id), or every note when no id is given. */

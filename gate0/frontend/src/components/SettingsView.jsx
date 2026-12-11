@@ -1,0 +1,299 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { BellRing, PhoneCall, PauseCircle, MessageSquare, History, Plus, Trash2, Send, RefreshCw } from 'lucide-react';
+import { getSettings, saveSettings, testEscalationEmail, confirmDialog } from '../utils';
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const field = 'h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-trust-green/30 focus:border-trust-green disabled:bg-slate-50 disabled:text-slate-400';
+
+const GETS = [
+  ['own', 'Their own farmers'],
+  ['all', 'Every escalation'],
+  ['backup', 'Backup: when nobody else is told'],
+];
+const CHANNELS = [
+  ['whatsapp_email', 'WhatsApp first, email if it fails'],
+  ['whatsapp', 'WhatsApp only'],
+  ['email', 'Email only'],
+  ['off', 'No messages'],
+];
+
+const Card = ({ icon: Icon, title, text, children }) => (
+  <section className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
+    <div className="px-4 sm:px-6 py-4 border-b border-slate-100 flex items-start gap-3">
+      <span className="w-9 h-9 rounded-xl bg-emerald-50 text-trust-green flex items-center justify-center shrink-0"><Icon className="w-4 h-4" /></span>
+      <div>
+        <h2 className="text-sm font-bold text-slate-900">{title}</h2>
+        <p className="text-xs text-slate-500 mt-0.5">{text}</p>
+      </div>
+    </div>
+    <div className="px-4 sm:px-6 divide-y divide-slate-100">{children}</div>
+  </section>
+);
+
+const Row = ({ label, hint, children }) => (
+  <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="min-w-0 sm:max-w-md">
+      <div className="text-sm font-semibold text-slate-800">{label}</div>
+      {hint && <div className="text-xs text-slate-500 mt-0.5">{hint}</div>}
+    </div>
+    <div className="flex flex-wrap items-center gap-2 shrink-0">{children}</div>
+  </div>
+);
+
+const Switch = ({ on, onChange, disabled, label, onText = 'On', offText = 'Off' }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={on}
+    aria-label={label}
+    disabled={disabled}
+    onClick={() => onChange(!on)}
+    className="inline-flex items-center gap-2.5 min-h-[40px] cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+  >
+    <span className={`text-xs font-semibold ${on ? 'text-trust-green' : 'text-slate-500'}`}>{on ? onText : offText}</span>
+    <span className={`w-11 h-6 rounded-full p-0.5 transition-colors ${on ? 'bg-trust-green' : 'bg-slate-300'}`}>
+      <span className={`block w-5 h-5 rounded-full bg-white shadow transition-transform ${on ? 'translate-x-5' : ''}`} />
+    </span>
+  </button>
+);
+
+const Hours = ({ value, onChange, limits, disabled, label }) => (
+  <>
+    {[0, 1].map((i) => (
+      <React.Fragment key={i}>
+        {i === 1 && <span className="text-xs text-slate-500">to</span>}
+        <input
+          type="time"
+          className={field}
+          value={value[i]}
+          min={limits?.[0]}
+          max={limits?.[1]}
+          disabled={disabled}
+          aria-label={`${label}, ${i ? 'end' : 'start'}`}
+          onChange={(e) => onChange(i ? [value[0], e.target.value] : [e.target.value, value[1]])}
+        />
+      </React.Fragment>
+    ))}
+  </>
+);
+
+const Note = ({ children }) => (
+  <p className="my-4 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">{children}</p>
+);
+
+/** What the team may change without a new release. Nothing is changed until Save is pressed. */
+export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }) => {
+  const [page, setPage] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState(null); // { ok, text }
+
+  const show = (p) => {
+    setPage(p);
+    setDraft(p.values);
+  };
+  const load = useCallback(async () => {
+    setMessage(null);
+    try {
+      show(await getSettings());
+    } catch (err) {
+      setMessage({ ok: false, text: `The settings could not be loaded (${err.message}).` });
+    }
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const changes = useMemo(() => {
+    if (!page || !draft) return {};
+    return Object.fromEntries(Object.entries(draft).filter(([k, v]) => !same(v, page.values[k])));
+  }, [page, draft]);
+  const dirty = Object.keys(changes).length > 0;
+
+  if (!draft) {
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-8 text-center text-sm text-slate-500">
+        {message ? (
+          <>
+            <p className="text-rose-700">{message.text}</p>
+            <button type="button" onClick={load} className="mt-3 h-9 px-4 rounded-xl bg-trust-navy text-white text-xs font-semibold cursor-pointer">Try again</button>
+          </>
+        ) : 'Loading settings…'}
+      </div>
+    );
+  }
+
+  const locked = !page.can_edit || busy;
+  const set = (key, value) => {
+    setMessage(null);
+    setDraft((d) => ({ ...d, [key]: value }));
+  };
+  const setContact = (i, part) => set('contacts', draft.contacts.map((c, n) => (n === i ? { ...c, ...part } : c)));
+
+  const save = async () => {
+    const resumed = ['pause_visits', 'pause_advisory'].some((k) => k in changes && !changes[k]);
+    if (resumed && !(await confirmDialog({
+      title: 'Resume these calls?',
+      message: 'Calls that were waiting will go out now, or when the call hours next start.',
+      confirmLabel: 'Resume and save',
+      tone: 'danger',
+    }))) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      show(await saveSettings(changes));
+      setMessage({ ok: true, text: 'Saved. The new settings are already in use.' });
+      onSaved?.();
+    } catch (err) {
+      setMessage({ ok: false, text: err.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendTest = async (contact) => {
+    if (!(await confirmDialog({
+      title: 'Send a test email?',
+      message: page.email_test_mode ? 'It goes to the team\'s test address, because the server is in email test mode.' : `It goes to ${contact.email}.`,
+      confirmLabel: 'Send test',
+    }))) return;
+    setBusy(true);
+    try {
+      const r = await testEscalationEmail(contact.email);
+      setMessage({ ok: true, text: r.test_mode ? 'Test email sent to the team\'s test address.' : `Test email sent to ${contact.name}.` });
+    } catch (err) {
+      setMessage({ ok: false, text: err.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const choice = (k, label, options) => (
+    <select className={`${field} max-w-full`} value={draft[k]} disabled={locked} aria-label={label} onChange={(e) => set(k, e.target.value)}>
+      {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
+    </select>
+  );
+
+  const bar = (dirty || message) && (
+    <div className="sticky bottom-20 lg:bottom-4 z-20 bg-white border border-slate-200 rounded-2xl shadow-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <p role="status" className={`text-sm font-medium ${message ? (message.ok ? 'text-emerald-700' : 'text-rose-700') : 'text-slate-600'}`}>
+        {message ? message.text : 'You have changes that are not saved.'}
+      </p>
+      {dirty && (
+        <div className="flex gap-2">
+          <button type="button" disabled={busy} onClick={() => { setDraft(page.values); setMessage(null); }} className="h-10 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold cursor-pointer disabled:opacity-50">Undo</button>
+          <button type="button" disabled={busy} onClick={save} className="h-10 px-5 rounded-xl bg-trust-green hover:bg-emerald-800 text-white text-sm font-semibold cursor-pointer disabled:opacity-50 inline-flex items-center gap-2">
+            {busy && <RefreshCw className="w-3.5 h-3.5 animate-spin" />}Save
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="space-y-4 sm:space-y-6">
+      {!page.can_edit && <Note>You can look at the settings. Only an administrator can change them.</Note>}
+
+      <Card icon={BellRing} title="Escalations" text="Who gets an email when a farmer needs a person's help.">
+        <Row label="Email people about escalations" hint="The email names the farmer and the problem. It never shows a phone number.">
+          <Switch label="Email people about escalations" on={draft.notify_on} disabled={locked} onChange={(v) => set('notify_on', v)} />
+        </Row>
+        <Row label="Which ones">
+          {choice('notify_level', 'Which escalations', [['farmer', 'Only when a farmer needs help'], ['all', 'Also calls that failed for technical reasons']])}
+        </Row>
+        <div className="py-4">
+          <div className="text-sm font-semibold text-slate-800">People</div>
+          <p className="text-xs text-slate-500 mt-0.5">For &ldquo;Their own farmers&rdquo;, write the agronomist&apos;s name exactly as it appears in Trust AI.</p>
+          <datalist id="settings-people">{page.people.map((p) => <option key={p} value={p} />)}</datalist>
+          <div className="mt-3 space-y-3">
+            {draft.contacts.map((c, i) => (
+              <div key={i} className="flex flex-col md:flex-row gap-2 md:items-center p-3 md:p-0 rounded-xl bg-slate-50 md:bg-transparent">
+                <input className={`${field} md:flex-1 min-w-0`} list="settings-people" placeholder="Name" maxLength={80} aria-label="Name" value={c.name} disabled={locked} onChange={(e) => setContact(i, { name: e.target.value })} />
+                <input className={`${field} md:flex-1 min-w-0`} type="email" placeholder={page.can_edit ? 'Email' : 'Hidden'} maxLength={120} aria-label="Email" value={c.email} disabled={locked} onChange={(e) => setContact(i, { email: e.target.value })} />
+                <select className={field} aria-label="Gets" value={c.gets} disabled={locked} onChange={(e) => setContact(i, { gets: e.target.value })}>
+                  {GETS.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
+                </select>
+                {page.can_edit && (
+                  <div className="flex gap-1">
+                    <button type="button" title="Send a test email" aria-label={`Send a test email to ${c.name}`} disabled={locked || 'contacts' in changes || !page.email_ready} onClick={() => sendTest(c)} className="h-10 w-10 rounded-xl text-slate-500 hover:bg-slate-100 inline-flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"><Send className="w-4 h-4" /></button>
+                    <button type="button" title="Remove" aria-label={`Remove ${c.name}`} disabled={locked} onClick={() => set('contacts', draft.contacts.filter((_, n) => n !== i))} className="h-10 w-10 rounded-xl text-slate-500 hover:bg-rose-50 hover:text-rose-700 inline-flex items-center justify-center cursor-pointer disabled:opacity-30"><Trash2 className="w-4 h-4" /></button>
+                  </div>
+                )}
+              </div>
+            ))}
+            {page.can_edit && draft.contacts.length < 20 && (
+              <button type="button" disabled={locked} onClick={() => set('contacts', [...draft.contacts, { name: '', email: '', gets: 'all' }])} className="h-10 px-4 rounded-xl border border-dashed border-slate-300 text-slate-700 hover:bg-slate-50 text-sm font-semibold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50">
+                <Plus className="w-4 h-4" />Add a person
+              </button>
+            )}
+          </div>
+          {!page.email_ready && <Note>Email is not set up on this server, so nothing is sent yet.</Note>}
+          {page.email_ready && page.email_test_mode && <Note>Email test mode is on: every escalation email goes to the team&apos;s test address, not to these people.</Note>}
+          {page.notices.failed > 0 && <Note>{page.notices.failed} escalation email{page.notices.failed === 1 ? '' : 's'} could not be sent. The reason is in System Status.</Note>}
+        </div>
+      </Card>
+
+      <Card icon={PhoneCall} title="Calls" text="When the system calls farmers by itself. A call placed with the Call button can go at any time.">
+        {draft.visit_hours && (
+          <Row label="Visit and advisory calls" hint="Calls planned outside these hours move to the next start.">
+            <Hours label="Visit and advisory calls" value={draft.visit_hours} limits={page.limits.visit_hours} disabled={locked} onChange={(v) => set('visit_hours', v)} />
+          </Row>
+        )}
+        <Row label="Weather retries and callbacks" hint="Weather calls outside these hours are not made.">
+          <Hours label="Weather retries and callbacks" value={draft.weather_hours} limits={page.limits.weather_hours} disabled={locked} onChange={(v) => set('weather_hours', v)} />
+        </Row>
+        <Row label="Daily weather call time" hint="A time already past today starts tomorrow.">
+          <input type="time" className={field} value={draft.weather_time} disabled={locked} aria-label="Daily weather call time" onChange={(e) => set('weather_time', e.target.value)} />
+        </Row>
+        <Row label="Tries when a farmer does not answer" hint="The first call counts as one.">
+          <select className={field} aria-label="Tries" value={draft.attempts} disabled={locked} onChange={(e) => set('attempts', Number(e.target.value))}>
+            {[1, 2, 3].map((n) => <option key={n} value={n}>{n === 1 ? '1 call, no retry' : `${n} calls`}</option>)}
+          </select>
+        </Row>
+        {draft.attempts > 1 && (
+          <Row label="Wait between tries, in minutes" hint={`From ${page.limits.gap[0]} to ${page.limits.gap[1]}.`}>
+            {[0, 1].slice(0, draft.attempts - 1).map((i) => (
+              <input key={i} type="number" inputMode="numeric" min={page.limits.gap[0]} max={page.limits.gap[1]} className={`${field} w-24`} value={draft.retry_gaps[i]} disabled={locked} aria-label={`Minutes before try ${i + 2}`} onChange={(e) => set('retry_gaps', draft.retry_gaps.map((g, n) => (n === i ? (e.target.value === '' ? '' : Number(e.target.value)) : g)))} />
+            ))}
+          </Row>
+        )}
+      </Card>
+
+      <Card icon={PauseCircle} title="Pause or resume" text="Switch a type of call off without losing anything.">
+        <Row label="Daily weather calls" hint="The same switch as at the top of the page. It changes at once, without Save.">
+          <Switch label="Daily weather calls" on={Boolean(autoDispatcher?.enabled)} disabled={locked} onChange={onToggleAutoDispatcher} />
+        </Row>
+        {[['pause_visits', 'Visit calls', 'After a farm visit.'], ['pause_advisory', 'Advisory calls', 'The advisory, products ready and after-spray calls.']].filter(([k]) => k in draft).map(([k, label, hint]) => (
+          <Row key={k} label={label} hint={draft[k] ? `${hint} Paused: calls wait here until you resume.` : hint}>
+            <Switch label={label} on={!draft[k]} onText="Running" offText="Paused" disabled={locked} onChange={(v) => set(k, !v)} />
+          </Row>
+        ))}
+      </Card>
+
+      <Card icon={MessageSquare} title="Messages to farmers" text="The written messages after calls, and the soil test messages.">
+        <Row label="Messages after a call" hint={page.whatsapp_ready ? 'WhatsApp is connected.' : 'WhatsApp is not connected yet, so email is used where a farmer has one.'}>
+          {choice('message_channel', 'Messages after a call', CHANNELS)}
+        </Row>
+        {draft.message_channel === 'whatsapp' && !page.whatsapp_ready && <Note>WhatsApp is not connected, so farmers get no message with this choice.</Note>}
+        {draft.message_channel === 'off' && <Note>With messages off, a farmer who misses every weather call is listed for the team instead.</Note>}
+        {draft.soil_hours && (
+          <Row label="Soil test messages" hint="Always on WhatsApp. The first message and the reminders go only in these hours.">
+            <Hours label="Soil test messages" value={draft.soil_hours} limits={page.limits.soil_hours} disabled={locked} onChange={(v) => set('soil_hours', v)} />
+          </Row>
+        )}
+      </Card>
+
+      <Card icon={History} title="Recent changes" text="Who changed what, newest first.">
+        {page.history.length === 0 && <p className="py-4 text-sm text-slate-500">Nobody has changed a setting yet.</p>}
+        {page.history.map((h, i) => (
+          <div key={i} className="py-3 text-sm flex flex-col sm:flex-row sm:justify-between gap-1">
+            <span className="text-slate-800 min-w-0"><b className="font-semibold">{h.what}</b>: {h.old} → {h.new}</span>
+            <span className="text-xs text-slate-500 shrink-0">{h.who} · {new Date(h.at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+          </div>
+        ))}
+      </Card>
+
+      {bar}
+    </div>
+  );
+};

@@ -1,5 +1,5 @@
 import React from 'react';
-import { PhoneCall, Users, ShieldCheck, IndianRupee, Sprout } from 'lucide-react';
+import { PhoneCall, Users, ShieldCheck, IndianRupee, Sprout, Settings } from 'lucide-react';
 import { MOCK_TRUST_AI_URL } from '../utils/constants';
 
 const TABS = [
@@ -7,13 +7,14 @@ const TABS = [
   { id: 'farmers', label: 'Farmers', icon: Users },
   { id: 'cost', label: 'Cost', icon: IndianRupee },
   { id: 'system', label: 'System', icon: ShieldCheck },
+  { id: 'settings', label: 'Settings', icon: Settings },
   { id: 'mock-trust-ai', label: 'Trust AI', icon: Sprout, href: MOCK_TRUST_AI_URL },
 ];
 
 // Phones: the pages as a bar at the bottom, within thumb reach. The sidebar is for larger screens.
 export const MobileNav = ({ activeTab, setActiveTab }) => (
   <nav
-    className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 grid grid-cols-5"
+    className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 grid grid-cols-6"
     style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
     aria-label="Main navigation"
   >

@@ -280,6 +280,7 @@ class PreOnboarding:
         self.sender = sender if sender is not None else make_sender(e)
         self.secret, self.verify_token = ((e.get(k) or "").strip() for k in ("META_WA_APP_SECRET", "META_WA_VERIFY_TOKEN"))
         self.test_to = mobile(e.get("GATE0_WHATSAPP_TEST_TO") or "")
+        self.open, self.close = OPEN, CLOSE              # changed on the Settings page (app_settings.py)
         self._now, self.background = now or (lambda: datetime.now(IST)), background
         self.lock, self._busy = threading.RLock(), threading.Lock()
         self.conn = db.connect(target, check_same_thread=False)     # one connection, shared under the lock
@@ -391,14 +392,21 @@ class PreOnboarding:
         finally:
             self._busy.release()
 
+    def fit_waiting(self) -> None:
+        """The hours were changed: messages planned for an opening time move to the new one."""
+        for b in self._rows("SELECT batch_id, next_due FROM soil_batches WHERE status='running' AND simulated=0 AND next_due>?",
+                            (self._stamp(),)):
+            at = datetime.combine(datetime.fromisoformat(b["next_due"]).date(), self.open, IST).isoformat(timespec="seconds")
+            self._do("UPDATE soil_batches SET next_due=? WHERE batch_id=?", (at, b["batch_id"]))
+
     def _run_batch(self, b: dict) -> None:
         now = self._now()
         today, plan = now.date(), schedule(date.fromisoformat(b["start_date"]), date.fromisoformat(b["deadline"]))
 
         def at_open(d: date) -> str:
-            return datetime.combine(d, OPEN, IST).isoformat(timespec="seconds")
-        if not b["simulated"] and not OPEN <= now.time() < CLOSE:
-            due = at_open(today if now.time() < OPEN else today + timedelta(days=1))
+            return datetime.combine(d, self.open, IST).isoformat(timespec="seconds")
+        if not b["simulated"] and not self.open <= now.time() < self.close:
+            due = at_open(today if now.time() < self.open else today + timedelta(days=1))
             self._do("UPDATE soil_batches SET next_due=? WHERE batch_id=?", (due, b["batch_id"]))
             return
         kind = plan.get(today, "")

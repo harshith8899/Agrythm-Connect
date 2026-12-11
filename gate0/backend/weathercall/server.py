@@ -120,7 +120,7 @@ _VISIT_LABEL = {"visit_completed": "Visit acknowledgement call", "prescription_a
                 "inbound_call": "Incoming call"}                     # ACK-114: the farmer rang about his advisory
 
 
-def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
+def visit_call_rows(calls: list[dict], summaries: list[dict], max_attempts: int = 3) -> list[dict]:
     """The visit acknowledgement and advisory calls (Trust AI loop) as Call Logs rows, next to the weather calls. The
     status is the dashboard's usual word; the disposition shows the standard outcome and the next action. Phone masked."""
     who = {f["farmer_id"]: f for f in summaries}
@@ -163,7 +163,7 @@ def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
             "call_date": day, "created_at": c.get("updated_at") or c.get("received_at"), "status": status,
             "disposition": disposition, "note": c.get("note") or "", "summary": c.get("summary") or "",
             "duration_seconds": c.get("duration_s") or 0, "attempts_used": c.get("attempts") or (0 if st in ("received", "waiting") else 1),
-            "max_attempts": 3, "retry_count": max(0, (c.get("attempts") or 1) - 1),
+            "max_attempts": max_attempts, "retry_count": max(0, (c.get("attempts") or 1) - 1),
             "next_attempt_at": datetime.fromisoformat(next_at).strftime("%d %b, %I:%M %p") if next_at else None, "call_packet": c.get("packet"),
             "weather_temp": None, "callback_requested_text": c.get("callback_time") or "", "transcript": c.get("transcript") or [],
             "attempts_log": [], "is_test": False,
@@ -406,6 +406,18 @@ def make_handler(
                 raise ValueError("request body is too large")
             return self.rfile.read(n).decode("utf-8-sig") if n else ""
 
+        def _settings_user(self) -> tuple[str, bool] | None:
+            """(who, may change settings) for the Settings page, or None after answering 401. It wants the session of someone
+            signed in, never the API token alone: the Cloudflare Worker adds that to every request, also a stranger's."""
+            auth = self.headers.get("Authorization", "").strip()
+            claims = verify_session_claims(auth[7:]) if auth.lower().startswith("bearer ") else None
+            if claims and claims.get("username"):
+                return claims["username"], claims.get("role") == "ops_manager"
+            if not require_auth:
+                return "ops_admin", True
+            self._send(401, {"error": "unauthorized"})
+            return None
+
         def do_OPTIONS(self):
             self.send_response(204)
             self._cors()
@@ -466,7 +478,7 @@ def make_handler(
                         return self._send(404, {"error": "Visit call not found"})
                     return self._send(200, visits.advisory_decisions(eid))
                 if path == "/api/calls":
-                    calls = service.calls() + visit_call_rows(visits.calls(500), farm_reader.summaries())
+                    calls = service.calls() + visit_call_rows(visits.calls(500), farm_reader.summaries(), visits.max_attempts)
                     calls.sort(key=lambda c: c.get("created_at") or "", reverse=True)
                     limit = int(q["limit"][0]) if "limit" in q else None
                     return self._send(200, calls[:limit] if limit else calls)
@@ -515,7 +527,7 @@ def make_handler(
                     return self._send(200, {"available": False, "reason": reason})
                 if path.startswith("/api/calls/"):
                     cid = urllib.parse.unquote(path[len("/api/calls/"):])
-                    call = service.call(cid) or next((c for c in visit_call_rows(visits.calls(500), farm_reader.summaries())
+                    call = service.call(cid) or next((c for c in visit_call_rows(visits.calls(500), farm_reader.summaries(), visits.max_attempts)
                                                       if c["call_id"] == cid), None)
                     return self._send(200, call) if call else self._send(404, {"error": "Call not found"})
                 if path.startswith("/api/farmers/") and path.endswith("/call-options"):
@@ -535,6 +547,9 @@ def make_handler(
                     return self._send(200, service.inbound())
                 if path == "/api/orchestrator/status":
                     return self._send(200, service.status())
+                if path == "/api/settings":
+                    user = self._settings_user()
+                    return self._send(200, service.app_settings.page(user[1])) if user else None
                 if path == "/api/system/checks":
                     return self._send(200, system.checks(refresh="refresh" in q))
                 if path == "/api/usage":
@@ -840,6 +855,18 @@ def make_handler(
                     if not service.start_fire(day):
                         return self._send(409, {"error": "a send is already in progress"})
                     return self._send(202, {"started": True, "date": day.isoformat(), "callMode": service.dialler.mode})
+                if path in ("/api/settings", "/api/settings/test-email"):
+                    user = self._settings_user()
+                    if not user:
+                        return None
+                    if not user[1]:
+                        return self._send(403, {"error": "Only an administrator can change settings"})
+                    fields = json.loads(body or "{}")
+                    fields = fields if isinstance(fields, dict) else {}
+                    if path.endswith("test-email"):
+                        return self._send(200, service.app_settings.test_email(fields.get("email")))
+                    service.app_settings.save(fields.get("changes"), by=user[0])
+                    return self._send(200, service.app_settings.page(True))
                 if path == "/api/tick":
                     return self._send(202, {"started": service.start_tick(), "at": service._now().isoformat(timespec="seconds")})
                 if path == "/api/usage":
@@ -891,6 +918,7 @@ def run(port: int | None = None) -> None:
     mock = start_mock(db, os.environ, port, visits.dialler) if mock_on else None
     pre = PreOnboarding(db)                              # soil test messages on WhatsApp; its page is in the mock Trust AI
     service.tick_jobs.append(pre.start_tick)
+    service.app_settings.bind_pre(pre)
     if mock:
         mock.pre = pre
     origins = {o.strip() for o in os.environ.get("GATE0_CORS_ORIGINS", DEFAULT_ORIGINS).split(",") if o.strip()}

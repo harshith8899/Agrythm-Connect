@@ -110,6 +110,7 @@ def main(argv: list[str] | None = None) -> None:
     # soil test messages: kept in the local file, and simulated unless --whatsapp. Replies need a public address, so they
     # do not reach this demo.
     mock.pre = PreOnboarding(service.db_path, env={**env, "PREONBOARDING_WHATSAPP": "on"} if args.whatsapp else {})
+    service.app_settings.bind_pre(mock.pre)
     connect = ThreadingHTTPServer(("127.0.0.1", args.port),
                                   make_handler(service, origins, token=env.get("GATE0_API_TOKEN", ""), admin_user=demo_user,
                                                admin_password=demo_password, require_auth=True, visits=visits,
@@ -124,6 +125,7 @@ def main(argv: list[str] | None = None) -> None:
             try:
                 visits.run_due_retries()
                 mock.pre.run_due()
+                service.app_settings.deliver()
             except Exception:
                 pass
             time.sleep(30)

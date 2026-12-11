@@ -20,6 +20,8 @@ export const Header = ({
         return 'Cost Analytics';
       case 'system':
         return 'System Status';
+      case 'settings':
+        return 'Settings';
       case 'overview':
       default:
         return 'Call Overview';
@@ -28,6 +30,7 @@ export const Header = ({
 
   const isAutoEnabled = autoDispatcher?.enabled ?? false;
   const isLive = Boolean(autoDispatcher?.live);
+  const dailyTime = (autoDispatcher?.scheduledTime || '09:00 AM').replace(' IST', '').replace(/^0/, '');
 
   return (
     <header className="w-full bg-white border-b border-slate-200/80 px-4 sm:px-6 lg:px-8 py-3 sm:sticky sm:top-0 z-30 shadow-2xs">
@@ -63,14 +66,14 @@ export const Header = ({
 
         {/* Right: Triggers, Controls & Status */}
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
-          {/* Auto Dispatcher (9:00 AM) Indicator / Toggle */}
+          {/* Auto Dispatcher (daily calls) Indicator / Toggle */}
           <button
             onClick={onToggleAutoDispatcher}
             className={`h-9 px-3.5 rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1.5 border text-xs font-semibold transition-all cursor-pointer ${ isAutoEnabled ? 'bg-emerald-50/80 border-emerald-200 text-emerald-800 hover:bg-emerald-100' : 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200' }`}
-            title="Toggle Automated 9:00 AM IST Daily Dispatcher"
+            title={`Toggle Automated ${dailyTime} IST Daily Dispatcher`}
           >
             <Clock className={`w-3.5 h-3.5 ${isAutoEnabled ? 'text-emerald-600' : 'text-slate-400'}`} />
-            <span className="hidden md:inline">Auto Dispatcher (9:00 AM):</span>
+            <span className="hidden md:inline">Auto Dispatcher ({dailyTime}):</span>
             <span className="md:hidden">Auto:</span>
             <span className={`inline-flex items-center gap-1 font-bold ${isAutoEnabled ? 'text-emerald-700' : 'text-slate-500'}`}>
               <span className={`w-1.5 h-1.5 rounded-full ${isAutoEnabled ? 'bg-emerald-600 animate-pulse' : 'bg-slate-400'}`} />

@@ -195,6 +195,7 @@ class CallStateStore:
         self.lock = lock
         self._now = now_fn or (lambda: datetime.now(IST))
         self.farm_reader = farm_reader
+        self.on_escalation = None                    # told about every case handed to a person (app_settings.py)
         ensure_call_state_schema(self.db)
 
     def _stamp(self) -> str:
@@ -902,6 +903,8 @@ class CallStateStore:
             updates=updates,
             on_commit_in_tx=_record_assign if not existing_owner else None,
         )
+        if res.applied and self.on_escalation is not None:
+            self.on_escalation(res.history_id or f"{case_id}:{stamp}", farmer_id, escalation_kind, reason or assign_reason, owner)
         return res
 
     def assign_case(
