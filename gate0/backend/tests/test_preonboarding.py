@@ -236,13 +236,13 @@ def test_a_report_is_saved_thanked_for_once_and_checked(w):
     w.sends("b", PDF, mid="m2", kind="document")
     w.pre.run_due()
     m = next(m for m in w.pre.batch(bid)["members"] if m["reports"])
-    assert len(m["reports"]) == 2 and m["status"] == "Report received"
+    assert len(m["reports"]) == 2 and m["status"] == "Waiting for check"
     assert w.sender.texts == [(P1, TEXTS["en"]["thanks"])]
     assert w.pre.report(m["reports"][0]["report_id"]).data == JPG
     w.pre.check(m["reports"][0]["report_id"], False)
-    assert w.status(bid) == "Report received"                # the other one still counts
+    assert w.status(bid) == "Waiting for check"                # the other one still counts
     w.pre.check(m["reports"][1]["report_id"], False)
-    assert w.status(bid) == "Replied"
+    assert w.status(bid) == "Replied" and w.sender.texts[-1] == (P1, TEXTS["en"]["clear"])    # asked again at once
     w.go(15)
     assert len(w.sender.templates) == 4                      # not usable: he is reminded again
     w.pre.check(m["reports"][1]["report_id"], True)
@@ -255,12 +255,12 @@ def test_a_download_that_fails_is_tried_again_and_a_wrong_file_is_not(w):
     assert w.status(bid) == "Replied"
     w.sender.media["a"] = JPG
     w.pre.run_due()
-    assert w.status(bid) == "Report received"
+    assert w.status(bid) == "Waiting for check"
     w.sends("b", b"MZ a program", phone=P2, mid="m9", kind="document")
     w.pre.run_due()
     assert w.status(bid, 1) == "Replied"
-    last = [m for m in w.pre.batch(bid)["members"] if m["phone"].endswith("02")][0]["last"]
-    assert "not a photo" in last["note"]
+    m = [m for m in w.pre.batch(bid)["members"] if m["phone"].endswith("02")][0]
+    assert "not a photo" in m["said"] and m["last"]["direction"] == "out"     # our answer does not hide what he sent
 
 
 @pytest.mark.parametrize("word", ["STOP", " stop. ", "बंद"])
@@ -296,7 +296,7 @@ def test_a_typed_message_only_within_a_day_of_the_farmers_own(w):
         w.pre.reply(mid, "hello")
     w.says("where do I test?")
     w.pre.reply(mid, "At the KVK")
-    assert w.sender.texts == [(P1, "At the KVK")]
+    assert w.sender.texts == [(P1, TEXTS["en"]["ask"]), (P1, "At the KVK")]
     w.now += timedelta(hours=25)
     with pytest.raises(ValueError):
         w.pre.reply(mid, "hello")
@@ -399,3 +399,87 @@ def test_the_pages_addresses_and_the_public_webhook(tmp_path, monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+# ---- what a farmer may send instead of a photo -----------------------------------------------------------------------------
+@pytest.mark.parametrize("text,out", [
+    ("pH 6.5, N 240, P-18, K: 150", "pH 6.5, N 240, P 18, K 150"), ("Ph value is 7", "pH 7"), ("PH=6.8 EC 0.4 oc 0.52", "pH 6.8, EC 0.4, Organic carbon 0.52"),
+    ("Nitrogen 240 kg, Phosphorus (kg) 18, potash 150", "N 240, P 18, K 150"), ("पीएच ६.५", "pH 6.5"), ("ಸಾರಜನಕ 240 ರಂಜಕ 18", "N 240, P 18"),
+    ("I will send tomorrow", ""), ("I have 5 acres", ""), ("k 5", ""), ("call me at 9000000001", ""), ("pH 65", ""), ("plan 2 and then 3", ""),
+    ("come at 5 pm, n 4 people", ""), ("", "")])
+def test_soil_values_typed_as_text(text, out):
+    from weathercall.preonboarding import soil_values
+    assert soil_values(text) == out
+
+
+def test_results_typed_as_text_pause_the_reminders_until_checked(w):
+    bid = w.start()
+    w.says("pH 6.5, N 240")
+    m = [m for m in w.pre.batch(bid)["members"] if m["reports"]][0]
+    assert m["status"] == "Waiting for check" and m["reports"][0]["found"] == "pH 6.5, N 240"
+    assert w.sender.texts == [(P1, TEXTS["en"]["values"])]
+    w.go(15)
+    assert [t[0] for t in w.sender.templates[2:]] == [P2]
+    assert w.pre.report(m["reports"][0]["report_id"]).data == b"pH 6.5, N 240"
+    w.pre.check(m["reports"][0]["report_id"], False)
+    w.go(17)
+    assert sorted(t[0] for t in w.sender.templates[3:]) == [P1, P2]
+
+
+def test_other_messages_get_one_answer_a_day_and_the_reminders_go_on(w):
+    bid = w.start()
+    w.says("I will send tomorrow"); w.says("ok?", mid="m2")
+    assert w.sender.texts == [(P1, TEXTS["en"]["ask"])] and w.status(bid) == "Replied"
+    w.go(15)
+    assert len(w.sender.templates) == 4
+    w.says("busy", mid="m3")
+    assert len(w.sender.texts) == 2
+    w.pre.stop(bid)
+    w.go(16); w.says("hello", mid="m4")
+    assert len(w.sender.texts) == 2                          # a stopped batch answers nobody
+
+
+@pytest.mark.parametrize("kind", ["audio", "video", "sticker"])
+def test_a_voice_note_or_video_is_asked_for_as_a_photo(w, kind):
+    w.start()
+    w.meta({"messages": [{"id": "m1", "from": "91" + P1, "type": kind, kind: {"id": "x"}}]})
+    assert w.sender.texts == [(P1, TEXTS["en"]["clear"])]
+
+
+def test_a_word_file_is_asked_for_again_and_a_thumbs_up_is_not_answered(w):
+    bid = w.start()
+    w.meta({"messages": [{"id": "m0", "from": "91" + P1, "type": "reaction", "reaction": {"emoji": "x"}}]})
+    assert w.sender.texts == [] and w.status(bid) == "Message sent"
+    w.sends("a", b"PK a word file", kind="document")
+    assert w.sender.texts == [(P1, TEXTS["en"]["clear"])] and w.status(bid) == "Replied"
+
+
+def test_nothing_is_answered_once_he_stopped_or_has_sent_a_report(w):
+    w.start()
+    w.says("STOP"); w.says("hello", mid="m2"); w.sends("a", JPG, mid="m3")
+    assert w.sender.texts == []
+    w.sends("b", JPG, phone=P2, mid="m4"); w.says("thanks", phone=P2, mid="m5")
+    assert w.sender.texts == [(P2, TEXTS["en"]["thanks"])]
+
+
+def test_not_usable_a_day_later_waits_for_the_next_reminder(w):
+    bid = w.start()
+    w.sends("a", JPG)
+    rid = [m for m in w.pre.batch(bid)["members"] if m["reports"]][0]["reports"][0]["report_id"]
+    w.go(15, 12)
+    w.pre.check(rid, False)                                  # he wrote to us more than 24 hours ago: no free text allowed
+    assert len(w.sender.texts) == 1
+    w.go(17)
+    assert P1 in [t[0] for t in w.sender.templates[3:]]
+
+
+def test_a_farmers_reply_can_be_tried_in_a_simulated_batch_only(tmp_path):
+    sim = World(tmp_path, live=False)
+    bid = sim.start()
+    mid = sim.pre.batch(bid)["members"][0]["member_id"]
+    sim.pre.simulate(mid, "pH 6.5")
+    assert sim.pre.batch(bid)["counts"] == {"Waiting for check": 1, "Message sent": 1}
+    (tmp_path / "x").mkdir()
+    real = World(tmp_path / "x")
+    with pytest.raises(ValueError):
+        real.pre.simulate(real.pre.batch(real.start())["members"][0]["member_id"], "pH 6.5")

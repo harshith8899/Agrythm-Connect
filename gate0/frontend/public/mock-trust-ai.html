@@ -404,8 +404,8 @@ async function showFpo() {
 
 // ---- Pre-onboarding: soil test messages on WhatsApp (gate0/backend/weathercall/preonboarding.py) ----
 const PRE = '/api/pre-onboarding';
-const PRE_CLASS = { 'Checked': 'ok', 'Report received': 'ok', 'Replied': 'info', 'Message sent': 'info', 'Not delivered': 'bad', 'Stopped': 'bad', 'Not started': 'warn' };
-const PRE_KIND = { start: 'First message', day_1: 'Reminder, day 1', day_3: 'Reminder, day 3', day_before: 'Reminder, day before', last_day: 'Reminder, last day', overdue: 'After the last date', thanks: 'Thank you', typed: 'Typed', by_hand: 'Reminder by hand' };
+const PRE_CLASS = { 'Checked': 'ok', 'Waiting for check': 'warn', 'Replied': 'info', 'Message sent': 'info', 'Not delivered': 'bad', 'Stopped': 'bad', 'Not started': 'warn' };
+const PRE_KIND = { start: 'First message', day_1: 'Reminder, day 1', day_3: 'Reminder, day 3', day_before: 'Reminder, day before', last_day: 'Reminder, last day', overdue: 'After the last date', thanks: 'Thank you', ask: 'Asked for the report', clear: 'Asked for a clearer photo', values: 'Values noted', typed: 'Typed', by_hand: 'Reminder by hand' };
 const preKind = (k) => PRE_KIND[k] || PRE_KIND[k.startsWith('by_hand') ? 'by_hand' : k.split(/[_:]/)[0]] || k;
 const nice = (d) => new Date(d + 'T00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 const base64 = (file) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('the file could not be read')); r.readAsDataURL(file); });
@@ -420,7 +420,7 @@ async function showPre() {
     <div class="title"><h2>Pre-onboarding · soil tests</h2>${preBanner(o.live)}</div>
     ${o.live && !o.receiving ? '<p class="pill bad">Replies cannot be received yet: META_WA_APP_SECRET is not set.</p>' : ''}
     <div class="visit"><h3>New batch</h3>
-      <p>Each farmer gets a private WhatsApp message. Reminders go on day 1, day 3, the day before and the last date, then once after it, only to farmers who have not sent a report.</p>
+      <p>Each farmer gets a private WhatsApp message. Reminders go on day 1, day 3, the day before and the last date, then once after it, only to farmers who have not sent a report. A report, or values typed as text, pauses the reminders until you mark it <b>Good</b> or <b>Not usable</b>.</p>
       <form id="preform" autocomplete="off">
         <div class="cols">
           <label>Batch name<input name="name" maxlength="80" required placeholder="Soil test, Bidar meeting"></label>
@@ -501,8 +501,8 @@ async function showBatch(id) {
     <div class="card scroll"><table><tr><th>Farmer</th><th>Mobile</th><th>Status</th><th>Last message</th><th>Report</th><th></th></tr>
       ${b.members.map((m) => `<tr><td><b>${esc(m.name || '-')}</b><br><small class="muted">${esc([m.village, m.language].filter(Boolean).join(' · '))}</small></td><td>${esc(m.phone)}</td>
         <td><span class="pill ${PRE_CLASS[m.status] || ''}">${esc(m.status)}</span>${m.status === 'Not delivered' ? `<br><small class="muted">${esc(m.note)}</small>` : ''}</td>
-        <td>${m.last ? `${m.last.direction === 'in' ? 'From the farmer' : esc(preKind(m.last.kind))}<br><small class="muted">${esc(m.last.direction === 'in' ? '' : m.last.status + ' · ')}${esc(when(m.last.at))}</small>` : '-'}</td>
-        <td>${m.reports.map((r, i) => `<div><button class="ghost" data-view="${esc(r.report_id)}">Report ${i + 1}</button>${r.state === 'new'
+        <td>${m.last ? `${m.said ? `Farmer: ${esc(m.said)}<br>` : ''}${m.last.direction === 'in' ? '' : esc(preKind(m.last.kind)) + '<br>'}<small class="muted">${esc(m.last.direction === 'in' ? '' : m.last.status + ' · ')}${esc(when(m.last.at))}</small>` : '-'}</td>
+        <td>${m.reports.map((r, i) => `<div>${r.found ? `<b>${esc(r.found)}</b> <small class="muted">typed</small><br>` : `<button class="ghost" data-view="${esc(r.report_id)}">Report ${i + 1}</button>`}${r.state === 'new'
           ? `<button class="ghost" data-check="${esc(r.report_id)}" data-good="1">Good</button><button class="ghost" data-check="${esc(r.report_id)}">Not usable</button>`
           : `<span class="pill ${r.state === 'checked' ? 'ok' : 'bad'}">${r.state === 'checked' ? 'checked' : 'not usable'}</span>`}</div>`).join('') || '<span class="muted">none yet</span>'}</td>
         <td><button class="ghost" data-add="${esc(m.member_id)}">Add report</button><button class="ghost" data-chat="${esc(m.member_id)}" data-open="${m.chat_open ? 1 : ''}">Messages</button></td></tr>`).join('')}
@@ -533,9 +533,9 @@ async function showBatch(id) {
     if (row.nextElementSibling?.classList.contains('chatrow')) return row.nextElementSibling.remove();
     const list = await api(`${PRE}/members/${encodeURIComponent(el.dataset.chat)}/messages`);
     row.insertAdjacentHTML('afterend', `<tr class="chatrow"><td colspan="6"><div class="chat">${list.map((x) => `<div class="${x.direction}">${esc(x.body || (x.kind === 'image' ? 'Photo' : 'File'))}<br><small class="muted">${esc(x.direction === 'in' ? x.note : preKind(x.kind) + ' · ' + x.status)} ${esc(when(x.at))}</small></div>`).join('') || '<span class="muted">No messages yet.</span>'}</div>
-      ${el.dataset.open ? '<div class="row"><input class="chattext" placeholder="Type a message" maxlength="1000" style="flex:1"><button class="chatsend">Send</button></div>' : '<small class="muted">You can type a message for 24 hours after the farmer writes to us.</small>'}</td></tr>`);
+      ${b.simulated ? '<div class="row"><input class="chattext" placeholder="Test: type as the farmer" maxlength="1000" style="flex:1"><button class="chatsend">Send as farmer</button></div>' : el.dataset.open ? '<div class="row"><input class="chattext" placeholder="Type a message" maxlength="1000" style="flex:1"><button class="chatsend">Send</button></div>' : '<small class="muted">You can type a message for 24 hours after the farmer writes to us.</small>'}</td></tr>`);
     const send = row.nextElementSibling.querySelector('.chatsend');
-    if (send) send.onclick = () => then(api(`${PRE}/members/${encodeURIComponent(el.dataset.chat)}/reply`, { text: row.nextElementSibling.querySelector('.chattext').value }));
+    if (send) send.onclick = () => then(api(`${PRE}/members/${encodeURIComponent(el.dataset.chat)}/${b.simulated ? 'simulate' : 'reply'}`, { text: row.nextElementSibling.querySelector('.chattext').value }));
   });
 }
 $('#pretoggle').onclick = () => showPre().catch((e) => { $('#detail').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });

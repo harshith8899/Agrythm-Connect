@@ -3,7 +3,8 @@
 A list of farmers (Excel, CSV or pasted numbers) becomes a batch. Every farmer gets a private message, because WhatsApp's
 API has no group of 200 (8 people at most, who must join by a link). Reminders go on day 1, day 3, the day before the
 deadline and on the deadline, and one more the day after, each only to farmers who have not sent a report. A photo or PDF
-a farmer sends back is kept under that farmer. No calls.
+a farmer sends back, or values typed as text, is kept under that farmer and waits for a person's check; only Good finishes
+it. Anything else gets a short answer asking for a photo or PDF. No calls.
 
 Real messages only with PREONBOARDING_WHATSAPP=on and the Meta settings; otherwise the batch is simulated, for good: a
 simulated batch never sends, even if WhatsApp is switched on later. Phone numbers are stored, and shown masked.
@@ -53,6 +54,9 @@ TEXTS = {
         "overdue": "Hello {{1}}, we have not received your soil test report yet. It was due on {{2}}. Please send us a photo or PDF "
                    "here when you have it. Reply STOP to get no more messages.",
         "thanks": "Thank you, we have received your soil test report. Team Agrythm",
+        "ask": "We have your message and our team will read it. When you have your soil test report, please send it here as a photo or PDF.",
+        "clear": "We could not read the file you sent. Please send a clear photo of the whole soil test report, or a PDF.",
+        "values": "Thank you, we have noted the values you sent. Please also send a photo or PDF of the soil test report.",
     },
     "hi": {
         "start": "नमस्ते {{1}}, Agrythm से मिलने के लिए धन्यवाद। अगला कदम आपके खेत की मिट्टी की जाँच है। कृपया ये जाँचें करवाएँ: {{2}}। "
@@ -62,6 +66,9 @@ TEXTS = {
         "overdue": "नमस्ते {{1}}, आपकी मिट्टी की जाँच की रिपोर्ट हमें अभी नहीं मिली है। इसकी तारीख {{2}} थी। रिपोर्ट मिलते ही उसकी फ़ोटो या "
                    "PDF यहीं भेजें। संदेश बंद करने के लिए STOP लिखें।",
         "thanks": "धन्यवाद, आपकी मिट्टी की जाँच की रिपोर्ट हमें मिल गई है। टीम Agrythm",
+        "ask": "आपका संदेश मिल गया है, हमारी टीम उसे पढ़ेगी। मिट्टी की जाँच की रिपोर्ट मिलने पर कृपया उसकी फ़ोटो या PDF यहीं भेजें।",
+        "clear": "आपकी भेजी हुई फ़ाइल हम पढ़ नहीं पाए। कृपया मिट्टी की जाँच की पूरी रिपोर्ट की साफ़ फ़ोटो या PDF भेजें।",
+        "values": "धन्यवाद, आपके भेजे हुए आँकड़े हमने लिख लिए हैं। कृपया मिट्टी की जाँच की रिपोर्ट की फ़ोटो या PDF भी भेजें।",
     },
     "kn": {
         "start": "ನಮಸ್ಕಾರ {{1}}, Agrythm ಭೇಟಿಗೆ ಧನ್ಯವಾದಗಳು. ಮುಂದಿನ ಹೆಜ್ಜೆ ನಿಮ್ಮ ಹೊಲದ ಮಣ್ಣಿನ ಪರೀಕ್ಷೆ. ದಯವಿಟ್ಟು ಈ ಪರೀಕ್ಷೆಗಳನ್ನು ಮಾಡಿಸಿ: {{2}}. "
@@ -71,6 +78,9 @@ TEXTS = {
         "overdue": "ನಮಸ್ಕಾರ {{1}}, ನಿಮ್ಮ ಮಣ್ಣಿನ ಪರೀಕ್ಷೆಯ ವರದಿ ನಮಗೆ ಇನ್ನೂ ಬಂದಿಲ್ಲ. ಕೊನೆಯ ದಿನ {{2}} ಆಗಿತ್ತು. ವರದಿ ಸಿಕ್ಕ ಕೂಡಲೇ ಫೋಟೋ ಅಥವಾ PDF "
                    "ಅನ್ನು ಇಲ್ಲೇ ಕಳುಹಿಸಿ. ಸಂದೇಶಗಳನ್ನು ನಿಲ್ಲಿಸಲು STOP ಎಂದು ಕಳುಹಿಸಿ.",
         "thanks": "ಧನ್ಯವಾದಗಳು, ನಿಮ್ಮ ಮಣ್ಣಿನ ಪರೀಕ್ಷೆಯ ವರದಿ ನಮಗೆ ತಲುಪಿದೆ. Agrythm ತಂಡ",
+        "ask": "ನಿಮ್ಮ ಸಂದೇಶ ಬಂದಿದೆ, ನಮ್ಮ ತಂಡ ಅದನ್ನು ಓದುತ್ತದೆ. ಮಣ್ಣಿನ ಪರೀಕ್ಷೆಯ ವರದಿ ಸಿಕ್ಕಾಗ ದಯವಿಟ್ಟು ಅದರ ಫೋಟೋ ಅಥವಾ PDF ಅನ್ನು ಇಲ್ಲೇ ಕಳುಹಿಸಿ.",
+        "clear": "ನೀವು ಕಳುಹಿಸಿದ ಫೈಲ್ ಓದಲು ಆಗಲಿಲ್ಲ. ದಯವಿಟ್ಟು ಮಣ್ಣಿನ ಪರೀಕ್ಷೆಯ ಪೂರ್ಣ ವರದಿಯ ಸ್ಪಷ್ಟ ಫೋಟೋ ಅಥವಾ PDF ಕಳುಹಿಸಿ.",
+        "values": "ಧನ್ಯವಾದಗಳು, ನೀವು ಕಳುಹಿಸಿದ ಅಂಕಿಗಳನ್ನು ಬರೆದುಕೊಂಡಿದ್ದೇವೆ. ದಯವಿಟ್ಟು ಮಣ್ಣಿನ ಪರೀಕ್ಷೆಯ ವರದಿಯ ಫೋಟೋ ಅಥವಾ PDF ಅನ್ನೂ ಕಳುಹಿಸಿ.",
     },
     "te": {
         "start": "నమస్తే {{1}}, Agrythm ను కలిసినందుకు ధన్యవాదాలు. తదుపరి దశ మీ పొలం మట్టి పరీక్ష. దయచేసి ఈ పరీక్షలు చేయించండి: {{2}}. "
@@ -80,6 +90,9 @@ TEXTS = {
         "overdue": "నమస్తే {{1}}, మీ మట్టి పరీక్ష రిపోర్ట్ మాకు ఇంకా అందలేదు. గడువు {{2}}. రిపోర్ట్ రాగానే ఫోటో లేదా PDF ను ఇక్కడే పంపండి. "
                    "సందేశాలు ఆపడానికి STOP అని పంపండి.",
         "thanks": "ధన్యవాదాలు, మీ మట్టి పరీక్ష రిపోర్ట్ మాకు అందింది. Agrythm బృందం",
+        "ask": "మీ సందేశం అందింది, మా బృందం చదువుతుంది. మట్టి పరీక్ష రిపోర్ట్ వచ్చిన తర్వాత దయచేసి దాని ఫోటో లేదా PDF ను ఇక్కడే పంపండి.",
+        "clear": "మీరు పంపిన ఫైల్ చదవలేకపోయాము. దయచేసి మట్టి పరీక్ష పూర్తి రిపోర్ట్ స్పష్టమైన ఫోటో లేదా PDF పంపండి.",
+        "values": "ధన్యవాదాలు, మీరు పంపిన విలువలు నమోదు చేసుకున్నాము. దయచేసి మట్టి పరీక్ష రిపోర్ట్ ఫోటో లేదా PDF కూడా పంపండి.",
     },
 }
 
@@ -93,7 +106,7 @@ CREATE TABLE IF NOT EXISTS soil_messages(
   message_id TEXT PRIMARY KEY, member_id TEXT, batch_id TEXT, direction TEXT, kind TEXT, body TEXT, status TEXT, note TEXT,
   provider_id TEXT, media_id TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS soil_reports(
-  report_id TEXT PRIMARY KEY, member_id TEXT, batch_id TEXT, file_name TEXT, mime TEXT, size INT, data BLOB, state TEXT, at TEXT);
+  report_id TEXT PRIMARY KEY, member_id TEXT, batch_id TEXT, file_name TEXT, mime TEXT, size INT, data BLOB, state TEXT, at TEXT, found TEXT);
 CREATE INDEX IF NOT EXISTS idx_soil_members_batch ON soil_members(batch_id);
 CREATE INDEX IF NOT EXISTS idx_soil_members_phone ON soil_members(phone);
 CREATE INDEX IF NOT EXISTS idx_soil_messages_batch ON soil_messages(batch_id);
@@ -102,6 +115,11 @@ CREATE INDEX IF NOT EXISTS idx_soil_reports_batch ON soil_reports(batch_id);
 _SENT = ("sent", "delivered", "read", "simulated")
 _RANK = {"sending": 0, "sent": 1, "delivered": 2, "read": 3}
 _MOBILE = re.compile(r"(?<!\d)(?:\+?91[\s-]*|0)?([6-9](?:[\s-]?\d){9})(?!\d)")
+# Soil values typed as text: "pH 6.5, N - 240 kg". (what we call it, how farmers write it)
+_VALUES = (("pH", r"p\.?\s?h|पीएच|ಪಿಎಚ್|పిహెచ్"), ("EC", r"ec|ई\.?सी"), ("Organic carbon", r"organic\s+carbon|oc|जैविक कार्बन|ಸಾವಯವ ಇಂಗಾಲ|సేంద్రియ కర్బనం"),
+           ("N", r"nitrogen|n|नाइट्रोजन|ಸಾರಜನಕ|నత్రజని"), ("P", r"phosphorous|phosphorus|phosphate|p|फास्फोरस|फॉस्फोरस|ರಂಜಕ|భాస్వరం"),
+           ("K", r"potassium|potash|k|पोटाश|पोटैशियम|ಪೊಟ್ಯಾಶ್|పొటాష్"), ("Zinc", r"zinc|zn|जिंक|ಸತು|జింక్"), ("Sulphur", r"sulphur|sulfur|s"),
+           ("Iron", r"iron|fe"), ("Boron", r"boron|b"), ("Manganese", r"manganese|mn"), ("Copper", r"copper|cu"))
 _HEADS = {"name": ("name", "farmer"), "phone": ("mobile", "phone", "whatsapp", "contact", "number"), "village": ("village", "place"),
           "language": ("language",), "consent": ("consent", "agreed")}
 
@@ -152,6 +170,16 @@ def sniff(data: bytes) -> tuple[str, str] | None:
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "image/webp", "webp"
     return None
+
+
+def soil_values(text: str) -> str:
+    """"pH 6.5, N 240" when the text gives soil test values, else ''. One value alone must be a pH: "k 5" means nothing."""
+    out = []
+    for label, words in _VALUES:
+        m = re.search(r"(?<!\w)(?:" + words + r")(?!\w)\s*(?:value|level|is|=|:|-|–|\(\w+\)|\s)*\s*(\d+(?:\.\d+)?)", text, re.I)
+        if m and (label != "pH" or 2 <= float(m.group(1)) <= 12):
+            out.append(f"{label} {float(m.group(1)):g}")
+    return ", ".join(out) if len(out) > 1 or any(v.startswith("pH") for v in out) else ""
 
 
 def schedule(start: date, deadline: date) -> dict[date, str]:
@@ -257,6 +285,8 @@ class PreOnboarding:
         self.conn = db.connect(target, check_same_thread=False)     # one connection, shared under the lock
         with self.lock:
             self.conn.executescript(_SCHEMA)
+            if "found" not in db.table_columns(self.conn, "soil_reports"):
+                self.conn.execute("ALTER TABLE soil_reports ADD COLUMN found TEXT")
             self.conn.commit()
 
     # -- database ------------------------------------------------------------------------------------------------------
@@ -500,7 +530,11 @@ class PreOnboarding:
         phone, kind = mobile(msg.get("from")), str(msg.get("type") or "")
         found = self._rows("SELECT m.* FROM soil_members m JOIN soil_batches b ON b.batch_id=m.batch_id WHERE m.phone=? AND b.simulated=0 "
                            "ORDER BY b.created_at DESC", (phone,)) if phone else []
-        m = found[0] if found else {"member_id": "", "batch_id": ""}
+        self._take(found[0] if found else None, msg, phone, kind)
+
+    def _take(self, m: dict | None, msg: dict, phone: str, kind: str) -> None:
+        """One message of a farmer: what it is, and what happens with it."""
+        found, m = bool(m), m or {"member_id": "", "batch_id": ""}
         part = msg.get(kind) if isinstance(msg.get(kind), dict) else {}
         media = str(part.get("id") or "") if kind in ("image", "document") else ""
         text = str(part.get("body") or part.get("text") or part.get("caption") or "")[:1000] or ("" if media else f"[{kind}]")
@@ -510,11 +544,45 @@ class PreOnboarding:
                "provider_id": "", "media_id": media, "at": self._stamp()}
         if not self._insert("soil_messages", row) or not found:
             return                                       # Meta sent it before, or we do not know this number
+        if kind in ("reaction", "system"):
+            return                                       # a thumbs up is not a message
         self._do("UPDATE soil_members SET last_in=? WHERE member_id=?", (self._stamp(), m["member_id"]))
+        m = {**m, "last_in": self._stamp()}
         if text.strip().strip(".!").lower() in STOP_WORDS:
             self._do("UPDATE soil_members SET stopped=1 WHERE phone=?", (phone,))
         elif media:
             self._later()                                # the download; tried again on every tick until it works
+        elif m["stopped"]:
+            return                                       # he asked us to stop: kept for a person to read, no answer
+        elif soil_values(text):                          # the results typed as text: kept, waits for a check like a photo
+            rid = "SR-" + hashlib.sha256(row["message_id"].encode()).hexdigest()[:16].upper()
+            self._insert("soil_reports", {"report_id": rid, "member_id": m["member_id"], "batch_id": m["batch_id"], "file_name": f"{rid}.txt",
+                                          "mime": "text/plain", "size": len(text), "data": text.encode(), "state": "new",
+                                          "at": self._stamp(), "found": soil_values(text)})
+            self._answer(m, "values")
+        elif not self._rows("SELECT 1 AS x FROM soil_reports WHERE member_id=? AND state<>'rejected'", (m["member_id"],)):
+            self._answer(m, "ask" if kind in ("text", "button") else "clear")
+
+    def _answer(self, m: dict, what: str) -> None:
+        """A short answer, at most once a day of each kind, and never from a stopped batch."""
+        b = self._batch(m["batch_id"])
+        if b["status"] != "running" or not self._chat_open(m):
+            return
+        args = (b, m, f"{what}_{self._now().date().isoformat()}", TEXTS[m["language"]][what])
+        if self.background:                              # Meta waits for our answer to its webhook: no sending in it
+            threading.Thread(target=self._send, args=args, daemon=True).start()
+        else:
+            self._send(*args)
+
+    def simulate(self, member_id: str, text: str) -> dict:
+        """In a simulated batch only: what would happen if this farmer wrote this."""
+        m, text = self._member(member_id), str(text or "").strip()[:1000]
+        if not self._batch(m["batch_id"])["simulated"]:
+            raise ValueError("this batch is real: only the farmer can write here")
+        if not text:
+            raise ValueError("type a message")
+        self._take(m, {"id": uuid.uuid4().hex, "type": "text", "text": {"body": text}}, m["phone"], "text")
+        return {"member_id": member_id}
 
     def _fetch(self, msg: dict) -> None:
         try:
@@ -525,6 +593,7 @@ class PreOnboarding:
             status, note = "received", "report saved"
         except ValueError as exc:
             status, note = "received", str(exc)[:150]     # not a photo or PDF, or too big: never tried again
+            self._answer(self._member(msg["member_id"]), "clear")
         except Exception as exc:
             old = datetime.fromisoformat(msg["at"]) < self._now() - timedelta(hours=6)
             status, note = "received" if old else "media", f"download failed ({getattr(exc, 'safe_text', type(exc).__name__)})"[:150]
@@ -541,9 +610,9 @@ class PreOnboarding:
         rid = "SR-" + hashlib.sha256(m["member_id"].encode() + data).hexdigest()[:16].upper()
         new = self._insert("soil_reports", {"report_id": rid, "member_id": m["member_id"], "batch_id": m["batch_id"],
                                             "file_name": f"{rid}.{kind[1]}", "mime": kind[0], "size": len(data), "data": data,
-                                            "state": "new", "at": self._stamp()})
-        if new and self._chat_open(m):                    # one thank-you a day, also when he sends several photos
-            self._send(self._batch(m["batch_id"]), m, f"thanks_{self._now().date().isoformat()}", TEXTS[m["language"]]["thanks"])
+                                            "state": "new", "at": self._stamp(), "found": ""})
+        if new and not m["stopped"]:
+            self._answer(m, "thanks")
         return rid
 
     def add_report(self, member_id: str, file_b64: str) -> dict:
@@ -556,9 +625,15 @@ class PreOnboarding:
         return {"report_id": self._save(self._member(member_id), data)}
 
     def check(self, report_id: str, good: bool) -> dict:
-        """The agronomist's check. Not usable: the farmer counts as missing again and gets the next reminder."""
+        """A person's check. Good: finished. Not usable: the farmer counts as missing again, and is asked for a better one at
+        once if he wrote to us in the last 24 hours (WhatsApp's rule), else by the next reminder."""
         if not self._do("UPDATE soil_reports SET state=? WHERE report_id=?", ("checked" if good else "rejected", report_id)):
             raise KeyError(report_id)
+        if not good:
+            r = self._rows("SELECT member_id, mime FROM soil_reports WHERE report_id=?", (report_id,))[0]
+            m = self._member(r["member_id"])
+            if not m["stopped"] and not self._rows("SELECT 1 AS x FROM soil_reports WHERE member_id=? AND state<>'rejected'", (m["member_id"],)):
+                self._answer(m, "ask" if r["mime"] == "text/plain" else "clear")
         return {"report_id": report_id}
 
     def report(self, report_id: str) -> File:
@@ -577,14 +652,16 @@ class PreOnboarding:
                 if x["kind"] == "start" and x["direction"] == "out":
                     m["start_status"], m["started_on"], m["start_note"] = x["status"], x["at"][:10], x["note"]
                 m["last"] = {k: x[k] for k in ("direction", "kind", "status", "note", "at")}
-        for r in self._rows("SELECT report_id, member_id, mime, size, state, at FROM soil_reports WHERE batch_id=? ORDER BY at", (batch_id,)):
+                if x["direction"] == "in":
+                    m["said"] = (x["body"] or x["kind"])[:80] + (f" ({x['note']})" if x["note"] else "")
+        for r in self._rows("SELECT report_id, member_id, mime, size, state, at, found FROM soil_reports WHERE batch_id=? ORDER BY at", (batch_id,)):
             m = out.get(r["member_id"])
             if m:
                 m["reports"].append(r)
                 m["has_report"] = m["has_report"] or r["state"] != "rejected"
         for m in out.values():
             states = {r["state"] for r in m["reports"]}
-            m["status"] = ("Checked" if "checked" in states else "Report received" if "new" in states else
+            m["status"] = ("Checked" if "checked" in states else "Waiting for check" if "new" in states else
                            "Stopped" if m["stopped"] else "Replied" if m["last_in"] else
                            "Not delivered" if m["start_status"] == "failed" else
                            "Message sent" if m["start_status"] in _SENT else "Not started")
@@ -599,7 +676,7 @@ class PreOnboarding:
         return {**b, "counts": counts, "total": len(members), "plan": [{"date": d.isoformat(), "kind": k} for d, k in sorted(plan.items())],
                 "members": [{"member_id": m["member_id"], "name": m["name"], "phone": "******" + m["phone"][-4:], "village": m["village"],
                              "language": LANGUAGES[m["language"]], "status": m["status"], "note": m.get("start_note") or "",
-                             "last": m["last"], "reports": m["reports"], "chat_open": self._chat_open(m)} for m in members]}
+                             "last": m["last"], "said": m.get("said", ""), "reports": m["reports"], "chat_open": self._chat_open(m)} for m in members]}
 
     def overview(self) -> dict:
         ids = [r["batch_id"] for r in self._rows("SELECT batch_id FROM soil_batches ORDER BY created_at DESC")]
@@ -624,7 +701,7 @@ class PreOnboarding:
         plain = lambda s: ("'" + s) if s[:1] in "=+-@" else s                             # noqa: E731  (never a formula)
         wb = openpyxl.Workbook()
         ws = wb.active
-        ws.append(["Farmer", "Village", "Phone (last 4)", "Language", "Status", "Report files", "Received on", "Batch ID", "Farmer ID"])
+        ws.append(["Farmer", "Village", "Phone (last 4)", "Language", "Status", "Values typed by the farmer", "Report files", "Received on", "Batch ID", "Farmer ID"])
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
             for m in self._members(batch_id):
@@ -633,7 +710,8 @@ class PreOnboarding:
                     f = self.report(r["report_id"])
                     files.append(f"{safe(m['name'])}_{m['member_id'][-6:]}_{n}.{f.name.rsplit('.', 1)[-1]}")
                     z.writestr("reports/" + files[-1], f.data)
-                ws.append([plain(m["name"]), plain(m["village"]), m["phone"][-4:], LANGUAGES[m["language"]], m["status"], ", ".join(files),
+                ws.append([plain(m["name"]), plain(m["village"]), m["phone"][-4:], LANGUAGES[m["language"]], m["status"],
+                           "; ".join(r["found"] for r in m["reports"] if r["found"] and r["state"] != "rejected"), ", ".join(files),
                            m["reports"][0]["at"][:10] if m["reports"] else "", batch_id, m["member_id"]])
             sheet = io.BytesIO()
             wb.save(sheet)
@@ -659,8 +737,9 @@ class PreOnboarding:
             return 201, self.create(body)
         if parts == ["preview"]:
             return 200, self.preview(body)
-        if parts[0] == "members" and len(parts) == 3 and parts[2] in ("report", "reply"):
-            return 201, (self.add_report(parts[1], body.get("file")) if parts[2] == "report" else self.reply(parts[1], body.get("text")))
+        if parts[0] == "members" and len(parts) == 3 and parts[2] in ("report", "reply", "simulate"):
+            return 201, (self.add_report(parts[1], body.get("file")) if parts[2] == "report" else
+                         getattr(self, parts[2])(parts[1], body.get("text")))
         if parts[0] == "reports" and len(parts) == 3 and parts[2] == "check":
             return 200, self.check(parts[1], body.get("good") is True)
         if len(parts) == 2 and parts[1] in ("remind", "retry", "stop"):
