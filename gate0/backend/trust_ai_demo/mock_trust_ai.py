@@ -172,6 +172,7 @@ class MockTrustAI:
         self._open, self._now, self.background = opener, now or (lambda: datetime.now(IST)), background
         self.lock = threading.RLock()
         self._sqlite = self._pg = None
+        self.pre = None                                 # the Pre-onboarding page (weathercall/preonboarding.py), when wired in
         self._weather_cache: dict[str, tuple[datetime, dict]] = {}
         with self.lock:
             conn = self._db()

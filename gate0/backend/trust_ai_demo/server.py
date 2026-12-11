@@ -37,6 +37,7 @@ PAGE = HERE.parents[1] / "frontend" / "public" / "mock-trust-ai.html"   # one pa
 sys.path.insert(0, str(HERE))
 
 from mock_trust_ai import MockTrustAI  # noqa: E402
+from weathercall.preonboarding import File, PreOnboarding  # noqa: E402
 
 
 def load_env(path: Path) -> None:
@@ -55,6 +56,8 @@ def route_get(app: MockTrustAI, path: str, auth: str = "") -> tuple[int, object]
     try:
         if path == "/api/farmers":
             return (200, app.summaries())
+        if parts[:2] == ["api", "pre-onboarding"] and app.pre:
+            return app.pre.get(parts[2:])
         if path == "/api/fpo/orders":                       # the FPO page (ACK-118)
             return (200, app.fpo_orders())
         if path == "/api/info":
@@ -83,6 +86,8 @@ def route_get(app: MockTrustAI, path: str, auth: str = "") -> tuple[int, object]
 def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "") -> tuple[int, object]:
     parts = path.strip("/").split("/")
     try:
+        if parts[:2] == ["api", "pre-onboarding"] and app.pre:
+            return app.pre.post(parts[2:], body)
         if path == "/api/farmers":
             return (201, app.add_farmer(body.get("name"), body.get("village"), body.get("district"),
                                                   str(body.get("phone") or ""), str(body.get("language") or "kn"),
@@ -131,6 +136,8 @@ def make_handler(app: MockTrustAI):
             pass
 
         def _send(self, code: int, body, ctype: str = "application/json") -> None:
+            if isinstance(body, File):
+                body, ctype = body.data, body.mime
             data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
             try:
                 self.send_response(code)
@@ -170,6 +177,7 @@ def main() -> None:
     load_env(HERE / ".env")
     port = int(os.environ.get("MOCK_TRUST_AI_PORT", 8090))
     app = MockTrustAI()
+    app.pre = PreOnboarding(app.target, env={})         # by itself: the page works, every message is simulated
     server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app))
     print(f"Mock Trust AI on http://127.0.0.1:{port}  database: {app.target if not app.target.startswith('postgres') else 'Supabase'}"
           f"  (events to: {app.events_url or 'not set'};"

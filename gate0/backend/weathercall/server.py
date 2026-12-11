@@ -44,6 +44,7 @@ from pathlib import Path
 
 from .cli import ENV_FILE, load_env_file
 from .db import is_postgres
+from .preonboarding import File, PreOnboarding
 from .service import SIM_PHONE, DashboardService
 from .state_machine import ConcurrencyConflictError, InvalidTransitionError, UnauthorizedTransitionError
 from .system import SystemChecks
@@ -51,6 +52,7 @@ from .adapters.farm_data_reader import FarmDataReader
 from .visits import ADVISORY_FIRST, UNDERSTOOD_LABEL, VisitCalls
 
 MAX_BODY = 2 * 1024 * 1024
+MAX_UPLOAD = 15 * 1024 * 1024              # a 10 MB report as base64, from someone signed in
 DEFAULT_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
 
 _SIGNING_SECRET = secrets.token_bytes(32)
@@ -230,6 +232,7 @@ def make_handler(
     farm_target: str | None = None,
     operators: dict[str, dict] | None = None,
     mock=None,
+    pre=None,
 ):
     """token: when set, every /api call except /api/health must send it as the X-API-Token header or Bearer token."""
     system = system or SystemChecks(service)
@@ -362,6 +365,32 @@ def make_handler(
             self.end_headers()
             self.wfile.write(data)
 
+        def _send_file(self, f: File) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", f.mime)
+            self.send_header("Content-Length", str(len(f.data)))
+            self.send_header("Content-Disposition", f'attachment; filename="{f.name}"')
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            self._cors()
+            self.end_headers()
+            self.wfile.write(f.data)
+
+        def _whatsapp(self, query: dict | None = None) -> None:
+            """Meta's webhook: its one-time check of our address (GET), and what farmers send us (POST, signed)."""
+            if query is not None:
+                challenge = pre.verify(query) if pre else None
+                return self._send_file(File(challenge.encode(), "challenge.txt", "text/plain")) if challenge else \
+                    self._send(403, {"error": "forbidden"})
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_BODY:
+                return self._send(413, {"error": "request body is too large"})
+            try:
+                code = pre.webhook(self.rfile.read(n), self.headers.get("X-Hub-Signature-256", "")) if pre else 503
+            except Exception:
+                code = 500                               # Meta sends it again later
+            return self._send(code, {"ok": code == 200})
+
         def _send(self, code: int, body) -> None:
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
@@ -371,9 +400,9 @@ def make_handler(
             self.end_headers()
             self.wfile.write(data)
 
-        def _body(self) -> str:
+        def _body(self, limit: int = MAX_BODY) -> str:
             n = int(self.headers.get("Content-Length") or 0)
-            if n > MAX_BODY:
+            if n > limit:
                 raise ValueError("request body is too large")
             return self.rfile.read(n).decode("utf-8-sig") if n else ""
 
@@ -397,9 +426,10 @@ def make_handler(
                 return self._send(404, {"error": "it is switched off on the server (MOCK_TRUST_AI)"})
             from trust_ai_demo.server import route_get, route_post
             if not post:
-                return self._send(*route_get(mock, sub, auth))
-            try:
-                body = json.loads(self._body() or "{}")
+                code, answer = route_get(mock, sub, auth)
+                return self._send_file(answer) if isinstance(answer, File) else self._send(code, answer)
+            try:                                         # a report photo (base64) is bigger than anything else sent here
+                body = json.loads(self._body(MAX_UPLOAD if sub.startswith("/api/pre-onboarding") else MAX_BODY) or "{}")
             except ValueError:
                 return self._send(400, {"error": "bad request"})
             return self._send(*route_post(mock, sub, body if isinstance(body, dict) else {}, auth))
@@ -410,6 +440,8 @@ def make_handler(
             path = u.path.rstrip("/")
             if path.startswith(MOCK_PREFIX + "/"):
                 return self._mock_trust_ai(path)
+            if path == "/api/whatsapp/webhook":
+                return self._whatsapp(q)
             if self._denied(path):
                 return
             try:
@@ -570,6 +602,8 @@ def make_handler(
             path = urllib.parse.urlparse(self.path).path.rstrip("/")
             if path.startswith(MOCK_PREFIX + "/"):
                 return self._mock_trust_ai(path, post=True)
+            if path == "/api/whatsapp/webhook":
+                return self._whatsapp()
             if self._denied(path):
                 return
             if path == "/api/trust-ai/events":           # signed by Trust AI: the signature is checked on the exact bytes sent
@@ -855,8 +889,12 @@ def run(port: int | None = None) -> None:
     service = DashboardService(db)
     visits = VisitCalls(service)
     mock = start_mock(db, os.environ, port, visits.dialler) if mock_on else None
+    pre = PreOnboarding(db)                              # soil test messages on WhatsApp; its page is in the mock Trust AI
+    service.tick_jobs.append(pre.start_tick)
+    if mock:
+        mock.pre = pre
     origins = {o.strip() for o in os.environ.get("GATE0_CORS_ORIGINS", DEFAULT_ORIGINS).split(",") if o.strip()}
-    server = ThreadingHTTPServer((host, port), make_handler(service, origins, token=token, admin_user=admin_user, admin_password=admin_password, require_auth=True, visits=visits, mock=mock))
+    server = ThreadingHTTPServer((host, port), make_handler(service, origins, token=token, admin_user=admin_user, admin_password=admin_password, require_auth=True, visits=visits, mock=mock, pre=pre))
     threading.Thread(target=service.scheduler_loop, daemon=True).start()   # callbacks, and the daily send if switched on
     threading.Thread(target=service.inbound_loop, daemon=True).start()     # calls to the inbound line, looked at every 10 s
     print(f"Agrythm Connect API on http://{host}:{port}  (database: {'Postgres (Supabase)' if is_postgres(db) else 'SQLite file'}; calls: {service.dialler.mode}; "

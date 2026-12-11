@@ -84,6 +84,7 @@ def translate(sql: str, table_info=None) -> str:
 
 def translate_ddl(sql: str) -> str:
     sql = re.sub(r"INTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT", "BIGSERIAL PRIMARY KEY", sql, flags=re.I)
+    sql = re.sub(r"\bBLOB\b", "BYTEA", sql, flags=re.I)
     sql = re.sub(r"\bREAL\b", "DOUBLE PRECISION", sql, flags=re.I)
     # byte order, so ISO timestamps compare as text. Only the type: a column may itself be called "text".
     sql = re.sub(r'(?<=[A-Za-z0-9_])(\s+)TEXT\b(?!\s+COLLATE)', r'\1TEXT COLLATE "C"', sql, flags=re.I)

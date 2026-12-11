@@ -24,6 +24,13 @@ begin
       why := 'visit call due';
     end if;
   end if;
+  -- soil test messages (pre-onboarding) are due
+  if why is null and to_regclass('agrythm.soil_batches') is not null then
+    if exists (select 1 from agrythm.soil_batches where status = 'running'
+               and nullif(next_due, '')::timestamptz <= now() + interval '13 minutes') then
+      why := 'soil test messages due';
+    end if;
+  end if;
   if why is null then
     return null;
   end if;

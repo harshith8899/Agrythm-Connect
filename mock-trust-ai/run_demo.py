@@ -43,6 +43,7 @@ BACKEND = HERE.parent / "gate0" / "backend"
 sys.path[:0] = [str(BACKEND), str(BACKEND / "trust_ai_demo")]
 
 import server as mock_server                                              # noqa: E402
+from weathercall.preonboarding import PreOnboarding                       # noqa: E402
 from mock_trust_ai import MockTrustAI                                     # noqa: E402
 from weathercall import db                                                # noqa: E402
 from weathercall.adapters.dialers import make_visit_dialler               # noqa: E402
@@ -105,6 +106,8 @@ def main(argv: list[str] | None = None) -> None:
                             "TRUST_AI_WEBHOOK_SECRET": secret, "TRUST_AI_TOKEN": token, "MOCK_CALL_MODE": mode,
                             "TEAM_TEST_PHONES": env.get("TEAM_TEST_PHONES", ""),
                             "GATE0_VISIT_TEST_PHONE": env.get("GATE0_VISIT_TEST_PHONE", "")})
+    # soil test messages: always simulated and kept in the local file in this demo, so no farmer gets a message from it
+    mock.pre = PreOnboarding(service.db_path, env={})
     connect = ThreadingHTTPServer(("127.0.0.1", args.port),
                                   make_handler(service, origins, token=env.get("GATE0_API_TOKEN", ""), admin_user=demo_user,
                                                admin_password=demo_password, require_auth=True, visits=visits,
@@ -118,6 +121,7 @@ def main(argv: list[str] | None = None) -> None:
         while True:                                      # service's full tick also syncs Sarvam, which the demo leaves off
             try:
                 visits.run_due_retries()
+                mock.pre.run_due()
             except Exception:
                 pass
             time.sleep(30)
