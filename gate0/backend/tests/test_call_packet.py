@@ -290,7 +290,7 @@ def test_call_logs_show_retrying_with_the_next_try_and_the_packet(tmp_path):
     v = make(tmp_path, Dial(status=A.NO_ANSWER))
     v.handle_event(*event())
     row = visit_call_rows(v.calls(), [])[0]
-    assert row["status"] == "Retrying" and row["next_attempt_at"] == "12:00" and row["attempts_used"] == 1
+    assert row["status"] == "Retrying" and row["next_attempt_at"].endswith(", 12:00 PM") and row["attempts_used"] == 1
     assert row["max_attempts"] == 3 and row["call_packet"]["name"] == "Ravi Kumar Patil"
     assert "9876543210" not in json.dumps(row)
 

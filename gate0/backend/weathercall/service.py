@@ -991,7 +991,9 @@ class DashboardService:
                        res: ProviderCallResult, out: dict, at: datetime | None = None, weather: dict | None = None) -> None:
         """Keeps the latest attempt's result for the dashboard, then plans a callback or a retry if one is due.
         at: when the call ended, if that is not now (a result recovered after an interruption); times such as 'in 5
-        minutes' and the next retry are counted from it."""
+        minutes' and the next retry are counted from it. Kept in IST: Sarvam reports UTC, and a UTC retry time was shown
+        5 and a half hours early and dialled at once, because due times are compared as text (11 Dec 2026)."""
+        at = at.astimezone(IST) if at is not None else None
         case_id = f"{fid}-{day.isoformat()}"
         if weather is None:
             weather = ({"temp_min": w.temp_min_c, "temp_max": w.temp_max_c, "wind": w.wind_kmh, "rain": w.rain_chance_pct,
@@ -2146,14 +2148,17 @@ class DashboardService:
             with self.lock:
                 ids = fids if fids is not None else [r[0] for r in self.db.execute("SELECT farmer_id FROM dash_farmers ORDER BY farmer_id")]
             entries: list[dict] = []
+            line = getattr(self, "advisory_line", None)     # ACK-114: the advisory agent answers the line
             for fid in ids:
                 state, text = self._caller_state(fid, day)
+                rx = line.advisory_for(fid) if line is not None and state not in ("unregistered", "stopped") else ""
+                key = f"{state}|rx:{rx}" if rx else state    # a new advisory changes what the caller should hear
                 with self.lock:
                     prev = self.db.execute("SELECT context, status FROM dash_inbound WHERE farmer_id=? AND call_date=?",
                                            (fid, day.isoformat())).fetchone()
                     r = self.db.execute("SELECT name,phone,language,village,district,lat,lon FROM dash_farmers WHERE farmer_id=?",
                                         (fid,)).fetchone()
-                if not r or not r[1] or (prev and prev[0] == state and prev[1] != "failed" and not force):
+                if not r or not r[1] or (prev and prev[0] == key and prev[1] != "failed" and not force):
                     continue
                 blank = {"farmer_name": "", "place_name": "", "temp_min_c": "", "temp_max_c": "", "wind_kmh": "",
                          "rain_chance_pct": "", "humidity_pct": "", "callback_context": ""}
@@ -2177,9 +2182,19 @@ class DashboardService:
                                       "humidity_pct": str(weather.get("humidity", "")), "callback_context": text + " They are now calling us."})
                 elif state == "stopped":
                     variables.update({"farmer_name": r[0], "callback_context": text + " They are now calling us."})
+                if line is not None:                        # the advisory agent's columns, blank without an advisory
+                    extra, rx = line.inbound_entry(fid) if rx else (line.blank_entry(), "")
+                    name = variables.get("farmer_name", "")
+                    variables.update(extra)
+                    variables["farmer_name"] = name or extra.get("farmer_name", "") if state != "unregistered" else ""
+                    if state == "completed":                # already given today: no figures for the agent to repeat
+                        variables.update({k: "" for k in ("temp_min_c", "temp_max_c", "wind_kmh", "rain_chance_pct",
+                                                          "humidity_pct")})
+                    key = f"{state}|rx:{rx}" if rx else state
                 lang_name = _LANG_NAMES[Language(r[2])]
-                entries.append({"fid": fid, "state": state, "phone": r[1], "language_name": lang_name, "variables": variables,
-                                "opening": inbound_opening(state, lang_name, variables.get("farmer_name", ""))})
+                entries.append({"fid": fid, "state": key, "phone": r[1], "language_name": lang_name, "variables": variables,
+                                "opening": inbound_opening(state, lang_name, variables.get("farmer_name", ""),
+                                                           general=line is not None)})
             if not entries:
                 return 0
             status, note = "waiting", ""
@@ -2283,23 +2298,28 @@ class DashboardService:
                 who = waiting_by_key.get(key, [])
                 if len(who) == 1:
                     try:
-                        if self._apply_inbound_call(ports, who[0][0], who[0][1], day, res, ended):
+                        line = getattr(self, "advisory_line", None)
+                        out = self._outputs(res) if line is not None else None
+                        if self._apply_inbound_call(ports, who[0][0], who[0][1], day, res, ended, out=out):
                             brought += 1
+                        if line is not None:                # ACK-114: the advisory part of the call
+                            line.on_inbound(who[0][0], who[0][1], res, out or {}, ended)
                         self._log_incoming(res, day, ended, last4, who[0][0], "answered",
                                            "Answered by the agent; today's weather was already given, so the day's result is unchanged"
-                                           if who[0][1] == "completed" else "Answered by the agent")
+                                           if who[0][1].split("|")[0] == "completed" else "Answered by the agent")
                     except Exception:                       # one farmer's problem never blocks the others
                         continue
                 else:
                     known_fids = all_by_key.get(key, [])
                     if len(known_fids) == 1:
                         fid, registered = known_fids[0]
-                        outcome, note = (("not_registered", "This farmer is inactive or has not given consent: the agent ends the call")
+                        outcome, note = (("not_registered", "This farmer is inactive or has not given consent: no details were given")
                                          if not registered else ("answered", "Answered by the agent (the line had no details for this farmer)"))
                     elif len(known_fids) > 1:
                         fid, outcome, note = "", "shared_number", "A number two farmers share: not matched to either"
                     else:
-                        fid, outcome, note = "", "unknown_number", "Not a registered farmer: the agent ends the call"
+                        fid, outcome, note = "", "unknown_number", "Not a registered farmer: the agent offered to register them (GR-01)"
+                    note = self._unplaced_call(fid if outcome == "answered" else "", outcome, note, last4, res, ended)
                     self._log_incoming(res, day, ended, last4, fid, outcome, note)
                 known.add(res.provider_call_id)
         except Exception as exc:                            # the dashboard shows this, so a failing look is not silent
@@ -2310,6 +2330,28 @@ class DashboardService:
         except Exception:
             pass
         return brought
+
+    def _unplaced_call(self, fid: str, outcome: str, note: str, last4: str, res: ProviderCallResult, ended: datetime) -> str:
+        """ACK-114: a call the roster did not know. What the caller asked must still reach a person: a registered farmer's
+        call is handled like any incoming call, and an unknown caller's request is kept in the note and the team is told.
+        Returns the note for the call log; never raises."""
+        line = getattr(self, "advisory_line", None)
+        if line is None:
+            return note
+        try:
+            out = self._outputs(res)
+            if fid:
+                line.on_inbound(fid, "", res, out, ended)
+                return note
+            if outcome == "not_registered":
+                return note
+            said = scrub(str(out.get("farmer_issue") or out.get("call_summary") or "").strip())[:300]
+            if not said:
+                return note
+            self._alert("incoming_unknown", "", f"Incoming call from a number ending {last4 or 'unknown'}: {said}")
+            return f"{note}. The caller said: {said}"
+        except Exception:
+            return note
 
     def _log_incoming(self, res: ProviderCallResult, day: date, ended: datetime, last4: str, fid: str, outcome: str, note: str) -> None:
         """One row per call to the inbound line (the dashboard's incoming calls); never raises."""
@@ -2352,11 +2394,12 @@ class DashboardService:
         return out
 
     def _apply_inbound_call(self, ports: Ports, fid: str, context: str, day: date, res: ProviderCallResult,
-                            ended: datetime) -> int:
+                            ended: datetime, out: dict | None = None) -> int:
         farmer = ports.farmers.get_context(fid)
         if farmer is None:
             return 0
-        out = self._outputs(res)
+        context = context.split("|")[0]                     # "completed|rx:EV-..": the advisory part is not the weather's
+        out = out if out is not None else self._outputs(res)
         weather = self._saved_weather(fid, day.isoformat())
         if not has_full_weather(weather):                   # rang before today's own call: the weather is not saved yet, and the email needs it
             try:

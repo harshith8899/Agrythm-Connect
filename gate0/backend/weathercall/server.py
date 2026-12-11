@@ -38,6 +38,7 @@ import secrets
 import threading
 import time
 import urllib.parse
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -113,7 +114,8 @@ def trust_ai_directory_rows(summaries: list[dict], own_ids: set[str]) -> list[di
 
 
 _VISIT_LABEL = {"visit_completed": "Visit acknowledgement call", "prescription_approved": "Advisory call",
-                "bill_ready": "FPO products-ready call", "spray_check": "After-spray check call"}
+                "bill_ready": "FPO products-ready call", "spray_check": "After-spray check call",
+                "inbound_call": "Incoming call"}                     # ACK-114: the farmer rang about his advisory
 
 
 def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
@@ -160,9 +162,10 @@ def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
             "disposition": disposition, "note": c.get("note") or "", "summary": c.get("summary") or "",
             "duration_seconds": c.get("duration_s") or 0, "attempts_used": c.get("attempts") or (0 if st in ("received", "waiting") else 1),
             "max_attempts": 3, "retry_count": max(0, (c.get("attempts") or 1) - 1),
-            "next_attempt_at": next_at[11:16] if next_at else None, "call_packet": c.get("packet"),
+            "next_attempt_at": datetime.fromisoformat(next_at).strftime("%d %b, %I:%M %p") if next_at else None, "call_packet": c.get("packet"),
             "weather_temp": None, "callback_requested_text": c.get("callback_time") or "", "transcript": c.get("transcript") or [],
-            "attempts_log": [], "is_test": False, "direction": "outgoing", "agronomist": c.get("agronomist") or "",
+            "attempts_log": [], "is_test": False,
+            "direction": "incoming" if c.get("event_type") == "inbound_call" else "outgoing", "agronomist": c.get("agronomist") or "",
             "farmer_issue": c.get("farmer_issue") or "", "written_back": c.get("written_back") or "",
             "is_today": False, "messages_sent": 0, "message_sent": c.get("message_sent") or "",
             "understood": UNDERSTOOD_LABEL.get(c.get("understood") or "", ""),   # ACK-83, advisory calls only

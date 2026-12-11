@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from ..call_openings import call_opening
 from ..contracts import AttemptStatus, ProviderCallResult
 from .mock import MockTelephony
-from .sarvam_agent import BASE, SarvamAgentTelephony, _result_from, to_e164
+from .sarvam_agent import BASE, SarvamAgentTelephony, _result_from, is_test_call, to_e164
 from .sarvam_campaign import scrub
 
 def _strip_quoted(text: str) -> str:
@@ -94,6 +94,9 @@ class SarvamDialler(SarvamAgentTelephony):
         super().__init__(env=env, **kw)
         e = env if env is not None else os.environ
         self.inbound_deployment = (e.get("SARVAM_INBOUND_DEPLOYMENT_ID") or "").strip()   # the inbound deployment farmers call back on
+        # ACK-114: the agent that answers the line (the advisory agent once the line is moved to it); its calls, notes
+        # and recordings are read from that agent, with the advisory notes as well as the weather ones
+        self.inbound_app = (e.get("SARVAM_INBOUND_APP_ID") or "").strip() or self.app
 
     @property
     def inbound_ready(self) -> bool:
@@ -164,12 +167,12 @@ class SarvamDialler(SarvamAgentTelephony):
             q = urllib.parse.urlencode({"start_datetime": start.astimezone(timezone.utc).isoformat(timespec="seconds"),
                                         "end_datetime": end.astimezone(timezone.utc).isoformat(timespec="seconds"),
                                         "limit": 1000, "offset": offset, "sort_by": "attempted_at"})
-            page = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.app}/attempts?{q}")
+            page = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.inbound_app}/attempts?{q}")
             for item in page.get("items", []):
                 # Only incoming calls to the line should be returned; ignore outbound calls placed to farmers
                 direction = (item.get("channel_direction") or "").lower().strip()
-                if direction and direction != "inbound":
-                    continue
+                if (direction and direction != "inbound") or is_test_call(item):
+                    continue                                # a test chat was logged as "not a registered farmer" (10 Dec)
                 # a call to the line has the same attempt_id ("NO_JOB_ID") every time: it is known by its interaction id
                 call_id = (item.get("interaction_id") if direction == "inbound"
                            else item.get("attempt_id") or item.get("interaction_id")) or ""
@@ -205,27 +208,29 @@ class SarvamDialler(SarvamAgentTelephony):
         """The agent's output variables (Sarvam fills them a little after the call ends) and the transcript."""
         incoming = "/" in attempt_id                         # a call to the line is known by its interaction id (YYYYMMDD/...)
         key = "interaction_id" if incoming else "attempt_id"
+        app = self.inbound_app if incoming else self.app
+        names = tuple(dict.fromkeys((*self.output_vars, *VISIT_OUTPUT_VARS))) if app != self.app else self.output_vars
         filters = json.dumps([{"field": key, "operator": "equals", "value": attempt_id}])
         for _ in range(20):                                 # up to a minute, looking every 3 s so the notes show as soon as they are in
             q = urllib.parse.urlencode({
                 "start_datetime": (self._now() - timedelta(hours=24 if incoming else 1)).isoformat(timespec="seconds"),
                 "end_datetime": (self._now() + timedelta(minutes=5)).isoformat(timespec="seconds"),
                 "filter_conditions": filters, "limit": 5})
-            items = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.app}/attempts?{q}").get("items", [])
+            items = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{app}/attempts?{q}").get("items", [])
             item = next((i for i in items if i.get(key) == attempt_id), {})
-            got = {k: scrub((item.get("agent_variables") or {}).get(k)) for k in self.output_vars}
+            got = {k: scrub((item.get("agent_variables") or {}).get(k)) for k in names}
             if got.get("call_summary"):
-                got["transcript"] = self._transcript(item.get("interaction_id"))
+                got["transcript"] = self._transcript(item.get("interaction_id"), app)
                 return got
             self._sleep(self.poll_every(3))
         return {}
 
-    def _transcript(self, interaction_id: str | None) -> list[dict]:
+    def _transcript(self, interaction_id: str | None, app: str = "") -> list[dict]:
         if not interaction_id:
             return []
         try:
             iid = urllib.parse.quote(interaction_id, safe="")
-            data = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.app}/transcripts/{iid}")
+            data = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{app or self.app}/transcripts/{iid}")
         except Exception:
             return []
         return [{"speaker": "Agent" if m.get("role") == "assistant" else "Farmer", "text": scrub(m.get("content") or "")}
@@ -259,7 +264,8 @@ class SarvamDialler(SarvamAgentTelephony):
         if not iid:
             return None
         encoded = urllib.parse.quote(iid, safe="")
-        url = f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.app}/recordings/{encoded}"
+        app = self.inbound_app if "/" in str(attempt_id or "") else self.app     # a call to the line: the line's agent
+        url = f"{BASE}/analytics/v1/{self.org}/{self.ws}/{app}/recordings/{encoded}"
         try:
             data = self._request_bytes(url)
             return data or None

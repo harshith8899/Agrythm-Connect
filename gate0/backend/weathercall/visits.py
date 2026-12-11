@@ -122,7 +122,17 @@ def call_window(text) -> tuple:
         return PLAN_FROM, PLAN_TO
 VISIT_DELAY = "planned_visit_call"   # visit_retries.error of the planned first call
 CALL_NAMES = {"visit_completed": "Visit acknowledgement call", "prescription_approved": "Advisory call",
-              "bill_ready": "FPO products-ready call", "spray_check": "After-spray check call"}
+              "bill_ready": "FPO products-ready call", "spray_check": "After-spray check call",
+              "inbound_call": "Incoming call"}
+# ACK-114 (user, 10 Dec 2026): the farmer rings the Agrythm Connect number. The advisory agent answers every incoming
+# call (SARVAM_INBOUND_ADVISORY=on, once the line is moved to it). A farmer whose advisory was called in the last
+# INBOUND_DAYS days (missed, waiting for a retry, or finished) hears the newest approved advisory first, with the
+# same understanding check; then today's weather is offered. Anything outside our limits is escalated to a person.
+INBOUND = "inbound"                     # the agent's call_type on the incoming line
+INBOUND_EVENT = "inbound_call"          # visit_calls.event_type of an incoming call about the advisory (IN-...)
+INBOUND_DAYS = 7
+LINE_VARS = ("farmer_name", "agronomist_name", "crop_name", "village_name", "prescription_text", "observations_text",
+             "call_topic", "call_ref")  # the advisory columns of the incoming line's roster (blank: no advisory)
 # ACK-118 (agreed 8 Dec 2026): an approved advisory first waits for the FPO until the next morning (FPO_WAIT, setting
 # GATE0_ADVISORY_FPO_WAIT: "morning", a number of hours, or 0). The FPO's "Products ready" (bill_ready) calls the farmer
 # with the bill; the time he gives to collect moves the advisory call to then. The advisory call always asks first
@@ -228,6 +238,13 @@ def classify(status: AttemptStatus, out: dict, call_type: str = CALL_TYPE) -> tu
     callback = str(out.get("callback_time") or "").strip()
     if callback:
         return FOLLOW_UP, f"Farmer asked to be called at {callback}"
+    if call_type == INBOUND:                               # ACK-114: the farmer rang us
+        if str(out.get("procured") or "").strip().lower() == "no":
+            return FOLLOW_UP, "Farmer does not have the products yet: the advisory is read when he has them"
+        understood = str(out.get("understood") or "").strip().lower()
+        if understood in UNDERSTOOD:
+            return UNDERSTOOD[understood]
+        return COMPLETED, "Farmer called the line: answered within his advisory"
     sprayed = str(out.get("sprayed") or "").strip().lower()
     if call_type == SPRAY_CHECK:
         deviation = str(out.get("deviation") or "").strip()
@@ -298,6 +315,10 @@ class VisitCalls:
         # answers only with GATE0_AGENT_TOOL_TOKEN.
         self.send_call_ref = str(e.get("SARVAM_VISIT_WEATHER_TOOL") or "").strip().lower() in ("1", "on", "true", "yes")
         self.tool_token = (e.get("GATE0_AGENT_TOOL_TOKEN") or "").strip()
+        # ACK-114: the incoming line is answered by the advisory agent (set once the line is moved to it)
+        self.inbound_line = str(e.get("SARVAM_INBOUND_ADVISORY") or "").strip().lower() in ("1", "on", "true", "yes")
+        if self.inbound_line:
+            service.advisory_line = self                   # the service asks it for each caller's advisory
         self.max_attempts = getattr(getattr(service, "settings", None), "max_attempts", MAX_ATTEMPTS)
         if hasattr(service, "tick_jobs"):                  # visit retries run on the dashboard service's tick
             service.tick_jobs.append(self.run_due_retries)
@@ -1006,6 +1027,133 @@ class VisitCalls:
                      next_action=f"After-spray check: calling at {due:%d %b %H:%M} to ask whether he sprayed and how the crop looks")
         return due
 
+    # -- ACK-114: the incoming line ------------------------------------------------------------------------------------
+    def _advisory_rows(self, farmer_id: str) -> list[str]:
+        """The farmer's advisory calls of the last INBOUND_DAYS days that were placed at least once, newest first."""
+        since = (self._now() - timedelta(days=INBOUND_DAYS)).isoformat(timespec="seconds")
+        types = [k for k, v in EVENT_CALLS.items() if v == PRESCRIPTION]
+        with self.lock:
+            rows = self.db.execute(
+                f"SELECT event_id FROM visit_calls WHERE farmer_id=? AND event_type IN ({','.join('?' * len(types))}) "
+                "AND COALESCE(attempts, 0) > 0 AND received_at >= ? ORDER BY received_at DESC, rowid DESC",
+                (farmer_id, *types, since)).fetchall()
+        return [r[0] for r in rows]
+
+    def advisory_for(self, farmer_id: str) -> str:
+        """The advisory call the incoming line offers this farmer ('' when none): his newest recent one."""
+        rows = self._advisory_rows(farmer_id)
+        return rows[0] if rows else ""
+
+    def blank_entry(self) -> dict:
+        """The incoming line's columns for a caller with no advisory to hear (weather only, or an unknown number)."""
+        return {**{k: "" for k in LINE_VARS}, "call_type": INBOUND, "identity_check": "yes",
+                "now_text": format_now(self._now())}
+
+    def inbound_entry(self, farmer_id: str) -> tuple[dict, str]:
+        """(the advisory agent's variables for this caller, the advisory event offered or ''). The prescription is read
+        again from the source, so a replaced advisory is never read out: only the newest approved text (ACK-114)."""
+        base = self.blank_entry()
+        rx = self.advisory_for(farmer_id)
+        if not rx:
+            return base, ""
+        try:
+            packet = self._packet(self._row(rx))
+        except Exception:
+            packet = None
+        if packet is None or not packet.prescription_text.strip() or not (packet.consent and packet.active):
+            return base, ""
+        v = packet.variables(base["now_text"], self.send_observations, True)
+        v.update(call_type=INBOUND, identity_check="yes", call_ref=rx if self.send_call_ref else "")
+        return {**base, **{k: v.get(k, "") for k in (*LINE_VARS, "call_type", "identity_check", "now_text")}}, rx
+
+    def on_inbound(self, farmer_id: str, context: str, res, out: dict, ended: datetime | None = None) -> str:
+        """After a farmer rang the line: an incoming call about the advisory, or with something outside our limits, is
+        listed as Incoming (IN-...) linked to the advisory, with one of the four outcomes. When he heard the advisory, the
+        calls still waiting to read it are cancelled and the after-spray check is planned as after an advisory call.
+        Returns the incoming row's id, or '' (a weather-only call). Never raises."""
+        try:
+            rx = context.split("|rx:", 1)[1] if "|rx:" in (context or "") else self.advisory_for(farmer_id)
+            adv = self._row(rx) if rx else {}
+            issue = scrub(str(out.get("farmer_issue") or "").strip())[:500]
+            understood = str(out.get("understood") or "").strip().lower()
+            procured = str(out.get("procured") or "").strip().lower()
+            heard = bool(adv) and (understood in UNDERSTOOD or procured in ("yes", "no"))
+            if not heard and not issue:
+                return ""
+            call_id = res.provider_call_id or ""
+            in_id = "IN-" + hashlib.sha256(call_id.encode()).hexdigest()[:12]
+            stamp = (ended or self._now()).astimezone(self._now().tzinfo).isoformat(timespec="seconds")   # Sarvam: UTC
+            with self.lock:
+                new = self.db.execute(
+                    "INSERT OR IGNORE INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, "
+                    "agronomist, farmer_name, status, updated_at, source, details, attempts) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (in_id, stamp, INBOUND_EVENT, farmer_id, adv.get("cycle_id") or "", adv.get("visit_id") or "",
+                     adv.get("agronomist") or "", adv.get("farmer_name") or "", "calling", stamp, "incoming",
+                     json.dumps({"advisory_event": rx} if adv else {}), 1)).rowcount
+                self.db.commit()
+            if new != 1:
+                return in_id                                # already brought in
+            self.state_store.ensure_case(in_id, source_table="visit_calls", farmer_id=farmer_id, call_date=stamp[:10],
+                                         record_kind=INBOUND_EVENT, initial_state=CallState.CONNECTED,
+                                         reason="inbound_call_connected", actor_id="system", actor_role="telephony")
+            ev = self._row(in_id)
+            outcome, next_action = classify(AttemptStatus.ANSWERED, out, INBOUND)
+            transcript = out.get("transcript") or []
+            self._update(in_id, call_id=call_id, duration_s=int(res.duration_s or 0),
+                         understood=understood if understood in UNDERSTOOD else "", farmer_issue=issue,
+                         callback_time=str(out.get("callback_time") or "")[:20],
+                         summary=scrub(str(out.get("call_summary") or ""))[:1000],
+                         transcript=json.dumps(transcript, ensure_ascii=False) if transcript else "")
+            if heard:
+                self._spray_record(ev, PRESCRIPTION, out)   # the planned spray time; a person told if not understood
+            if outcome == ESCALATION:                       # outside our limits: a person solves it (user, 10 Dec 2026)
+                self._safe_state(in_id, CallState.HUMAN_ESCALATION, "farmer_issue_reported")
+                try:
+                    self.state_store.route_to_awaiting_human(in_id, escalation_kind="agronomy",
+                                                             agronomist_hint=adv.get("agronomist") or "", reason=issue[:300])
+                    self._service._alert("incoming_escalation", farmer_id, f"Incoming call: {issue}")
+                except Exception:
+                    pass
+            elif understood == "no" or procured == "no":
+                self._safe_state(in_id, CallState.CLARIFICATION_REQUIRED, "advisory_not_understood"
+                                 if understood == "no" else "products_not_procured")
+            else:
+                self._safe_state(in_id, CallState.COMPLETED, "inbound_call_completed")
+            if heard:
+                next_action = self._advisory_heard(adv, farmer_id, res, out, understood, procured, outcome, next_action)
+            self._finish(ev, "completed", outcome, next_action, write_back=False)
+            return in_id
+        except Exception:
+            return ""
+
+    def _advisory_heard(self, adv: dict, farmer_id: str, res, out: dict, understood: str, procured: str,
+                        outcome: str, next_action: str) -> str:
+        """The farmer heard his advisory on the incoming line: what was still waiting to read it is cancelled, and the
+        advisory call itself takes the result (Trust AI is told), as if the advisory call had reached him."""
+        rows = self._advisory_rows(farmer_id)
+        if rows:
+            with self.lock:
+                n = self.db.execute(
+                    f"UPDATE visit_retries SET status='cancelled', note='farmer rang back and heard the advisory' "
+                    f"WHERE status='pending' AND COALESCE(error,'') <> ? AND event_id IN ({','.join('?' * len(rows))})",
+                    (SPRAY_WAIT, *rows)).rowcount
+                self.db.commit()
+            if n:
+                next_action = f"{next_action}; waiting advisory calls cancelled (farmer rang back)"
+        if procured == "no":
+            self._not_procured(adv, res, out)               # the products check as on the advisory call (GR-09, GR-10)
+            return next_action
+        if understood in UNDERSTOOD and (adv.get("status") != "completed" or adv.get("understood") not in ("yes", "after_repeat")):
+            self._update(adv["event_id"], understood=understood, next_try_at="")
+            self._safe_state(adv["event_id"], CallState.COMPLETED if understood != "no" else CallState.CLARIFICATION_REQUIRED,
+                             "advisory_heard_on_incoming_call")
+            self._finish(adv, "completed", outcome, f"{UNDERSTOOD[understood][1]} (heard on an incoming call)")
+        if understood in ("yes", "after_repeat"):
+            check_at = self._plan_spray_check(adv)
+            if check_at:
+                next_action = f"{next_action}; after-spray check call at {check_at:%d %b %H:%M}"
+        return next_action
+
     def _callbacks(self, event_id: str) -> int:
         with self.lock:
             r = self.db.execute("SELECT callbacks FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()
@@ -1102,6 +1250,7 @@ class VisitCalls:
                      **({"note": error[:120]} if error else {}))
         self._safe_state(ev["event_id"], CallState.RETRY_SCHEDULED, f"visit_retry_scheduled: due {due:%H:%M}",
                          pending_retry_at=due.isoformat(timespec="seconds"))
+        self._tell_line(ev)
         return RETRYING
 
     def _retry_set(self, event_id: str, attempt_no: int, status: str, note: str = "") -> None:
@@ -1190,11 +1339,20 @@ class VisitCalls:
                      **({"note": note} if note else {}))
         if write_back and self.trust_ai is not None:
             self._write_back(ev["event_id"])
+        self._tell_line(ev)
         return status
 
+    def _tell_line(self, ev: dict) -> None:
+        """ACK-114: after an advisory call (answered, missed or retrying), the incoming line learns what to offer."""
+        if self.inbound_line and EVENT_CALLS.get(ev.get("event_type")) == PRESCRIPTION:
+            try:
+                self._service._refresh_inbound_later([ev["farmer_id"]])
+            except Exception:
+                pass
+
     def _write_back(self, event_id: str) -> None:
-        if event_id.startswith("SC-"):
-            return                                          # Agrythm Connect's own check: nothing for Trust AI
+        if event_id.startswith(("SC-", "IN-")):
+            return                                          # Agrythm Connect's own check or incoming call: nothing for Trust AI
         with self.lock:
             r = self.db.execute("SELECT event_id, cycle_id, farmer_id, status, outcome, acknowledged, farmer_issue, callback_time, "
                                 "summary, next_action, call_id, updated_at, event_type FROM visit_calls WHERE event_id=?",

@@ -301,3 +301,13 @@ When a call detail is missing, the agent now says (in the call language) "Sorry,
   details"); the goodbye does not mention it.
 - Chat-tested: one cap, morning, liquid skipped -> no note for the agronomist, plain goodbye; 5 g instead of 2.5 g
   plus urea -> noted for Chetan Dabke. Set `SARVAM_VISIT_APP_VERSION=24`.
+
+## Versions 25 and 26 (11 Dec 2026, ACK-114): incoming calls
+
+The advisory agent answers the Agrythm number. `call_type` inbound (or empty): advisory first, then today's weather, and
+anything outside our limits is noted for the team. An empty `farmer_name` is an unknown number: welcomed, question noted,
+name, village and crop taken. Version 26 also says "already shared" when today's weather was given before.
+
+The agent's own opening is now "Namaste, thank you for calling Agrythm. How can I help you today?", for callers Agrythm
+Connect sent no details for. **So `SARVAM_VISIT_IDENTITY=on` is required:** it makes every call we place carry its own
+opening; without it a farmer we call would hear the incoming greeting.
