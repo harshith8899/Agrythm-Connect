@@ -161,9 +161,9 @@ def test_a_whole_week_each_message_once_and_only_to_those_still_missing(w):
 def test_nothing_goes_out_at_night_and_a_missed_day_is_not_sent_late(w):
     w.now = datetime(2026, 12, 14, 21, 0, tzinfo=IST)
     w.start()
-    w.go(15, 6)
+    w.go(15, 7)
     assert w.sender.templates == []
-    w.go(15, 9)
+    w.go(15, 8)
     assert len(w.sender.templates) == 2                      # the first message, and no reminder on the same day
     w.go(18)                                                 # the server slept through day 3
     assert len(w.sender.templates) == 2

@@ -7,7 +7,7 @@ The **Pre-onboarding** page is in the Mock Trust AI dashboard. Until the steps b
 1. Upload an Excel or CSV list, or paste numbers. The page shows who will get a message and who is left out, and why.
 2. Each farmer gets a private WhatsApp message: which tests to do, and by when.
 3. Farmers who have not sent a report are reminded on day 1, day 3, the day before and the last day, and once after it.
-   Messages go out from 9:00 to 19:00 only. A farmer who replies STOP gets no more.
+   Messages go out from 8:00 to 21:00 only. A farmer who replies STOP gets no more.
 4. A photo or PDF the farmer sends back is saved under his name. Somebody marks it **Good** or **Not usable**.
 5. **Download all** gives an Excel list and all the reports.
 

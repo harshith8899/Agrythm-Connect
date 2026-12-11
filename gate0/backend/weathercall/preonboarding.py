@@ -33,7 +33,7 @@ from . import db
 from .adapters.meta_whatsapp import MetaWhatsApp
 
 IST = timezone(timedelta(hours=5, minutes=30))
-OPEN, CLOSE = time(9, 0), time(19, 0)       # messages go out only between these
+OPEN, CLOSE = time(8, 0), time(21, 0)       # messages go out only between these (user, 11 Dec 2026)
 MAX_FARMERS = 250                           # a new WhatsApp account may start about 250 chats a day
 MAX_FILE = 10 * 1024 * 1024                 # one report
 CHAT_HOURS = 24                             # WhatsApp: free text only this long after the farmer's last message
