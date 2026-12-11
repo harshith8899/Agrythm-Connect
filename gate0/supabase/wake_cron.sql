@@ -17,6 +17,13 @@ declare
   token text;
   req   bigint;
 begin
+  -- a planned visit or advisory call, due within 13 minutes (or already due). wake_rules.sql has the same check; it is here
+  -- too because in the live database only the app's own user may change backend_needed() (11 Dec 2026)
+  if why is null and to_regclass('agrythm.visit_retries') is not null then
+    if exists (select 1 from agrythm.visit_retries where status = 'pending' and due_at::timestamptz <= now() + interval '13 minutes') then
+      why := 'visit call due';
+    end if;
+  end if;
   if why is null then
     return null;
   end if;

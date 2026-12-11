@@ -28,5 +28,5 @@ combined with the newer work first.
 Nothing to change. It only needs its two settings, which it already has (`BACKEND_URL`, `API_TOKEN`).
 
 ## Supabase
-Run `gate0/supabase/wake_rules.agrythm.sql` once in the SQL Editor. Without it the sleeping server is not woken for planned
-advisory calls, so they are late, or a repeat try is missed.
+Done on 11 Dec 2026: the wake-up timer (`wake_backend`, in `gate0/supabase/wake_cron.sql`) now also wakes the sleeping server
+for planned advisory calls.
