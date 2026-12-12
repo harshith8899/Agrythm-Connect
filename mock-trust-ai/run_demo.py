@@ -110,7 +110,12 @@ def main(argv: list[str] | None = None) -> None:
                             "CONNECT_API_TOKEN": env.get("GATE0_API_TOKEN", ""),
                             "TRUST_AI_WEBHOOK_SECRET": secret, "TRUST_AI_TOKEN": token, "MOCK_CALL_MODE": mode,
                             "TEAM_TEST_PHONES": env.get("TEAM_TEST_PHONES", ""),
-                            "GATE0_VISIT_TEST_PHONE": env.get("GATE0_VISIT_TEST_PHONE", "")})
+                            "GATE0_VISIT_TEST_PHONE": env.get("GATE0_VISIT_TEST_PHONE", ""),
+                            "GEMINI_API_KEY": env.get("GEMINI_API_KEY", ""),
+                            "GOOGLE_API_KEY": env.get("GOOGLE_API_KEY", ""),
+                            "GEMINI_OCR_MODEL": env.get("GEMINI_OCR_MODEL", ""),
+                            "FPO_OCR_PROVIDER": env.get("FPO_OCR_PROVIDER", ""),
+                            "TESSERACT_CMD": env.get("TESSERACT_CMD", "")})
     dashboard = ThreadingHTTPServer(("127.0.0.1", args.mock_port), mock_server.make_handler(mock))
 
     for srv in (connect, dashboard):

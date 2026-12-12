@@ -71,3 +71,42 @@ Not the final product: a local workflow to try the advisory calls on real phones
 ```
 python -m pytest -q mock-trust-ai/tests
 ```
+
+## ACK-121 Demo: Role Panels, FPO Bill Verification & 6h WhatsApp Reminders
+
+Start the local demo server:
+```
+python mock-trust-ai/run_demo.py --simulate --local-farm-data
+```
+Open `http://127.0.0.1:8090` and switch roles directly in the header (no login required):
+1. **Admin Panel:** View all farmers, assigned agronomists, Connect cases, and FPO bills; view original bill images/transcripts/review history; manage open cases and reassign a farmer to another agronomist (transfers full record, open cases, pending bill reviews, and notifications while keeping closed history).
+2. **Agronomist Panel:** View only farmers assigned to the selected agronomist (`Kavya Hegde` or `Vikram Kulkarni`); use the header **notification bell** to jump directly to pending bill reviews or assigned escalations; inspect bill images side-by-side, rewrite/correct items, total, and fulfilment, provide a reason on mismatches or advisory version drift, and click **Approve & Trigger Call**.
+3. **FPO Panel:** View only farmers with an approved advisory served by the selected FPO operator (`Basavaraj K`; `TA-F001` has explicit `purchase_quantity` + `purchase_unit`, `TA-F002` has only spray `dose` so it routes to agronomist review, and `TA-F003` starts with no FPO assigned). Upload or capture a photo in **FPO Bill** (above Advisory), pick **Pickup** or **Delivery** (optional date), and click **Save Bill**.
+
+### Reproducible Printed Demo Bill Layout (`TA-F001`)
+When testing OCR with Gemini Vision or Tesseract (`tesseract` installed on PATH or via `TESSERACT_CMD`), format printed bills clearly as:
+```text
+AGRYTHM FPO AGRI STORE
+Farmer: Prakash Gowda (TA-F001)
+Bill Date: 2026-12-10
+Item: Azoxystrobin 23% SC | Qty: 250 ml | Amount: Rs 480.00
+Total: Rs 480.00
+```
+Generate a clean test PNG in Python with Pillow:
+```python
+from PIL import Image, ImageDraw
+img = Image.new("RGB", (900, 360), "white")
+ImageDraw.Draw(img).multiline_text((30, 30), (
+    "AGRYTHM FPO AGRI STORE\n"
+    "Farmer: Prakash Gowda (TA-F001)\n"
+    "Bill Date: 2026-12-10\n"
+    "Item: Azoxystrobin 23% SC | Qty: 250 ml | Amount: Rs 480.00\n"
+    "Total: Rs 480.00"
+), fill="black")
+img.save("sample_fpo_bill_ta_f001.png")
+```
+Notes & external dependencies:
+- **Cloud OCR via Gemini API (no local install needed):** Add `GEMINI_API_KEY=...` (from Google AI Studio) to `mock-trust-ai/.env` or `gate0/.env` (optional model override `GEMINI_OCR_MODEL=gemini-3.5-flash-lite`). Uploaded FPO bill images are extracted over HTTPS as structured JSON without requiring local Tesseract.
+- **OCR fallback:** If neither `GEMINI_API_KEY` nor local `tesseract` is available, or if a bill is handwritten/unreadable/missing fields/mismatched, the bill routes cleanly to `Needs Agronomist Review`, notifies the assigned agronomist to rewrite and trigger the call, and places no farmer call until approved.
+- **6h WhatsApp Reminders:** A background check queues at most one stable reminder (`WhatsApp reminder queued · awaiting sender setup`) 6 hours after entering `Needs Agronomist Review`, and skips or cancels it on approval. Live delivery waits for external WhatsApp sender configuration.
+

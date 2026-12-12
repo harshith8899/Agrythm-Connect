@@ -79,7 +79,7 @@ def test_demo_farmers_are_seeded_into_the_farmer_tables_as_demo(tmp_path):
 def test_the_screens_read_the_tables_and_edits_survive_a_restart(tmp_path):
     a = app(tmp_path)
     f = a.farmer("TA-F001")
-    assert f["crop_cycle"]["crop"] == "Ginger" and f["farm"]["lat"] == pytest.approx(18.0412)
+    assert f["crop_cycle"]["crop"] == "Chilli" and f["farm"]["lat"] == pytest.approx(14.6778)
     assert f["basal_inputs"] and f["sprays"] and f["irrigation"]["method"] == "Drip" and f["seed_treatment"]["done"]
     assert f["prescription"]["status"] == "approved" and f["prescription"]["items"][0]["product"]
     a.update_farmer("TA-F001", {"crop_cycles.crop": "Turmeric"})
@@ -245,7 +245,7 @@ def test_the_demo_advisory_is_approved_and_carried_in_context(tmp_path):
     ev = json.loads(op.requests[0].data)
     assert ev["prescription_id"] == "RX-002" and ev["cycle_id"] == "TA-C002"
     rx = a.context("TA-F002")["prescription"]
-    assert rx["status"] == "approved" and rx["items"][0]["product"].startswith("Metalaxyl")
+    assert rx["status"] == "approved" and rx["items"][0]["product"].startswith("Thiamethoxam")
     assert a.farmer("TA-F002")["scenario"]["title"]
 
 
@@ -399,27 +399,27 @@ def test_mock_trust_ai_displays_and_acts_on_connect_cases(tmp_path):
             return json.loads(r.read().decode())
 
     try:
-        a.complete_visit("TA-F003", "Chetan Dabke", "Leaf spot check")
+        a.complete_visit("TA-F003", "Vikram Kulkarni", "Leaf spot check")
         res = mreq("GET", "/api/farmers/TA-F003/cases")
         assert res["available"] is True and len(res["cases"]) >= 1
         c = res["cases"][0]
         cid = c["case_id"]
         assert c["call_state"] == "S12"
-        assert c["assigned_owner"] == "Chetan Dabke"
+        assert c["assigned_owner"] == "Vikram Kulkarni"
         assert "Leaves are turning yellow" in c["escalation_detail"]["farmer_question"]
 
         assigned = mreq("POST", "/api/connect/farmers/TA-F003/assign", {
-            "owner": "Hanumanth",
+            "owner": "Basavaraj K",
             "reason": "Single farmer-level assignment",
         })
-        assert assigned["owner"] == "Hanumanth" and assigned["updated_count"] >= 1
+        assert assigned["owner"] == "Basavaraj K" and assigned["updated_count"] >= 1
         reassigned = mreq("POST", "/api/connect/farmers/TA-F003/assign", {
-            "owner": "Chetan Dabke",
+            "owner": "Vikram Kulkarni",
             "reason": "Assign back for resolution",
         })
-        assert reassigned["owner"] == "Chetan Dabke"
+        assert reassigned["owner"] == "Vikram Kulkarni"
 
-        assert res["default_owner"] == "Chetan Dabke"
+        assert res["default_owner"] == "Vikram Kulkarni"
         resolved = mreq("POST", f"/api/connect/cases/{cid}/resolve", {
             "resolution_note": "Advised farmer separately.",
             "expected_version": next(x["version"] for x in reassigned["cases"] if x["case_id"] == cid),
