@@ -29,6 +29,11 @@ _STATUS = {"connected": AttemptStatus.ANSWERED, "no_answer": AttemptStatus.NO_AN
            "busy": AttemptStatus.BUSY, "failed": AttemptStatus.FAILED}
 
 
+def is_test_call(item: dict) -> bool:
+    """A chat or call test made in the Sarvam console (or by its tools): never a farmer's call."""
+    return str(item.get("is_debug_call") or "").strip().lower() in ("1", "true")
+
+
 def _result_from(item: dict, attempt_id: str):
     """What Sarvam's record of one call says, or None while it does not say yet."""
     status = _STATUS.get(item.get("connectivity_status") or "")
@@ -156,7 +161,9 @@ class SarvamAgentTelephony:
             "start_datetime": start.astimezone(timezone.utc).isoformat(timespec="seconds"),
             "end_datetime": end.astimezone(timezone.utc).isoformat(timespec="seconds"), "limit": 50})
         items = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.app}/attempts?{q}").get("items", [])
-        mine = sorted((i for i in items if last4 and str(i.get("user_contact_masked") or "")[-4:] == last4),
+        # only a call we placed: the farmer ringing the line minutes before is not the result of our call, nor is a chat test
+        mine = sorted((i for i in items if str(i.get("channel_direction") or "").strip().lower() != "inbound"
+                       and not is_test_call(i) and last4 and str(i.get("user_contact_masked") or "")[-4:] == last4),
                       key=lambda i: i.get("attempted_at") or "")
         for item in mine:
             result = _result_from(item, item.get("attempt_id") or "")

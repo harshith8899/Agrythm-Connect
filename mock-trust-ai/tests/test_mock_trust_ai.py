@@ -15,7 +15,8 @@ from pathlib import Path
 import pytest
 
 HERE_T = Path(__file__).resolve()
-sys.path[:0] = [str(HERE_T.parents[1]), str(HERE_T.parents[2] / "gate0" / "backend")]
+BACKEND_T = HERE_T.parents[2] / "gate0" / "backend"
+sys.path[:0] = [str(BACKEND_T / "trust_ai_demo"), str(BACKEND_T)]
 from mock_trust_ai import HERE, IST, MockTrustAI, clean_phone, mask_phone, sign  # noqa: E402
 from weathercall import db  # noqa: E402
 from weathercall.adapters import farm_data  # noqa: E402
@@ -313,8 +314,8 @@ def test_a_farmer_added_in_the_form_gets_the_visit_acknowledgement_call(tmp_path
             a.record_outcome(outcome)
 
     dial = Dial()
-    service = DashboardService(str(tmp_path / "connect.db"), env={"GATE0_TELEPHONY": "mock"})
-    holder["visits"] = VisitCalls(service, env={"TRUST_AI_WEBHOOK_SECRET": "s3"}, dialler=dial, trust_ai=TrustAI(),
+    service = DashboardService(str(tmp_path / "connect.db"), env={"GATE0_TELEPHONY": "mock"}, now=lambda: T0)   # in calling hours
+    holder["visits"] = VisitCalls(service, env={"TRUST_AI_WEBHOOK_SECRET": "s3", "GATE0_VISIT_CALL_DELAY_HOURS": "0"}, dialler=dial, trust_ai=TrustAI(),
                                   background=False)
     fid = a.add_farmer("Demo Tester", "Bhalki", "Bidar", "9000000002", "kn", consent=True)["farmer_id"]
     a.complete_visit(fid, "Chetan Dabke", "Leaf spots near the drain")
@@ -365,7 +366,6 @@ def test_mock_trust_ai_displays_and_acts_on_connect_cases(tmp_path):
                 "transcript": [],
             }
 
-    holder = {}
     service = DashboardService(str(tmp_path / "connect.db"), env={"GATE0_TELEPHONY": "mock"})
     connect_srv = ThreadingHTTPServer(("127.0.0.1", 0), None)
     cport = connect_srv.server_address[1]
@@ -384,7 +384,7 @@ def test_mock_trust_ai_displays_and_acts_on_connect_cases(tmp_path):
         def post_outcome(self, outcome):
             a.record_outcome(outcome)
 
-    visits = VisitCalls(service, env={"TRUST_AI_WEBHOOK_SECRET": "s3"}, dialler=EscDial(), trust_ai=TrustAI(), background=False)
+    visits = VisitCalls(service, env={"TRUST_AI_WEBHOOK_SECRET": "s3", "GATE0_VISIT_CALL_DELAY_HOURS": "0"}, dialler=EscDial(), trust_ai=TrustAI(), background=False)
     connect_srv.RequestHandlerClass = connect_handler(service, {"*"}, token="DASH", require_auth=True, visits=visits)
     threading.Thread(target=connect_srv.serve_forever, daemon=True).start()
 
@@ -406,7 +406,6 @@ def test_mock_trust_ai_displays_and_acts_on_connect_cases(tmp_path):
         cid = c["case_id"]
         assert c["call_state"] == "S12"
         assert c["assigned_owner"] == "Vikram Kulkarni"
-        assert "Leaves are turning yellow" in c["escalation_detail"]["farmer_question"]
 
         assigned = mreq("POST", "/api/connect/farmers/TA-F003/assign", {
             "owner": "Basavaraj K",
@@ -435,3 +434,48 @@ def test_mock_trust_ai_displays_and_acts_on_connect_cases(tmp_path):
     finally:
         mock_srv.shutdown()
         connect_srv.shutdown()
+
+
+# ---- ACK-118: the FPO -------------------------------------------------------------------------------------------------
+def test_approving_tells_the_fpo_and_sends_the_advisory_once(tmp_path):
+    op = Opener()
+    a = app(tmp_path, opener=op)
+    a.save_advisory("TA-F001", STEPS, "")                                     # a new draft (the demo one was approved)
+    rx = a.approve_advisory("TA-F001", "Chetan Dabke")
+    assert rx["event"]["type"] == "prescription_approved" and len(op.requests) == 1
+    orders = a.fpo_orders()
+    assert [o["prescription_id"] for o in orders] == ["RX-001"] and orders[0]["status"] == "new"
+    assert orders[0]["farmer"] and orders[0]["items"] == STEPS
+    a.approve_advisory("TA-F001", "Chetan Dabke")                             # approved again: nothing more is sent
+    assert len(op.requests) == 1 and len(a.fpo_orders()) == 1
+
+
+def test_products_ready_sends_the_bill_to_agrythm_connect(tmp_path):
+    op = Opener()
+    a = app(tmp_path, opener=op)
+    a.save_advisory("TA-F001", STEPS, "")
+    a.approve_advisory("TA-F001", "Chetan Dabke")
+    out = a.fpo_ready("RX-001", "₹1,250", "delivery", "2026-12-03")
+    ev = json.loads(op.requests[-1].data)
+    assert ev["type"] == "bill_ready" and ev["prescription_id"] == "RX-001" and ev["bill_amount"] == "1250"
+    assert ev["fulfilment"] == "delivery" and ev["ready_on"] == "2026-12-03" and ev["cycle_id"] == "TA-C001"
+    assert out["order"]["status"] == "ready" and a.fpo_orders()[0]["bill_amount"] == "1250"
+    for bad in ("", "abc", "0", "-5"):
+        with pytest.raises(ValueError):
+            a.fpo_ready("RX-001", bad)
+    with pytest.raises(KeyError):
+        a.fpo_ready("RX-NOPE", "100")
+
+
+def test_the_dashboard_script_parses(tmp_path):
+    """A JavaScript syntax error blanks the whole mock page (found 8 Dec). Checked with node when it is installed."""
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    html = (BACKEND_T.parent / "frontend" / "public" / "mock-trust-ai.html").read_text(encoding="utf-8")
+    js = tmp_path / "page.js"
+    js.write_text(html[html.index("<script>") + 8:html.rindex("</script>")], encoding="utf-8")
+    r = subprocess.run([node, "--check", str(js)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[:500]

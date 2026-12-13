@@ -25,6 +25,16 @@ const localTodayKey = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+/** What the badge says: only a message that really went, and how (SMS, WhatsApp or email). */
+function messageSentLabel(call) {
+  const ch = String(call.message_sent || '').toLowerCase();
+  if (Number(call.messages_sent || 0) > 0 && !ch) return 'SMS sent';
+  if (ch.endsWith('email')) return 'Email sent';
+  if (ch.includes('whatsapp')) return 'WhatsApp sent';
+  if (ch.includes('sms')) return 'SMS sent';
+  return 'Message sent';
+}
+
 function getDateKey(call, todayKey) {
   if (!call) return '';
   if (call.call_date && /^\d{4}-\d{2}-\d{2}/.test(call.call_date)) return call.call_date.slice(0, 10);
@@ -69,6 +79,9 @@ const REDUNDANT_DISPOSITIONS = new Set([
 function getDistinctOutcome(call) {
   const outcome = String(call.outcome || '').trim();
   if (!outcome) return '';
+  // a call still waiting (queued, retrying, on the phone) has no result yet: never show it as Unresolved
+  const st = String(call.status || '').trim().toLowerCase();
+  if (outcome === 'Unresolved' && ['in queue', 'queued', 'retrying', 'in call', 'scheduled', 'pending'].includes(st)) return '';
   if (call.call_state === 'S04' && outcome === 'Completed') return '';
   if (call.call_state === 'S11' && outcome === 'Human Escalation') return '';
   if (!call.call_state && String(call.status || '').trim().toLowerCase() === outcome.toLowerCase()) return '';
@@ -410,6 +423,19 @@ export const CallHistoryTable = ({
               {incomingCount}
             </span>
           </span>
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={refreshing}
+              title="Load the latest calls"
+              aria-label="Refresh call logs"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200/80 text-[11px] font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -440,7 +466,8 @@ export const CallHistoryTable = ({
                 const attemptLabel = call.is_test ? 'Test call' : `Attempt ${attemptNumber}/${call.max_attempts || 3}`;
                 const distinctOutcome = getDistinctOutcome(call);
                 const secondaryReason = getSecondaryReason(call, isToday, isPastMissedCb, hasCallback);
-                const showSmsSent = Number(call.messages_sent || 0) > 0 || call.status === 'Completed' || call.disposition === 'Weather Delivered' || call.understood_weather === 'yes';
+                const showSmsSent = Number(call.messages_sent || 0) > 0 || Boolean(call.message_sent);
+                const sentLabel = messageSentLabel(call);
                 return (
                   <button
                     key={call.call_id}
@@ -471,7 +498,7 @@ export const CallHistoryTable = ({
                         {showSmsSent && (
                           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 shrink-0">
                             <MessageSquare className="w-2.5 h-2.5 text-sky-600 shrink-0" />
-                            <span>SMS Sent</span>
+                            <span>{sentLabel}</span>
                           </span>
                         )}
                         {call.is_test && (
@@ -634,7 +661,8 @@ export const CallHistoryTable = ({
                         {(() => {
                           const distinctOutcome = getDistinctOutcome(call);
                           const secondaryReason = getSecondaryReason(call, isToday, isPastMissedCb, hasCallback);
-                          const showSmsSent = Number(call.messages_sent || 0) > 0 || call.status === 'Completed' || call.disposition === 'Weather Delivered' || call.understood_weather === 'yes';
+                          const showSmsSent = Number(call.messages_sent || 0) > 0 || Boolean(call.message_sent);
+                          const sentLabel = messageSentLabel(call);
                           const hasSecondary = Boolean(distinctOutcome || secondaryReason);
                           return (
                             <div>
@@ -661,9 +689,9 @@ export const CallHistoryTable = ({
                                   )}
                                 </div>
                                 {showSmsSent && (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 whitespace-nowrap shrink-0 ml-auto" title="Weather advisory SMS sent to farmer">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 whitespace-nowrap shrink-0 ml-auto" title={`${sentLabel} to the farmer`}>
                                     <MessageSquare className="w-2.5 h-2.5 text-sky-600 shrink-0" />
-                                    <span>SMS Sent</span>
+                                    <span>{sentLabel}</span>
                                   </span>
                                 )}
                               </div>

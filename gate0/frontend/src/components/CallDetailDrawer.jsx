@@ -14,6 +14,8 @@ import {
   Volume2,
   Download
 } from 'lucide-react';
+import CallPacketPanel from './CallPacketPanel';
+import CancelQueuedCall from './CancelQueuedCall';
 
 import {
   maskPhoneNumber,
@@ -434,6 +436,10 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onS
             </div>
           </div>
 
+          <CancelQueuedCall call={call} />
+
+          <CallPacketPanel packet={call.call_packet} />
+
           {/* Same-Day Calls to This Farmer */}
           {farmerAttempts.length > 0 && (
             <div className="p-4 rounded-2xl bg-white border border-slate-200/80 space-y-3 shadow-2xs">
@@ -541,7 +547,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onS
             </div>
           )}
 
-          {(call.summary || call.understood_weather || call.note || call.call_mode) && (
+          {(call.summary || call.understood_weather || call.note || call.call_mode || call.spray_record?.length > 0) && (
             <div className="p-4 rounded-2xl bg-white border border-slate-200/80 space-y-2">
               <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
                 Call Result
@@ -566,6 +572,11 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onS
                   </span>
                 )}
               </div>
+              {call.spray_record?.length > 0 && (
+                <ul className="text-[11px] text-slate-600 space-y-0.5">
+                  {call.spray_record.map((line) => <li key={line}>{line}</li>)}
+                </ul>
+              )}
               {call.note && call.note.trim() !== String(call.summary || '').trim() && (
                 <p className="text-[11px] text-slate-500 break-words">{call.note}</p>
               )}

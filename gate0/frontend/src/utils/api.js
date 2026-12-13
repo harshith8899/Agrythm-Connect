@@ -278,6 +278,12 @@ export const saveSarvamBalance = (amount) =>
 export const saveUsageRate = (sarvamRate) =>
   postJson('/api/usage', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sarvam_rate: sarvamRate }) });
 
+/** The Settings page: { values, defaults, limits, can_edit, people, history, ... }. */
+export const getSettings = () => getJson(`${API_BASE}/api/settings`);
+/** Saves all of these settings or none; answers with the whole page again. */
+export const saveSettings = (changes) => sendJson('POST', '/api/settings', { changes });
+export const testEscalationEmail = (email) => sendJson('POST', '/api/settings/test-email', { email });
+
 /** Things the team must act on: farmers who asked to stop, failed calls, skipped runs. */
 export const getAlerts = () => getJson(`${API_BASE}/api/alerts`);
 /** Removes one note for the team (by its id), or every note when no id is given. */
@@ -381,4 +387,18 @@ export const resumeFarmerCalls = (farmerId, payload) =>
   postJson(`/api/farmers/${encodeURIComponent(farmerId)}/resume`, {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+  });
+
+// Cancel calls waiting in the queue (user, 7 Dec 2026): one call (weather retry, a farmer still in today's send, or a
+// visit/advisory call that is retrying or held), or everything waiting. A call on the phone is not stopped.
+export const cancelQueuedCall = (callId, reason = '') =>
+  postJson(`/api/calls/${encodeURIComponent(callId)}/cancel`, {
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+
+export const cancelAllQueued = (reason = '') =>
+  postJson('/api/queue/cancel-all', {
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
   });

@@ -216,9 +216,13 @@
   }
 
   async function requestPolishNotes(rawText) {
+    const hosted = typeof location !== 'undefined' && String(location.pathname || '').startsWith('/mock-trust-ai');
+    const token = (() => { try { return sessionStorage.getItem('gate0_session_token') || ''; } catch { return ''; } })();
     const headers = window.Panels ? window.Panels.getHeaders() : {};
+    if (hosted && token) headers.Authorization = `Bearer ${token}`;
     headers['Content-Type'] = 'application/json';
-    const resp = await fetch(`/api/farmers/${encodeURIComponent(state.farmerId)}/advisory/polish-notes`, {
+    const url = `${hosted ? '/api/mock-trust-ai' : ''}/api/farmers/${encodeURIComponent(state.farmerId)}/advisory/polish-notes`;
+    const resp = await fetch(url, {
       method: 'POST',
       headers,
       body: JSON.stringify({ notes: rawText, plot_id: state.plotId }),

@@ -1,5 +1,7 @@
 """Tests for Jira ACK-75: 4 standard call outcomes, model/DB constraints, retry ordering, and migration."""
 import sqlite3
+
+from weathercall import db
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -70,13 +72,13 @@ def test_call_outcome_enum_and_single_outcome_validation():
 
 def test_db_check_constraint_rejects_invalid_or_multiple_outcomes(tmp_path):
     svc = make_svc(tmp_path, ScriptedDialler([A.ANSWERED]))
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(db.IntegrityError):
         svc.db.execute(
             "INSERT INTO dash_results(farmer_id, call_date, status, outcome, updated_at) "
             "VALUES('F1', '2026-12-04', 'answered', 'Completed, Unresolved', '2026-12-04T09:00:00')"
         )
     ledger = SQLiteLedger(str(tmp_path / "ledger.db"))
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(db.IntegrityError):
         ledger.db.execute(
             "INSERT INTO day_results(farmer_id, call_date, result, attempts, skip_reason, outcome) "
             "VALUES('F1', '2026-12-04', 'answered', 1, NULL, 'InvalidOutcome')"
@@ -413,7 +415,7 @@ def test_migration_repairs_historical_visit_calls_and_enforces_check_constraint(
 
     # Upgraded DB enforces same CHECK constraint as newly created DB while allowing NULL on open rows
     for bad in ("BadOutcome", "Completed, Unresolved", ""):
-        with pytest.raises(sqlite3.IntegrityError):
+        with pytest.raises(db.IntegrityError):
             conn.execute(
                 "INSERT INTO visit_calls(event_id, status, outcome) VALUES(?, 'completed', ?)",
                 (f"EV-BAD-{bad}", bad),

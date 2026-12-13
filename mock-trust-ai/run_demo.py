@@ -34,14 +34,16 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 BACKEND = HERE.parent / "gate0" / "backend"
-sys.path[:0] = [str(BACKEND), str(HERE)]
+sys.path[:0] = [str(BACKEND), str(BACKEND / "trust_ai_demo")]
 
 import server as mock_server                                              # noqa: E402
+from weathercall.preonboarding import PreOnboarding                       # noqa: E402
 from mock_trust_ai import MockTrustAI                                     # noqa: E402
 from weathercall import db                                                # noqa: E402
 from weathercall.adapters.dialers import make_visit_dialler               # noqa: E402
@@ -59,6 +61,7 @@ def mask(phone: str) -> str:
 
 def main(argv: list[str] | None = None) -> None:
     a = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    a.add_argument("--whatsapp", action="store_true", help="soil test messages (Pre-onboarding) go out for real on WhatsApp")
     a.add_argument("--simulate", action="store_true", help="no phone calls: simulated results")
     a.add_argument("--port", type=int, default=8000, help="Connect's port (default 8000)")
     a.add_argument("--mock-port", type=int, default=8090, help="the mock dashboard's port (default 8090)")
@@ -99,11 +102,6 @@ def main(argv: list[str] | None = None) -> None:
     readable = "abcdefghjkmnpqrstuvwxyz23456789"             # no look-alikes (0/O, 1/l/I): easy to type from the terminal
     demo_password = (env.get("DEMO_ADMIN_PASSWORD") or "").strip() or "".join(secrets.choice(readable) for _ in range(10))
     origins = set(DEFAULT_ORIGINS.split(",")) | {f"http://localhost:{args.dashboard_port}", f"http://127.0.0.1:{args.dashboard_port}"}
-    connect = ThreadingHTTPServer(("127.0.0.1", args.port),
-                                  make_handler(service, origins, token=env.get("GATE0_API_TOKEN", ""), admin_user=demo_user,
-                                               admin_password=demo_password, require_auth=True, visits=visits,
-                                               farm_target=farm_target))
-
     mock = MockTrustAI(db_target=farm_target,           # the same tables Agrythm Connect uses (ACK-105)
                        env={"CONNECT_EVENTS_URL": f"http://127.0.0.1:{args.port}/api/trust-ai/events",
                             "CONNECT_BASE_URL": f"http://127.0.0.1:{args.port}",
@@ -117,15 +115,36 @@ def main(argv: list[str] | None = None) -> None:
                             "GEMINI_NOTES_MODEL": env.get("GEMINI_NOTES_MODEL", ""),
                             "FPO_OCR_PROVIDER": env.get("FPO_OCR_PROVIDER", ""),
                             "TESSERACT_CMD": env.get("TESSERACT_CMD", "")})
+    # soil test messages: kept in the local file, and simulated unless --whatsapp. Replies need a public address, so they
+    # do not reach this demo.
+    mock.pre = PreOnboarding(service.db_path, env={**env, "PREONBOARDING_WHATSAPP": "on"} if args.whatsapp else {})
+    service.app_settings.bind_pre(mock.pre)
+    connect = ThreadingHTTPServer(("127.0.0.1", args.port),
+                                  make_handler(service, origins, token=env.get("GATE0_API_TOKEN", ""), admin_user=demo_user,
+                                               admin_password=demo_password, require_auth=True, visits=visits,
+                                               farm_target=farm_target, mock=mock))
     dashboard = ThreadingHTTPServer(("127.0.0.1", args.mock_port), mock_server.make_handler(mock))
 
     for srv in (connect, dashboard):
         threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def visit_retries() -> None:                         # ACK-79: places visit-call retries when due. Only these: the
+        while True:                                      # service's full tick also syncs Sarvam, which the demo leaves off
+            try:
+                visits.run_due_retries()
+                mock.pre.run_due()
+                service.app_settings.deliver()
+            except Exception:
+                pass
+            time.sleep(30)
+    threading.Thread(target=visit_retries, daemon=True).start()
     print(f"Agrythm Connect (demo) on http://127.0.0.1:{args.port}  - call records: {service.db_path} (local file)")
     print("Farmer tables: " + ("Agrythm Connect Supabase (shown in the Farmer Directory)" if on_supabase
                                else "the same local file"))
     print(f"Trust AI mock dashboard: http://127.0.0.1:{args.mock_port}  -"
           " demo farmers (TA-F001..TA-F003): simulated calls; farmers you add: real calls")
+    print("Soil test messages: " + ("REAL WhatsApp messages" if mock.pre.sender else "simulated" + (
+        " (META_WA_TOKEN and META_WA_PHONE_NUMBER_ID are not set)" if args.whatsapp else "")))
     print(mode + (f"  [{note}]" if note else ""))
     web = start_dashboard(args.port, args.dashboard_port) if args.dashboard else None
     if web:

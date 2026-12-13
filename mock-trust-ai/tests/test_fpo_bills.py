@@ -16,9 +16,9 @@ from unittest.mock import patch
 import pytest
 from PIL import Image
 
-HERE = Path(__file__).resolve().parents[1]
-if str(HERE) not in sys.path:
-    sys.path.insert(0, str(HERE))
+HERE = Path(__file__).resolve()
+BACKEND = HERE.parents[2] / "gate0" / "backend"
+sys.path[:0] = [str(BACKEND / "trust_ai_demo"), str(BACKEND)]
 
 from fpo_bills import (  # noqa: E402
     parse_printed_bill_text,

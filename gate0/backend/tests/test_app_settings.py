@@ -1,0 +1,319 @@
+"""The Settings page: what it may change, that a change is used at once, and who is told about an escalation."""
+import json
+import threading
+import urllib.error
+import urllib.request
+from datetime import datetime, time, timedelta, timezone
+from http.server import ThreadingHTTPServer
+
+import pytest
+
+from weathercall.adapters.mailer import RecordingMailer
+from weathercall.contracts import AttemptStatus
+from weathercall.server import create_session_token, make_handler
+from weathercall.service import DashboardService
+from weathercall.visits import VisitCalls
+
+IST = timezone(timedelta(hours=5, minutes=30))
+A = {"name": "Asha Rao", "email": "asha@example.com", "gets": "own"}
+B = {"name": "Boss", "email": "boss@example.com", "gets": "all"}
+C = {"name": "Cover", "email": "cover@example.com", "gets": "backup"}
+
+
+class Mailer(RecordingMailer):
+    live = True
+
+
+class World:
+    def __init__(self, path, env=None):
+        self.path, self.now = path, datetime(2026, 12, 14, 12, 0, tzinfo=IST)
+        self.open(env)
+
+    def open(self, env=None):
+        self.mail = Mailer()
+        self.svc = DashboardService(str(self.path / "s.db"), env={"GATE0_WEATHER": "mock", **(env or {})}, now=lambda: self.now, mailer=self.mail)
+        self.visits = VisitCalls(self.svc, env={}, background=False)
+        self.cfg = self.svc.app_settings
+        self.cfg.background = False
+
+    def event(self, eid="EV-1", etype="prescription_approved", agronomist="Asha Rao"):
+        at = self.now.isoformat(timespec="seconds")
+        self.svc.db.execute("INSERT INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, agronomist, status, "
+                            "updated_at, farmer_name) VALUES(?,?,?,?,?,?,?,?,?,?)", (eid, at, etype, "TA-9", "C1", "V1", agronomist, "received", at, "Ravi"))
+        self.svc.db.commit()
+        return eid
+
+    def retry(self, eid):
+        r = self.svc.db.execute("SELECT status, due_at, error FROM visit_retries WHERE event_id=?", (eid,)).fetchone()
+        return tuple(r) if r else None
+
+    def told(self):
+        return sorted(to for to, _, _ in self.mail.sent)
+
+
+@pytest.fixture
+def w(tmp_path):
+    return World(tmp_path)
+
+
+# ---- saving -------------------------------------------------------------------------------------------------------------------
+def test_nothing_changes_until_somebody_saves(w):
+    v = w.cfg.values()
+    assert (v["visit_hours"], v["weather_hours"], v["weather_time"]) == (["08:00", "20:00"], ["05:00", "22:00"], "09:00")
+    assert v["attempts"] == 3 and v["retry_gaps"] == [30, 60] and v["notify_on"] is False
+    assert w.svc.status()["scheduledTime"] == "09:00 AM IST" and w.cfg.history() == []
+
+
+def test_a_saved_setting_is_used_at_once_and_after_a_restart(w):
+    w.cfg.save({"visit_hours": ["09:00", "18:00"], "attempts": 2, "retry_gaps": [15, 45], "weather_time": "10:30"}, by="asha")
+    for _ in range(2):
+        assert (w.visits.plan_from, w.visits.plan_to) == (time(9), time(18))
+        assert w.visits.max_attempts == w.svc.settings.max_attempts == 2
+        assert w.visits.retry_gaps == w.svc.retry_gaps == (15, 45)
+        assert w.svc.daily_time == time(10, 30) and w.svc.status()["scheduledTime"] == "10:30 AM IST"
+        w.open()
+    h = {x["what"]: x for x in w.cfg.history()}
+    assert h["Visit and advisory call hours"]["new"] == "09:00 to 18:00" and h["Tries per call"]["who"] == "asha"
+
+
+def test_max_attempts_from_the_environment_is_kept_until_changed(tmp_path, monkeypatch):
+    monkeypatch.setenv("GATE0_MAX_ATTEMPTS", "5")
+    w = World(tmp_path)
+    w.cfg.save({"weather_time": "10:00"})
+    assert w.svc.settings.max_attempts == 5
+
+
+@pytest.mark.parametrize("bad", [
+    {"visit_hours": ["05:00", "20:00"]}, {"visit_hours": ["08:00", "23:00"]}, {"visit_hours": ["10:00", "10:30"]},
+    {"visit_hours": ["18:00", "09:00"]}, {"visit_hours": ["x", "y"]}, {"visit_hours": 5}, {"visit_hours": None}, {"weather_time": "04:00"},
+    {"weather_time": ""}, {"weather_hours": ["10:00", "20:00"]}, {"attempts": 0}, {"attempts": 4}, {"attempts": True}, {"attempts": "2"},
+    {"retry_gaps": [5, 60]}, {"retry_gaps": [30]}, {"retry_gaps": [30, 999]}, {"retry_gaps": ["", 60]}, {"pause_visits": "yes"},
+    {"message_channel": "pigeon"}, {"message_channel": []}, {"notify_level": ""}, {"notify_on": True}, {"consent": False}, {"contacts": "x"}, {"contacts": [1]},
+    {"contacts": [{**A, "email": "nope"}]}, {"contacts": [{**A, "name": " "}]}, {"contacts": [A, A]}, {"contacts": [{**A, "gets": "x"}]},
+    {"contacts": [{**A, "email": "a@b.co\nBcc: x@y.co"}]}, {}, None, []])
+def test_a_wrong_value_saves_nothing_at_all(w, bad):
+    with pytest.raises(ValueError):
+        w.cfg.save({"soil_hours": ["09:00", "18:00"], **bad} if bad and w.cfg.pre else bad)
+    if bad:
+        with pytest.raises(ValueError):
+            w.cfg.save({"message_channel": "email", **bad})
+    assert w.cfg.history() == [] and w.svc.message_channel == "whatsapp_email"
+
+
+def test_the_history_never_shows_an_email_address(w):
+    w.cfg.save({"contacts": [A, B]})
+    assert w.cfg.history()[0]["new"] == "Asha Rao, Boss" and "@" not in json.dumps(w.cfg.history())
+
+
+# ---- hours ----------------------------------------------------------------------------------------------------------------------
+def test_waiting_calls_move_into_the_new_hours(w):
+    eid = w.event()
+    w.visits._queue(eid, 2, w.now.replace(hour=19), "")
+    w.cfg.save({"visit_hours": ["09:00", "18:00"]})
+    assert w.retry(eid)[1].startswith("2026-12-15T09:00")
+
+
+def test_weather_retries_stay_inside_the_weather_hours(w):
+    assert w.svc._plan_retry("F1", w.now.date(), 1, AttemptStatus.NO_ANSWER, {})
+    w.cfg.save({"weather_hours": ["06:00", "12:20"]})
+    assert not w.svc._plan_retry("F1", w.now.date(), 1, AttemptStatus.NO_ANSWER, {})
+
+
+def test_moving_the_daily_time_into_the_past_never_rings_everybody_now(w):
+    w.svc.set_auto_dispatch(True)
+    w.cfg.save({"weather_time": "18:00"})
+    fired = []
+    w.svc.start_fire = lambda day: fired.append(day)
+    w.svc._tick_once()
+    w.cfg.save({"weather_time": "07:00"})
+    w.svc._tick_once()
+    assert fired == []
+    w.now += timedelta(days=1)
+    w.svc._tick_once()
+    assert fired == [w.now.date()]
+
+
+# ---- pausing --------------------------------------------------------------------------------------------------------------------
+def test_a_paused_kind_waits_and_goes_out_when_resumed(w):
+    a, v = w.event("EV-A"), w.event("EV-V", "visit_completed")
+    for e in (a, v):
+        w.visits._queue(e, 2, w.now, "")
+    done = []
+    w.visits.process = lambda e, n=1: done.append(e) or "completed"
+    w.visits._packet, w.visits._why_not = (lambda ev: None), (lambda ev, p: "")
+    w.cfg.save({"pause_advisory": True})
+    w.visits.run_due_retries()
+    assert done == ["EV-V"] and w.retry(a)[0] == "paused"
+    w.now += timedelta(hours=10)                                 # 22:00: no time limit while paused, and not due
+    w.visits.run_due_retries()
+    assert done == ["EV-V"]
+    w.cfg.save({"pause_advisory": False})
+    assert w.retry(a)[:2] == ("pending", "2026-12-15T08:00:00+05:30")
+    w.now = datetime(2026, 12, 15, 8, 0, 30, tzinfo=IST)
+    w.visits.run_due_retries()
+    assert done == ["EV-V", "EV-A"]
+
+
+def test_a_paused_call_can_be_cancelled(w):
+    e = w.event()
+    w.cfg.save({"pause_advisory": True})
+    w.visits._wait_paused(w.visits._row(e), 1, "")
+    w.visits.cancel(e, "asha")
+    w.cfg.save({"pause_advisory": False})
+    assert w.retry(e)[0] == "cancelled"
+
+
+# ---- messages ---------------------------------------------------------------------------------------------------------------------
+class WhatsApp:
+    live = True
+
+    def __init__(self):
+        self.sent = []
+
+    def send(self, to, kind, values):
+        self.sent.append(to)
+        raise ConnectionError("x")
+
+
+@pytest.mark.parametrize("channel,whatsapps,emails", [("whatsapp_email", 1, 1), ("whatsapp", 1, 0), ("email", 0, 1), ("off", 0, 0)])
+def test_the_message_channel(tmp_path, channel, whatsapps, emails):
+    w = World(tmp_path, {"GATE0_MAIL_TEST_TO": "test@example.com"})
+    w.svc.whatsapp = WhatsApp()
+    w.cfg.save({"message_channel": channel})
+    w.svc.send_whatsapp_once("F1", "2026-12-14", "advisory:1", "advisory", ["x"], "9000000001", email=("s", "b", ""))
+    assert (len(w.svc.whatsapp.sent), len(w.mail.sent)) == (whatsapps, emails)
+
+
+# ---- escalations --------------------------------------------------------------------------------------------------------------------
+def on(w, *contacts, **more):
+    w.cfg.save({"contacts": list(contacts), "notify_on": True, **more})
+
+
+def test_the_right_people_are_told(w):
+    on(w, A, B, C)
+    w.event()
+    w.cfg.escalated("1", "TA-9", "agronomy", "leaf spots", "asha  RAO")
+    w.cfg.deliver()
+    assert w.told() == ["asha@example.com", "boss@example.com"]
+    to, subject, body = w.mail.sent[0]
+    assert subject == "Needs your help: Ravi" and "leaf spots" in body and "Agronomist: asha" in body
+
+
+def test_the_backup_is_told_only_when_nobody_else_is(w):
+    on(w, A, C)
+    w.cfg.escalated("1", "TA-8", "agronomy", "leaf spots", "Someone Else")
+    w.cfg.escalated("2", "TA-8", "agronomy", "leaf spots", "Asha Rao")
+    w.cfg.deliver()
+    assert w.told() == ["asha@example.com", "cover@example.com"]
+
+
+def test_a_real_case_handed_to_a_person_sends_one_email(w):
+    w.event()
+    store = w.svc.state_store
+    store.ensure_case("EV-1", source_table="visit_calls", farmer_id="TA-9", call_date="2026-12-14", record_kind="prescription_approved")
+    from weathercall.state_machine import CallState as S
+    for s in (S.CALLING, S.CONNECTED, S.HUMAN_ESCALATION):
+        store.transition("EV-1", s, reason="farmer_issue_reported")
+    on(w, A)
+    store.route_to_awaiting_human("EV-1", escalation_kind="agronomy", agronomist_hint="Asha Rao", reason="leaf spots")
+    w.cfg.deliver(); w.cfg.deliver()
+    assert w.told() == ["asha@example.com"]
+
+
+def test_an_alert_that_needs_a_person_is_sent_once(w):
+    w.event()
+    on(w, B)
+    for _ in range(2):
+        w.svc._alert("advisory_not_understood", "TA-9", "The farmer did not understand")
+    w.svc._alert("inbound_push_failed", "", "x")
+    w.cfg.deliver()
+    assert w.told() == ["boss@example.com"]
+
+
+def test_technical_problems_only_when_asked_for(w):
+    on(w, B)
+    assert w.cfg.escalated("1", "TA-9", "ops", "Callback failed: provider_error") == 0
+    assert w.cfg.escalated("2", "TA-9", "agronomy", "my pump failed") == 1
+    assert w.cfg.escalated("3", "TA-9", "ops", "stop_calls_requested") == 1
+    w.cfg.save({"notify_level": "all"})
+    assert w.cfg.escalated("1", "TA-9", "ops", "Callback failed: provider_error") == 1
+
+
+def test_off_means_off_and_switching_on_sends_nothing_old(w):
+    w.cfg.save({"contacts": [B]})
+    w.cfg.escalated("1", "TA-9", "agronomy", "x")
+    on(w, B)
+    w.cfg.deliver()
+    assert w.mail.sent == []
+
+
+def test_a_failed_email_is_tried_three_times_then_the_team_is_told(w):
+    on(w, B)
+    w.mail.fail = True
+    w.cfg.escalated("1", "TA-9", "agronomy", "x")
+    for _ in range(5):
+        w.cfg.deliver()
+        w.now += timedelta(minutes=6)
+    assert w.svc.db.execute("SELECT status, tries, note FROM escalation_notices").fetchone()[:] == ("failed", 3, "ConnectionError")
+    assert w.svc.alerts()[0]["kind"] == "message_failed" and "@" not in json.dumps(w.svc.alerts())
+
+
+def test_in_test_mode_only_the_test_address_gets_mail(tmp_path):
+    w = World(tmp_path, {"GATE0_MAIL_TEST_TO": "test@example.com"})
+    on(w, B)
+    w.cfg.escalated("1", "TA-9", "agronomy", "x")
+    w.cfg.deliver()
+    assert w.cfg.test_email("boss@example.com") == {"sent": True, "test_mode": True}
+    assert w.told() == ["test@example.com"] * 2 and w.mail.sent[0][1].startswith("[Test, for Boss]")
+
+
+def test_a_test_email_goes_only_to_someone_on_the_list(w):
+    on(w, B)
+    with pytest.raises(ValueError):
+        w.cfg.test_email("stranger@example.com")
+    w.cfg.test_email("Boss@example.com")
+    assert w.told() == ["boss@example.com"]
+
+
+# ---- the API -----------------------------------------------------------------------------------------------------------------------
+@pytest.fixture
+def api(w):
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(w.svc, {"*"}, token="key", admin_user="admin", admin_password="pw", require_auth=True, visits=w.visits))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def call(path, body=None, session="", key=""):
+        req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}{path}", data=None if body is None else json.dumps(body).encode())
+        if session:
+            req.add_header("Authorization", "Bearer " + session)
+        if key:
+            req.add_header("X-API-Token", key)
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            return e.code, json.load(e)
+    yield call
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_the_api_key_alone_opens_nothing(w, api):
+    on(w, B)
+    for body in (None, {"changes": {"attempts": 1}}):
+        assert api("/api/settings", body)[0] == 401
+        assert api("/api/settings", body, key="key")[0] == 401
+    assert api("/api/settings/test-email", {"email": B["email"]}, key="key")[0] == 401
+    assert w.svc.settings.max_attempts == 3 and w.mail.sent == []
+
+
+def test_an_administrator_changes_settings_an_operator_only_looks(w, api):
+    admin, operator = create_session_token("admin"), create_session_token("op", role="operator")
+    code, page = api("/api/settings", {"changes": {"contacts": [B], "attempts": 2}}, session=admin)
+    assert code == 200 and page["values"]["attempts"] == 2 and page["history"][0]["who"] == "admin"
+    code, page = api("/api/settings", session=operator)
+    assert code == 200 and page["can_edit"] is False and "@" not in json.dumps(page)
+    assert api("/api/settings", {"changes": {"attempts": 1}}, session=operator)[0] == 403
+    assert api("/api/settings/test-email", {"email": B["email"]}, session=operator)[0] == 403
+    code, answer = api("/api/settings", {"changes": {"attempts": 9}}, session=admin)
+    assert code == 400 and "1, 2 or 3" in answer["error"]
+    assert w.svc.settings.max_attempts == 2

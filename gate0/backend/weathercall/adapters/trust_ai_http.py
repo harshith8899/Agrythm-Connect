@@ -130,7 +130,10 @@ def to_context(raw: dict) -> dict:
             "prescription_harvest_waiting_period": rx_phi,
             "prescription_text": prescription_text(rx.get("items") or [], rx_notes),
             # when the agronomist finished the last visit (ISO time), for the WhatsApp after a visit call
-            "visit_date": str(last_visit.get("completed_at") or "")[:10]}
+            "visit_date": str(last_visit.get("completed_at") or "")[:10],
+            "visit_id": str(last_visit.get("visit_id") or ""),
+            # what the agronomist recorded at that visit: no observations, no acknowledgement call (ACK-79, 7 Dec)
+            "observations": str(last_visit.get("observations") or "")}
 
 
 def make_trust_ai(env: dict | None = None):

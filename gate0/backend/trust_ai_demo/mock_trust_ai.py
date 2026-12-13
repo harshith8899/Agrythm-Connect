@@ -48,7 +48,7 @@ from pathlib import Path
 import urllib.parse
 
 HERE = Path(__file__).resolve().parent
-BACKEND = HERE.parent / "gate0" / "backend"
+BACKEND = HERE.parent                     # gate0/backend: Render sees only that folder (12 Dec 2026)
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
@@ -89,6 +89,7 @@ _MOCK_SCHEMA = """
 CREATE TABLE IF NOT EXISTS mock_trust_ai_events(event_id TEXT PRIMARY KEY, farmer_id TEXT, at TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS mock_trust_ai_outcomes(event_id TEXT PRIMARY KEY, farmer_id TEXT, at TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS mock_advisory_meta(farmer_id TEXT PRIMARY KEY, diagnosis TEXT DEFAULT '', draft_observation TEXT DEFAULT '', updated_at TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS mock_fpo_orders(prescription_id TEXT PRIMARY KEY, farmer_id TEXT, at TEXT, data TEXT);
 """
 _PHONE_IN_TEXT = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)")
 
@@ -198,8 +199,9 @@ class MockTrustAI:
         self.team = team_phones(e)
         self._open, self._now, self.background = opener, now or (lambda: datetime.now(IST)), background
         self.lock = threading.RLock()
-        self._sqlite = None
+        self._sqlite = self._pg = None
         self._stop_event = threading.Event()
+        self.pre = None                                 # the Pre-onboarding page (weathercall/preonboarding.py), when wired in
         self._weather_cache: dict[str, tuple[datetime, dict]] = {}
         with self.lock:
             conn = self._db()
@@ -246,7 +248,9 @@ class MockTrustAI:
     # -- database --------------------------------------------------------------------------------------------------------
     def _db(self):
         if db.is_postgres(self.target):
-            return db.connect(self.target)                  # one connection per thread, kept by db.connect
+            if self._pg is None:                            # one connection for all requests: the web server answers each
+                self._pg = db.connect(self.target)          # in its own thread, and one per thread would exhaust Supabase
+            return self._pg
         if self._sqlite is None:
             self._sqlite = db.connect(self.target, check_same_thread=False)
         return self._sqlite
@@ -769,10 +773,12 @@ class MockTrustAI:
         self.bills.clear_fpo_notifications(fid)
         return {"farmer_id": fid, "fpo_available": False, "fpo_operator": ""}
 
-    def approve_advisory(self, fid: str, approved_by: str = "", *, role: str = "", actor: str = "",
+    def approve_advisory(self, fid: str, approved_by: str = "", notify: bool = True, *, role: str = "", actor: str = "",
                          fpo_available: bool | None = None, fpo_operator: str = "") -> dict:
+        """Approves the advisory, notifies any assigned FPO, and sends 'prescription_approved' once per version."""
         rec = self._authorize(fid, role=role, actor=actor, write_kind="advisory")
         rx = rec["prescription"]
+        was = (rx or {}).get("status")
         if not rx or not rx["items"]:
             raise ValueError("write the advisory steps first")
         by = str(approved_by or rec["team"]["agronomist"] or "").strip()[:60]
@@ -787,7 +793,52 @@ class MockTrustAI:
             self.bills.notify_fpo_advisory_approved(farmer=updated, advisory=updated["prescription"])
         else:
             self.bills.clear_fpo_notifications(fid)
-        return updated["prescription"]
+        out = updated["prescription"]
+        if notify and was != "approved":
+            self._exec("INSERT OR REPLACE INTO mock_fpo_orders(prescription_id, farmer_id, at, data) VALUES(?,?,?,?)",
+                       (rx["prescription_id"], fid, self._stamp(), json.dumps({"status": "new", "notified_at": self._stamp()})))
+            out = {**out, "event": self.send_advisory(fid, role=role, actor=actor)["event"]}
+        return out
+
+    # -- the FPO (ACK-118) -----------------------------------------------------------------------------------------------
+    def fpo_orders(self) -> list[dict]:
+        """What the FPO sees: each approved prescription, its products, and whether the products are ready."""
+        out = []
+        for o in self._rows("SELECT * FROM mock_fpo_orders ORDER BY at DESC"):
+            rec = self._record(o["farmer_id"])
+            if not rec:
+                continue
+            rx, data = rec["prescription"] or {}, json.loads(o["data"] or "{}")
+            out.append({"prescription_id": o["prescription_id"], "farmer_id": o["farmer_id"], "farmer": rec["name"],
+                        "village": rec["location"].get("village", ""), "crop": rec["crop_cycle"].get("crop", ""),
+                        "items": rx.get("items") or [], "rx_status": rx.get("status"), "notified_at": o["at"], **data})
+        return out
+
+    def fpo_ready(self, prescription_id: str, bill_amount, fulfilment: str = "pickup", ready_on: str = "") -> dict:
+        """The FPO has the products ready: records the bill and sends a signed 'bill_ready' event to Agrythm Connect,
+        which calls the farmer: products ready, the bill, pickup or delivery."""
+        o = self._one("SELECT * FROM mock_fpo_orders WHERE prescription_id=?", (prescription_id,))
+        if not o:
+            raise KeyError(prescription_id)
+        try:
+            amount = round(float(str(bill_amount).replace(",", "").replace("₹", "").strip()), 2)
+        except ValueError:
+            raise ValueError("bill amount must be a number of rupees")
+        if amount <= 0:
+            raise ValueError("bill amount must be more than 0")
+        fulfilment = "delivery" if str(fulfilment).strip().lower() == "delivery" else "pickup"
+        rec = self._record(o["farmer_id"])
+        data = {**json.loads(o["data"] or "{}"), "status": "ready", "bill_amount": f"{amount:g}", "fulfilment": fulfilment,
+                "ready_on": str(ready_on or self._now().date().isoformat())[:10], "ready_at": self._stamp()}
+        self._exec("UPDATE mock_fpo_orders SET data=? WHERE prescription_id=?", (json.dumps(data), prescription_id))
+        event = {"event_id": "EV-" + uuid.uuid4().hex[:12].upper(), "type": "bill_ready", "occurred_at": self._stamp(),
+                 "farmer_id": o["farmer_id"], "cycle_id": rec["crop_cycle"]["cycle_id"], "prescription_id": prescription_id,
+                 "visit_id": "", "agronomist_name": rec["team"].get("agronomist", ""), "bill_amount": data["bill_amount"],
+                 "fulfilment": fulfilment, "ready_on": data["ready_on"], "fpo_name": rec["team"].get("fpo_operator", ""),
+                 "delivery": "pending", "delivery_note": ""}
+        self._log_event(event)
+        self._deliver_later(event["event_id"])
+        return {"order": data, "event": event}
 
     def send_advisory(self, fid: str, *, role: str = "", actor: str = "") -> dict:
         """The approved advisory is ready: sends a signed 'prescription_approved' event to Agrythm Connect, which calls the
@@ -825,6 +876,7 @@ class MockTrustAI:
         ev = found[0]
         payload = {k: ev.get(k, "") for k in ("event_id", "type", "occurred_at", "farmer_id", "cycle_id", "visit_id",
                                               "prescription_id", "agronomist_name")}
+        payload.update({k: ev[k] for k in ("bill_amount", "fulfilment", "ready_on", "fpo_name") if k in ev})   # bill_ready
         if not self.events_url:
             status, note = "not sent", "CONNECT_EVENTS_URL is not set"
         elif not self.secret:

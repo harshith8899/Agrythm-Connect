@@ -141,48 +141,58 @@ CREATE INDEX IF NOT EXISTS idx_delivery_followups_due ON bill_delivery_followups
 
 def ensure_fpo_schema(conn) -> None:
     conn.executescript(FPO_SCHEMA)
-    # Migrate older fpo_bills tables that lacked 'Rejected' in the status CHECK constraint
-    row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='fpo_bills'").fetchone()
-    if row and row[0] and "'Rejected'" not in row[0]:
-        conn.executescript("""
-            DROP TABLE IF EXISTS fpo_bills_mig;
-            CREATE TABLE fpo_bills_mig(
-              bill_id TEXT PRIMARY KEY,
-              idempotency_key TEXT UNIQUE,
-              farmer_id TEXT NOT NULL,
-              farmer_name TEXT NOT NULL,
-              advisory_id TEXT NOT NULL,
-              advisory_version INT NOT NULL,
-              fpo_operator TEXT DEFAULT '',
-              assigned_agronomist TEXT DEFAULT '',
-              fulfilment_mode TEXT NOT NULL CHECK (fulfilment_mode IN ('pickup', 'delivery')),
-              delivery_date TEXT DEFAULT '',
-              bill_date TEXT DEFAULT '',
-              image_mime TEXT NOT NULL,
-              image_data_url TEXT NOT NULL,
-              image_sha256 TEXT NOT NULL,
-              raw_ocr_text TEXT DEFAULT '',
-              ocr_available INT NOT NULL DEFAULT 0,
-              extracted_json TEXT NOT NULL,
-              approved_items_json TEXT NOT NULL,
-              total_cost REAL,
-              status TEXT NOT NULL CHECK (status IN ('Needs Agronomist Review', 'Products Ready', 'Rejected')),
-              review_reasons TEXT NOT NULL,
-              version_changed INT NOT NULL DEFAULT 0,
-              approved_by TEXT DEFAULT '',
-              approved_at TEXT DEFAULT '',
-              approval_reason TEXT DEFAULT '',
-              review_history TEXT NOT NULL,
-              created_at TEXT NOT NULL,
-              updated_at TEXT NOT NULL
-            );
-            INSERT INTO fpo_bills_mig SELECT * FROM fpo_bills;
-            DROP TABLE fpo_bills;
-            ALTER TABLE fpo_bills_mig RENAME TO fpo_bills;
-            CREATE INDEX IF NOT EXISTS idx_fpo_bills_farmer ON fpo_bills(farmer_id);
-            CREATE INDEX IF NOT EXISTS idx_fpo_bills_agro ON fpo_bills(assigned_agronomist, status);
-        """)
-    call_cols = {r[1] for r in conn.execute("PRAGMA table_info(fpo_bill_calls)").fetchall()}
+    is_pg = hasattr(conn, "_run")
+    if not is_pg:
+        # Migrate older SQLite fpo_bills tables that lacked 'Rejected' in the status CHECK constraint
+        row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='fpo_bills'").fetchone()
+        if row and row[0] and "'Rejected'" not in row[0]:
+            conn.executescript("""
+                DROP TABLE IF EXISTS fpo_bills_mig;
+                CREATE TABLE fpo_bills_mig(
+                  bill_id TEXT PRIMARY KEY,
+                  idempotency_key TEXT UNIQUE,
+                  farmer_id TEXT NOT NULL,
+                  farmer_name TEXT NOT NULL,
+                  advisory_id TEXT NOT NULL,
+                  advisory_version INT NOT NULL,
+                  fpo_operator TEXT DEFAULT '',
+                  assigned_agronomist TEXT DEFAULT '',
+                  fulfilment_mode TEXT NOT NULL CHECK (fulfilment_mode IN ('pickup', 'delivery')),
+                  delivery_date TEXT DEFAULT '',
+                  bill_date TEXT DEFAULT '',
+                  image_mime TEXT NOT NULL,
+                  image_data_url TEXT NOT NULL,
+                  image_sha256 TEXT NOT NULL,
+                  raw_ocr_text TEXT DEFAULT '',
+                  ocr_available INT NOT NULL DEFAULT 0,
+                  extracted_json TEXT NOT NULL,
+                  approved_items_json TEXT NOT NULL,
+                  total_cost REAL,
+                  status TEXT NOT NULL CHECK (status IN ('Needs Agronomist Review', 'Products Ready', 'Rejected')),
+                  review_reasons TEXT NOT NULL,
+                  version_changed INT NOT NULL DEFAULT 0,
+                  approved_by TEXT DEFAULT '',
+                  approved_at TEXT DEFAULT '',
+                  approval_reason TEXT DEFAULT '',
+                  review_history TEXT NOT NULL,
+                  created_at TEXT NOT NULL,
+                  updated_at TEXT NOT NULL
+                );
+                INSERT INTO fpo_bills_mig SELECT * FROM fpo_bills;
+                DROP TABLE fpo_bills;
+                ALTER TABLE fpo_bills_mig RENAME TO fpo_bills;
+                CREATE INDEX IF NOT EXISTS idx_fpo_bills_farmer ON fpo_bills(farmer_id);
+                CREATE INDEX IF NOT EXISTS idx_fpo_bills_agro ON fpo_bills(assigned_agronomist, status);
+            """)
+        call_cols = {r[1] for r in conn.execute("PRAGMA table_info(fpo_bill_calls)").fetchall()}
+    else:
+        call_cols = {
+            r[0]
+            for r in conn._run(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=%s",
+                ("fpo_bill_calls",),
+            ).fetchall()
+        }
     if "informed" not in call_cols:
         conn.execute("ALTER TABLE fpo_bill_calls ADD COLUMN informed INT NOT NULL DEFAULT 1")
     if "acknowledged" not in call_cols:

@@ -12,9 +12,9 @@ from pathlib import Path
 
 import pytest
 
-HERE = Path(__file__).resolve().parents[1]
-if str(HERE) not in sys.path:
-    sys.path.insert(0, str(HERE))
+HERE = Path(__file__).resolve()
+BACKEND = HERE.parents[2] / "gate0" / "backend"
+sys.path[:0] = [str(BACKEND / "trust_ai_demo"), str(BACKEND)]
 
 from field_notes_ai import (  # noqa: E402
     AiProviderError,
@@ -181,7 +181,7 @@ def test_http_polish_rbac_plot_check_and_non_call_save_flow(tmp_path):
     base = f"http://127.0.0.1:{srv.server_address[1]}"
     try:
         # Static JS assets load cleanly
-        with urllib.request.urlopen(base + "/static/field_notes.js", timeout=5) as r:
+        with urllib.request.urlopen(base + "/field_notes.js", timeout=5) as r:
             assert r.status == 200
             assert b"SpeechRecognition" in r.read()
 

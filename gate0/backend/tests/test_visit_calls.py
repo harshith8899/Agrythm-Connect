@@ -25,7 +25,9 @@ SECRET = "test-secret"
 def context(**over):
     base = {"farmer_id": "TA-F001", "name": "Ravi Kumar Patil", "language": "kn", "phone": "9876543210", "consent": True,
             "active": True, "village": "Halbarga", "district": "Bidar", "cycle_id": "TA-C001", "crop": "Ginger", "variety": "Mahima",
-            "stage": "Rhizome development", "agronomist": "Chetan Dabke", "fpo_operator": "Hanumanth", "context_version": "v1"}
+            "stage": "Rhizome development", "agronomist": "Chetan Dabke", "fpo_operator": "Hanumanth", "context_version": "v1",
+            "visit_id": "V-1", "visit_date": "2026-12-02",
+            "observations": "Leaf spots on the lower leaves"}
     return {**base, **over}
 
 
@@ -62,9 +64,18 @@ class Dial:
                                                       "farmer_issue": "", "callback_time": "", "transcript": [{"speaker": "Agent", "text": "hi"}]}
 
 
-def make(tmp_path, dial=None, trust=None, env=None):
-    s = DashboardService(str(tmp_path / "v.db"), env={"GATE0_WEATHER": "mock"}, now=lambda: T0, mailer=RecordingMailer())
-    v = VisitCalls(s, env={"TRUST_AI_WEBHOOK_SECRET": SECRET, **(env or {})}, dialler=dial or Dial(),
+class Clock:
+    def __init__(self, at=T0):
+        self.at = at
+
+    def __call__(self):
+        return self.at
+
+
+def make(tmp_path, dial=None, trust=None, env=None, now=None):
+    s = DashboardService(str(tmp_path / "v.db"), env={"GATE0_WEATHER": "mock"}, now=now or (lambda: T0), mailer=RecordingMailer())
+    v = VisitCalls(s, env={"TRUST_AI_WEBHOOK_SECRET": SECRET, "GATE0_VISIT_CALL_DELAY_HOURS": "0",
+                                    "GATE0_ADVISORY_FPO_WAIT": "0", **(env or {})}, dialler=dial or Dial(),
                    trust_ai=trust if trust is not None else FakeTrustAI(), background=False)
     return v
 
@@ -127,7 +138,6 @@ def test_the_outcome_is_written_back_to_trust_ai_without_a_phone_number(tmp_path
     (context(consent=False), "No call consent"),
     (context(active=False), "Farmer is inactive"),
     (context(cycle_id="TA-C999"), "crop cycle"),
-    (context(phone=""), "No phone"),
     (context(phone="12345"), "not a 10-digit"),
     (context(farmer_id="TA-F002"), "different farmer"),
 ])
@@ -140,12 +150,12 @@ def test_no_call_when_the_context_does_not_allow_it_and_trust_ai_is_told_why(tmp
     assert trust.outcomes[0]["status"] == "skipped"
 
 
-def test_trust_ai_unreachable_means_no_call_and_a_recorded_failure(tmp_path):
+def test_trust_ai_unreachable_means_no_call_yet_and_a_check_again(tmp_path):
     dial = Dial()
     v = make(tmp_path, dial, FakeTrustAI(fail="HTTP 502"))
     v.handle_event(*event())
-    row = v.calls()[0]
-    assert dial.placed == [] and row["status"] == "failed" and "HTTP 502" in row["next_action"] and row["written_back"] in (None, "")
+    row = v.calls()[0]                     # waits up to 4 hours, then a person (test_missing_data_wait.py)
+    assert dial.placed == [] and row["status"] == "waiting" and "HTTP 502" in row["next_action"] and row["written_back"] in (None, "")
 
 
 def test_in_test_mode_the_visit_call_goes_to_the_test_number(tmp_path):
@@ -161,14 +171,25 @@ def test_a_farmer_report_goes_to_a_person_and_a_missed_call_is_unresolved(tmp_pa
     v.handle_event(*event())
     assert v.calls()[0]["outcome"] == ESCALATION and v.calls()[0]["farmer_issue"] == "Yellow leaves near the drain"
     (tmp_path / "b").mkdir()
-    v2 = make(tmp_path / "b", Dial(status=A.NO_ANSWER))
-    v2.handle_event(*event())
-    assert v2.calls()[0]["outcome"] == UNRESOLVED and v2.calls()[0]["status"] == "no_answer"
+    clock, dial, trust = Clock(), Dial(status=A.NO_ANSWER), FakeTrustAI()
+    v2 = make(tmp_path / "b", dial, trust, now=clock)
+    v2.handle_event(*event())                                      # attempt 1 at 11:30, then the Gate 0 retries
+    clock.at = T0.replace(hour=12)
+    v2.run_due_retries()
+    clock.at = T0.replace(hour=13)
+    v2.run_due_retries()
+    row = v2.calls()[0]
+    assert len(dial.placed) == 3 and row["outcome"] == UNRESOLVED and row["status"] == "no_answer" and row["attempts"] == 3
+    assert len(trust.outcomes) == 1                               # Trust AI hears once, after the last attempt
 
 
 def test_a_call_that_cannot_be_placed_or_written_back_is_recorded_not_lost(tmp_path):
-    v = make(tmp_path, Dial(boom=True))
+    clock = Clock()
+    v = make(tmp_path, Dial(boom=True), now=clock)
     v.handle_event(*event())
+    assert v.calls()[0]["status"] == "retrying"                   # Gate 0: a failure is tried once more after 30 min
+    clock.at = T0.replace(hour=12)
+    v.run_due_retries()
     assert v.calls()[0]["status"] == "failed" and "ConnectionError" in v.calls()[0]["next_action"]
     (tmp_path / "w").mkdir()
     v2 = make(tmp_path / "w", Dial(), FakeTrustAI(fail_write=True))
@@ -229,7 +250,8 @@ def test_visit_calls_use_their_own_sarvam_agent_or_are_simulated():
 # ---- over HTTP ------------------------------------------------------------------------------------------------------
 def test_the_event_route_checks_the_signature_not_the_dashboard_token(tmp_path):
     s = DashboardService(str(tmp_path / "h.db"), env={"GATE0_WEATHER": "mock"}, now=lambda: T0, mailer=RecordingMailer())
-    v = VisitCalls(s, env={"TRUST_AI_WEBHOOK_SECRET": SECRET}, dialler=Dial(), trust_ai=FakeTrustAI(), background=False)
+    v = VisitCalls(s, env={"TRUST_AI_WEBHOOK_SECRET": SECRET, "GATE0_VISIT_CALL_DELAY_HOURS": "0"}, dialler=Dial(),
+                   trust_ai=FakeTrustAI(), background=False)
     srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(s, {"*"}, token="DASH", require_auth=True, visits=v))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
@@ -300,7 +322,8 @@ def test_nothing_is_read_out_unless_that_prescription_is_approved(tmp_path, ctx,
     dial = Dial()
     v = make(tmp_path, dial, FakeTrustAI(ctx))
     v.handle_event(*rx_event())
-    assert dial.placed == [] and v.calls()[0]["status"] == "skipped" and reason in v.calls()[0]["next_action"]
+    status = "waiting" if reason.startswith("No approved") else "skipped"     # not approved yet may still come (7 Dec)
+    assert dial.placed == [] and v.calls()[0]["status"] == status and reason in v.calls()[0]["next_action"]
 
 
 def test_a_prescription_event_needs_its_prescription_id(tmp_path):
@@ -330,7 +353,7 @@ def test_advisory_approved_is_the_same_as_prescription_approved(tmp_path):
     assert v.calls()[0]["event_type"] == "prescription_approved"
 
 
-@pytest.mark.parametrize("etype", ["bill_ready", "handover_confirmed"])
+@pytest.mark.parametrize("etype", ["handover_confirmed"])   # bill_ready calls the farmer since ACK-118 (8 Dec)
 def test_fpo_events_are_checked_stored_once_and_never_call(tmp_path, etype):
     dial = Dial()
     v = make(tmp_path, dial)

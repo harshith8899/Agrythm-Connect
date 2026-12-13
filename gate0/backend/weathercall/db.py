@@ -66,6 +66,7 @@ _OR_IGNORE = re.compile(r"^(\s*INSERT)\s+OR\s+IGNORE(\s+INTO\s+.*)$", re.I | re.
 
 def translate(sql: str, table_info=None) -> str:
     """SQLite SQL -> Postgres SQL. table_info(name) -> (columns, primary key columns), needed for INSERT OR REPLACE."""
+    sql = re.sub(r"\browid\b", "ctid", sql)            # only ever a tie-break: the order the rows were written in
     m = _OR_REPLACE.match(sql)
     if m:
         table, cols_txt, values = m.group(1), m.group(2), m.group(3)
@@ -83,6 +84,7 @@ def translate(sql: str, table_info=None) -> str:
 
 def translate_ddl(sql: str) -> str:
     sql = re.sub(r"INTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT", "BIGSERIAL PRIMARY KEY", sql, flags=re.I)
+    sql = re.sub(r"\bBLOB\b", "BYTEA", sql, flags=re.I)
     sql = re.sub(r"\bREAL\b", "DOUBLE PRECISION", sql, flags=re.I)
     # byte order, so ISO timestamps compare as text. Only the type: a column may itself be called "text".
     sql = re.sub(r'(?<=[A-Za-z0-9_])(\s+)TEXT\b(?!\s+COLLATE)', r'\1TEXT COLLATE "C"', sql, flags=re.I)
@@ -171,7 +173,8 @@ class PgConnection:
         if key in _ready:
             return
         statements, tables = [], []
-        for stmt in (s.strip() for s in script.split(";")):
+        # comments go first: one that holds a ";" would otherwise be cut in two and its second half run as SQL
+        for stmt in (s.strip() for s in re.sub(r"--[^\n]*", "", script).split(";")):
             if not stmt:
                 continue
             statements.append(translate_ddl(stmt))

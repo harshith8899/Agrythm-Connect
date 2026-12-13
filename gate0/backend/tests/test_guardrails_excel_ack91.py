@@ -340,7 +340,7 @@ def test_end_to_end_mock_tank_mix_demo_creates_ack91_case_alerts_and_closes(tmp_
     )
     trust = FakeTrustAI(to_context(raw_ctx))
     dial = Dial()
-    visits = VisitCalls(svc, env={"TRUST_AI_WEBHOOK_SECRET": SECRET}, dialler=dial, trust_ai=trust, background=False)
+    visits = VisitCalls(svc, env={"TRUST_AI_WEBHOOK_SECRET": SECRET, "GATE0_ADVISORY_FPO_WAIT": "0"}, dialler=dial, trust_ai=trust, background=False)
 
     # 1) Signed webhook triggers approved prescription call
     body, sig = event(
@@ -408,10 +408,11 @@ def test_end_to_end_mock_tank_mix_demo_creates_ack91_case_alerts_and_closes(tmp_
         })
         assert c_retry == 200 and d_retry["duplicate"] is True
         assert d_retry["escalation"]["duplicate"] is True
-        assert len(mailer.sent) == 1
 
-        # 4) Verify RecordingMailer payload & dashboard /api/alerts visibility
-        to_addr, subj, mail_body = mailer.sent[0]
+        # 4) Verify RecordingMailer payload (1 escalation alert email for this case) & dashboard /api/alerts visibility
+        esc_mails = [m for m in mailer.sent if esc_case_id in m[1]]
+        assert len(esc_mails) == 1
+        to_addr, subj, mail_body, *_ = esc_mails[0]
         assert to_addr == "ops-test@agrythm.local"
         assert "Chetan Dabke" in subj and esc_case_id in subj
         assert mix_question in mail_body and "TA-P101" in mail_body
@@ -489,7 +490,7 @@ def test_post_call_transcript_audit_escalates_unapproved_spoken_agent_turn(tmp_p
         now=lambda: T0,
         mailer=mailer,
     )
-    visits = VisitCalls(svc, env={"TRUST_AI_WEBHOOK_SECRET": SECRET}, dialler=DriftDial(), trust_ai=FakeTrustAI(to_context(raw_ctx)), background=False)
+    visits = VisitCalls(svc, env={"TRUST_AI_WEBHOOK_SECRET": SECRET, "GATE0_ADVISORY_FPO_WAIT": "0"}, dialler=DriftDial(), trust_ai=FakeTrustAI(to_context(raw_ctx)), background=False)
     body, sig = event(
         event_id="EV-POST-AUDIT",
         type="prescription_approved",
@@ -507,4 +508,5 @@ def test_post_call_transcript_audit_escalates_unapproved_spoken_agent_turn(tmp_p
     assert esc_case["assigned_owner"] == "Chetan Dabke"
     assert esc_case["escalation_detail"]["post_call_audit"] is True
     assert "PHI" in esc_case["escalation_detail"]["rule_ids"]
-    assert len(mailer.sent) == 1
+    esc_mails = [m for m in mailer.sent if "ESC-EV-POST-AUDIT" in m[1]]
+    assert len(esc_mails) == 1

@@ -52,6 +52,7 @@ from .messages import (KIND_CALLBACK_MISSED, KIND_CALLBACK_WEATHER, KIND_MISSED,
 from .script import format_now, weather_variables
 
 CALL_FROM, CALL_TO = dtime(5, 0), dtime(22, 0)   # callbacks only inside these hours (IST), set by the team on 5 Nov
+IDENTITY_CHECK_CALLS = 3  # 'Am I speaking with ...' on the first 3 answered calls only (user, 8 Dec 2026)
 GRACE_MINUTES = 30        # a callback not placed within this long after its time is marked missed, not called late
 MAX_RELATIVE_MINUTES = 12 * 60
 NETWORK_DROP = "network_drop"   # set by the Sarvam adapter when a connected call was cut by the network
@@ -262,6 +263,11 @@ class DashboardService:
         except OperationalError:
             pass
         self.settings = Settings.from_env()
+        # changed on the Settings page (app_settings.py); these are the values when nobody has
+        self.call_from, self.call_to, self.daily_time, self.retry_gaps = CALL_FROM, CALL_TO, DAILY_RUN_TIME, RETRY_GAPS_MIN
+        self.message_channel, self.app_settings = "whatsapp_email", None
+        self.tick_jobs: list = []                          # more due work run on every tick (visit call retries, ACK-79)
+        self._cancelled: set = set()                       # (farmer, day) taken out of a running send by a person
         self.dialler, self.note = (dialler, note) if dialler else make_dialler(env)
         self.mailer = mailer or make_mailer(env)
         self._sim_dialler = MockDialler()                 # demo (test) farmers: their calls are always simulated
@@ -269,6 +275,14 @@ class DashboardService:
         self.translator = translator if translator is not None else make_translator(env)
         # testing: every farmer's message goes to this one address (as if it were that farmer's), with the farmer named in the subject
         self.mail_test_to = _clean_email((env if env is not None else os.environ).get("GATE0_MAIL_TEST_TO", ""))
+        # ask 'am I speaking with ...' only on a farmer's first calls (user, 8 Dec 2026). Sent to the weather agent only
+        # once it declares identity_check and call_topic (SARVAM_WEATHER_IDENTITY=on); the count is shared with visit calls
+        _e = env if env is not None else os.environ
+        self.weather_identity = str(_e.get("SARVAM_WEATHER_IDENTITY") or "").strip().lower() in ("1", "on", "true", "yes")
+        try:
+            self.identity_calls = max(0, int(str(_e.get("GATE0_IDENTITY_CHECK_CALLS") or IDENTITY_CHECK_CALLS).strip()))
+        except ValueError:
+            self.identity_calls = IDENTITY_CHECK_CALLS
         # ACK-71: the message goes by WhatsApp first (MSG91), email if WhatsApp is off or fails. Testing: one number for all
         self.whatsapp = whatsapp if whatsapp is not None else make_whatsapp(env)
         try:
@@ -293,6 +307,8 @@ class DashboardService:
         self._ports_pool: queue.LifoQueue = queue.LifoQueue()
         self._ports_made = 0
         self._pool_lock = threading.Lock()
+        from .app_settings import AppSettings
+        self.app_settings = AppSettings(self)
         self.draining = False                   # set when the host asks the process to stop: finish the calls, start no new one
 
     def _make_ports(self) -> Ports:
@@ -366,7 +382,8 @@ class DashboardService:
         return self.status()
 
     def status(self) -> dict:
-        return {"enabled": self.auto_dispatch_enabled(), "scheduledTime": "09:00 AM IST", "cronSchedule": "0 9 * * *",
+        return {"enabled": self.auto_dispatch_enabled(), "scheduledTime": f"{self.daily_time:%I:%M %p} IST",
+                "cronSchedule": f"{self.daily_time.minute} {self.daily_time.hour} * * *",
                 "lastRun": self._get_setting("last_auto_run") or None, "systemStatus": "Operational",
                 "running": self.running, "callMode": self.dialler.mode, "live": self.dialler.live,
                 "sarvamLive": self.dialler.live,
@@ -385,6 +402,8 @@ class DashboardService:
             self.db.execute("INSERT INTO dash_alerts(at, kind, farmer_id, text) VALUES(?,?,?,?)",
                             (self._now().isoformat(timespec="seconds"), kind, fid, text))
             self.db.commit()
+        if self.app_settings is not None:
+            self.app_settings.alerted(kind, fid, text)
 
     def alerts(self, limit: int = 50) -> list[dict]:
         with self.lock:
@@ -614,7 +633,8 @@ class DashboardService:
         return next(f for f in self.farmers() if f["farmer_id"] == fid)
 
     _FARMER_TABLES = ("dash_results", "dash_callbacks", "dash_stops", "dash_declines", "dash_tests", "dash_paused", "dash_alerts",
-                      "dash_retries", "dash_live", "dash_incoming", "dash_inbound", "dash_messages", "attempts", "day_results")
+                      "dash_retries", "dash_live", "dash_incoming", "dash_inbound", "dash_messages", "attempts", "day_results",
+                      "escalation_notices")
 
     def delete_farmer(self, fid: str) -> dict:
         """Permanently removes one farmer and everything kept about them: results, call history and transcripts, callbacks,
@@ -806,7 +826,31 @@ class DashboardService:
 
     def _variables(self, farmer: FarmerContext, w) -> dict:
         # only variables the agent declares (Sarvam returns 422 otherwise); now_text lets it confirm callback days
-        return weather_variables(farmer, w, format_now(self._now()))
+        v = weather_variables(farmer, w, format_now(self._now()))
+        if self.weather_identity:
+            v.update(identity_check="yes" if self.confirmed_calls(farmer.farmer_id) < self.identity_calls else "no",
+                     call_topic=f"today's weather for {w.place_name}")
+        return v
+
+    def confirmed_calls(self, fid: str, exclude_event: str = "") -> int:
+        """How many earlier calls of any kind (weather, visit, advisory, products ready) the farmer answered and took
+        part in: the person on this number has been the farmer that many times. Unanswered calls, a wrong person or
+        silence do not count."""
+        n = 0
+        with self.lock:
+            try:
+                n += self.db.execute("SELECT COUNT(*) FROM dash_results WHERE farmer_id=? AND "
+                                     "LOWER(COALESCE(understood_weather,'')) IN ('yes','no')", (fid,)).fetchone()[0]
+            except Exception:
+                pass
+            try:
+                n += self.db.execute(
+                    "SELECT COUNT(*) FROM visit_calls WHERE farmer_id=? AND event_id<>? AND status='completed' "
+                    "AND (LOWER(COALESCE(acknowledged,'')) IN ('yes','no') OR outcome='Completed')",
+                    (fid, exclude_event)).fetchone()[0]
+            except Exception:
+                pass                                        # no visit calls table yet: nothing to add
+        return n
 
     def fire_one(self, fid: str, day: date, kind: str = "daily", ports: Ports | None = None) -> str:
         case_id = f"{fid}-{day.isoformat()}"
@@ -956,7 +1000,9 @@ class DashboardService:
                        res: ProviderCallResult, out: dict, at: datetime | None = None, weather: dict | None = None) -> None:
         """Keeps the latest attempt's result for the dashboard, then plans a callback or a retry if one is due.
         at: when the call ended, if that is not now (a result recovered after an interruption); times such as 'in 5
-        minutes' and the next retry are counted from it."""
+        minutes' and the next retry are counted from it. Kept in IST: Sarvam reports UTC, and a UTC retry time was shown
+        5 and a half hours early and dialled at once, because due times are compared as text (11 Dec 2026)."""
+        at = at.astimezone(IST) if at is not None else None
         case_id = f"{fid}-{day.isoformat()}"
         if weather is None:
             weather = ({"temp_min": w.temp_min_c, "temp_max": w.temp_max_c, "wind": w.wind_kmh, "rain": w.rain_chance_pct,
@@ -1185,7 +1231,7 @@ class DashboardService:
         else:
             if error == NETWORK_DROP or status in (AttemptStatus.NO_ANSWER, AttemptStatus.BUSY) or (
                     status is AttemptStatus.ANSWERED and understood in ("no", "unclear", "no_response")):
-                gaps = RETRY_GAPS_MIN          # not picked up, rejected, busy, silent, or heard but never confirmed
+                gaps = self.retry_gaps         # not picked up, rejected, busy, silent, or heard but never confirmed
             elif status is AttemptStatus.FAILED:
                 gaps = FAILURE_RETRY_GAPS_MIN
             else:
@@ -1194,13 +1240,61 @@ class DashboardService:
                 return False
             minutes = gaps[counted - 1]
         due = (at or self._now()) + timedelta(minutes=minutes)
-        if due.date() != day or not (CALL_FROM <= due.timetz().replace(tzinfo=None) <= CALL_TO):
+        if due.date() != day or not (self.call_from <= due.timetz().replace(tzinfo=None) <= self.call_to):
             return False                       # a retry never runs after the calling window or on another day
         with self.lock:
             self.db.execute("INSERT OR REPLACE INTO dash_retries VALUES(?,?,?,?,?,?)", (
                 fid, day.isoformat(), total + 1, due.isoformat(timespec="seconds"), "pending", ""))
             self.db.commit()
         return True
+
+    # -- cancelling calls that are waiting (user, 7 Dec 2026) ----------------------------------------------------------------
+    def cancel_queued(self, fid: str, day: date | str, by: str = "", reason: str = "") -> list[str]:
+        """Takes one farmer's waiting weather call out of the queue: a retry still to come, or their place in a send that
+        is running. A call already on the phone is not stopped. Booked callbacks have their own cancel (ACK-76).
+        Returns what was cancelled; ValueError when nothing of this farmer's is waiting."""
+        day_iso = day.isoformat() if isinstance(day, date) else str(day)
+        note = f"cancelled by {by or 'the team'}" + (f": {reason}" if reason else "")
+        done = []
+        with self.lock:
+            n = self.db.execute("UPDATE dash_retries SET status='cancelled', note=? WHERE farmer_id=? AND call_date=? "
+                                "AND status='pending'", (note[:200], fid, day_iso)).rowcount
+            self.db.commit()
+            queued = self.db.execute("SELECT 1 FROM dash_live WHERE farmer_id=? AND call_date=? AND kind='daily' "
+                                     "AND state='queued'", (fid, day_iso)).fetchone() if self.running else None
+        if n:
+            done.append("retry")
+            try:
+                self.state_store.transition(f"{fid}-{day_iso}", CallState.NO_ANSWER, reason=f"retry_{note}"[:200],
+                                            actor_id=by or "system", actor_role="ops_manager", event_source="cancel",
+                                            updates={"pending_retry_at": ""})
+            except Exception:
+                pass                                       # the call state is shown as it was; the retry no longer runs
+            self._finalize_outcome(fid, day_iso)
+        if queued:
+            self._cancelled.add((fid, day_iso))
+            self._live_clear(fid)
+            self._save(fid, date.fromisoformat(day_iso), status="skipped", note=note[:120], mode=self.dialler.mode,
+                       outcome=CallOutcome.UNRESOLVED.value)
+            done.append("queued call")
+        if not done:
+            raise ValueError("nothing of this farmer's is waiting in the queue")
+        return done
+
+    def cancel_all_queued(self, by: str = "", reason: str = "") -> int:
+        """Every weather call waiting today: pending retries and the farmers not yet called in a running send."""
+        with self.lock:
+            rows = {(f, d) for f, d in self.db.execute("SELECT farmer_id, call_date FROM dash_retries WHERE status='pending'")}
+            if self.running:
+                rows |= {(f, d) for f, d in self.db.execute("SELECT farmer_id, call_date FROM dash_live WHERE kind='daily' "
+                                                            "AND state='queued'")}
+        count = 0
+        for fid, day in sorted(rows):
+            try:
+                count += len(self.cancel_queued(fid, day, by, reason))
+            except ValueError:
+                pass
+        return count
 
     def _retry_update(self, fid: str, day: str, attempt_no: int, status: str, note: str = "") -> None:
         with self.lock:
@@ -1344,6 +1438,9 @@ class DashboardService:
             def work(fid: str) -> str | None:               # every farmer is called at the same time
                 if self.draining:                           # stopping: the rest stay In Queue and are reported after the restart
                     return None
+                if (fid, day.isoformat()) in self._cancelled:   # taken out of the queue by a person: never dialled
+                    self._live_clear(fid)
+                    return "cancelled"
                 try:
                     return self.fire_one(fid, day)
                 except Exception as exc:                    # one farmer never stops the others
@@ -1586,8 +1683,9 @@ class DashboardService:
         if due is None:
             return
         due_iso = due.isoformat(timespec="seconds")
-        in_hours = CALL_FROM <= due.timetz().replace(tzinfo=None) <= CALL_TO
-        status, note = ("pending", "") if in_hours else ("skipped", "outside calling hours (5:00 to 22:00 IST)")
+        in_hours = self.call_from <= due.timetz().replace(tzinfo=None) <= self.call_to
+        outside = f"outside calling hours ({self.call_from.hour}:{self.call_from:%M} to {self.call_to:%H:%M} IST)"
+        status, note = ("pending", "") if in_hours else ("skipped", outside)
         cb_state = CallState.SCHEDULED if in_hours else CallState.CLOSED
         with self.lock:
             inserted = self.db.execute(
@@ -1611,7 +1709,7 @@ class DashboardService:
             )
             if not in_hours:
                 self.state_store.transition(
-                    cb_id, CallState.CLOSED, reason="precheck_skipped: outside calling hours (5:00 to 22:00 IST)",
+                    cb_id, CallState.CLOSED, reason=f"precheck_skipped: {outside}",
                     actor_id="system", actor_role="scheduler", event_source="callback_scheduler",
                 )
 
@@ -2060,14 +2158,17 @@ class DashboardService:
             with self.lock:
                 ids = fids if fids is not None else [r[0] for r in self.db.execute("SELECT farmer_id FROM dash_farmers ORDER BY farmer_id")]
             entries: list[dict] = []
+            line = getattr(self, "advisory_line", None)     # ACK-114: the advisory agent answers the line
             for fid in ids:
                 state, text = self._caller_state(fid, day)
+                rx = line.advisory_for(fid) if line is not None and state not in ("unregistered", "stopped") else ""
+                key = f"{state}|rx:{rx}" if rx else state    # a new advisory changes what the caller should hear
                 with self.lock:
                     prev = self.db.execute("SELECT context, status FROM dash_inbound WHERE farmer_id=? AND call_date=?",
                                            (fid, day.isoformat())).fetchone()
                     r = self.db.execute("SELECT name,phone,language,village,district,lat,lon FROM dash_farmers WHERE farmer_id=?",
                                         (fid,)).fetchone()
-                if not r or not r[1] or (prev and prev[0] == state and prev[1] != "failed" and not force):
+                if not r or not r[1] or (prev and prev[0] == key and prev[1] != "failed" and not force):
                     continue
                 blank = {"farmer_name": "", "place_name": "", "temp_min_c": "", "temp_max_c": "", "wind_kmh": "",
                          "rain_chance_pct": "", "humidity_pct": "", "callback_context": ""}
@@ -2091,9 +2192,19 @@ class DashboardService:
                                       "humidity_pct": str(weather.get("humidity", "")), "callback_context": text + " They are now calling us."})
                 elif state == "stopped":
                     variables.update({"farmer_name": r[0], "callback_context": text + " They are now calling us."})
+                if line is not None:                        # the advisory agent's columns, blank without an advisory
+                    extra, rx = line.inbound_entry(fid) if rx else (line.blank_entry(), "")
+                    name = variables.get("farmer_name", "")
+                    variables.update(extra)
+                    variables["farmer_name"] = name or extra.get("farmer_name", "") if state != "unregistered" else ""
+                    if state == "completed":                # already given today: no figures for the agent to repeat
+                        variables.update({k: "" for k in ("temp_min_c", "temp_max_c", "wind_kmh", "rain_chance_pct",
+                                                          "humidity_pct")})
+                    key = f"{state}|rx:{rx}" if rx else state
                 lang_name = _LANG_NAMES[Language(r[2])]
-                entries.append({"fid": fid, "state": state, "phone": r[1], "language_name": lang_name, "variables": variables,
-                                "opening": inbound_opening(state, lang_name, variables.get("farmer_name", ""))})
+                entries.append({"fid": fid, "state": key, "phone": r[1], "language_name": lang_name, "variables": variables,
+                                "opening": inbound_opening(state, lang_name, variables.get("farmer_name", ""),
+                                                           general=line is not None)})
             if not entries:
                 return 0
             status, note = "waiting", ""
@@ -2197,23 +2308,28 @@ class DashboardService:
                 who = waiting_by_key.get(key, [])
                 if len(who) == 1:
                     try:
-                        if self._apply_inbound_call(ports, who[0][0], who[0][1], day, res, ended):
+                        line = getattr(self, "advisory_line", None)
+                        out = self._outputs(res) if line is not None else None
+                        if self._apply_inbound_call(ports, who[0][0], who[0][1], day, res, ended, out=out):
                             brought += 1
+                        if line is not None:                # ACK-114: the advisory part of the call
+                            line.on_inbound(who[0][0], who[0][1], res, out or {}, ended)
                         self._log_incoming(res, day, ended, last4, who[0][0], "answered",
                                            "Answered by the agent; today's weather was already given, so the day's result is unchanged"
-                                           if who[0][1] == "completed" else "Answered by the agent")
+                                           if who[0][1].split("|")[0] == "completed" else "Answered by the agent")
                     except Exception:                       # one farmer's problem never blocks the others
                         continue
                 else:
                     known_fids = all_by_key.get(key, [])
                     if len(known_fids) == 1:
                         fid, registered = known_fids[0]
-                        outcome, note = (("not_registered", "This farmer is inactive or has not given consent: the agent ends the call")
+                        outcome, note = (("not_registered", "This farmer is inactive or has not given consent: no details were given")
                                          if not registered else ("answered", "Answered by the agent (the line had no details for this farmer)"))
                     elif len(known_fids) > 1:
                         fid, outcome, note = "", "shared_number", "A number two farmers share: not matched to either"
                     else:
-                        fid, outcome, note = "", "unknown_number", "Not a registered farmer: the agent ends the call"
+                        fid, outcome, note = "", "unknown_number", "Not a registered farmer: the agent offered to register them (GR-01)"
+                    note = self._unplaced_call(fid if outcome == "answered" else "", outcome, note, last4, res, ended)
                     self._log_incoming(res, day, ended, last4, fid, outcome, note)
                 known.add(res.provider_call_id)
         except Exception as exc:                            # the dashboard shows this, so a failing look is not silent
@@ -2224,6 +2340,28 @@ class DashboardService:
         except Exception:
             pass
         return brought
+
+    def _unplaced_call(self, fid: str, outcome: str, note: str, last4: str, res: ProviderCallResult, ended: datetime) -> str:
+        """ACK-114: a call the roster did not know. What the caller asked must still reach a person: a registered farmer's
+        call is handled like any incoming call, and an unknown caller's request is kept in the note and the team is told.
+        Returns the note for the call log; never raises."""
+        line = getattr(self, "advisory_line", None)
+        if line is None:
+            return note
+        try:
+            out = self._outputs(res)
+            if fid:
+                line.on_inbound(fid, "", res, out, ended)
+                return note
+            if outcome == "not_registered":
+                return note
+            said = scrub(str(out.get("farmer_issue") or out.get("call_summary") or "").strip())[:300]
+            if not said:
+                return note
+            self._alert("incoming_unknown", "", f"Incoming call from a number ending {last4 or 'unknown'}: {said}")
+            return f"{note}. The caller said: {said}"
+        except Exception:
+            return note
 
     def _log_incoming(self, res: ProviderCallResult, day: date, ended: datetime, last4: str, fid: str, outcome: str, note: str) -> None:
         """One row per call to the inbound line (the dashboard's incoming calls); never raises."""
@@ -2266,11 +2404,12 @@ class DashboardService:
         return out
 
     def _apply_inbound_call(self, ports: Ports, fid: str, context: str, day: date, res: ProviderCallResult,
-                            ended: datetime) -> int:
+                            ended: datetime, out: dict | None = None) -> int:
         farmer = ports.farmers.get_context(fid)
         if farmer is None:
             return 0
-        out = self._outputs(res)
+        context = context.split("|")[0]                     # "completed|rx:EV-..": the advisory part is not the weather's
+        out = out if out is not None else self._outputs(res)
         weather = self._saved_weather(fid, day.isoformat())
         if not has_full_weather(weather):                   # rang before today's own call: the weather is not saved yet, and the email needs it
             try:
@@ -2393,11 +2532,16 @@ class DashboardService:
                 return "not sent: farmer not callable"
             if self._simulated(fid):
                 return "not sent: demo farmer (simulated calls, no messages)"
+            if self.message_channel == "off":
+                return "not sent: messages are switched off in Settings"
             rk = record_kind or kind                       # the key a message is recorded under (a test call has its own)
-            whatsapp_on = bool(getattr(self.whatsapp, "live", False))
+            whatsapp_on = self._whatsapp_on()
             if rk.startswith("test:") and not self.mail_test_to and not (whatsapp_on and self.whatsapp_test_to):
                 return "not sent: a test call only messages the test address or number"
             name, village, district, email = r[0], r[2], r[3], r[4] or ""
+            no_email = self.message_channel == "whatsapp"
+            if no_email and not whatsapp_on:
+                return "not sent: WhatsApp is not set up"
             # a test call never messages the farmer: only the test number (or the test email below)
             wa_to = self.whatsapp_test_to or ("" if rk.startswith("test:") else (r[7] or "")) if whatsapp_on else ""
             weather = weather or self._saved_weather(fid, day.isoformat())
@@ -2410,6 +2554,8 @@ class DashboardService:
                 return "not sent: already sent"
             status, note, channel = "sent", "", "email"
             test_to = self.mail_test_to
+            if no_email:
+                email = test_to = ""
             wa_failed = ""
             if wa_to and has_full_weather(weather):
                 channel = "whatsapp"
@@ -2447,35 +2593,82 @@ class DashboardService:
         except Exception as exc:
             return f"error: {type(exc).__name__}"
 
-    def send_whatsapp_once(self, fid: str, day: str, record_kind: str, kind: str, values: list[str], phone: str) -> str:
-        """One WhatsApp for a Trust AI call (visit acknowledgement or advisory), recorded in the message log under
-        record_kind so it is never sent twice. To the test number while testing. Never raises; returns what happened."""
+    def _whatsapp_on(self) -> bool:
+        return bool(getattr(self.whatsapp, "live", False)) and self.message_channel != "email"
+
+    def send_whatsapp_once(self, fid: str, day: str, record_kind: str, kind: str, values: list[str], phone: str,
+                           email: tuple[str, str, str] | None = None, test_mode: bool = False) -> str:
+        """One written message for a Trust AI call (visit acknowledgement, advisory or products ready), recorded in the
+        message log under record_kind so it is never sent twice. WhatsApp first when it is set up; otherwise, or when it
+        fails, the email (subject, text, html) until SMS is set up (ACK-118): to the test address while testing, else the
+        farmer's email in the farmer tables. test_mode (a test phone is set): never the farmer's own address.
+        Never raises; returns what happened."""
         try:
-            if not getattr(self.whatsapp, "live", False):
-                return "not sent: WhatsApp is not set up"
-            to = self.whatsapp_test_to or phone
-            if not to:
-                return "not sent: no phone number"
+            if self.message_channel == "off":
+                return "not sent: messages are switched off in Settings"
+            whatsapp_on = self._whatsapp_on()
+            if self.message_channel == "whatsapp":
+                email = None
+            wa_to = (self.whatsapp_test_to or phone) if whatsapp_on else ""
+            if not wa_to and email is None:
+                return "not sent: WhatsApp is not set up" if not whatsapp_on else "not sent: no phone number"
             now = self._now().isoformat(timespec="seconds")
             with self.lock:
                 claimed = self.db.execute("INSERT OR IGNORE INTO dash_messages(farmer_id, call_date, kind, channel, status, note, at) "
-                                          "VALUES(?,?,?,?,?,?,?)", (fid, day, record_kind, "whatsapp", "sending", "", now)).rowcount
+                                          "VALUES(?,?,?,?,?,?,?)", (fid, day, record_kind, "whatsapp" if wa_to else "email",
+                                                                    "sending", "", now)).rowcount
                 self.db.commit()
             if claimed != 1:
                 return "not sent: already sent"
-            status, note = "sent", ""
-            try:
-                self.whatsapp.send(to, kind, values)
-            except Exception as exc:                        # never the number: type, HTTP code and MSG91's error only
-                status, note = "failed", _error_detail(exc)
-                self._alert("message_failed", fid, f"The {kind.replace('_', ' ')} WhatsApp could not be sent ({note}).")
+            status, note, channel, wa_failed = "sent", "", "whatsapp" if wa_to else "email", ""
+            if wa_to:
+                try:
+                    self.whatsapp.send(wa_to, kind, values)
+                except Exception as exc:                    # never the number: type, HTTP code and MSG91's error only
+                    wa_failed = _error_detail(exc)
+            if wa_to and not wa_failed:
+                pass                                        # delivered to MSG91; email not needed
+            elif email is None:
+                status, note = "failed", wa_failed
+            else:
+                if wa_failed:
+                    channel, note = "whatsapp, then email", f"WhatsApp: {wa_failed}"
+                status, extra = self._email_once(fid, email, test_mode)
+                note = "; ".join(x for x in (note, extra) if x)
+            if status == "failed":
+                self._alert("message_failed", fid, f"The {kind.replace('_', ' ')} message could not be sent ({note}).")
             with self.lock:
-                self.db.execute("UPDATE dash_messages SET status=?, note=?, at=? WHERE farmer_id=? AND call_date=? AND kind=?",
-                                (status, note, self._now().isoformat(timespec="seconds"), fid, day, record_kind))
+                self.db.execute("UPDATE dash_messages SET status=?, note=?, channel=?, at=? WHERE farmer_id=? AND call_date=? AND kind=?",
+                                (status, note, channel, self._now().isoformat(timespec="seconds"), fid, day, record_kind))
                 self.db.commit()
             return status
         except Exception as exc:
             return f"error: {type(exc).__name__}"
+
+    def _email_once(self, fid: str, email: tuple[str, str, str], test_mode: bool) -> tuple[str, str]:
+        """Sends one Trust AI call email; returns (status, note). Never the address in the note."""
+        subject, body, html = email
+        test_to = self.mail_test_to
+        to = test_to
+        if not to:
+            if test_mode:
+                return "skipped", "test mode: set GATE0_MAIL_TEST_TO to receive the email (the farmer is never emailed in a test)"
+            with self.lock:
+                r = self.db.execute("SELECT email FROM dash_farmers WHERE farmer_id=?", (fid,)).fetchone()
+            to = _clean_email((r[0] if r else "") or "")
+            if not to:
+                return "skipped", "no email address for this farmer"
+        if test_to:
+            with self.lock:
+                r = self.db.execute("SELECT name FROM dash_farmers WHERE farmer_id=?", (fid,)).fetchone()
+            subject = f"[Test: {(r[0] if r else '') or fid}, {fid}] {subject}"
+        try:
+            self.mailer.send(to, subject, body, html)
+        except MailNotConfigured:
+            return "skipped", "email is not set up (no GATE0_RESEND_API_KEY and no GATE0_SMTP_HOST)"
+        except Exception as exc:                            # type and code only: an error text could quote the address
+            return "failed", _error_detail(exc)
+        return "sent", ""
 
     def mail_status(self) -> dict:
         """How email is set up, for System Status (never the key, never a full address)."""
@@ -2597,14 +2790,19 @@ class DashboardService:
         self.sync_inbound()
         self.run_due_callbacks()
         self.run_due_retries()
+        for job in list(self.tick_jobs):
+            try:
+                job()
+            except Exception:
+                pass                                       # one job's problem never stops the pass
         now = self._now()
-        if (self.auto_dispatch_enabled() and now.time() >= DAILY_RUN_TIME
+        if (self.auto_dispatch_enabled() and now.time() >= self.daily_time
                 and self._get_setting("last_auto_run_date") != now.date().isoformat() and not self.running):
             self._set_setting("last_auto_run_date", now.date().isoformat())
             self._set_setting("last_auto_run", now.isoformat(timespec="seconds"))
-            if now.time() > CALL_TO:                       # backend was down all day: too late to call anyone
+            if now.time() > self.call_to:                  # backend was down all day: too late to call anyone
                 self._alert("run_skipped", "",
-                            f"Today's calls were skipped: the backend was not running until after {CALL_TO:%H:%M}.")
+                            f"Today's calls were skipped: the backend was not running until after {self.call_to:%H:%M}.")
             else:
                 self.start_fire(now.date())
 
@@ -2838,6 +3036,9 @@ class DashboardService:
                                   "WHERE status IN ('pending','calling')").fetchall()
             sms_rows = self.db.execute("SELECT farmer_id, call_date, COUNT(*) FROM dash_messages WHERE status='sent' "
                                        "AND channel='sms' GROUP BY farmer_id, call_date").fetchall()
+            sent_rows = self.db.execute("SELECT farmer_id, call_date, channel FROM dash_messages WHERE status='sent' "
+                                        "AND kind NOT LIKE '%:%' ORDER BY at").fetchall()
+        sent_by = {(fid, day): ch for fid, day, ch in sent_rows}     # the weather message actually sent, and how
         retry_due = {(fid, day): due for fid, day, due in rts}
         sms_sent = {(fid, day): n for fid, day, n in sms_rows}        # SMS cost money; email does not, so only SMS is counted
         all_attempts = self._all_attempts()
@@ -2875,7 +3076,7 @@ class DashboardService:
                 "callback_status": cb[1] if cb else None, "callback_requested_text": cb_text or "",
                 "summary": summary or "", "understood_weather": understood or "", "stop_calls_requested": stop or "",
                 "transcript": json.loads(transcript) if transcript else [], "attempts_log": attempts,
-                "call_mode": mode or "", "attempt_id": attempt_id or "", "messages_sent": sms_sent.get((fid, day), 0),
+                "call_mode": mode or "", "attempt_id": attempt_id or "", "messages_sent": sms_sent.get((fid, day), 0), "message_sent": sent_by.get((fid, day), ""),
                 "outcome": "" if retry_at is not None else (stored_outcome or ""),
                 "direction": "incoming" if attempts and attempts[-1].get("incoming") else "outgoing",
                 "has_inbound_callback": any(a.get("incoming") for a in attempts), "is_today": day == self._now().date().isoformat()})

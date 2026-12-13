@@ -9,7 +9,7 @@
           --amber:#b46a12; --amber-l:#fff4e3; --red:#b4442e; --red-l:#fbeae6; --blue:#2c6fb4; --blue-l:#e8f0fa; }
   * { box-sizing: border-box; }
   body { margin:0; font:14px/1.45 "Segoe UI", system-ui, sans-serif; color:var(--ink); background:var(--bg); }
-  header { background:var(--green); color:#fff; padding:12px 20px; display:flex; align-items:center; gap:12px; }
+  header { background:var(--green); color:#fff; padding:12px 20px; display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
   header h1 { font-size:17px; margin:0; font-weight:650; }
   header .tag { font-size:11px; background:rgba(255,255,255,.18); padding:2px 8px; border-radius:99px; letter-spacing:.4px; }
   main { display:grid; grid-template-columns: 280px 1fr; gap:16px; padding:16px 20px; max-width:1400px; margin:0 auto; }
@@ -66,6 +66,15 @@
   .own .fields label { display:grid; gap:3px; font-size:12px; color:var(--muted); }
   .toolbar { display:flex; gap:8px; align-items:center; margin-left:auto; }
   .mode { font-size:12px; padding:3px 10px; border-radius:99px; background:rgba(255,255,255,.18); }
+  .pre label { display:grid; gap:3px; font-size:12px; color:var(--muted); margin-bottom:10px; }
+  .pre label.tick { display:flex; gap:7px; align-items:center; color:var(--ink); font-size:13px; }
+  .pre .cols { display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:0 14px; }
+  .pre .say { background:var(--green-l); border-radius:9px; padding:10px 12px; font-size:13px; white-space:pre-wrap; margin-bottom:10px; }
+  .pre .chat { display:grid; gap:6px; padding:6px 0; }
+  .pre .chat div { max-width:75%; padding:6px 10px; border-radius:9px; background:var(--bg); font-size:13px; }
+  .pre .chat div.out { background:var(--green-l); justify-self:end; }
+  .pre .scroll { overflow-x:auto; }
+  .pre td button.ghost { padding:3px 8px; font-size:12px; margin:0 4px 4px 0; }
   .mode.real { background:#ffd9a8; color:#5a3300; font-weight:600; }
   .casebox { border:1px solid var(--line); border-radius:9px; padding:11px 13px; margin-top:10px; background:#fff; }
   .casehead { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
@@ -92,7 +101,7 @@
 </style>
 </head>
 <body>
-<header><h1>Trust AI</h1><span class="tag">MOCK · DEMO DATA</span><span id="mode" class="mode" style="margin-left:auto"></span><span style="font-size:12px;opacity:.85">Stand-in for the real Trust AI, not the final product.</span></header>
+<header><a id="back" href="/" hidden style="color:#fff;text-decoration:none;font-weight:600;white-space:nowrap">&larr; Agrythm Connect</a><h1>Trust AI</h1><span class="tag">MOCK · DEMO DATA</span><button class="ghost" id="fpotoggle" style="margin-left:12px">FPO page</button><button class="ghost" id="pretoggle">Pre-onboarding</button><span id="mode" class="mode" style="margin-left:auto"></span><span style="font-size:12px;opacity:.85">Stand-in for the real Trust AI, not the final product.</span></header>
 <main>
   <nav class="list">
     <div class="listhead"><h2>Farmers</h2><button class="ghost" id="addtoggle">+ Add farmer</button></div>
@@ -119,13 +128,22 @@ const SCENARIO_LABEL = {completed: 'Completed (farmer understood)', no_answer: '
                         farmer_issue: 'Human Escalation (farmer reports a problem)', callback: 'Follow-up Required (asks for a callback)'};
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// On the live dashboard (/mock-trust-ai) the Agrythm Connect server answers, for someone signed in there; run by itself
+// (run_demo.py) this page's own server does.
+const HOSTED = location.pathname.startsWith('/mock-trust-ai');
+const session = () => { try { return sessionStorage.getItem('gate0_session_token') || ''; } catch { return ''; } };
 const api = async (path, body) => {
-  const headers = window.Panels ? window.Panels.getHeaders() : {};
-  if (body) headers['Content-Type'] = 'application/json';
-  const r = await fetch(path, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers });
+  const baseHeaders = window.Panels ? window.Panels.getHeaders() : {};
+  const headers = { ...baseHeaders, ...(body ? { 'Content-Type': 'application/json' } : {}), ...(HOSTED ? { Authorization: `Bearer ${session()}` } : {}) };
+  const r = await call(path, headers, body);
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
   return j;
+};
+const call = async (path, headers, body) => {
+  const r = await fetch((HOSTED ? '/api/mock-trust-ai' : '') + path, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers });
+  if (HOSTED && r.status === 401) { location.href = '/'; throw new Error('Please sign in to Agrythm Connect'); }
+  return r;
 };
 const LANG = { hi: 'Hindi', kn: 'Kannada', te: 'Telugu', en: 'English' };
 const when = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '');
@@ -135,8 +153,14 @@ const DELIVERY_CLASS = { delivered: 'ok', pending: 'info', failed: 'bad', 'not s
 let current = null, timer = null;
 window.resetSelection = () => { current = null; };
 
+if (HOSTED) $('#back').hidden = false;
+
 async function loadList() {
-  const list = await api('/api/farmers');
+  let list;
+  try { list = await api('/api/farmers'); } catch (e) {
+    $('#detail').innerHTML = `<div class="empty">Mock Trust AI is not available: ${esc(e.message)}</div>`;
+    return;
+  }
   const role = window.Panels ? window.Panels.getState().role : 'admin';
   $('#farmers').innerHTML = list.length ? list.map((f) => `
     <div class="farmer ${f.farmer_id === current ? 'on' : ''}" data-id="${esc(f.farmer_id)}">
@@ -153,7 +177,7 @@ async function loadList() {
 }
 
 async function show(id) {
-  current = id;
+  current = id; fpoView = false;
   document.querySelectorAll('.farmer').forEach((el) => el.classList.toggle('on', el.dataset.id === id));
   const f = await api(`/api/farmers/${encodeURIComponent(id)}`);
   const c = f.crop_cycle, farm = f.farm, loc = f.location;
@@ -189,9 +213,10 @@ async function show(id) {
         <input id="phone" placeholder="Mobile number (10 digits)" style="width:200px">
         <button class="ghost" id="savephone">Save phone</button>`}
       </div>
-      <textarea id="obs" placeholder="Observations (stay in Trust AI; not read out on the call)">${esc(obsInitial)}</textarea>
+      <textarea id="obs" placeholder="Observations from the visit (without them Agrythm Connect makes no acknowledgement call)">${esc(obsInitial)}</textarea>
       <div id="visitNotesSlot"></div>
-      <div class="row" style="margin-top:8px"><button id="visit">Visit done · call farmer</button><span id="visitmsg" class="msg"></span></div>
+      <div class="row" style="margin-top:8px"><button id="visit">Visit done</button><span id="visitmsg" class="msg"></span></div>
+      <div class="muted" style="font-size:12px;margin-top:4px">Agrythm Connect calls about 4 hours later (between 9:00 and 18:00) if there are observations, and skips the call if the advisory is approved before then.</div>
     </div>
     <div id="fpoBillSlot"></div>
     <div id="advisoryWrap">${advisoryCard(f)}</div>
@@ -228,7 +253,7 @@ async function show(id) {
   $('#addstep').onclick = () => $('#steps').insertAdjacentHTML('beforeend', stepRow({}));
   $('#saverx').onclick = saveAdvisory;
   $('#approverx').onclick = approveAdvisory;
-  $('#advisory').onclick = sendAdvisory;
+  if ($('#advisory')) $('#advisory').onclick = sendAdvisory;
   if ($('#remove')) $('#remove').onclick = removeFarmer;
   window._lastFarmer = f;
   if (window.FieldNotes) window.FieldNotes.renderForFarmer(f);
@@ -253,7 +278,7 @@ function advisoryCard(f) {
   return `<div class="visit" style="border-color:var(--blue)">
     <h3>Advisory → advisory call</h3>
     ${f.scenario ? `<p style="color:var(--ink);margin-bottom:6px"><b>Demo scenario: ${esc(f.scenario.title)}.</b> ${esc(f.scenario.observation)}</p>` : ''}
-    <p>Write the steps, <b>Approve</b>, then <b>Send advisory call</b>. Agrythm Connect reads out only an approved advisory, word for word. Any change makes it a new draft that must be approved again.</p>
+    <p>Write the steps, then <b>Approve</b>. Approving notifies any assigned FPO and sends the advisory to Agrythm Connect, which reads out only an approved advisory word for word. Any change makes it a new draft that must be approved again.</p>
     <div id="fieldNotesSlot"></div>
     <div id="advFpoNote" class="muted" style="display:none;font-size:12px;margin-bottom:6px">FPO view: read-only approved advisory details for fulfilment verification.</div>
     <div class="row" style="margin-bottom:6px"><span class="pill ${RX_CLASS[rx.status] || 'info'}">${esc(rx.status)}</span>
@@ -277,7 +302,6 @@ function advisoryCard(f) {
       <button class="ghost" id="addstep">+ Step</button><button class="ghost" id="saverx">Save draft</button>
       <input id="approver" value="${esc(f.team.agronomist)}" placeholder="Approved by" style="width:180px">
       <button id="approverx">Approve</button>
-      <button id="advisory" style="background:var(--blue)" ${rx.status === 'approved' ? '' : 'disabled title="Approve it first"'}>Send advisory call</button>
       <span id="advmsg" class="msg"></span></div>
   </div>`;
 }
@@ -331,7 +355,7 @@ const EVENT_LABEL ={ visit_completed: 'Visit done', prescription_approved: 'Advi
 function timeline(f) {
   const evIds = new Set((f.events || []).map((e) => e.event_id));
   const standalone = (f.outcomes || []).filter((o) => !evIds.has(o.event_id));
-  if (!f.events.length && !standalone.length) return '<span class="muted">Nothing yet. Press "Visit done · call farmer" or "Send advisory call".</span>';
+  if (!f.events.length && !standalone.length) return '<span class="muted">Nothing yet. Press "Visit done" or "Approve".</span>';
   const evHtml = (f.events || []).map((ev) => {
     const v = f.visits.find((x) => x.visit_id && x.visit_id === ev.visit_id);
     const o = f.outcomes.find((x) => x.event_id === ev.event_id);
@@ -346,7 +370,7 @@ function timeline(f) {
         ${o.summary ? `<div style="font-size:13px">${esc(o.summary)}</div>` : ''}
         ${o.farmer_issue ? `<div style="font-size:13px"><b>Farmer reported:</b> ${esc(o.farmer_issue)}</div>` : ''}
         ${o.next_action ? `<div class="muted" style="font-size:12px">Next: ${esc(o.next_action)}</div>` : ''}</div>`
-        : ev.delivery === 'delivered' ? '<div class="muted" style="margin-top:4px">Call in progress or waiting for its result…</div>' : ''}
+        : ev.delivery === 'delivered' ? '<div class="muted" style="margin-top:4px">Agrythm Connect has the event: the call is planned or in progress (see its Call Logs).</div>' : ''}
     </li>`; }).join('');
   const billCallHtml = standalone.map((o) => `<li>
     <b>${esc(EVENT_LABEL[o.call_type] || o.call_type || 'FPO bill call')}</b> <span class="muted">${esc(when(o.at))} · ${esc(o.event_id || '')}</span>
@@ -386,9 +410,12 @@ async function completeVisit() {
   const btn = $('#visit');
   btn.disabled = true;
   $('#visitmsg').textContent = 'Recording…';
+  const noObs = !$('#obs').value.trim();
   try {
     await api(`/api/farmers/${encodeURIComponent(current)}/visits`, { agronomist: $('#agro').value, observations: $('#obs').value });
-    $('#visitmsg').textContent = 'Visit recorded. Event sent to Agrythm Connect; the call result shows below when the call ends.';
+    $('#visitmsg').textContent = noObs
+      ? 'Visit recorded without observations: Agrythm Connect makes no acknowledgement call (nothing new to tell the farmer).'
+      : 'Visit recorded and sent to Agrythm Connect. It plans the call; the result shows below when the call ends.';
     setTimeout(refresh, 1200);
   } catch (e) { $('#visitmsg').textContent = e.message; btn.disabled = false; }
 }
@@ -701,13 +728,189 @@ async function resumeCalls(farmerId) {
   }
 }
 
-async function refresh() { await loadList(); if (current) show(current); }
+async function refresh() { await loadList(); if (current) await show(current); else if (fpoView) await showFpo(); }
+
+// ---- the FPO page (ACK-118): approved advisories, products ready -> Agrythm Connect calls the farmer with the bill ----
+let fpoView = false;
+async function showFpo() {
+  fpoView = true; current = null; clearTimeout(timer);
+  document.querySelectorAll('.farmer').forEach((el) => el.classList.remove('on'));
+  const orders = await api('/api/fpo/orders');
+  const today = new Date().toISOString().slice(0, 10);
+  $('#detail').innerHTML = `<div class="visit" style="border-color:var(--green)">
+    <h3>FPO · products for approved advisories</h3>
+    <p class="muted" style="font-size:13px">Each approved advisory appears here. Get the products ready, enter the bill and press <b>Products ready</b>: Agrythm Connect calls the farmer with the bill and asks when he will collect. If nothing is pressed by the next morning, Agrythm Connect calls the farmer anyway and asks whether he has the products.</p>
+    ${orders.length ? orders.map((o) => `
+      <div class="visit" style="margin-top:10px">
+        <b>${esc(o.farmer)}</b> <span class="muted">${esc(o.village)} · ${esc(o.crop)} · ${esc(o.prescription_id)} · told ${esc(when(o.notified_at))}</span>
+        <ul style="margin:6px 0 6px 18px">${(o.items || []).map((i) => `<li>${esc(i.product)} · ${esc(i.dose || '')}</li>`).join('')}</ul>
+        ${o.status === 'ready'
+          ? `<span class="pill ok">Ready · ₹${esc(o.bill_amount)} · ${esc(o.fulfilment)} · ${esc(o.ready_on)}</span> <span class="muted" style="font-size:12px">Sent to Agrythm Connect: the farmer gets the call.</span>`
+          : `<span class="pill warn">New: prepare the products</span>
+             <div class="row" style="margin-top:6px">
+               <input class="fpoamt" placeholder="Bill amount (₹)" style="width:150px">
+               <select class="fpohow"><option value="pickup">Pickup at FPO</option><option value="delivery">Delivery to farm</option></select>
+               <input class="fpodate" type="date" value="${today}">
+               <button class="fporeadybtn" data-rx="${esc(o.prescription_id)}">Products ready</button><span class="msg fpomsg"></span></div>`}
+      </div>`).join('') : '<p class="muted">No approved advisories yet. Approve one on the farmer page.</p>'}
+  </div>`;
+  document.querySelectorAll('.fporeadybtn').forEach((btn) => btn.onclick = async () => {
+    const box = btn.closest('.visit');
+    const msg = box.querySelector('.fpomsg');
+    btn.disabled = true; msg.textContent = 'Sending…';
+    try {
+      await api(`/api/fpo/orders/${encodeURIComponent(btn.dataset.rx)}/ready`, {
+        bill_amount: box.querySelector('.fpoamt').value, fulfilment: box.querySelector('.fpohow').value,
+        ready_on: box.querySelector('.fpodate').value });
+      await showFpo();
+    } catch (e) { msg.textContent = e.message; btn.disabled = false; }
+  });
+}
+
+// ---- Pre-onboarding: soil test messages on WhatsApp (gate0/backend/weathercall/preonboarding.py) ----
+const PRE = '/api/pre-onboarding';
+const PRE_CLASS = { 'Checked': 'ok', 'Waiting for check': 'warn', 'Replied': 'info', 'Message sent': 'info', 'Not delivered': 'bad', 'Stopped': 'bad', 'Not started': 'warn' };
+const PRE_KIND = { start: 'First message', day_1: 'Reminder, day 1', day_3: 'Reminder, day 3', day_before: 'Reminder, day before', last_day: 'Reminder, last day', overdue: 'After the last date', thanks: 'Thank you', ask: 'Asked for the report', clear: 'Asked for a clearer photo', values: 'Values noted', typed: 'Typed', by_hand: 'Reminder by hand' };
+const preKind = (k) => PRE_KIND[k] || PRE_KIND[k.startsWith('by_hand') ? 'by_hand' : k.split(/[_:]/)[0]] || k;
+const nice = (d) => new Date(d + 'T00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+const base64 = (file) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('the file could not be read')); r.readAsDataURL(file); });
+const preOpen = () => { fpoView = false; current = null; clearTimeout(timer); document.querySelectorAll('.farmer').forEach((el) => el.classList.remove('on')); };
+const preBanner = (live) => live ? '<span class="pill bad">Real WhatsApp messages</span>' : '<span class="pill warn">Simulated: no message is sent</span>';
+
+async function showPre() {
+  preOpen();
+  const o = await api(PRE);
+  const inDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); };
+  $('#detail').innerHTML = `<div class="pre">
+    <div class="title"><h2>Pre-onboarding · soil tests</h2>${preBanner(o.live)}</div>
+    ${o.live && !o.receiving ? '<p class="pill bad">Replies cannot be received yet: META_WA_APP_SECRET is not set.</p>' : ''}
+    <div class="visit"><h3>New batch</h3>
+      <p>Each farmer gets a private WhatsApp message. Reminders go on day 1, day 3, the day before and the last date, then once after it, only to farmers who have not sent a report. A report, or values typed as text, pauses the reminders until you mark it <b>Good</b> or <b>Not usable</b>.</p>
+      <form id="preform" autocomplete="off">
+        <div class="cols">
+          <label>Batch name<input name="name" maxlength="80" required placeholder="Soil test, Bidar meeting"></label>
+          <label>Reports due by<input name="deadline" type="date" required value="${inDays(7)}" min="${inDays(1)}"></label>
+          <label>Language, when the list gives none<select name="language">${Object.entries(o.languages).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
+        </div>
+        <label>Tests to get done<input name="tests" maxlength="300" required placeholder="pH, EC, organic carbon, nitrogen, phosphorus, potassium"></label>
+        <div class="cols">
+          <label>Farmer list, Excel or CSV (name, mobile, village, language)<input name="file" type="file" accept=".xlsx,.xlsm,.csv"></label>
+          <label>Or paste the numbers, one farmer on each line<textarea name="pasted" placeholder="Farmer name, mobile number"></textarea></label>
+        </div>
+        <div class="muted" style="font-size:12px;margin-bottom:3px">The first message</div>
+        <div class="say" id="presay"></div>
+        <label class="tick"><input type="checkbox" name="agreed"> These farmers agreed to get WhatsApp messages from Agrythm</label>
+        <div class="row"><button type="submit">Check the list</button><span class="msg" id="premsg"></span></div>
+        <div id="precheck"></div>
+      </form></div>
+    ${o.unknown ? `<p class="muted">${o.unknown} message(s) came from numbers that are in no batch.</p>` : ''}
+    ${o.batches.map((b) => `<div class="card" style="margin-bottom:10px"><div class="row"><b>${esc(b.name)}</b>
+      <span class="muted">${b.total} farmers · reports due ${esc(nice(b.deadline))}</span>${b.simulated ? '<span class="pill warn">simulated</span>' : ''}${b.status === 'stopped' ? '<span class="pill bad">stopped</span>' : ''}
+      ${Object.entries(b.counts).map(([k, n]) => `<span class="pill ${PRE_CLASS[k] || ''}">${esc(k)}: ${n}</span>`).join('')}
+      <button class="ghost preopen" data-id="${esc(b.batch_id)}" style="margin-left:auto">Open</button></div></div>`).join('')}
+  </div>`;
+  const form = $('#preform'), say = () => {
+    $('#presay').textContent = o.texts[form.language.value].replace('{{1}}', 'Ravi').replace('{{2}}', form.tests.value || '…')
+      .replace('{{3}}', form.deadline.value ? nice(form.deadline.value) : '…');
+  };
+  say();
+  form.oninput = () => { say(); $('#precheck').innerHTML = ''; };
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    $('#premsg').textContent = 'Reading the list…'; $('#precheck').innerHTML = '';
+    try {
+      const file = form.file.files[0];
+      const body = { name: form.name.value, tests: form.tests.value, deadline: form.deadline.value, language: form.language.value,
+        pasted: form.pasted.value, agreed: form.agreed.checked, file_name: file ? file.name : '', file: file ? await base64(file) : '' };
+      const p = await api(PRE + '/preview', body);
+      $('#premsg').textContent = '';
+      $('#precheck').innerHTML = `<div class="card" style="margin-top:12px"><h3>${p.farmers.length} farmers ready${p.problems.length ? `, ${p.problems.length} left out` : ''}</h3>
+        ${p.too_many ? '<p class="pill bad">At most 250 farmers in one batch: split the list.</p>' : ''}
+        ${p.problems.length ? `<ul style="margin:0 0 8px 18px;padding:0;color:var(--amber)">${p.problems.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+        <div class="scroll" style="max-height:220px;overflow-y:auto"><table><tr><th>Farmer</th><th>Mobile</th><th>Village</th><th>Language</th></tr>${p.farmers.map((f) => `<tr><td>${esc(f.name || '-')}</td><td>${esc(f.phone)}</td><td>${esc(f.village)}</td><td>${esc(f.language)}</td></tr>`).join('')}</table></div>
+        <div class="row" style="margin-top:10px"><button type="button" id="prestart" ${p.farmers.length && !p.too_many ? '' : 'disabled'}>${o.live ? `Send to ${p.farmers.length} farmers` : 'Start (simulated)'}</button><span class="msg" id="prestartmsg"></span></div></div>`;
+      $('#prestart').onclick = async () => {
+        if (o.live && !confirm(`Send a real WhatsApp message to ${p.farmers.length} farmers?`)) return;
+        $('#prestart').disabled = true; $('#prestartmsg').textContent = 'Starting…';
+        try { const r = await api(PRE, body); setTimeout(() => showBatch(r.batch_id), 900); }
+        catch (e) { $('#prestartmsg').textContent = e.message; $('#prestart').disabled = false; }
+      };
+    } catch (e) { $('#premsg').textContent = e.message; }
+  };
+  document.querySelectorAll('.preopen').forEach((el) => el.onclick = () => showBatch(el.dataset.id));
+}
+
+async function preFile(path, name) {
+  const r = await call(path, HOSTED ? { Authorization: `Bearer ${session()}` } : {});
+  if (!r.ok) return alert('The file could not be opened.');
+  const url = URL.createObjectURL(await r.blob()), a = document.createElement('a');
+  a.href = url;
+  if (name) a.download = name; else a.target = '_blank';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+async function showBatch(id) {
+  preOpen();
+  const b = await api(`${PRE}/${encodeURIComponent(id)}`);
+  const missing = b.members.filter((m) => ['Message sent', 'Replied'].includes(m.status)).length;
+  const on = b.status === 'running';
+  $('#detail').innerHTML = `<div class="pre">
+    <div class="title"><button class="ghost" id="preback">&larr; All batches</button><h2>${esc(b.name)}</h2>${preBanner(!b.simulated)}${on ? '' : '<span class="pill bad">stopped</span>'}
+      <div class="toolbar">${on ? `<button class="ghost" data-do="remind" ${missing ? '' : 'disabled'}>Remind ${missing} now</button>` : ''}
+        ${on && b.counts['Not delivered'] ? '<button class="ghost" data-do="retry">Try failed again</button>' : ''}
+        <button class="ghost" id="predown">Download all</button>${on ? '<button class="ghost" data-do="stop">Stop</button>' : ''}</div></div>
+    <p class="muted" style="margin-top:0">${b.total} farmers · tests: ${esc(b.tests)} · reports due ${esc(nice(b.deadline))}<br>
+      Messages: ${[{ date: b.start_date, kind: 'start' }, ...b.plan].map((p) => `${esc(nice(p.date))} (${esc(preKind(p.kind))})`).join(' · ')}</p>
+    <div class="row" style="margin-bottom:10px">${Object.entries(b.counts).map(([k, n]) => `<span class="pill ${PRE_CLASS[k] || ''}">${esc(k)}: ${n}</span>`).join('')}<span class="msg" id="prebmsg"></span></div>
+    <div class="card scroll"><table><tr><th>Farmer</th><th>Mobile</th><th>Status</th><th>Last message</th><th>Report</th><th></th></tr>
+      ${b.members.map((m) => `<tr><td><b>${esc(m.name || '-')}</b><br><small class="muted">${esc([m.village, m.language].filter(Boolean).join(' · '))}</small></td><td>${esc(m.phone)}</td>
+        <td><span class="pill ${PRE_CLASS[m.status] || ''}">${esc(m.status)}</span>${m.status === 'Not delivered' ? `<br><small class="muted">${esc(m.note)}</small>` : ''}</td>
+        <td>${m.last ? `${m.said ? `Farmer: ${esc(m.said)}<br>` : ''}${m.last.direction === 'in' ? '' : esc(preKind(m.last.kind)) + '<br>'}<small class="muted">${esc(m.last.direction === 'in' ? '' : m.last.status + ' · ')}${esc(when(m.last.at))}</small>` : '-'}</td>
+        <td>${m.reports.map((r, i) => `<div>${r.found ? `<b>${esc(r.found)}</b> <small class="muted">typed</small><br>` : `<button class="ghost" data-view="${esc(r.report_id)}">Report ${i + 1}</button>`}${r.state === 'new'
+          ? `<button class="ghost" data-check="${esc(r.report_id)}" data-good="1">Good</button><button class="ghost" data-check="${esc(r.report_id)}">Not usable</button>`
+          : `<span class="pill ${r.state === 'checked' ? 'ok' : 'bad'}">${r.state === 'checked' ? 'checked' : 'not usable'}</span>`}</div>`).join('') || '<span class="muted">none yet</span>'}</td>
+        <td><button class="ghost" data-add="${esc(m.member_id)}">Add report</button><button class="ghost" data-chat="${esc(m.member_id)}" data-open="${m.chat_open ? 1 : ''}">Messages</button></td></tr>`).join('')}
+    </table></div><input type="file" id="prefile" accept="image/jpeg,image/png,image/webp,application/pdf" hidden></div>`;
+  const tell = (e) => { $('#prebmsg').textContent = e.message || e; };
+  const then = (p, wait = 0) => p.then(() => setTimeout(() => showBatch(id), wait)).catch(tell);
+  $('#preback').onclick = showPre;
+  $('#predown').onclick = () => preFile(`${PRE}/${encodeURIComponent(id)}/download`, `${b.name}.zip`);
+  document.querySelectorAll('[data-do]').forEach((el) => el.onclick = () => {
+    const what = el.dataset.do;
+    if (what === 'stop' && !confirm('Stop this batch? No more reminders are sent.')) return;
+    if (what !== 'stop' && !b.simulated && !confirm('Send real WhatsApp messages now?')) return;
+    el.disabled = true; then(api(`${PRE}/${encodeURIComponent(id)}/${what}`, {}), 1000);
+  });
+  document.querySelectorAll('[data-view]').forEach((el) => el.onclick = () => preFile(`${PRE}/reports/${encodeURIComponent(el.dataset.view)}`));
+  document.querySelectorAll('[data-check]').forEach((el) => el.onclick = () => then(api(`${PRE}/reports/${encodeURIComponent(el.dataset.check)}/check`, { good: !!el.dataset.good })));
+  document.querySelectorAll('[data-add]').forEach((el) => el.onclick = () => {
+    $('#prefile').onchange = async (ev) => {
+      const f = ev.target.files[0];
+      if (!f) return;
+      tell('Adding the report…');
+      then(api(`${PRE}/members/${encodeURIComponent(el.dataset.add)}/report`, { file: await base64(f) }));
+    };
+    $('#prefile').click();
+  });
+  document.querySelectorAll('[data-chat]').forEach((el) => el.onclick = async () => {
+    const row = el.closest('tr');
+    if (row.nextElementSibling?.classList.contains('chatrow')) return row.nextElementSibling.remove();
+    const list = await api(`${PRE}/members/${encodeURIComponent(el.dataset.chat)}/messages`);
+    row.insertAdjacentHTML('afterend', `<tr class="chatrow"><td colspan="6"><div class="chat">${list.map((x) => `<div class="${x.direction}">${esc(x.body || (x.kind === 'image' ? 'Photo' : 'File'))}<br><small class="muted">${esc(x.direction === 'in' ? x.note : preKind(x.kind) + ' · ' + x.status)} ${esc(when(x.at))}</small></div>`).join('') || '<span class="muted">No messages yet.</span>'}</div>
+      ${b.simulated ? '<div class="row"><input class="chattext" placeholder="Test: type as the farmer" maxlength="1000" style="flex:1"><button class="chatsend">Send as farmer</button></div>' : el.dataset.open ? '<div class="row"><input class="chattext" placeholder="Type a message" maxlength="1000" style="flex:1"><button class="chatsend">Send</button></div>' : '<small class="muted">You can type a message for 24 hours after the farmer writes to us.</small>'}</td></tr>`);
+    const send = row.nextElementSibling.querySelector('.chatsend');
+    if (send) send.onclick = () => then(api(`${PRE}/members/${encodeURIComponent(el.dataset.chat)}/${b.simulated ? 'simulate' : 'reply'}`, { text: row.nextElementSibling.querySelector('.chattext').value }));
+  });
+}
+$('#pretoggle').onclick = () => showPre().catch((e) => { $('#detail').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
+$('#fpotoggle').onclick = showFpo;
 $('#addtoggle').onclick = () => $('#addform').classList.toggle('open');
 $('#addform').onsubmit = addFarmer;
 loadInfo();
 loadList();
 </script>
-<script src="/static/field_notes.js"></script>
-<script src="/static/panels.js"></script>
+<script src="/field_notes.js"></script>
+<script src="/panels.js"></script>
 </body>
 </html>

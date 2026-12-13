@@ -137,7 +137,7 @@ def test_after_a_visit_and_an_advisory_call_the_real_farmer_gets_it_in_writing(t
     v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1", "Chetan Dabke")
     v.place_by_hand("TA-F001", "prescription", "TA-C001", "RX-1", "Chetan Dabke")
     assert [(to, kind) for to, kind, _ in wa.sent] == [("9876543210", "visit_acknowledgement"), ("9876543210", "advisory")]
-    assert wa.sent[0][2] == ["Ravi Kumar Patil", "Chetan Dabke", "Ginger", "04 Dec 2026"]
+    assert wa.sent[0][2] == ["Ravi Kumar Patil", "Chetan Dabke", "Ginger", "02 Dec 2026"]
     assert wa.sent[1][2][3] == "1. Mancozeb 75% WP; 2.5 g per litre of water; spray on the leaves."
     for kind, (_, _, values) in zip(("visit_acknowledgement", "advisory"), wa.sent):
         assert all("{{%d}}" % i in TRUST_AI_TEMPLATE_TEXT[kind] for i in range(1, len(values) + 1))
@@ -188,4 +188,8 @@ def test_no_whatsapp_after_a_provider_failure_but_one_after_no_answer(tmp_path):
     (tmp_path / "b").mkdir()
     v2, wa2 = _visit_setup(tmp_path / "b", Dial(status=A.NO_ANSWER))
     v2.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1")
+    assert wa2.sent == []                                         # a retry is still coming: no message yet
+    for due in (T0.replace(minute=30), T0.replace(hour=11, minute=30)):   # the Gate 0 retries (30 min, then 1 h)
+        v2._now = lambda at=due: at
+        v2.run_due_retries()
     assert [k for _, k, _ in wa2.sent] == ["visit_acknowledgement"]

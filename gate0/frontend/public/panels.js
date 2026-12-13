@@ -25,6 +25,9 @@
     notifOpen: false,
   };
 
+  const isHosted = () => typeof location !== 'undefined' && String(location.pathname || '').startsWith('/mock-trust-ai');
+  const sessionToken = () => { try { return sessionStorage.getItem('gate0_session_token') || ''; } catch { return ''; } };
+
   function getHeaders() {
     const h = {};
     if (state.role) h['X-Mock-Role'] = state.role;
@@ -34,8 +37,10 @@
 
   async function roleApi(path, body) {
     const headers = getHeaders();
+    if (isHosted() && sessionToken()) headers.Authorization = `Bearer ${sessionToken()}`;
     if (body) headers['Content-Type'] = 'application/json';
-    const r = await fetch(path, body
+    const url = (isHosted() ? '/api/mock-trust-ai' : '') + path;
+    const r = await fetch(url, body
       ? { method: 'POST', headers, body: JSON.stringify(body) }
       : { headers });
     const j = await r.json().catch(() => ({}));
