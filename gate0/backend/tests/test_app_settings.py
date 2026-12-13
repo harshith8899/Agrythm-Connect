@@ -475,6 +475,7 @@ def test_call_delays_defaults_validation_persistence_and_reschedule(tmp_path):
 def test_test_mode_3min_covers_spray_check_retries_and_fpo_followups(tmp_path):
     from trust_ai_demo.fpo_bills import FpoBillStore
     w = World(tmp_path)
+    w.cfg.allow_test_modes = True                       # the local demo (run_demo.py); the live server never allows it
     bills = FpoBillStore(w.svc.db, w.svc.lock, lambda: w.now, lambda *_: None, env={})
     w.cfg.bind_bills(bills)
 
@@ -521,3 +522,19 @@ def test_test_mode_3min_covers_spray_check_retries_and_fpo_followups(tmp_path):
 
     with pytest.raises(ValueError):
         w.cfg.save({"call_mode": "invalid"})
+
+
+def test_the_live_server_only_uses_production_so_real_farmers_are_called_in_the_hours_set(tmp_path):
+    """Testing and Immediate run 24/7: only the local demo may use them (user, 13 Dec 2026)."""
+    w = World(tmp_path)
+    assert w.cfg.page(True)["test_modes"] is False and w.cfg.values()["call_mode"] == "production"
+    for bad in ({"call_mode": "testing"}, {"call_mode": "immediate"}, {"fast_retries_3m": True}):
+        with pytest.raises(ValueError, match="local demo"):
+            w.cfg.save(bad)
+    assert w.visits.bypass_window is False
+    w.svc.db.execute("INSERT INTO dash_settings(key, value) VALUES('cfg:call_mode', '\"testing\"')")  # saved by an older build
+    w.svc.db.commit()
+    w.cfg._apply()
+    assert w.cfg.values()["call_mode"] == "production" and w.visits.bypass_window is False
+    w.cfg.save({"visit_hours": ["09:00", "18:00"], "retry_gaps": [20, 40]})      # the hours set in Settings are used
+    assert (w.visits.plan_from.hour, w.visits.plan_to.hour, w.visits.retry_gaps) == (9, 18, (20, 40))

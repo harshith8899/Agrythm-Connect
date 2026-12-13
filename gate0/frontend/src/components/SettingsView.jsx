@@ -253,7 +253,8 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
       </Card>
 
       <Card icon={PhoneCall} title="Calls" text="When the system calls farmers by itself. A call placed with the Call button can go at any time.">
-        {'call_mode' in draft && (
+        {/* Testing and Immediate run 24/7: shown only in the local demo; the live server always uses these Settings */}
+        {'call_mode' in draft && page.test_modes && (
           <div className="py-4">
             <div className="mb-3">
               <div className="text-sm font-semibold text-slate-800">Call flow mode</div>
@@ -383,9 +384,11 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
                 onChange={(e) => set('spray_delay_min', e.target.value === '' ? '' : Number(e.target.value))}
               />
             </Row>
-            <Row label="3-minute retry gaps (testing)" hint="When on, no-answer/busy retries wait 3 minutes instead of the 10–240 minute production gaps.">
-              <Switch label="3-minute retry gaps (testing)" on={Boolean(draft.fast_retries_3m)} disabled={locked} onChange={(v) => set('fast_retries_3m', v)} />
-            </Row>
+            {page.test_modes && (
+              <Row label="3-minute retry gaps (testing)" hint="When on, no-answer/busy retries wait 3 minutes instead of the 10–240 minute production gaps.">
+                <Switch label="3-minute retry gaps (testing)" on={Boolean(draft.fast_retries_3m)} disabled={locked} onChange={(v) => set('fast_retries_3m', v)} />
+              </Row>
+            )}
             <div className="py-4">
               <div className="mb-3">
                 <div className="text-sm font-semibold text-slate-800">Call triggers &amp; timing rules</div>

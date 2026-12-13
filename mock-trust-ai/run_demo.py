@@ -21,7 +21,7 @@ What it does
   - --dashboard starts the Agrythm Connect dashboard (gate0/frontend, Vite) on port 5174 and points it at this demo:
   GATE0_PROXY_TARGET and GATE0_API_TOKEN from frontend/.env.local (the hosted backend) are overridden for that run only,
   so the production token never reaches the demo and production data never shows. Sign in with the static demo login printed
-  at start: DEMO_ADMIN_USER / DEMO_ADMIN_PASSWORD from mock-trust-ai/.env, or default user "demo" / password "demo1234".
+  at start: DEMO_ADMIN_USER / DEMO_ADMIN_PASSWORD from mock-trust-ai/.env, or user "demo" and a new password each run.
 - A farmer is called on the team test phone set for them on the dashboard (TEAM_TEST_PHONES), only with consent, unless GATE0_VISIT_TEST_PHONE is set
   (then every call goes to that number).
 """
@@ -101,13 +101,16 @@ def main(argv: list[str] | None = None) -> None:
     # weather calls follow the same mode as the visit calls: real for real farmers (unless --simulate); a demo (test)
     # farmer's calls are always simulated, whatever the mode
     service = DashboardService(str(HERE / "data" / "connect-demo.db"), env=env)
+    service.app_settings.allow_test_modes = True        # Testing and Immediate modes: here only, never on the live server
     supabase = (env.get("GATE0_DATABASE_URL") or "").strip()
     on_supabase = db.is_postgres(supabase) and not args.local_farm_data
     farm_target = supabase if on_supabase else service.db_path      # where the farmer tables are
     trust = TrustAIHttp(f"http://127.0.0.1:{args.mock_port}", token)
     visits = VisitCalls(service, env=env, dialler=dialler, trust_ai=trust)
     demo_user = (env.get("DEMO_ADMIN_USER") or "demo").strip()
-    demo_password = (env.get("DEMO_ADMIN_PASSWORD") or "demo1234").strip()
+    readable = "abcdefghjkmnpqrstuvwxyz23456789"             # no look-alikes (0/O, 1/l/I): easy to type from the terminal
+    # set your own in mock-trust-ai/.env (never in git); otherwise a new one each run, so no known password is in the code
+    demo_password = (env.get("DEMO_ADMIN_PASSWORD") or "").strip() or "".join(secrets.choice(readable) for _ in range(10))
     origins = set(DEFAULT_ORIGINS.split(",")) | {f"http://localhost:{args.dashboard_port}", f"http://127.0.0.1:{args.dashboard_port}"}
     mock = MockTrustAI(db_target=farm_target,           # the same tables Agrythm Connect uses (ACK-105)
                        env={"CONNECT_EVENTS_URL": f"http://127.0.0.1:{args.port}/api/trust-ai/events",

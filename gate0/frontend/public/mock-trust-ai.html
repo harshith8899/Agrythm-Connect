@@ -123,7 +123,7 @@
 </style>
 </head>
 <body>
-<header><a id="back" href="/" hidden style="color:#fff;text-decoration:none;font-weight:600;white-space:nowrap">&larr; Agrythm Connect</a><h1>Trust AI</h1><span class="tag">MOCK</span><button class="ghost" id="pretoggle">Pre-onboarding</button><span id="mode" class="mode" style="margin-left:auto"></span></header>
+<header><a id="back" href="/" hidden style="color:#fff;text-decoration:none;font-weight:600;white-space:nowrap">&larr; Agrythm Connect</a><h1>Trust AI</h1><span class="tag">MOCK</span><button class="ghost" id="fpotoggle" style="margin-left:12px">FPO page</button><button class="ghost" id="pretoggle">Pre-onboarding</button><span id="mode" class="mode" style="margin-left:auto"></span></header>
 <main>
   <nav class="list">
     <div class="listhead"><h2>Farmers</h2><button class="ghost" id="addtoggle">+ Add farmer</button></div>
@@ -201,7 +201,7 @@ async function loadList() {
 async function show(id, opts = {}) {
   const seq = ++showSeq;
   const changed = current !== id;
-  current = id;
+  current = id; fpoView = false;
   document.querySelectorAll('.farmer').forEach((el) => el.classList.toggle('on', el.dataset.id === id));
   if (changed && !opts.silent) {
     $('#detail').innerHTML = `<div class="empty">Loading farmer details…</div>`;
@@ -764,6 +764,45 @@ async function refresh(opts = {}) {
   if (!opts.silent && window.Panels) window.Panels.invalidateOverview();
   await loadList();
   if (current) await show(current, opts);
+  else if (fpoView) await showFpo();
+}
+
+// ---- the FPO page (ACK-118): approved advisories, products ready -> Agrythm Connect places the REAL call with the bill ----
+// Kept beside the FPO bill check (ACK-121), whose calls are simulated (user, 13 Dec 2026).
+let fpoView = false;
+async function showFpo() {
+  fpoView = true; current = null; clearTimeout(timer);
+  document.querySelectorAll('.farmer').forEach((el) => el.classList.remove('on'));
+  const orders = await api('/api/fpo/orders');
+  const today = new Date().toISOString().slice(0, 10);
+  $('#detail').innerHTML = `<div class="visit" style="border-color:var(--green)">
+    <h3>FPO · products for approved advisories</h3>
+    <p class="muted" style="font-size:13px">Each approved advisory appears here. Get the products ready, enter the bill and press <b>Products ready</b>: Agrythm Connect calls the farmer with the bill and asks when he will collect. If nothing is pressed by the next morning, Agrythm Connect calls the farmer anyway and asks whether he has the products.</p>
+    ${orders.length ? orders.map((o) => `
+      <div class="visit" style="margin-top:10px">
+        <b>${esc(o.farmer)}</b> <span class="muted">${esc(o.village)} · ${esc(o.crop)} · ${esc(o.prescription_id)} · told ${esc(when(o.notified_at))}</span>
+        <ul style="margin:6px 0 6px 18px">${(o.items || []).map((i) => `<li>${esc(i.product)} · ${esc(i.dose || '')}</li>`).join('')}</ul>
+        ${o.status === 'ready'
+          ? `<span class="pill ok">Ready · ₹${esc(o.bill_amount)} · ${esc(o.fulfilment)} · ${esc(o.ready_on)}</span> <span class="muted" style="font-size:12px">Sent to Agrythm Connect: the farmer gets the call.</span>`
+          : `<span class="pill warn">New: prepare the products</span>
+             <div class="row" style="margin-top:6px">
+               <input class="fpoamt" placeholder="Bill amount (₹)" style="width:150px">
+               <select class="fpohow"><option value="pickup">Pickup at FPO</option><option value="delivery">Delivery to farm</option></select>
+               <input class="fpodate" type="date" value="${today}">
+               <button class="fporeadybtn" data-rx="${esc(o.prescription_id)}">Products ready</button><span class="msg fpomsg"></span></div>`}
+      </div>`).join('') : '<p class="muted">No approved advisories yet. Approve one on the farmer page.</p>'}
+  </div>`;
+  document.querySelectorAll('.fporeadybtn').forEach((btn) => btn.onclick = async () => {
+    const box = btn.closest('.visit');
+    const msg = box.querySelector('.fpomsg');
+    btn.disabled = true; msg.textContent = 'Sending…';
+    try {
+      await api(`/api/fpo/orders/${encodeURIComponent(btn.dataset.rx)}/ready`, {
+        bill_amount: box.querySelector('.fpoamt').value, fulfilment: box.querySelector('.fpohow').value,
+        ready_on: box.querySelector('.fpodate').value });
+      await showFpo();
+    } catch (e) { msg.textContent = e.message; btn.disabled = false; }
+  });
 }
 
 // ---- Pre-onboarding: soil test messages on WhatsApp (gate0/backend/weathercall/preonboarding.py) ----
@@ -773,7 +812,7 @@ const PRE_KIND = { start: 'First message', day_1: 'Reminder, day 1', day_3: 'Rem
 const preKind = (k) => PRE_KIND[k] || PRE_KIND[k.startsWith('by_hand') ? 'by_hand' : k.split(/[_:]/)[0]] || k;
 const nice = (d) => new Date(d + 'T00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 const base64 = (file) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('the file could not be read')); r.readAsDataURL(file); });
-const preOpen = () => { current = null; clearTimeout(timer); document.querySelectorAll('.farmer').forEach((el) => el.classList.remove('on')); };
+const preOpen = () => { fpoView = false; current = null; clearTimeout(timer); document.querySelectorAll('.farmer').forEach((el) => el.classList.remove('on')); };
 const preBanner = (live) => live ? '<span class="pill bad">Real WhatsApp messages</span>' : '<span class="pill warn">Simulated: no message is sent</span>';
 
 async function showPre() {
@@ -904,6 +943,7 @@ async function showBatch(id) {
 }
 window.showPre = showPre;
 $('#pretoggle').onclick = () => showPre().catch((e) => { $('#detail').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
+$('#fpotoggle').onclick = () => showFpo().catch((e) => { $('#detail').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
 $('#addtoggle').onclick = () => $('#addform').classList.toggle('open');
 $('#addform').onsubmit = addFarmer;
 loadInfo();
