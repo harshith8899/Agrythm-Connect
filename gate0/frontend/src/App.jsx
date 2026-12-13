@@ -64,7 +64,7 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
   } = useVoiceAgentData({ enabled: !signingIn });
 
   // Check if any filter is active
-  const isFiltered = Boolean(searchQuery || dateFilter !== 'all' || districtFilter !== 'all' || languageFilter !== 'all' || statusFilter !== 'all');
+  const isFiltered = Boolean(searchQuery || dateFilter !== 'today' || districtFilter !== 'all' || languageFilter !== 'all' || statusFilter !== 'all');
 
   // Handle clicking "View Call Logs" from Farmer Directory
   const handleSelectFarmerFromDirectory = (farmerName) => {

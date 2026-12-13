@@ -54,8 +54,9 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
-  const [dateFilter, setDateFilter] = useState('all');   // show current date first, then older dates below
-  const [customDate, setCustomDate] = useState('');
+  // Call Logs opens on today's calls only (user, 13 Dec 2026); Yesterday, a date or All Dates shows the others
+  const [dateFilter, setDateFilter] = useState('today');
+  const [customDate, setCustomDate] = useState(() => localToday());
   const [districtFilter, setDistrictFilter] = useState('all');
   const [languageFilter, setLanguageFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -573,8 +574,8 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
   // Reset all filters
   const resetFilters = () => {
     setSearchQuery('');
-    setDateFilter('all');
-    setCustomDate('');
+    setDateFilter('today');
+    setCustomDate(localToday());
     setDistrictFilter('all');
     setLanguageFilter('all');
     setStatusFilter('all');
