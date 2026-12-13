@@ -29,10 +29,14 @@ HOURS = {"visit_hours": ("Visit and advisory call hours", "06:00", "21:00"),
          "weather_hours": ("Weather call hours", "05:00", "22:00"),
          "soil_hours": ("Soil test message hours", "06:00", "22:00")}
 LABELS = {**{k: v[0] for k, v in HOURS.items()}, "weather_time": "Daily weather call time", "attempts": "Tries per call",
-          "retry_gaps": "Wait between tries", "pause_visits": "Visit calls paused", "pause_advisory": "Advisory calls paused",
+          "retry_gaps": "Wait between tries", "weather_calls": "Weather calls", "weather_messages": "Weather messages",
+          "visit_calls": "Visit calls", "visit_messages": "Visit messages", "advisory_calls": "Advisory calls",
+          "advisory_messages": "Advisory messages",
           "message_channel": "Messages to farmers", "notify_on": "Escalation emails", "notify_level": "Escalations to email",
           "contacts": "People told about escalations"}
-CHANNELS = ("whatsapp_email", "whatsapp", "email", "off")
+CHANNELS = ("whatsapp_email", "whatsapp", "email")
+SWITCHES = ("weather_calls", "weather_messages", "visit_calls", "visit_messages", "advisory_calls", "advisory_messages")
+TRUST_AI = ("visits", "advisory")
 LEVELS = ("farmer", "all")                  # farmer: the farmer needs a person; all: also calls that failed technically
 GETS = ("own", "all", "backup")             # own: their own farmers; backup: only when nobody else is told
 MAX_CONTACTS, MAX_TRIES = 20, 3
@@ -62,7 +66,7 @@ class AppSettings:
         self.defaults = {
             "weather_hours": _hours(service.call_from, service.call_to), "weather_time": service.daily_time.strftime("%H:%M"),
             "attempts": min(3, max(1, service.settings.max_attempts)), "retry_gaps": list(service.retry_gaps),
-            "message_channel": "whatsapp_email", "notify_on": False, "notify_level": "farmer", "contacts": []}
+            "message_channel": "whatsapp_email", "weather_calls": True, "weather_messages": True, "notify_on": False, "notify_level": "farmer", "contacts": []}
         with service.lock:
             service.db.executescript(SCHEMA)
             service.db.commit()
@@ -73,7 +77,7 @@ class AppSettings:
     # -- the services the settings work on -----------------------------------------------------------------------------
     def bind_visits(self, visits) -> None:
         self.visits = visits
-        self.defaults.update(visit_hours=_hours(visits.plan_from, visits.plan_to), pause_visits=False, pause_advisory=False)
+        self.defaults.update(visit_hours=_hours(visits.plan_from, visits.plan_to), **{f"{k}_{x}": True for k in ("visit", "advisory") for x in ("calls", "messages")})
         self._apply()
 
     def bind_pre(self, pre) -> None:
@@ -122,7 +126,7 @@ class AppSettings:
                     isinstance(x, bool) or not isinstance(x, int) or not MIN_GAP <= x <= MAX_GAP for x in v):
                 raise ValueError(f"{label}: from {MIN_GAP} to {MAX_GAP} minutes")
             return v
-        if name in ("pause_visits", "pause_advisory", "notify_on"):
+        if name in SWITCHES or name == "notify_on":
             if not isinstance(v, bool):
                 raise ValueError(f"{label}: on or off")
             return v
@@ -210,11 +214,13 @@ class AppSettings:
         if s._get_setting("cfg:attempts"):                  # else whatever GATE0_MAX_ATTEMPTS says
             s.settings = replace(s.settings, max_attempts=v["attempts"])
         s.retry_gaps, s.message_channel = tuple(v["retry_gaps"]), v["message_channel"]
+        s.weather_calls, s.weather_messages = v["weather_calls"], v["weather_messages"]
         if self.visits is not None:
             c = self.visits
             c.plan_from, c.plan_to = (_clock(x) for x in v["visit_hours"])
             c.retry_gaps, c.max_attempts = s.retry_gaps, s.settings.max_attempts
-            c.paused = {k for k in ("visits", "advisory") if v["pause_" + k]}
+            c.calls_off = {k for k in TRUST_AI if not v[k.rstrip("s") + "_calls"]}
+            c.messages_off = {k for k in TRUST_AI if not v[k.rstrip("s") + "_messages"]}
         if self.pre is not None:
             self.pre.open, self.pre.close = (_clock(x) for x in v["soil_hours"])
 
@@ -223,7 +229,7 @@ class AppSettings:
         if self.visits is not None:
             if "visit_hours" in changed:
                 self.visits.fit_waiting()
-            if any(n in changed and not new[n] for n in ("pause_visits", "pause_advisory")):
+            if any(n in changed and new[n] for n in SWITCHES[2:]):        # a call or message switched on again
                 self.visits.resume_paused()
         if self.pre is not None and "soil_hours" in changed:
             self.pre.fit_waiting()

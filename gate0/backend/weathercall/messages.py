@@ -13,8 +13,9 @@ KIND_WEATHER = "weather"                      # the call went through: the weath
 KIND_MISSED = "missed"                        # every attempt of the day went unanswered: we tried, plus the weather
 KIND_CALLBACK_WEATHER = "callback_weather"    # the call the farmer asked for went through: the weather facts
 KIND_CALLBACK_MISSED = "callback_missed"      # we called at the time the farmer asked for, nobody answered, no more chances
+KIND_WEATHER_ONLY = "weather_only"            # no call: weather calls are off in Settings, the message goes instead
 
-KINDS = (KIND_WEATHER, KIND_MISSED, KIND_CALLBACK_WEATHER, KIND_CALLBACK_MISSED)
+KINDS = (KIND_WEATHER, KIND_MISSED, KIND_CALLBACK_WEATHER, KIND_CALLBACK_MISSED, KIND_WEATHER_ONLY)
 
 LOGO_CID = "agrythm-logo"                     # <img src="cid:agrythm-logo"> in the HTML; the sender attaches the picture
 
@@ -23,6 +24,7 @@ _SUBJECT = {
     KIND_MISSED: "Weather update for {place} (we tried to call you)",
     KIND_CALLBACK_WEATHER: "Weather update for {place}",
     KIND_CALLBACK_MISSED: "Weather update for {place} (missed call at {time})",
+    KIND_WEATHER_ONLY: "Weather update for {place}",
 }
 
 # one short lead-in per situation, straight to the point
@@ -32,6 +34,7 @@ _LEAD = {
     KIND_CALLBACK_WEATHER: "Thank you for speaking with us at {time}. Here is today's weather update for {place}:",
     KIND_CALLBACK_MISSED: "We tried to call you back at {time}, as you requested, but unfortunately could not reach you. "
                           "Here is today's weather update for {place}:",
+    KIND_WEATHER_ONLY: "Here is today's weather update for {place}:",
 }
 
 _SIGNOFF = ("Regards,", "Team Agrythm")
@@ -115,6 +118,8 @@ WHATSAPP_TEMPLATE_TEXT = {
     KIND_CALLBACK_MISSED: "Hello {{1}}, we called you back at {{8}} as you asked, but could not reach you. Today's weather "
                           "for {{2}}: temperature {{3}} to {{4}} degrees Celsius, wind up to {{5}} km/h, chance of rain "
                           "{{6}} percent, humidity {{7}} percent. Team Agrythm",
+    KIND_WEATHER_ONLY: "Hello {{1}}, today's weather for {{2}}: temperature {{3}} to {{4}} degrees Celsius, wind up to {{5}} "
+                       "km/h, chance of rain {{6}} percent, humidity {{7}} percent. Team Agrythm",
 }
 
 
@@ -204,7 +209,7 @@ def _page(greeting: str, paragraphs: list[str], rows: list[tuple[str, str]], lin
 
 
 def build_trust_ai_email(kind: str, name: str, crop: str, agronomist: str, visit_date: str = "", advisory_text: str = "",
-                         bill_amount: str = "", fulfilment_text: str = "") -> tuple[str, str, str]:
+                         bill_amount: str = "", fulfilment_text: str = "", no_call: bool = False) -> tuple[str, str, str]:
     """(subject, plain text, html) of the message after a visit, advisory or products-ready call. The same facts as the
     WhatsApp template: no advice beyond the approved advisory, nothing the farmer said on the call."""
     crop, agronomist = (crop or "crop").strip(), (agronomist or "your agronomist").strip()
@@ -229,7 +234,7 @@ def build_trust_ai_email(kind: str, name: str, crop: str, agronomist: str, visit
         subject = f"Your products for the {crop} advisory are ready"
         paras = [f"The products for your {crop} advisory are ready."]
         rows = [("Bill", f"Rs {bill_amount}")] + ([("Collection", fulfilment_text)] if fulfilment_text else [])
-        after = ["We will call you to explain how to use them."]
+        after = [] if no_call else ["We will call you to explain how to use them."]
     else:
         raise ValueError(f"unknown message kind {kind!r}")
     text = "\n".join([greeting, "", *paras, *(f"- {label}: {value}" for label, value in rows), *lines,
