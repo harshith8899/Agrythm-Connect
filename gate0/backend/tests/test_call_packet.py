@@ -121,7 +121,7 @@ def test_only_the_visit_agents_declared_variables_are_sent(tmp_path):
     dial = Dial()
     v = make(tmp_path, dial, FakeTrustAI(context()))
     v.handle_event(*event())
-    assert set(dial.placed[0][2]) == {"farmer_name", "agronomist_name", "crop_name", "village_name", "call_type",
+    assert set(dial.placed[0][2]) - {"_opening"} == {"farmer_name", "agronomist_name", "crop_name", "village_name", "call_type",
                                       "now_text", "prescription_text"}
 
 

@@ -307,7 +307,7 @@ function advisoryCard(f) {
     <h3>Advisory → advisory call</h3>
     ${f.scenario ? `<p style="color:var(--ink);margin-bottom:6px"><b>Demo scenario: ${esc(f.scenario.title)}.</b> ${esc(f.scenario.observation)}</p>` : ''}
     <p>Write the steps, then <b>Approve</b>. Approving notifies any assigned FPO and sends the advisory to Agrythm Connect, which reads out only an approved advisory word for word. Any change makes it a new draft that must be approved again.</p>
-    <div id="fieldNotesSlot"></div>
+    <!-- no field notes here: the visit notes are the observations (user, 13 Dec 2026) -->
     <div id="advFpoNote" class="muted" style="display:none;font-size:12px;margin-bottom:6px">FPO view: read-only approved advisory details for fulfilment verification.</div>
     <div class="row" style="margin-bottom:6px"><span class="pill ${RX_CLASS[rx.status] || 'info'}">${esc(rx.status)}</span>
       <span class="muted" style="font-size:12px">${esc(rx.prescription_id || 'new')} · version ${esc(rx.version)}${rx.status === 'approved' ? ' · approved by ' + esc(rx.approved_by) + ' on ' + esc(rx.approved_on) : ''}</span></div>

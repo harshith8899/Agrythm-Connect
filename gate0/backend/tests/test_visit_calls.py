@@ -114,6 +114,8 @@ def test_a_visit_event_calls_the_farmer_once_in_their_language_with_only_the_vis
     body, sig = event()
     assert v.handle_event(body, sig) == (202, {"status": "accepted", "event_id": "EV-1"})
     assert v.handle_event(body, sig) == (200, {"status": "duplicate", "event_id": "EV-1"})       # Trust AI may send twice
+    opening = dial.placed[0][2].pop("_opening")                 # every call opens with who and why (agent v27, 13 Dec 2026)
+    assert "Agrythm" in opening and "Chetan Dabke" in opening
     assert dial.placed == [("9876543210", "Kannada", {"farmer_name": "Ravi Kumar Patil", "agronomist_name": "Chetan Dabke",
                                                       "crop_name": "Ginger", "village_name": "Halbarga",
                                                       "call_type": "visit_acknowledgement",

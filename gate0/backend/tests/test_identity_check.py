@@ -106,10 +106,9 @@ def test_the_sarvam_call_sends_the_opening_as_its_greeting_not_as_a_variable():
     assert d.place("9999999999", "Kannada", {"farmer_name": "Ramu", "_opening": "Namaste ..."}) == "done"
     cfg = sent["app_config"]
     assert "_opening" not in cfg["agent_variables"] and cfg["agent_variables"]["farmer_name"] == "Ramu"
-    # also in the per-language greeting, which Sarvam prefers: else the agent's incoming-line greeting is said (13 Dec 2026)
-    assert cfg["app_overrides"] == {"initial_language_name": "Kannada", "initial_bot_message": "Namaste ...",
-                                    "multilingual_initial_bot_message": {"language_text_mapping": {"Kannada": "Namaste ..."},
-                                                                         "default_language": "Kannada"}}
+    assert cfg["app_overrides"] == {"initial_language_name": "Kannada", "initial_bot_message": "Namaste ..."}
+    # the agent's greeting is {{call_opening}} since v27: else it says the incoming-line greeting (13 Dec 2026)
+    assert cfg["agent_variables"]["call_opening"] == "Namaste ..."
 
 
 def test_a_short_call_without_a_summary_still_keeps_its_transcript():

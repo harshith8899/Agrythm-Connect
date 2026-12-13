@@ -591,9 +591,10 @@ class VisitCalls:
             if self.send_identity or isinstance(dialler, MockVisitDialler):   # simulated calls script both openings
                 identity = self._confirmed_calls(ev["farmer_id"], event_id) < self.identity_calls
             variables = packet.variables(format_now(self._now()), self.send_observations, identity)   # only the packet's values
-            if identity is not None:                    # the whole greeting, in the farmer's language, like the weather
-                variables["_opening"] = call_opening(   # call's: who, why, and one question (user, 9 Dec 2026)
-                    call_type, _LANG_NAMES[language], packet.name, packet.agronomist_spoken, packet.crop, identity)
+            # the whole greeting, in the farmer's language, like the weather call's: who, why, and one question (user,
+            # 9 Dec 2026). Always sent: since agent v27 the agent's greeting is this opening (13 Dec 2026)
+            variables["_opening"] = call_opening(
+                call_type, _LANG_NAMES[language], packet.name, packet.agronomist_spoken, packet.crop, bool(identity))
             if self.send_call_ref and not demo:
                 variables["call_ref"] = event_id            # for the weather tool; never a name or a number
             self._update(event_id, status="calling", attempts=attempt_no, next_try_at="",

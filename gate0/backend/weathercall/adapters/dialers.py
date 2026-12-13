@@ -192,13 +192,11 @@ class SarvamDialler(SarvamAgentTelephony):
         started = self._now()
         variables = dict(variables)
         opening = str(variables.pop("_opening", "") or "").strip()      # not an agent variable: the call's own greeting
-        overrides = {"initial_language_name": language_name}
+        overrides = {"initial_language_name": language_name, **({"initial_bot_message": opening} if opening else {})}
         if opening:
-            # the agent's own greeting is the incoming-line one and Sarvam keeps it per language, which wins over
-            # initial_bot_message: our opening goes in both, so an outgoing call never says "thank you for calling" (13 Dec 2026)
-            overrides["initial_bot_message"] = opening
-            overrides["multilingual_initial_bot_message"] = {"language_text_mapping": {language_name: opening},
-                                                             "default_language": language_name}
+            # Sarvam says the agent's own per-language greeting, not initial_bot_message, and the advisory agent's greeting
+            # was the incoming-line one. Since agent v27 that greeting is {{call_opening}}, filled here (13 Dec 2026)
+            variables["call_opening"] = opening
         created = self._request(f"{BASE}/outbounds/v1/orgs/{self.org}/workspaces/{self.ws}/outbounds", {
             "app_config": {
                 "app_id": self.app, "app_version": self.app_version,
