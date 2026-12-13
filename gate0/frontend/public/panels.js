@@ -217,6 +217,7 @@
       if (dlEl) {
         dlEl.innerHTML = (meta.fpo_operators || []).map((o) => `<option value="${esc(o)}">`).join('');
       }
+      if (typeof window.fillAddFpo === 'function') window.fillAddFpo(meta.fpo_operators || []);
       syncRoleControls();
     } catch (_) {
       // keep defaults if endpoint not ready

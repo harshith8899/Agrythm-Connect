@@ -134,8 +134,10 @@
       <input name="phone" placeholder="Phone (10 digits)" inputmode="tel" maxlength="16">
       <select name="language"><option value="kn">Kannada</option><option value="hi">Hindi</option><option value="te">Telugu</option><option value="en">English</option></select>
       <label><input type="checkbox" name="consent"> Farmer agreed to receive calls</label>
-      <label><input type="checkbox" name="fpo_available" checked> FPO available for this farmer</label>
-      <input name="fpo_operator" list="fpoOperatorsList" placeholder="FPO operator (e.g. Basavaraj K)" value="Basavaraj K" maxlength="60">
+      <label><input type="checkbox" name="fpo_available" id="addFpoChk" checked> FPO available for this farmer</label>
+      <!-- a real dropdown of every FPO operator, plus Other for a new one (user, 13 Dec 2026) -->
+      <select name="fpo_choice" id="addFpoSel" aria-label="FPO operator"><option value="Basavaraj K">Basavaraj K</option><option value="__custom__">Other FPO operator…</option></select>
+      <input name="fpo_operator_new" id="addFpoNew" placeholder="New FPO operator name" maxlength="60" style="display:none">
       <datalist id="fpoOperatorsList"><option value="Basavaraj K"></datalist>
       <div class="row"><button type="submit">Add farmer</button><span id="addmsg" class="msg"></span></div>
       <span class="muted" style="font-size:11px">Farm, crop and a draft advisory start from the default demo data. Use "Edit farmer" to change them. A farmer you add is a <b>real farmer</b>: real calls to their phone, only if they agreed to calls.</span>
@@ -474,6 +476,27 @@ async function removeFarmer() {
   catch (e) { alert(e.message); }
 }
 
+// the add-farmer FPO dropdown: every FPO operator, or Other with a name typed in; none when no FPO is ticked
+function addFpoOperator(fd) {
+  if (fd.get('fpo_available') !== 'on') return '';
+  const choice = fd.get('fpo_choice') || '';
+  return (choice === '__custom__' ? String(fd.get('fpo_operator_new') || '') : choice).trim();
+}
+function syncAddFpo() {
+  const on = $('#addFpoChk').checked, custom = $('#addFpoSel').value === '__custom__';
+  $('#addFpoSel').disabled = !on;
+  $('#addFpoNew').style.display = on && custom ? '' : 'none';
+  $('#addFpoNew').required = on && custom;
+}
+window.fillAddFpo = (ops) => {
+  const sel = $('#addFpoSel'), keep = sel.value, list = Array.from(new Set((ops || []).filter(Boolean)));
+  if (!list.length) list.push('Basavaraj K');
+  sel.innerHTML = list.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join('') +
+    '<option value="__custom__">Other FPO operator…</option>';
+  if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  syncAddFpo();
+};
+
 async function addFarmer(ev) {
   ev.preventDefault();
   const fd = new FormData(ev.target);
@@ -481,8 +504,8 @@ async function addFarmer(ev) {
   try {
     const r = await api('/api/farmers', { name: fd.get('name'), village: fd.get('village'), district: fd.get('district'),
       phone: fd.get('phone'), language: fd.get('language'), consent: fd.get('consent') === 'on',
-      fpo_available: fd.get('fpo_available') === 'on', fpo_operator: fd.get('fpo_operator') || '' });
-    ev.target.reset(); $('#addmsg').textContent = ''; $('#addform').classList.remove('open');
+      fpo_available: fd.get('fpo_available') === 'on', fpo_operator: addFpoOperator(fd) });
+    ev.target.reset(); syncAddFpo(); $('#addmsg').textContent = ''; $('#addform').classList.remove('open');
     if (window.Panels) await window.Panels.loadRolesMeta();
     current = r.farmer_id; await loadList(); show(r.farmer_id);
   } catch (e) { $('#addmsg').textContent = e.message; }
@@ -946,6 +969,8 @@ $('#pretoggle').onclick = () => showPre().catch((e) => { $('#detail').innerHTML 
 $('#fpotoggle').onclick = () => showFpo().catch((e) => { $('#detail').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
 $('#addtoggle').onclick = () => $('#addform').classList.toggle('open');
 $('#addform').onsubmit = addFarmer;
+$('#addFpoChk').onchange = syncAddFpo;
+$('#addFpoSel').onchange = () => { syncAddFpo(); if ($('#addFpoSel').value === '__custom__') $('#addFpoNew').focus(); };
 loadInfo();
 loadList();
 </script>
