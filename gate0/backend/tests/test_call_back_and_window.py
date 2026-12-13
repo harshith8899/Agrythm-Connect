@@ -97,3 +97,12 @@ def test_8_12_said_in_the_evening_is_20_12_today(tmp_path):
 def test_a_time_already_past_is_the_next_morning_never_midnight_when_calls_run_all_day(tmp_path):
     assert _said(tmp_path, "20:00") == "2026-12-14T08:00:00+05:30"
     assert _said(tmp_path / "b", "") == "2026-12-14T08:00:00+05:30"
+
+
+def test_call_me_at_8_27_wins_over_a_date_alone(tmp_path):
+    """Ganesh, 13 Dec 2026 at 20:24: "call me at 8:27"; the agent read it back, but procure_date held only the date."""
+    v, _, _ = setup(tmp_path, out=heard(procured="no", procure_date="2026-12-13", callback_time="2026-12-13 20:27"),
+                    env={"GATE0_ADVISORY_FPO_WAIT": "0", "GATE0_CALL_WINDOW": "00:00-23:59"},
+                    at=datetime(2026, 12, 13, 20, 24, tzinfo=IST))
+    v.handle_event(*ev())
+    assert row(v, "EV-RX")["next_try_at"] == "2026-12-13T20:27:00+05:30"

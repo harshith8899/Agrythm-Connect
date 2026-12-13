@@ -59,6 +59,15 @@ from .adapters.weather_store import StoredWeather
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .advisory_guardrail import evaluate_advisory_reply
 from .call_openings import call_opening
+def _farmer_time(out: dict) -> str:
+    """When to call the farmer back about the products: when he said he will have them, as before, unless that is only a
+    date and an agreed call-back time has a clock time: a date alone loses to a time (Ganesh, 13 Dec 2026: procure_date
+    '2026-12-13' and callback_time '2026-12-13 20:27' ("call me at 8:27", read back to him) -> 20:27, not next morning)."""
+    said = [str(out.get(k) or "").strip() for k in ("procure_date", "callback_time")]
+    timed = [t for t in said if re.search(r"\d{1,2}:\d{2}|\bin\s+\d+\s*(?:min|hour|hr)", t, re.I)]
+    return (timed or [t for t in said if t] or [""])[0]
+
+
 NEXT_MORNING = dtime(8, 0)      # "tomorrow morning" for a time already past, whatever the call hours (13 Dec 2026)
 from .call_packet import (RECENT_CALLS, SPRAY_CHECK, CallPacket, RecentCall, can_wait, check as check_packet,
                           from_profile, from_trust_ai, visit_max_age_days, with_event)
@@ -746,7 +755,7 @@ class VisitCalls:
             if due:
                 return self._retry_later(ev, attempt_no, due, outcome, res.error)
             if call_type == FPO_READY and res.status is AttemptStatus.ANSWERED:
-                moved = self._move_advisory(ev, str(out.get("procure_date") or ""))
+                moved = self._move_advisory(ev, _farmer_time(out))
                 if moved:
                     next_action = f"{next_action}; advisory call at {moved:%d %b %H:%M}"
             if (call_type == PRESCRIPTION and res.status is AttemptStatus.ANSWERED
@@ -1067,7 +1076,7 @@ class VisitCalls:
                 pass
             self._update(event_id, next_try_at="")
             return self._finish(ev, "failed", ESCALATION, text)
-        due = self._when_farmer_said(str(out.get("procure_date") or out.get("callback_time") or ""))
+        due = self._when_farmer_said(_farmer_time(out))
         self._queue(event_id, 1, due, PROCURE_CHECK)
         self._safe_state(event_id, CallState.CLARIFICATION_REQUIRED, "products_not_procured")
         self._safe_state(event_id, CallState.RETRY_SCHEDULED, f"procurement_follow_up: {due:%d %b %H:%M}",
