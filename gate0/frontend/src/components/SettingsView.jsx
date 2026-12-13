@@ -14,7 +14,6 @@ const CHANNELS = [
   ['whatsapp_email', 'WhatsApp first, email if it fails'],
   ['whatsapp', 'WhatsApp only'],
   ['email', 'Email only'],
-  ['off', 'No messages'],
 ];
 
 const Card = ({ icon: Icon, title, text, children }) => (
@@ -77,6 +76,20 @@ const Hours = ({ value, onChange, limits, disabled, label }) => (
   </>
 );
 
+// each type of call: its call switch and its message switch are separate (user, 13 Dec 2026)
+const TYPES = [
+  ['weather', 'Weather', 'The daily weather call, its retries and the callbacks farmers ask for.'],
+  ['visit', 'Visit', 'After a farm visit.'],
+  ['advisory', 'Advisory', 'The advisory, products ready and after-spray calls.'],
+];
+const outcome = (type, calls, messages) => {
+  if (calls && messages) return 'The call goes, then the message after it.';
+  if (calls) return 'Only the call. No message after it.';
+  if (messages) return 'No call. The message goes at the time the call would have gone.';
+  return type === 'weather' ? 'Nothing goes.' : 'Nothing goes. The calls wait here and go out when you switch one on again.';
+};
+const bothOff = (v, type) => type !== 'weather' && v[`${type}_calls`] === false && v[`${type}_messages`] === false;
+
 const Note = ({ children }) => (
   <p className="my-4 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">{children}</p>
 );
@@ -131,10 +144,10 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
   const setContact = (i, part) => set('contacts', draft.contacts.map((c, n) => (n === i ? { ...c, ...part } : c)));
 
   const save = async () => {
-    const resumed = ['pause_visits', 'pause_advisory'].some((k) => k in changes && !changes[k]);
+    const resumed = ['visit', 'advisory'].some((t) => bothOff(page.values, t) && !bothOff(draft, t));
     if (resumed && !(await confirmDialog({
-      title: 'Resume these calls?',
-      message: 'Calls that were waiting will go out now, or when the call hours next start.',
+      title: 'Send the waiting calls?',
+      message: 'Calls that were held will go out now (or as messages, if calls stay off), or when the call hours next start.',
       confirmLabel: 'Resume and save',
       tone: 'danger',
     }))) return;
@@ -259,23 +272,34 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
         )}
       </Card>
 
-      <Card icon={PauseCircle} title="Pause or resume" text="Switch a type of call off without losing anything.">
-        <Row label="Daily weather calls" hint="The same switch as at the top of the page. It changes at once, without Save.">
-          <Switch label="Daily weather calls" on={Boolean(autoDispatcher?.enabled)} disabled={locked} onChange={onToggleAutoDispatcher} />
+      <Card icon={PauseCircle} title="Calls and messages" text="Switch calls and messages on or off for each type, separately. A call placed with the Call button always goes.">
+        <Row label="Daily weather run" hint={`Starts the day's weather calls or messages at ${draft.weather_time}. The same switch as at the top of the page; it changes at once, without Save.`}>
+          <Switch label="Daily weather run" on={Boolean(autoDispatcher?.enabled)} disabled={locked} onChange={onToggleAutoDispatcher} />
         </Row>
-        {[['pause_visits', 'Visit calls', 'After a farm visit.'], ['pause_advisory', 'Advisory calls', 'The advisory, products ready and after-spray calls.']].filter(([k]) => k in draft).map(([k, label, hint]) => (
-          <Row key={k} label={label} hint={draft[k] ? `${hint} Paused: calls wait here until you resume.` : hint}>
-            <Switch label={label} on={!draft[k]} onText="Running" offText="Paused" disabled={locked} onChange={(v) => set(k, !v)} />
-          </Row>
+        {TYPES.filter(([t]) => `${t}_calls` in draft).map(([t, label, hint]) => (
+          <div key={t} className="py-4">
+            <div className="text-sm font-semibold text-slate-800">{label}</div>
+            <div className="text-xs text-slate-500 mt-0.5">{hint}</div>
+            <div className="mt-2 flex flex-wrap gap-x-8 gap-y-1">
+              {['calls', 'messages'].map((x) => (
+                <div key={x} className="flex items-center gap-3">
+                  <span className="text-sm text-slate-700 w-20">{x === 'calls' ? 'Calls' : 'Messages'}</span>
+                  <Switch label={`${label} ${x}`} on={draft[`${t}_${x}`]} disabled={locked} onChange={(v) => set(`${t}_${x}`, v)} />
+                </div>
+              ))}
+            </div>
+            <p className={`mt-2 text-xs font-medium ${draft[`${t}_calls`] || draft[`${t}_messages`] ? 'text-trust-green' : 'text-amber-700'}`}>
+              {outcome(t, draft[`${t}_calls`], draft[`${t}_messages`])}
+            </p>
+          </div>
         ))}
       </Card>
 
-      <Card icon={MessageSquare} title="Messages to farmers" text="The written messages after calls, and the soil test messages.">
-        <Row label="Messages after a call" hint={page.whatsapp_ready ? 'WhatsApp is connected.' : 'WhatsApp is not connected yet, so email is used where a farmer has one.'}>
-          {choice('message_channel', 'Messages after a call', CHANNELS)}
+      <Card icon={MessageSquare} title="Messages to farmers" text="How messages reach farmers, and when soil test messages go.">
+        <Row label="Send messages by" hint={page.whatsapp_ready ? 'WhatsApp is connected.' : 'WhatsApp is not connected yet, so email is used where a farmer has one.'}>
+          {choice('message_channel', 'Send messages by', CHANNELS)}
         </Row>
         {draft.message_channel === 'whatsapp' && !page.whatsapp_ready && <Note>WhatsApp is not connected, so farmers get no message with this choice.</Note>}
-        {draft.message_channel === 'off' && <Note>With messages off, a farmer who misses every weather call is listed for the team instead.</Note>}
         {draft.soil_hours && (
           <Row label="Soil test messages" hint="Always on WhatsApp. The first message and the reminders go only in these hours.">
             <Hours label="Soil test messages" value={draft.soil_hours} limits={page.limits.soil_hours} disabled={locked} onChange={(v) => set('soil_hours', v)} />

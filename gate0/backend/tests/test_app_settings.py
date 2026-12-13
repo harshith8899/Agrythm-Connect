@@ -87,7 +87,7 @@ def test_max_attempts_from_the_environment_is_kept_until_changed(tmp_path, monke
     {"visit_hours": ["05:00", "20:00"]}, {"visit_hours": ["08:00", "23:00"]}, {"visit_hours": ["10:00", "10:30"]},
     {"visit_hours": ["18:00", "09:00"]}, {"visit_hours": ["x", "y"]}, {"visit_hours": 5}, {"visit_hours": None}, {"weather_time": "04:00"},
     {"weather_time": ""}, {"weather_hours": ["10:00", "20:00"]}, {"attempts": 0}, {"attempts": 4}, {"attempts": True}, {"attempts": "2"},
-    {"retry_gaps": [5, 60]}, {"retry_gaps": [30]}, {"retry_gaps": [30, 999]}, {"retry_gaps": ["", 60]}, {"pause_visits": "yes"},
+    {"retry_gaps": [5, 60]}, {"retry_gaps": [30]}, {"retry_gaps": [30, 999]}, {"retry_gaps": ["", 60]}, {"visit_calls": "yes"}, {"weather_messages": 1}, {"message_channel": "off"},
     {"message_channel": "pigeon"}, {"message_channel": []}, {"notify_level": ""}, {"notify_on": True}, {"consent": False}, {"contacts": "x"}, {"contacts": [1]},
     {"contacts": [{**A, "email": "nope"}]}, {"contacts": [{**A, "name": " "}]}, {"contacts": [A, A]}, {"contacts": [{**A, "gets": "x"}]},
     {"contacts": [{**A, "email": "a@b.co\nBcc: x@y.co"}]}, {}, None, []])
@@ -141,13 +141,13 @@ def test_a_paused_kind_waits_and_goes_out_when_resumed(w):
     done = []
     w.visits.process = lambda e, n=1: done.append(e) or "completed"
     w.visits._packet, w.visits._why_not = (lambda ev: None), (lambda ev, p: "")
-    w.cfg.save({"pause_advisory": True})
+    w.cfg.save({"advisory_calls": False, "advisory_messages": False})
     w.visits.run_due_retries()
     assert done == ["EV-V"] and w.retry(a)[0] == "paused"
     w.now += timedelta(hours=10)                                 # 22:00: no time limit while paused, and not due
     w.visits.run_due_retries()
     assert done == ["EV-V"]
-    w.cfg.save({"pause_advisory": False})
+    w.cfg.save({"advisory_calls": True})
     assert w.retry(a)[:2] == ("pending", "2026-12-15T08:00:00+05:30")
     w.now = datetime(2026, 12, 15, 8, 0, 30, tzinfo=IST)
     w.visits.run_due_retries()
@@ -156,10 +156,10 @@ def test_a_paused_kind_waits_and_goes_out_when_resumed(w):
 
 def test_a_paused_call_can_be_cancelled(w):
     e = w.event()
-    w.cfg.save({"pause_advisory": True})
+    w.cfg.save({"advisory_calls": False, "advisory_messages": False})
     w.visits._wait_paused(w.visits._row(e), 1, "")
     w.visits.cancel(e, "asha")
-    w.cfg.save({"pause_advisory": False})
+    w.cfg.save({"advisory_messages": True})
     assert w.retry(e)[0] == "cancelled"
 
 
@@ -175,7 +175,7 @@ class WhatsApp:
         raise ConnectionError("x")
 
 
-@pytest.mark.parametrize("channel,whatsapps,emails", [("whatsapp_email", 1, 1), ("whatsapp", 1, 0), ("email", 0, 1), ("off", 0, 0)])
+@pytest.mark.parametrize("channel,whatsapps,emails", [("whatsapp_email", 1, 1), ("whatsapp", 1, 0), ("email", 0, 1)])
 def test_the_message_channel(tmp_path, channel, whatsapps, emails):
     w = World(tmp_path, {"GATE0_MAIL_TEST_TO": "test@example.com"})
     w.svc.whatsapp = WhatsApp()
@@ -317,3 +317,125 @@ def test_an_administrator_changes_settings_an_operator_only_looks(w, api):
     code, answer = api("/api/settings", {"changes": {"attempts": 9}}, session=admin)
     assert code == 400 and "1, 2 or 3" in answer["error"]
     assert w.svc.settings.max_attempts == 2
+
+
+# ---- calls and messages are switched separately (user, 13 Dec 2026) ----------------------------------------------------------
+from weathercall.adapters.dialers import MockDialler  # noqa: E402
+from weathercall.messages import KIND_WEATHER_ONLY  # noqa: E402
+
+FARMER = "farmer_id,name,phone,language,village,district,consent,active,email\nF1,Ravi,9000000001,hi,Mandya,Mandya,yes,yes,f1@example.com\n"
+
+
+def weather_world(tmp_path):
+    w = World(tmp_path)
+    w.svc.dialler = MockDialler()
+    w.svc.import_csv(FARMER)
+    return w
+
+
+def sent(w):
+    return [(r[0], r[1]) for r in w.svc.db.execute("SELECT kind, status FROM dash_messages ORDER BY at").fetchall()]
+
+
+def test_weather_calls_off_messages_on_the_message_goes_at_the_call_time(tmp_path):
+    w = weather_world(tmp_path)
+    w.cfg.save({"weather_calls": False})
+    w.svc.fire(w.now.date())
+    assert sent(w) == [(KIND_WEATHER_ONLY, "sent")] and w.mail.sent[0][0] == "f1@example.com"
+    assert "Thank you for speaking" not in w.mail.sent[0][2]
+    r = w.svc.db.execute("SELECT status, note FROM dash_results").fetchone()
+    assert r[0] == "skipped" and "weather calls are off" in r[1]
+    assert w.svc.db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0] == 0          # nobody was rung
+    w.svc.fire(w.now.date())
+    assert len(w.mail.sent) == 1                                                         # never twice a day
+
+
+def test_weather_calls_on_messages_off_only_the_call(tmp_path):
+    w = weather_world(tmp_path)
+    w.cfg.save({"weather_messages": False})
+    w.svc.fire(w.now.date())
+    assert w.svc.db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0] == 1 and w.mail.sent == []
+
+
+def test_weather_both_off_nothing_goes(tmp_path):
+    w = weather_world(tmp_path)
+    w.cfg.save({"weather_calls": False, "weather_messages": False})
+    w.svc.fire(w.now.date())
+    assert w.mail.sent == [] and w.svc.db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0] == 0
+    assert w.svc.db.execute("SELECT COUNT(*) FROM dash_live").fetchone()[0] == 0
+
+
+def test_weather_calls_switched_off_drop_planned_retries_and_turn_callbacks_into_messages(tmp_path):
+    w = weather_world(tmp_path)
+    day = w.now.date().isoformat()
+    w.svc.db.execute("INSERT INTO dash_retries VALUES(?,?,?,?,?,?)", ("F1", day, 2, w.now.isoformat(), "pending", ""))
+    w.svc.db.commit()
+    w.svc._schedule_callback("F1", w.now.date(), "at 12:00", now=w.now - timedelta(hours=1))
+    w.cfg.save({"weather_calls": False})
+    w.svc.run_due_retries(); w.svc.run_due_callbacks()
+    assert w.svc.db.execute("SELECT status, note FROM dash_retries").fetchone()[:] == ("dropped", "weather calls are off in Settings")
+    assert w.svc.db.execute("SELECT status FROM dash_callbacks").fetchone()[0] == "cancelled"
+    assert w.svc.db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0] == 0 and sent(w) == [(KIND_WEATHER_ONLY, "sent")]
+
+
+class Packet:
+    name, crop, agronomist_spoken, visit_date, prescription_text, bill_amount, fulfilment_text = (
+        "Ravi", "chilli", "Asha", "2026-12-14", "Spray neem oil 5 ml per litre", "1200", "")
+    phone, is_demo = "9000000001", False
+
+
+@pytest.mark.parametrize("calls,messages,called,messaged", [(True, True, 1, 1), (True, False, 1, 0), (False, True, 0, 1), (False, False, 0, 0)])
+def test_advisory_calls_and_messages_are_independent(w, calls, messages, called, messaged):
+    w.svc.mail_test_to = "test@example.com"
+    e = w.event()
+    w.cfg.save({"advisory_calls": calls, "advisory_messages": messages})
+    ev = w.visits._row(e)
+    done = []
+    if calls:
+        done.append("call")
+        w.visits._whatsapp_after(ev, Packet(), "prescription")
+    elif not w.visits._is_paused(ev):
+        w.visits._message_instead(ev, Packet(), "prescription", demo=False)
+    else:
+        w.visits._wait_paused(ev, 1, "")
+    assert (len(done), len(w.mail.sent)) == (called, messaged)
+    status = w.svc.db.execute("SELECT status, next_action FROM visit_calls WHERE event_id=?", (e,)).fetchone()
+    if not calls and messages:
+        assert status[0] == "skipped" and "calls are off in Settings (message sent)" in status[1]
+    if not calls and not messages:
+        assert status[0] == "waiting" and w.retry(e)[0] == "paused"
+
+
+def test_a_message_instead_of_the_products_call_does_not_promise_a_call(w):
+    w.svc.mail_test_to = "test@example.com"
+    e = w.event(etype="bill_ready")
+    w.cfg.save({"advisory_calls": False})
+    w.visits._message_instead(w.visits._row(e), Packet(), "fpo_ready", demo=False)
+    assert "We will call you" not in w.mail.sent[0][2]
+
+
+# ---- the weather during an advisory call, whatever the weather call setting ---------------------------------------------
+class CountingWeather:
+    label = "test"
+
+    def __init__(self):
+        self.asked = 0
+
+    def get_weather(self, place, lat, lon, day):
+        from weathercall.contracts import WeatherReport
+        self.asked += 1
+        return WeatherReport(place, "clear", 20, 31, 10, "test", 8, 60)
+
+
+def test_the_advisory_agent_gets_the_weather_even_with_weather_calls_off_and_it_is_fetched_once(tmp_path, monkeypatch):
+    w = World(tmp_path)
+    src = CountingWeather()
+    w.svc._weather, w.visits.tool_token = src, "tok"
+    w.visits._packet = lambda ev: type("P", (), {"place": "Mandya", "village": "Mandya", "district": "Mandya"})()
+    monkeypatch.setattr(w.svc, "_locate", lambda *a: (12.5, 76.9))
+    w.cfg.save({"weather_calls": False, "weather_messages": False})
+    e = w.event()
+    for _ in range(2):
+        code, answer = w.visits.weather_for_call(e, "tok")
+        assert code == 200 and answer["available"] and answer["temp_max_c"] == 31
+    assert src.asked == 1                                           # the second question reuses today's weather
