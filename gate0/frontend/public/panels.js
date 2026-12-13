@@ -15,15 +15,22 @@
     role: 'admin',
     actor: '',
     rolesMeta: { roles: ['admin', 'agronomist', 'fpo'], agronomists: [], fpo_operators: [] },
+    rolesMetaLoaded: false,
     notifications: { unread_count: 0, items: [] },
     allBills: [],
     allFarmers: [],
+    overviewCache: null,
+    overviewDirty: true,
     pendingScrollTarget: null,
     selectedImage: null, // { dataUrl, filename, contentType, idempotencyKey }
     fpoFulfilMode: 'pickup',
     fpoDeliveryDate: '',
     notifOpen: false,
   };
+
+  function invalidateOverview() {
+    state.overviewDirty = true;
+  }
 
   const isHosted = () => typeof location !== 'undefined' && String(location.pathname || '').startsWith('/mock-trust-ai');
   const sessionToken = () => { try { return sessionStorage.getItem('gate0_session_token') || ''; } catch { return ''; } };
@@ -77,6 +84,8 @@
 
     const modeEl = document.getElementById('mode');
     header.insertBefore(bar, modeEl || null);
+    const preBtn = document.getElementById('pretoggle');
+    if (preBtn) bar.appendChild(preBtn);
 
     bar.querySelectorAll('.rtab').forEach((btn) => {
       btn.onclick = () => switchRole(btn.dataset.role);
@@ -105,22 +114,23 @@
     const st = document.createElement('style');
     st.id = 'panelsCss';
     st.textContent = `
-      .rolebar { display:flex; align-items:center; gap:8px; margin-left:14px; flex-wrap:wrap; }
-      .role-tabs { display:flex; background:rgba(0,0,0,.22); padding:3px; border-radius:8px; gap:2px; }
-      .rtab { background:transparent; color:rgba(255,255,255,.82); padding:5px 11px; font-size:12px; border-radius:6px; font-weight:600; }
-      .rtab:hover { background:rgba(255,255,255,.12); }
+      .rolebar { display:flex; align-items:center; gap:8px; margin-left:8px; flex-wrap:wrap; }
+      .role-tabs { display:flex; background:rgba(0,0,0,.22); padding:3px; border-radius:9px; gap:3px; }
+      .rtab { background:transparent; color:rgba(255,255,255,.86); height:28px; padding:0 12px; font-size:12px; border-radius:6px; font-weight:600; border:0; }
+      .rtab:hover { background:rgba(255,255,255,.14); }
       .rtab.on { background:#fff; color:var(--green); }
-      .actor-sel { background:#fff; color:var(--ink); font-size:12px; padding:4px 8px; border-radius:6px; border:0; max-width:190px; }
+      #pretoggle { background:rgba(255,255,255,.16); color:#fff; border:1px solid rgba(255,255,255,.28); height:30px; padding:0 11px; font-size:12px; font-weight:600; border-radius:8px; }
+      #pretoggle:hover:not(:disabled) { background:rgba(255,255,255,.25); }
+      .actor-sel { background:#fff; color:var(--ink); font-size:12px; height:30px; padding:0 9px; border-radius:8px; border:0; max-width:190px; }
       .notif-wrap { position:relative; }
-      .bell-btn { position:relative; background:rgba(255,255,255,.18); color:#fff; padding:5px 10px; border-radius:8px; font-size:14px; display:flex; align-items:center; gap:4px; }
+      .bell-btn { position:relative; background:rgba(255,255,255,.18); color:#fff; height:30px; padding:0 10px; border-radius:8px; font-size:14px; display:flex; align-items:center; gap:4px; border:0; }
       .bell-btn:hover { background:rgba(255,255,255,.28); }
       .bell-badge { background:#d92d20; color:#fff; font-size:11px; font-weight:700; min-width:18px; height:18px; line-height:18px; text-align:center; border-radius:99px; padding:0 5px; }
       .notif-menu { position:absolute; right:0; top:calc(100% + 6px); width:340px; max-height:400px; overflow-y:auto; background:#fff; color:var(--ink); border:1px solid var(--line); border-radius:10px; box-shadow:0 12px 30px rgba(0,0,0,.18); z-index:99; padding:8px; display:grid; gap:6px; }
-      .notif-item { text-align:left; width:100%; background:#fafcfb; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:8px 10px; display:grid; gap:3px; font-weight:400; }
+      .notif-item { text-align:left; width:100%; height:auto; background:#fafcfb; color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:9px 11px; display:grid; gap:3px; font-weight:400; justify-content:start; white-space:normal; }
       .notif-item:hover { background:#eef5f0; border-color:var(--green); }
-      .bill-card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:14px; }
-      .bill-card.pending-rev { border-color:#d99a00; }
-      .bill-card.ready { border-color:var(--green); }
+      .bill-card.pending-rev { border-left:4px solid #d99a00; }
+      .bill-card.ready { border-left:4px solid var(--green); }
       .bill-item { border:1px solid var(--line); border-radius:9px; padding:12px; margin-top:10px; background:#fcfdfb; }
       .bill-item.highlight, #fpoBillSlot.highlight .visit { outline:2px solid var(--blue); background:#f0f6fc; }
       .bill-grid { display:grid; grid-template-columns:220px 1fr; gap:14px; align-items:start; margin-top:10px; }
@@ -132,7 +142,7 @@
       .call-transcript { background:#f6f8fa; border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-top:8px; font-size:12px; white-space:pre-wrap; line-height:1.45; }
       .drift-warn { background:#fff5f5; border:1px solid #f0b9b4; color:#8b1e28; border-radius:8px; padding:9px 11px; font-size:12px; margin-top:8px; }
       .overview-table { width:100%; border-collapse:collapse; font-size:12px; margin-top:8px; }
-      .overview-table th, .overview-table td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+      .overview-table th, .overview-table td { padding:7px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
       .overview-row { cursor:pointer; }
       .overview-row:hover { background:#f5f8f5; }
       .seg-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px; }
@@ -148,6 +158,7 @@
     const bell = document.getElementById('notifWrap');
     const addBtn = document.getElementById('addtoggle');
     const addForm = document.getElementById('addform');
+    const preBtn = document.getElementById('pretoggle');
 
     if (state.role === 'agronomist') {
       const list = state.rolesMeta.agronomists || [];
@@ -155,6 +166,7 @@
       sel.innerHTML = list.map((a) => `<option value="${esc(a)}" ${a === state.actor ? 'selected' : ''}>${esc(a)}</option>`).join('');
       sel.style.display = list.length ? 'inline-block' : 'none';
       bell.style.display = 'inline-block';
+      if (preBtn) preBtn.style.display = 'none';
       if (addBtn) addBtn.style.display = 'none';
       if (addForm) addForm.classList.remove('open');
     } else if (state.role === 'fpo') {
@@ -163,12 +175,14 @@
       sel.innerHTML = list.map((o) => `<option value="${esc(o)}" ${o === state.actor ? 'selected' : ''}>${esc(o)}</option>`).join('');
       sel.style.display = list.length ? 'inline-block' : 'none';
       bell.style.display = 'inline-block';
+      if (preBtn) preBtn.style.display = 'none';
       if (addBtn) addBtn.style.display = 'none';
       if (addForm) addForm.classList.remove('open');
     } else {
       sel.style.display = 'none';
       bell.style.display = 'none';
       state.notifOpen = false;
+      if (preBtn) preBtn.style.display = 'inline-block';
       if (addBtn) addBtn.style.display = 'inline-block';
     }
   }
@@ -176,6 +190,7 @@
   async function switchRole(nextRole) {
     state.role = nextRole || 'admin';
     state.selectedImage = null;
+    state.overviewDirty = true;
     await loadRolesMeta();
     syncRoleControls();
     await onContextChanged();
@@ -192,10 +207,12 @@
     }
   }
 
-  async function loadRolesMeta() {
+  async function loadRolesMeta(force = false) {
+    if (state.rolesMetaLoaded && !force) return state.rolesMeta;
     try {
       const meta = await roleApi('/api/roles');
       state.rolesMeta = meta;
+      state.rolesMetaLoaded = true;
       const dlEl = document.getElementById('fpoOperatorsList');
       if (dlEl) {
         dlEl.innerHTML = (meta.fpo_operators || []).map((o) => `<option value="${esc(o)}">`).join('');
@@ -204,6 +221,7 @@
     } catch (_) {
       // keep defaults if endpoint not ready
     }
+    return state.rolesMeta;
   }
 
   async function loadNotifications() {
@@ -454,25 +472,17 @@
     </div>`;
   }
 
-  async function renderAdminOverview(slot) {
+  async function renderAdminOverview(slot, force = false) {
     if (!slot || state.role !== 'admin') {
       if (slot) slot.innerHTML = '';
       return;
     }
     try {
-      const [farmers, bills] = await Promise.all([
-        roleApi('/api/farmers'),
-        roleApi('/api/bills'),
-      ]);
-      const casesPerFarmer = await Promise.all(farmers.map(async (f) => {
-        try {
-          const res = await roleApi(`/api/farmers/${encodeURIComponent(f.farmer_id)}/cases`);
-          return [f.farmer_id, res.available ? (res.cases || []) : null];
-        } catch (_) {
-          return [f.farmer_id, null];
-        }
-      }));
-      const casesByFarmer = Object.fromEntries(casesPerFarmer);
+      if (force || state.overviewDirty || !state.overviewCache) {
+        state.overviewCache = await roleApi('/api/admin/overview');
+        state.overviewDirty = false;
+      }
+      const { farmers = [], bills = [], cases_by_farmer: casesByFarmer = {} } = state.overviewCache || {};
       state.allFarmers = farmers;
       state.allBills = bills;
       const byFarmer = {};
@@ -484,7 +494,10 @@
       slot.innerHTML = `<div class="card" style="margin-bottom:14px">
         <div class="cardhead">
           <h3>Admin Overview — All Farmers, Cases &amp; FPO Bills</h3>
-          <span class="pill ${pendingCount ? 'warn' : 'ok'}">${pendingCount ? `${pendingCount} bill(s) awaiting agronomist review` : `${bills.length} bill(s) recorded`}</span>
+          <div class="row">
+            <span class="pill ${pendingCount ? 'warn' : 'ok'}">${pendingCount ? `${pendingCount} bill(s) awaiting agronomist review` : `${bills.length} bill(s) recorded`}</span>
+            <button type="button" class="ghost sm" id="adminPreBtn">Pre-onboarding · Soil tests</button>
+          </div>
         </div>
         <table class="overview-table">
           <thead><tr><th>Farmer</th><th>Agronomist</th><th>FPO</th><th>Cases</th><th>FPO Bills</th></tr></thead>
@@ -509,6 +522,12 @@
           }).join('')}</tbody>
         </table>
       </div>`;
+      const adminPreBtn = document.getElementById('adminPreBtn');
+      if (adminPreBtn) {
+        adminPreBtn.onclick = () => {
+          if (typeof window.showPre === 'function') window.showPre();
+        };
+      }
       slot.querySelectorAll('.overview-row').forEach((tr) => {
         tr.onclick = () => {
           if (typeof window.show === 'function') window.show(tr.dataset.fid);
@@ -527,7 +546,7 @@
     const agros = state.rolesMeta.agronomists || [];
     const cur = f.team && f.team.agronomist ? f.team.agronomist : '';
     const opts = agros.map((a) => `<option value="${esc(a)}" ${a === cur ? 'selected' : ''}>${esc(a)}</option>`).join('');
-    slot.innerHTML = `<div class="visit" style="border-color:var(--green)">
+    slot.innerHTML = `<div class="visit">
       <div class="cardhead">
         <h3>Admin · Farmer Assignment</h3>
         <span class="muted" style="font-size:12px">Current agronomist: <b>${esc(cur || 'Unassigned')}</b> · FPO: <b>${esc((f.team && f.team.fpo_operator) || 'None')}</b></span>
@@ -547,6 +566,7 @@
           agronomist: document.getElementById('adminReassignAgro').value,
           reason: document.getElementById('adminReassignReason').value || 'Reassigned by Admin',
         });
+        invalidateOverview();
         if (typeof window.refresh === 'function') await window.refresh();
       } catch (e) {
         msg.textContent = e.message;
@@ -663,6 +683,7 @@
         state.selectedImage = null;
         state.fpoFulfilMode = 'pickup';
         state.fpoDeliveryDate = '';
+        invalidateOverview();
         await loadNotifications();
         if (typeof window.show === 'function') await window.show(f.farmer_id);
       } catch (e) {
@@ -744,6 +765,7 @@
             reason: reasonVal,
             acknowledge_version_change: driftChk ? driftChk.checked : false,
           });
+          invalidateOverview();
           await loadNotifications();
           if (typeof window.show === 'function') await window.show(f.farmer_id);
         } catch (e) {
@@ -765,6 +787,7 @@
         msg.textContent = 'Rejecting bill & notifying FPO…';
         try {
           await roleApi(`/api/bills/${encodeURIComponent(bid)}/reject`, { reason: reasonVal });
+          invalidateOverview();
           await loadNotifications();
           if (typeof window.show === 'function') await window.show(f.farmer_id);
         } catch (e) {
@@ -794,7 +817,7 @@
   function renderFpoApprovedAdvisory(f) {
     const rx = f.prescription || {};
     if (rx.status !== 'approved') {
-      return `<div class="visit" style="border-color:var(--blue)">
+      return `<div class="visit advisory">
         <h3>Approved Advisory</h3>
         <span class="muted">No approved advisory yet (${esc(rx.status || 'draft')}). An agronomist must approve the advisory before FPO verification can auto-complete.</span>
       </div>`;
@@ -907,7 +930,8 @@
             fpo_available: avail,
             fpo_operator: avail ? op : '',
           });
-          await loadRolesMeta();
+          invalidateOverview();
+          await loadRolesMeta(true);
           if (typeof window.refresh === 'function') await window.refresh();
         } catch (e) {
           if (fpoHint) fpoHint.textContent = e.message;
@@ -919,15 +943,17 @@
     renderFpoFarmerCropSummary(document.getElementById('fpoSummarySlot'), f);
   }
 
-  async function onFarmerShown(f) {
+  async function onFarmerShown(f, opts = {}) {
     ensureHeaderUi();
-    await loadRolesMeta();
+    await loadRolesMeta(Boolean(opts.forceRoles));
     applyRoleVisibilityToDetail(f);
     renderAdminReassign(document.getElementById('adminReassignSlot'), f);
     renderFpoBillPanel(document.getElementById('fpoBillSlot'), f);
     renderBillsCard(document.getElementById('agroBillsSlot'), f);
-    await renderAdminOverview(document.getElementById('adminOverviewSlot'));
-    await loadNotifications();
+    await renderAdminOverview(document.getElementById('adminOverviewSlot'), Boolean(opts.forceOverview));
+    if (opts.refreshNotifs) {
+      await loadNotifications();
+    }
 
     if (state.pendingScrollTarget) {
       const targetId = state.pendingScrollTarget;
@@ -954,6 +980,7 @@
     onFarmerShown,
     loadNotifications,
     loadRolesMeta,
+    invalidateOverview,
     getState: () => state,
     switchRole,
   };

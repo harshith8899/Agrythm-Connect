@@ -554,14 +554,41 @@ class MockTrustAI:
             "fpo_operators": sorted(fpos),
         }
 
-    def _authorize(self, fid: str, *, role: str = "", actor: str = "", write_kind: str = "") -> dict:
-        rec = self._record(fid)
+    def _authorize(self, fid: str, *, role: str = "", actor: str = "", write_kind: str = "", rec: dict | None = None) -> dict:
+        rec = rec if rec is not None else self._record(fid)
         if not rec:
             raise KeyError(fid)
+        self._check_role_access(
+            fid,
+            agro=str((rec.get("team") or {}).get("agronomist") or "").strip(),
+            fpo=str((rec.get("team") or {}).get("fpo_operator") or "").strip(),
+            rx_status=str(((rec.get("prescription") or {}).get("status")) or ""),
+            role=role,
+            actor=actor,
+            write_kind=write_kind,
+        )
+        return rec
+
+    def _authorize_light(self, fid: str, *, role: str = "", actor: str = "", write_kind: str = "") -> tuple[str, str]:
+        """Fast 1-query role authorization returning (agronomist, fpo_operator) without loading full crop inputs/visits."""
+        row = self._one("SELECT agronomist, fpo_operator FROM farmers WHERE farmer_id=?", (fid,))
+        if not row:
+            raise KeyError(fid)
+        agro = str(row.get("agronomist") or "").strip()
+        fpo = str(row.get("fpo_operator") or "").strip()
+        rx_status = ""
+        if str(role or "").strip().lower() == "fpo":
+            cyc = self._one("SELECT cycle_id FROM crop_cycles WHERE farmer_id=? AND status='active' ORDER BY updated_at DESC", (fid,))
+            if cyc:
+                adv = self._one("SELECT status FROM advisories WHERE farmer_id=? AND cycle_id=? ORDER BY updated_at DESC", (fid, cyc["cycle_id"]))
+                rx_status = str((adv or {}).get("status") or "")
+        self._check_role_access(fid, agro=agro, fpo=fpo, rx_status=rx_status, role=role, actor=actor, write_kind=write_kind)
+        return agro, fpo
+
+    @staticmethod
+    def _check_role_access(fid: str, *, agro: str, fpo: str, rx_status: str, role: str = "", actor: str = "", write_kind: str = "") -> None:
         r = str(role or "").strip().lower()
         a = str(actor or "").strip()
-        agro = str((rec.get("team") or {}).get("agronomist") or "").strip()
-        fpo = str((rec.get("team") or {}).get("fpo_operator") or "").strip()
         if r == "agronomist":
             if not a or a != agro:
                 raise PermissionError(f"Farmer {fid} is assigned to {agro or 'another agronomist'}, not {a or 'you'}")
@@ -570,7 +597,6 @@ class MockTrustAI:
         elif r == "fpo":
             if not a or not fpo or a != fpo:
                 raise PermissionError(f"Farmer {fid} is not served by FPO operator {a or 'unknown'}")
-            rx_status = str(((rec.get("prescription") or {}).get("status")) or "")
             if rx_status != "approved":
                 raise PermissionError(f"Farmer {fid} does not have an approved advisory for FPO yet")
             if write_kind and write_kind != "bill_submit":
@@ -582,39 +608,81 @@ class MockTrustAI:
                 raise PermissionError("Switch to FPO Panel to upload or save FPO bills")
             if write_kind == "field_notes":
                 raise PermissionError("Field notes dictation and AI cleanup are available in Agronomist Panel only")
-        return rec
 
     def summaries(self, *, role: str = "", actor: str = "") -> list[dict]:
         r = str(role or "").strip().lower()
         a = str(actor or "").strip()
+        with self.lock:
+            farmer_rows = self._rows(
+                "SELECT farmer_id, name, village, phone, is_demo, agronomist, fpo_operator FROM farmers ORDER BY farmer_id"
+            )
+            surveys: dict[str, str] = {}
+            for fr in self._rows("SELECT farmer_id, survey_no FROM farms ORDER BY created_at, farm_id"):
+                surveys.setdefault(fr["farmer_id"], fr["survey_no"] or "")
+            cycles: dict[str, dict] = {}
+            for cy in self._rows("SELECT farmer_id, cycle_id, crop FROM crop_cycles WHERE status='active' ORDER BY updated_at"):
+                cycles[cy["farmer_id"]] = cy
+            rx_status: dict[tuple[str, str], str] = {}
+            for ad in self._rows("SELECT farmer_id, cycle_id, status FROM advisories ORDER BY updated_at"):
+                rx_status[(ad["farmer_id"], ad["cycle_id"])] = str(ad["status"] or "")
+            last_visits: dict[str, str] = {}
+            for vs in self._rows("SELECT farmer_id, MAX(done_at) AS last_visit FROM visits WHERE status='done' GROUP BY farmer_id"):
+                last_visits[vs["farmer_id"]] = vs["last_visit"] or ""
+
         out = []
-        for fid in self.farmers:
-            rec = self._record(fid)
-            agro = str((rec.get("team") or {}).get("agronomist") or "").strip()
-            fpo = str((rec.get("team") or {}).get("fpo_operator") or "").strip()
+        for fr in farmer_rows:
+            fid = fr["farmer_id"]
+            agro = str(fr.get("agronomist") or "").strip()
+            fpo = str(fr.get("fpo_operator") or "").strip()
             if r == "agronomist" and (not a or agro != a):
                 continue
+            cyc = cycles.get(fid) or {}
+            cid = cyc.get("cycle_id") or ""
             if r == "fpo":
-                rx_status = str(((rec.get("prescription") or {}).get("status")) or "")
-                if not a or not fpo or fpo != a or rx_status != "approved":
+                st = rx_status.get((fid, cid), "")
+                if not a or not fpo or fpo != a or st != "approved":
                     continue
-            visits = self._visits(fid)
-            out.append({"farmer_id": fid, "name": rec["name"], "village": rec["location"]["village"],
-                        "survey_no": rec["location"]["survey_no"], "crop": rec["crop_cycle"]["crop"],
-                        "cycle_id": rec["crop_cycle"]["cycle_id"], "has_phone": bool(self._phone_for_call(rec)),
-                        "added": rec["added"], "last_visit": visits[-1]["completed_at"] if visits else "",
-                        "agronomist": agro, "fpo_operator": fpo})
+            phone = "" if fr.get("is_demo") else (fr.get("phone") or "")
+            out.append({
+                "farmer_id": fid,
+                "name": fr["name"],
+                "village": fr.get("village") or "",
+                "survey_no": surveys.get(fid, ""),
+                "crop": cyc.get("crop") or "",
+                "cycle_id": cid,
+                "has_phone": bool(phone),
+                "added": fid not in self.demo,
+                "last_visit": last_visits.get(fid, ""),
+                "agronomist": agro,
+                "fpo_operator": fpo,
+            })
         return out
 
     def farmer(self, fid: str, *, role: str = "", actor: str = "") -> dict | None:
         rec = self._record(fid)
         if not rec:
             return None
-        self._authorize(fid, role=role, actor=actor)
-        flat = {"farmers": {"name": rec["name"], "language": rec["language"], "consent": rec["consent"], "active": rec["active"],
-                            **{k: rec["location"][k] for k in ("village", "taluk", "district", "state")}, **rec["team"]},
-                "farms": self._one("SELECT * FROM farms WHERE farm_id=?", (rec["farm"]["plot_id"],)) or {},
-                "crop_cycles": self._one("SELECT * FROM crop_cycles WHERE cycle_id=?", (rec["crop_cycle"]["cycle_id"],)) or {}}
+        self._authorize(fid, role=role, actor=actor, rec=rec)
+        flat = {
+            "farmers": {
+                "name": rec["name"], "language": rec["language"], "consent": rec["consent"], "active": rec["active"],
+                **{k: rec["location"][k] for k in ("village", "taluk", "district", "state")}, **rec["team"],
+            },
+            "farms": {
+                "survey_no": rec["location"]["survey_no"],
+                "hissa_no": rec["land_record"]["hissa_no"],
+                "recorded_area_acres": rec["land_record"]["recorded_area_acres"],
+                "area_acres": rec["farm"]["area_acres"],
+                "cultivated_acres": rec["farm"]["cultivated_acres"],
+                "land_type": rec["farm"]["land_type"],
+                "soil_type": rec["farm"]["soil_type"],
+                "irrigation_source": rec["irrigation"]["source"],
+                "irrigation_method": rec["irrigation"]["method"],
+                "lat": rec["farm"]["lat"],
+                "lon": rec["farm"]["lon"],
+            },
+            "crop_cycles": {**rec["crop_cycle"], "seed_treatment": rec["seed_treatment"]["details"]},
+        }
         fields = []
         for path, label, kind in EDIT_FIELDS:
             table, col = path.split(".")
@@ -631,10 +699,12 @@ class MockTrustAI:
 
     def weather(self, fid: str) -> dict:
         """Today and the next 2 days at the farm's GPS point (Open-Meteo, best_match model). Cached for 30 minutes."""
-        rec = self._record(fid)
-        if not rec:
-            raise KeyError(fid)
-        lat, lon = rec["farm"]["lat"], rec["farm"]["lon"]
+        row = self._one("SELECT lat, lon, weather_station_id FROM farms WHERE farmer_id=? ORDER BY created_at, farm_id", (fid,))
+        if row is None:
+            if not self._one("SELECT farmer_id FROM farmers WHERE farmer_id=?", (fid,)):
+                raise KeyError(fid)
+            return {"available": False, "error": "no GPS for this farm"}
+        lat, lon = row.get("lat"), row.get("lon")
         if lat is None or lon is None:
             return {"available": False, "error": "no GPS for this farm"}
         cached = self._weather_cache.get(fid)
@@ -644,7 +714,7 @@ class MockTrustAI:
             "latitude": lat, "longitude": lon, "timezone": "Asia/Kolkata", "forecast_days": 3, "models": "best_match",
             "daily": "temperature_2m_min,temperature_2m_max,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,relative_humidity_2m_mean"})
         try:
-            with self._open(urllib.request.Request(f"{OPEN_METEO}?{q}", headers={"User-Agent": "mock-trust-ai/1.0"}), timeout=15) as r:
+            with self._open(urllib.request.Request(f"{OPEN_METEO}?{q}", headers={"User-Agent": "mock-trust-ai/1.0"}), timeout=8) as r:
                 d = json.load(r).get("daily", {})
         except Exception as exc:
             return {"available": False, "error": type(exc).__name__}
@@ -652,8 +722,9 @@ class MockTrustAI:
                  "rain_chance": d["precipitation_probability_max"][i], "rain_mm": d["precipitation_sum"][i],
                  "wind_max": d["wind_speed_10m_max"][i], "humidity": d.get("relative_humidity_2m_mean", [None] * 3)[i]}
                 for i in range(len(d.get("time", [])))]
+        station = {"name": row["weather_station_id"]} if row.get("weather_station_id") else None
         out = {"available": True, "source": "Open-Meteo", "model": "best_match", "fetched_at": self._stamp(), "lat": lat, "lon": lon,
-               "days": days, "weather_station": rec["weather_setup"]["weather_station"]}
+               "days": days, "weather_station": station}
         self._weather_cache[fid] = (self._now(), out)
         return out
 
@@ -977,8 +1048,7 @@ class MockTrustAI:
             raise ConnectApiError(502, f"Connect unavailable ({type(exc).__name__})") from None
 
     def farmer_cases(self, fid: str, *, role: str = "", actor: str = "") -> dict:
-        rec = self._authorize(fid, role=role, actor=actor)
-        default_agro = str(((rec or {}).get("team") or {}).get("agronomist") or "").strip()
+        default_agro, _ = self._authorize_light(fid, role=role, actor=actor)
         if not self.connect_base:
             return {"available": False, "default_owner": default_agro, "cases": [], "owners": []}
         try:
@@ -1066,9 +1136,39 @@ class MockTrustAI:
         return {"farmer_id": fid, "owner": owner, "updated_count": len(updated), "cases": updated}
 
     # -- ACK-121 FPO bills, admin reassignment, notifications & reminders -----------------------------------------------
+    def _send_bill_ready_event(self, rec: dict, bill: dict) -> dict | None:
+        """Send a signed 'bill_ready' event to Agrythm Connect so FPO-verified/approved bills trigger the Connect call immediately."""
+        if not self.events_url or not bill or bill.get("status") != "Products Ready":
+            return None
+        event_id = f"EV-BILL-{bill['bill_id']}"
+        if self._logged("mock_trust_ai_events", event_id=event_id):
+            return None
+        rx = rec.get("prescription") or {}
+        amount = bill.get("total_cost")
+        bill_amount = f"{float(amount):g}" if amount not in (None, "") else ""
+        event = {
+            "event_id": event_id,
+            "type": "bill_ready",
+            "occurred_at": self._stamp(),
+            "farmer_id": rec["farmer_id"],
+            "cycle_id": (rec.get("crop_cycle") or {}).get("cycle_id") or "",
+            "prescription_id": str(bill.get("advisory_id") or rx.get("prescription_id") or ""),
+            "visit_id": "",
+            "agronomist_name": (rec.get("team") or {}).get("agronomist") or "",
+            "bill_amount": bill_amount,
+            "fulfilment": bill.get("fulfilment_mode") or "pickup",
+            "ready_on": bill.get("delivery_date") or self._now().date().isoformat(),
+            "fpo_name": (rec.get("team") or {}).get("fpo_operator") or "",
+            "delivery": "pending",
+            "delivery_note": "",
+        }
+        self._log_event(event)
+        self._deliver_later(event_id)
+        return event
+
     def submit_fpo_bill(self, fid: str, data: dict, *, role: str = "", actor: str = "") -> tuple[dict, bool]:
         rec = self._authorize(fid, role=role, actor=actor, write_kind="bill_submit")
-        return self.bills.save_bill(
+        bill, dup = self.bills.save_bill(
             farmer=rec,
             advisory=rec.get("prescription"),
             fulfilment_mode=str(data.get("fulfilment_mode") or ""),
@@ -1079,13 +1179,16 @@ class MockTrustAI:
             idempotency_key=str(data.get("idempotency_key") or ""),
             ocr_text_override=str(data.get("ocr_text_override") or ""),
         )
+        if not dup and bill.get("status") == "Products Ready":
+            self._send_bill_ready_event(rec, bill)
+        return bill, dup
 
     def approve_fpo_bill(self, bill_id: str, data: dict, *, role: str = "", actor: str = "") -> dict:
         bill = self.bills.get_bill(bill_id)
         if not bill:
             raise KeyError(bill_id)
         rec = self._authorize(bill["farmer_id"], role=role or "agronomist", actor=actor, write_kind="bill_approve")
-        return self.bills.approve_bill(
+        updated = self.bills.approve_bill(
             bill_id,
             actor=actor,
             role=role or "agronomist",
@@ -1098,6 +1201,9 @@ class MockTrustAI:
             reason=str(data.get("reason") or ""),
             acknowledge_version_change=bool(data.get("acknowledge_version_change")),
         )
+        if updated.get("status") == "Products Ready":
+            self._send_bill_ready_event(rec, updated)
+        return updated
 
     def reject_fpo_bill(self, bill_id: str, data: dict, *, role: str = "", actor: str = "") -> dict:
         bill = self.bills.get_bill(bill_id)
@@ -1112,11 +1218,31 @@ class MockTrustAI:
             reason=str((data or {}).get("reason") or ""),
         )
 
+    def admin_overview(self, *, role: str = "", actor: str = "") -> dict:
+        """Single fast batch payload for Admin Overview (all farmers, bills, and Connect cases grouped by farmer_id)."""
+        if role and role != "admin":
+            raise PermissionError("Admin Overview is only available in Admin Panel")
+        farmers = self.summaries()
+        bills = self.bills.list_bills()
+        cases_by_farmer: dict[str, list[dict] | None] = {
+            f["farmer_id"]: ([] if self.connect_base else None) for f in farmers
+        }
+        if self.connect_base:
+            try:
+                all_cases = self._connect_req("GET", "/api/cases")
+                for c in (all_cases if isinstance(all_cases, list) else []):
+                    cfid = str(c.get("farmer_id") or "")
+                    if cfid in cases_by_farmer and isinstance(cases_by_farmer[cfid], list):
+                        cases_by_farmer[cfid].append(c)
+            except ConnectApiError:
+                cases_by_farmer = {f["farmer_id"]: None for f in farmers}
+        return {"farmers": farmers, "bills": bills, "cases_by_farmer": cases_by_farmer}
+
     def list_fpo_bills(self, *, farmer_id: str = "", role: str = "", actor: str = "") -> list[dict]:
         r = str(role or "").strip().lower()
         a = str(actor or "").strip()
         if farmer_id:
-            self._authorize(farmer_id, role=r, actor=a)
+            self._authorize_light(farmer_id, role=r, actor=a)
             return self.bills.list_bills(farmer_id=farmer_id)
         if r == "agronomist":
             if not a:

@@ -18,10 +18,10 @@ What it does
   (weather, visit and advisory), unless --simulate.
 - The mock runs on 127.0.0.1:8090 and sends its signed events to that Connect. The shared secret and token come from the
   .env files, or are made up for this run when missing.
-- --dashboard starts the Agrythm Connect dashboard (gate0/frontend, Vite) on port 5174 and points it at this demo:
+  - --dashboard starts the Agrythm Connect dashboard (gate0/frontend, Vite) on port 5174 and points it at this demo:
   GATE0_PROXY_TARGET and GATE0_API_TOKEN from frontend/.env.local (the hosted backend) are overridden for that run only,
-  so the production token never reaches the demo and production data never shows. Sign in with the demo login printed
-  at start: DEMO_ADMIN_USER / DEMO_ADMIN_PASSWORD from mock-trust-ai/.env, or user "demo" and a new password each run.
+  so the production token never reaches the demo and production data never shows. Sign in with the static demo login printed
+  at start: DEMO_ADMIN_USER / DEMO_ADMIN_PASSWORD from mock-trust-ai/.env, or default user "demo" / password "demo1234".
 - A farmer is called on the team test phone set for them on the dashboard (TEAM_TEST_PHONES), only with consent, unless GATE0_VISIT_TEST_PHONE is set
   (then every call goes to that number).
 """
@@ -76,15 +76,23 @@ def main(argv: list[str] | None = None) -> None:
     secret = env.get("TRUST_AI_WEBHOOK_SECRET") or secrets.token_urlsafe(32)
     token = env.get("TRUST_AI_TOKEN") or secrets.token_urlsafe(32)
     env.update({"TRUST_AI_WEBHOOK_SECRET": secret, "TRUST_AI_TOKEN": token})
+    env.setdefault("GATE0_VISIT_CALL_DELAY_HOURS", "0.05")
+    env.setdefault("GATE0_ADVISORY_FPO_WAIT", "0.05")
+    env.setdefault("GATE0_SPRAY_DELAY_MIN", "3")
+    env.setdefault("FPO_DELIVERY_FOLLOWUP_MIN", "3")
+    env.setdefault("FPO_DELIVERY_RETRY_MIN", "3")
+    env.setdefault("GATE0_TEST_RETRY_3M", "on")
+    env.setdefault("GATE0_CALL_WINDOW", "00:00-23:59")
     if args.simulate:
         env["GATE0_TELEPHONY"] = "mock"
+        env["GATE0_VISIT_CALL_HOURS"] = "off"
 
     dialler, note = make_visit_dialler(env)
     real = bool(getattr(dialler, "live", False))
     if real:
-        mode = f"Calls: REAL - Sarvam Advisory agent v{getattr(dialler, 'app_version', '?')}"
+        mode = f"Calls: REAL - Sarvam Advisory agent v{getattr(dialler, 'app_version', '?')} (3-minute delay per trigger)"
     else:
-        mode = "Calls: simulated (no phone rings)"
+        mode = "Calls: simulated (3-minute delay per trigger, no phone rings)" if args.simulate else "Calls: simulated (no phone rings)"
     test_phone = (env.get("GATE0_VISIT_TEST_PHONE") or "").strip()
     if real and test_phone:
         mode += f" - all calls to the test number {mask(test_phone)}"
@@ -99,8 +107,7 @@ def main(argv: list[str] | None = None) -> None:
     trust = TrustAIHttp(f"http://127.0.0.1:{args.mock_port}", token)
     visits = VisitCalls(service, env=env, dialler=dialler, trust_ai=trust)
     demo_user = (env.get("DEMO_ADMIN_USER") or "demo").strip()
-    readable = "abcdefghjkmnpqrstuvwxyz23456789"             # no look-alikes (0/O, 1/l/I): easy to type from the terminal
-    demo_password = (env.get("DEMO_ADMIN_PASSWORD") or "").strip() or "".join(secrets.choice(readable) for _ in range(10))
+    demo_password = (env.get("DEMO_ADMIN_PASSWORD") or "demo1234").strip()
     origins = set(DEFAULT_ORIGINS.split(",")) | {f"http://localhost:{args.dashboard_port}", f"http://127.0.0.1:{args.dashboard_port}"}
     mock = MockTrustAI(db_target=farm_target,           # the same tables Agrythm Connect uses (ACK-105)
                        env={"CONNECT_EVENTS_URL": f"http://127.0.0.1:{args.port}/api/trust-ai/events",
@@ -119,6 +126,7 @@ def main(argv: list[str] | None = None) -> None:
     # do not reach this demo.
     mock.pre = PreOnboarding(service.db_path, env={**env, "PREONBOARDING_WHATSAPP": "on"} if args.whatsapp else {})
     service.app_settings.bind_pre(mock.pre)
+    service.app_settings.bind_bills(mock.bills)
     connect = ThreadingHTTPServer(("127.0.0.1", args.port),
                                   make_handler(service, origins, token=env.get("GATE0_API_TOKEN", ""), admin_user=demo_user,
                                                admin_password=demo_password, require_auth=True, visits=visits,
@@ -136,7 +144,7 @@ def main(argv: list[str] | None = None) -> None:
                 service.app_settings.deliver()
             except Exception:
                 pass
-            time.sleep(30)
+            time.sleep(1)
     threading.Thread(target=visit_retries, daemon=True).start()
     print(f"Agrythm Connect (demo) on http://127.0.0.1:{args.port}  - call records: {service.db_path} (local file)")
     print("Farmer tables: " + ("Agrythm Connect Supabase (shown in the Farmer Directory)" if on_supabase

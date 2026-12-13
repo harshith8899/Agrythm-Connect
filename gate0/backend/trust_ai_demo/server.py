@@ -34,18 +34,33 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE.parents[1] / "frontend" / "public" / "mock-trust-ai.html"   # one page, local and on the live dashboard
-sys.path.insert(0, str(HERE))
+for _p in (str(HERE), str(HERE.parent)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-from field_notes_ai import AiProviderError  # noqa: E402
-from mock_trust_ai import ConnectApiError, MockTrustAI  # noqa: E402
-from weathercall.preonboarding import File, PreOnboarding  # noqa: E402
+if __package__:
+    from .field_notes_ai import AiProviderError
+    from .mock_trust_ai import ConnectApiError, MockTrustAI
+else:
+    from field_notes_ai import AiProviderError  # type: ignore[import-not-found]  # noqa: E402
+    from mock_trust_ai import ConnectApiError, MockTrustAI  # type: ignore[import-not-found]  # noqa: E402
+from weathercall.preonboarding import File, PreOnboarding  # type: ignore[import-not-found]  # noqa: E402
 
 PUBLIC_DIR = HERE.parents[1] / "frontend" / "public"
 
 
-def _role_actor(headers: dict | None) -> tuple[str, str]:
+def _role_actor(headers: dict | None, query: dict | None = None) -> tuple[str, str]:
     h = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
-    return h.get("x-mock-role", "").strip().lower(), h.get("x-mock-actor", "").strip()
+    role = h.get("x-mock-role", "").strip().lower()
+    actor = h.get("x-mock-actor", "").strip()
+    if query:
+        if not role:
+            rv = query.get("role", "")
+            role = str(rv[0] if isinstance(rv, list) and rv else rv or "").strip().lower()
+        if not actor:
+            av = query.get("actor", "")
+            actor = str(av[0] if isinstance(av, list) and av else av or "").strip()
+    return role, actor
 
 
 def load_env(path: Path) -> None:
@@ -62,7 +77,7 @@ def route_get(app: MockTrustAI, path: str, auth: str = "", headers: dict | None 
     """(status, answer) for a GET under /api. Also used by the Agrythm Connect server, which hosts the live copy."""
     parts = [urllib.parse.unquote(p) for p in path.strip("/").split("/") if p]
     q = query or {}
-    role, actor = _role_actor(headers)
+    role, actor = _role_actor(headers, q)
     try:
         if path in ("/panels.js", "/static/panels.js"):
             p = PUBLIC_DIR / "panels.js"
@@ -72,10 +87,13 @@ def route_get(app: MockTrustAI, path: str, auth: str = "", headers: dict | None 
             return (200, File(p.read_bytes(), "field_notes.js", "application/javascript")) if p.is_file() else (404, {"error": "not found"})
         if path == "/api/roles":
             return (200, app.role_options())
+        if path == "/api/admin/overview":
+            return (200, app.admin_overview(role=role, actor=actor))
         if path == "/api/farmers":
             return (200, app.summaries(role=role, actor=actor))
         if path == "/api/bills":
-            fid = (q.get("farmer_id") or [""])[0]
+            raw_fid = q.get("farmer_id", "")
+            fid = str(raw_fid[0] if isinstance(raw_fid, list) and raw_fid else raw_fid or "")
             return (200, app.list_fpo_bills(farmer_id=fid, role=role, actor=actor))
         if path == "/api/notifications":
             return (200, app.notifications(role=role, actor=actor))
@@ -101,6 +119,8 @@ def route_get(app: MockTrustAI, path: str, auth: str = "", headers: dict | None 
                 return 401, {"error": "unauthorized"}
             c = app.context(parts[3])
             return (200, c) if c else (404, {"error": "no such farmer"})
+    except ConnectApiError as exc:
+        return exc.code, {"error": exc.message}
     except PermissionError as exc:
         return 403, {"error": str(exc)}
     except KeyError:
@@ -212,6 +232,8 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
             return (200, app.connect_assign_farmer_owner(parts[3], body))
     except OverflowError as exc:
         return 413, {"error": str(exc)}
+    except ConnectApiError as exc:
+        return exc.code, {"error": exc.message}
     except PermissionError as exc:
         return 403, {"error": str(exc)}
     except AiProviderError as exc:
@@ -255,7 +277,10 @@ def make_handler(app: MockTrustAI):
         def _body(self) -> dict:
             n = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(n) if n else b"{}"
-            return json.loads(raw or b"{}")
+            parsed = json.loads(raw or b"{}")
+            if not isinstance(parsed, dict):
+                raise ValueError("JSON object expected")
+            return parsed
 
         def do_GET(self):
             u = urllib.parse.urlparse(self.path)

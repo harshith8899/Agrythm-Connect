@@ -716,18 +716,28 @@ def build_bill_call_transcript(farmer_name: str, script: str, *, outcome: str = 
     ]
 
 
+def _fmt_delay(minutes: int) -> str:
+    if minutes <= 0:
+        return "now"
+    if minutes % 60 == 0 and minutes >= 60:
+        h = minutes // 60
+        return "1 hour" if h == 1 else f"{h} hours"
+    return "1 minute" if minutes == 1 else f"{minutes} minutes"
+
+
 def build_delivery_advisory_script(
     farmer_name: str,
     advisory: dict | None,
     items: list[dict] | None = None,
     *,
     delivered: bool,
+    retry_minutes: int = 360,
 ) -> str:
-    """Spoken script for 12h/6h delivery check: explains usage instructions when delivered, or schedules +6h retry."""
+    """Spoken script for delivery follow-up check: explains usage instructions when delivered, or schedules retry."""
     if not delivered:
         return (
             f"Namaste {farmer_name}, calling from team Agrythm to check whether your FPO inputs have been delivered. "
-            "Since the products have not been delivered yet, we will call again after 6 hours to check delivery and share your advisory instructions."
+            f"Since the products have not been delivered yet, we will call again after {_fmt_delay(retry_minutes)} to check delivery and share your advisory instructions."
         )
     adv_items = list((advisory or {}).get("items") or items or [])
     steps = []
@@ -757,8 +767,48 @@ class FpoBillStore:
         self.env = env if env is not None else os.environ
         self.ocr_fn = ocr_fn
         self._open = opener
+        self.followup_delay_min = self._parse_min(self.env.get("FPO_DELIVERY_FOLLOWUP_MIN"), 720)
+        self.followup_retry_min = self._parse_min(self.env.get("FPO_DELIVERY_RETRY_MIN"), 360)
         with self.lock:
             ensure_fpo_schema(self.db)
+
+    @staticmethod
+    def _parse_min(val, default_min: int) -> int:
+        try:
+            n = int(float(str(val or "").strip()))
+            return max(0, min(1440, n))
+        except (TypeError, ValueError):
+            return default_min
+
+    def set_followup_delays(self, followup_min: int, retry_min: int) -> int:
+        """Update FPO delivery follow-up & retry delays and reschedule pending follow-up rows."""
+        self.followup_delay_min = max(0, min(1440, int(followup_min)))
+        self.followup_retry_min = max(0, min(1440, int(retry_min)))
+        updated = 0
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT f.bill_id, f.status, f.last_called_at, f.created_at "
+                "FROM bill_delivery_followups f WHERE f.status IN ('scheduled', 'rescheduled')"
+            ).fetchall()
+            for bill_id, status, last_called_at, created_at in rows:
+                base_str = last_called_at if (status == "rescheduled" and last_called_at) else created_at
+                try:
+                    base_dt = datetime.fromisoformat(base_str) if base_str else self._now()
+                except (TypeError, ValueError):
+                    base_dt = self._now()
+                if base_dt.tzinfo is None:
+                    base_dt = base_dt.replace(tzinfo=IST)
+                mins = self.followup_delay_min if status == "scheduled" else self.followup_retry_min
+                new_due = (base_dt + timedelta(minutes=mins)).isoformat(timespec="seconds")
+                now_iso = self._stamp()
+                summary = f"Delivery & usage call rescheduled ({_fmt_delay(mins)}) for {new_due}"
+                self.db.execute(
+                    "UPDATE bill_delivery_followups SET due_at=?, last_summary=?, updated_at=? WHERE bill_id=?",
+                    (new_due, summary, now_iso, bill_id),
+                )
+                updated += 1
+            self.db.commit()
+        return updated
 
     def _stamp(self, dt: datetime | None = None) -> str:
         return (dt or self._now()).isoformat(timespec="seconds")
@@ -911,8 +961,9 @@ class FpoBillStore:
                     ),
                 )
                 if acknowledged:
-                    due_12h = (now_dt + TWELVE_HOURS).isoformat(timespec="seconds")
-                    init_hist = [{"at": now, "status": "scheduled", "due_at": due_12h, "note": "12h post-bill delivery check scheduled"}]
+                    f_min = getattr(self, "followup_delay_min", 720)
+                    due_followup = (now_dt + timedelta(minutes=f_min)).isoformat(timespec="seconds")
+                    init_hist = [{"at": now, "status": "scheduled", "due_at": due_followup, "note": f"{_fmt_delay(f_min)} post-bill delivery check scheduled"}]
                     self.db.execute(
                         "INSERT OR IGNORE INTO bill_delivery_followups("
                         "followup_id, bill_id, farmer_id, advisory_id, attempt_count, status, due_at, "
@@ -920,8 +971,8 @@ class FpoBillStore:
                         ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (
                             f"DLV-{bill['bill_id']}", bill["bill_id"], bill["farmer_id"], str(bill.get("advisory_id") or ""),
-                            0, "scheduled", due_12h, "", "", 0, 0,
-                            f"Delivery & usage call scheduled for {due_12h}",
+                            0, "scheduled", due_followup, "", "", 0, 0,
+                            f"Delivery & usage call scheduled for {due_followup}",
                             json.dumps(init_hist, ensure_ascii=False), now, now,
                         ),
                     )
@@ -1586,11 +1637,13 @@ class FpoBillStore:
             new_attempts = int(attempts or 0) + 1
             call_id = "DCALL-" + uuid.uuid4().hex[:10].upper()
             bill = self.get_bill(bill_id) or {"approved_items": []}
+            r_min = getattr(self, "followup_retry_min", 360)
             script = build_delivery_advisory_script(
                 farmer_name=str(farmer.get("name") or bill_id),
                 advisory=advisory,
                 items=bill.get("approved_items") or [],
                 delivered=is_deliv,
+                retry_minutes=r_min,
             )
             try:
                 hist = json.loads(hist_raw or "[]")
@@ -1605,10 +1658,10 @@ class FpoBillStore:
                 next_action = "Delivery confirmed and advisory usage explained"
             else:
                 new_status = "rescheduled"
-                new_due = (now_dt + SIX_HOURS).isoformat(timespec="seconds")
+                new_due = (now_dt + timedelta(minutes=r_min)).isoformat(timespec="seconds")
                 outcome = "Follow-up Required"
-                summary = f"Products not delivered yet · Retry #{new_attempts + 1} scheduled in 6 hours ({new_due})"
-                next_action = f"Retry delivery check in 6 hours ({new_due})"
+                summary = f"Products not delivered yet · Retry #{new_attempts + 1} scheduled in {_fmt_delay(r_min)} ({new_due})"
+                next_action = f"Retry delivery check in {_fmt_delay(r_min)} ({new_due})"
 
             hist.append({
                 "attempt": new_attempts,

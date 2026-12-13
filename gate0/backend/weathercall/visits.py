@@ -346,6 +346,23 @@ class VisitCalls:
         self.max_attempts = getattr(getattr(service, "settings", None), "max_attempts", MAX_ATTEMPTS)
         # changed on the Settings page (app_settings.py): "visits" or "advisory" in calls_off / messages_off
         self.retry_gaps, self.calls_off, self.messages_off = RETRY_GAPS_MIN, set(), set()
+        self.env_retry_gaps: tuple[int, ...] | None = (
+            (3, 3) if str(e.get("GATE0_TEST_RETRY_3M") or "").strip().lower() in ("1", "on", "true", "yes") else None
+        )
+        self.failure_retry_gaps: tuple[int, ...] = (3,) if self.env_retry_gaps == (3, 3) else FAILURE_RETRY_GAPS_MIN
+        if self.env_retry_gaps is not None:
+            self.retry_gaps = self.env_retry_gaps
+        self.bypass_window: bool = False
+        self.fpo_delay: timedelta | None = None
+        raw_spray = str(e.get("GATE0_SPRAY_DELAY_MIN") or "").strip().lower()
+        if raw_spray in ("", "morning", "next_day", "-1"):
+            self.spray_delay: timedelta | None = None
+        else:
+            try:
+                sp_min = max(0, int(float(raw_spray)))
+                self.spray_delay = timedelta(minutes=sp_min)
+            except ValueError:
+                self.spray_delay = None
         if hasattr(service, "tick_jobs"):                  # visit retries run on the dashboard service's tick
             service.tick_jobs.append(self.run_due_retries)
         self.background = background
@@ -543,7 +560,8 @@ class VisitCalls:
                     self._update(event_id, next_try_at="")
                     return self._finish(ev, "skipped", UNRESOLVED, ADVISORY_FIRST)
             etype_call = EVENT_CALLS.get(ev["event_type"])
-            if etype_call == PRESCRIPTION and attempt_no == 1 and not by_hand and not self._waited(event_id):
+            cancelled_ack = self._cancel_pending_visits_for_advisory(ev) if etype_call == PRESCRIPTION else False
+            if etype_call == PRESCRIPTION and attempt_no == 1 and not by_hand and not self._waited(event_id) and not cancelled_ack:
                 until = self._fpo_deadline(self._received(event_id))         # ACK-118: the FPO gets a chance first
                 if until is not None and self._now() < until:
                     self._queue(event_id, 1, until, WAIT_FPO)
@@ -898,6 +916,28 @@ class VisitCalls:
             return datetime.combine(at.date() + timedelta(days=1), self.plan_from, tzinfo=at.tzinfo)
         return at
 
+    def _cancel_pending_visits_for_advisory(self, ev: dict) -> bool:
+        """Cancel any waiting visit acknowledgement call for the same farmer/cycle when advisory arrives before its delay."""
+        with self.lock:
+            r = self.db.execute("SELECT received_at FROM visit_calls WHERE event_id=?", (ev["event_id"],)).fetchone()
+            cutoff = r[0] if r and r[0] else self._now().isoformat(timespec="seconds")
+            pending = [
+                row[0]
+                for row in self.db.execute(
+                    "SELECT event_id FROM visit_calls WHERE farmer_id=? AND cycle_id=? "
+                    "AND event_type='visit_completed' AND status=? AND received_at<=? AND event_id<>?",
+                    (ev["farmer_id"], ev["cycle_id"], WAITING, cutoff, ev["event_id"]),
+                ).fetchall()
+            ]
+            for vid in pending:
+                self.db.execute("UPDATE visit_retries SET status='done' WHERE event_id=? AND status='pending'", (vid,))
+            if pending:
+                self.db.commit()
+        for vid in pending:
+            self._safe_state(vid, CallState.CLOSED, "precheck_skipped: advisory ready")
+            self._update(vid, status="skipped", outcome=UNRESOLVED, next_try_at="", next_action=ADVISORY_FIRST)
+        return bool(pending)
+
     def _advisory_since(self, ev: dict) -> bool:
         """An advisory (prescription) call for the same farmer and crop cycle came in after this visit."""
         with self.lock:
@@ -915,6 +955,8 @@ class VisitCalls:
     def _fpo_deadline(self, received: datetime) -> datetime | None:
         """Until when an approved advisory waits for the FPO: FPO_WAIT_HOURS (12) after the approval by default, moved into
         the call window; "morning" waits for the start of the window next morning; 0 does not wait."""
+        if self.fpo_delay is not None:
+            return self._window_fit(received + self.fpo_delay) if self.fpo_delay > timedelta(0) else None
         if self.fpo_wait in ("0", "off", "no", ""):
             return None
         if self.fpo_wait == "morning":
@@ -925,10 +967,14 @@ class VisitCalls:
             return datetime.combine(received.date() + timedelta(days=1), self.plan_from, tzinfo=received.tzinfo)
 
     def _in_plan_window(self, at: datetime) -> bool:
+        if getattr(self, "bypass_window", False):
+            return True
         return self.plan_from <= at.timetz().replace(tzinfo=None) <= self.plan_to
 
     def _window_fit(self, at: datetime) -> datetime:
         """The same time if inside the call window; earlier -> its start that day; later -> its start next day."""
+        if getattr(self, "bypass_window", False):
+            return at
         clock = at.timetz().replace(tzinfo=None)
         if clock < self.plan_from:
             return datetime.combine(at.date(), self.plan_from, tzinfo=at.tzinfo)
@@ -1087,7 +1133,10 @@ class VisitCalls:
         Planned once per advisory (its id is SC-<advisory event>); None when it was already planned."""
         sc_id = "SC-" + ev["event_id"]
         now = self._now()
-        due = datetime.combine(now.date() + timedelta(days=1), self.plan_from, tzinfo=now.tzinfo)
+        if self.spray_delay is not None:
+            due = self._window_fit(now + self.spray_delay)
+        else:
+            due = datetime.combine(now.date() + timedelta(days=1), self.plan_from, tzinfo=now.tzinfo)
         stamp = now.isoformat(timespec="seconds")
         with self.lock:
             new = self.db.execute(
@@ -1311,7 +1360,7 @@ class VisitCalls:
             if error == NETWORK_DROP or status in (AttemptStatus.NO_ANSWER, AttemptStatus.BUSY, AttemptStatus.ANSWERED):
                 gaps = self.retry_gaps
             elif status is AttemptStatus.FAILED:
-                gaps = FAILURE_RETRY_GAPS_MIN
+                gaps = getattr(self, "failure_retry_gaps", FAILURE_RETRY_GAPS_MIN)
             else:
                 return None
             if counted >= self.max_attempts or counted > len(gaps):
@@ -1390,6 +1439,34 @@ class VisitCalls:
             if fit != at:
                 self._set_due(event_id, attempt_no, fit, "Call hours changed")
                 n += 1
+        return n
+
+    def reschedule_delays(self) -> int:
+        """Apply updated visit/advisory/spray delay settings to calls currently waiting on their initial delay."""
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT r.event_id, r.attempt_no, r.error, c.received_at FROM visit_retries r "
+                "JOIN visit_calls c ON c.event_id=r.event_id "
+                "WHERE r.status='pending' AND r.attempt_no=1 AND r.error IN (?,?,?)",
+                (VISIT_DELAY, WAIT_FPO, SPRAY_WAIT),
+            ).fetchall()
+        n, now = 0, self._now()
+        for event_id, attempt_no, kind, rec_at in rows:
+            try:
+                received = datetime.fromisoformat(rec_at) if rec_at else now
+            except (TypeError, ValueError):
+                received = now
+            if kind == VISIT_DELAY:
+                due = self._planned_time(received) if self.call_delay else self._window_fit(now)
+            elif kind == SPRAY_WAIT:
+                if self.spray_delay is not None:
+                    due = self._window_fit(received + self.spray_delay)
+                else:
+                    due = datetime.combine(received.date() + timedelta(days=1), self.plan_from, tzinfo=now.tzinfo)
+            else:
+                due = self._fpo_deadline(received) or self._window_fit(now)
+            self._set_due(event_id, attempt_no, due, "Call delay changed")
+            n += 1
         return n
 
     def _set_due(self, event_id: str, attempt_no: int, due: datetime, why: str) -> None:

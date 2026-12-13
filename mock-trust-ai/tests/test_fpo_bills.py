@@ -540,7 +540,7 @@ def test_http_endpoints_role_panels_and_validation(tmp_path):
         with opener(f"{base}/", timeout=5) as r:
             html = r.read().decode("utf-8")
             assert r.status == 200
-            assert '/static/panels.js' in html
+            assert '/panels.js' in html
             assert html.index('id="fpoBillSlot"') < html.index('id="advisoryWrap"')
             assert 'id="eventsCard"' in html
             assert 'id="detailGrid"' in html
@@ -1043,7 +1043,7 @@ def test_unacknowledged_bill_call_notifies_agronomist_and_compact_card_labels(tm
         rec = app.farmer("TA-F002")
         assert len(rec["outcomes"]) == 1
         assert rec["outcomes"][0]["acknowledged"] == "no"
-        js_src = (HERE / "static" / "panels.js").read_text(encoding="utf-8")
+        js_src = (HERE.parents[2] / "gate0" / "frontend" / "public" / "panels.js").read_text(encoding="utf-8")
         assert "Product details informed to farmer:" in js_src
         assert "Farmer acknowledged:" in js_src
     finally:

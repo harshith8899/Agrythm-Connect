@@ -5,68 +5,90 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Trust AI (mock) · Agrythm</title>
 <style>
-  :root { --ink:#1d2420; --muted:#5b665f; --line:#dde4df; --bg:#f4f7f5; --card:#fff; --green:#1f6b3a; --green-l:#e8f2ea;
-          --amber:#b46a12; --amber-l:#fff4e3; --red:#b4442e; --red-l:#fbeae6; --blue:#2c6fb4; --blue-l:#e8f0fa; }
+  :root { --ink:#18221c; --muted:#5a665f; --line:#dce3de; --bg:#f3f6f4; --card:#fff; --green:#1f6b3a; --green-l:#e8f2ea;
+          --amber:#b46a12; --amber-l:#fff4e3; --red:#b4442e; --red-l:#fbeae6; --blue:#2563a8; --blue-l:#eaf2fc;
+          --shadow: 0 1px 3px rgba(16,24,40,.06); }
   * { box-sizing: border-box; }
-  body { margin:0; font:14px/1.45 "Segoe UI", system-ui, sans-serif; color:var(--ink); background:var(--bg); }
-  header { background:var(--green); color:#fff; padding:12px 20px; display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
-  header h1 { font-size:17px; margin:0; font-weight:650; }
-  header .tag { font-size:11px; background:rgba(255,255,255,.18); padding:2px 8px; border-radius:99px; letter-spacing:.4px; }
-  main { display:grid; grid-template-columns: 280px 1fr; gap:16px; padding:16px 20px; max-width:1400px; margin:0 auto; }
-  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
-  .list { background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; align-self:start; }
-  .list h2 { font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--muted); margin:0; padding:10px 14px; border-bottom:1px solid var(--line); }
-  .farmer { padding:10px 14px; border-bottom:1px solid var(--line); cursor:pointer; }
+  body { margin:0; font:14px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:var(--green); color:#fff; padding:10px 20px; display:flex; flex-wrap:wrap; align-items:center; gap:10px; box-shadow:0 2px 6px rgba(0,0,0,.1); }
+  header h1 { font-size:17px; margin:0; font-weight:700; letter-spacing:-.01em; }
+  header .tag { font-size:11px; font-weight:600; background:rgba(255,255,255,.16); padding:3px 9px; border-radius:99px; letter-spacing:.4px; }
+  main { display:grid; grid-template-columns: 290px 1fr; gap:18px; padding:18px 20px; max-width:1440px; margin:0 auto; align-items:start; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .list { background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; align-self:start; box-shadow:var(--shadow); }
+  .list h2 { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.6px; color:var(--muted); margin:0; padding:10px 14px; border-bottom:1px solid var(--line); }
+  .farmer { padding:11px 14px; border-bottom:1px solid var(--line); cursor:pointer; transition:background .12s; }
   .farmer:last-child { border-bottom:0; }
-  .farmer:hover { background:var(--bg); }
-  .farmer.on { background:var(--green-l); box-shadow: inset 3px 0 0 var(--green); }
-  .farmer b { display:block; }
-  .farmer small { color:var(--muted); }
-  .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap:12px; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
-  .card h3 { margin:0 0 8px; font-size:12px; text-transform:uppercase; letter-spacing:.6px; color:var(--green); }
-  dl { margin:0; display:grid; grid-template-columns: max-content 1fr; gap:3px 12px; }
+  .farmer:hover { background:#f8faf8; }
+  .farmer.on { background:var(--green-l); box-shadow: inset 4px 0 0 var(--green); }
+  .farmer b { display:block; font-size:14px; margin-bottom:2px; }
+  .farmer small { color:var(--muted); font-size:12px; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap:14px; }
+  .card, .visit, .bill-card, .own {
+    background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin-bottom:14px; box-shadow:var(--shadow);
+  }
+  .grid > .card { margin-bottom:0; }
+  .visit { border-left:4px solid var(--green); }
+  .visit.advisory { border-left:4px solid var(--blue); }
+  .own { border-left:4px solid var(--amber); }
+  .card h3, .visit h3, .bill-card h3, .own h3 {
+    margin:0 0 8px; font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.55px; color:var(--green);
+  }
+  .visit.advisory h3 { color:var(--blue); }
+  dl { margin:0; display:grid; grid-template-columns: max-content 1fr; gap:5px 14px; font-size:13px; }
   dt { color:var(--muted); } dd { margin:0; font-weight:500; }
   table { width:100%; border-collapse:collapse; font-size:13px; }
-  th { text-align:left; color:var(--muted); font-weight:500; font-size:12px; padding:4px 6px 4px 0; border-bottom:1px solid var(--line); }
-  td { padding:5px 6px 5px 0; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { text-align:left; color:var(--muted); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.4px; padding:6px 8px 6px 0; border-bottom:1px solid var(--line); }
+  td { padding:7px 8px 7px 0; border-bottom:1px solid var(--line); vertical-align:middle; }
   tr:last-child td { border-bottom:0; }
-  .title { display:flex; flex-wrap:wrap; align-items:baseline; gap:10px; margin:2px 0 12px; }
-  .title h2 { margin:0; font-size:20px; }
-  .title span { color:var(--muted); }
-  .visit { background:var(--card); border:1px solid var(--green); border-radius:10px; padding:14px; margin-bottom:12px; }
-  .visit h3 { margin:0 0 4px; font-size:14px; }
-  .visit p { margin:0 0 10px; color:var(--muted); font-size:13px; }
+  .title {
+    display:flex; flex-wrap:wrap; align-items:center; gap:10px;
+    background:var(--card); border:1px solid var(--line); border-radius:12px; padding:13px 18px; margin-bottom:14px; box-shadow:var(--shadow);
+  }
+  .title h2 { margin:0; font-size:19px; font-weight:700; }
+  .title span { color:var(--muted); font-size:13px; }
+  .visit p, .own p { margin:0 0 10px; color:var(--muted); font-size:13px; }
   .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
-  input, textarea { font:inherit; border:1px solid var(--line); border-radius:7px; padding:7px 9px; background:#fff; }
-  textarea { width:100%; min-height:58px; resize:vertical; }
-  button { font:inherit; font-weight:600; border:0; border-radius:7px; padding:8px 14px; cursor:pointer; background:var(--green); color:#fff; }
-  button.ghost { background:#fff; color:var(--ink); border:1px solid var(--line); font-weight:500; padding:6px 10px; }
+  input:not([type="checkbox"]):not([type="radio"]), select {
+    font:inherit; font-size:13px; border:1px solid var(--line); border-radius:8px; height:34px; padding:0 10px; background:#fff; color:var(--ink);
+  }
+  input[type="file"] { font:inherit; font-size:13px; }
+  textarea {
+    font:inherit; font-size:13px; border:1px solid var(--line); border-radius:8px; padding:8px 10px; background:#fff; color:var(--ink);
+    width:100%; min-height:66px; resize:vertical;
+  }
+  input:focus, textarea:focus, select:focus { outline:2px solid rgba(31,107,58,.18); border-color:var(--green); }
+  button {
+    font:inherit; font-size:13px; font-weight:600; border:1px solid transparent; border-radius:8px; height:34px; padding:0 14px;
+    cursor:pointer; background:var(--green); color:#fff; display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap;
+    transition:filter .12s, background .12s;
+  }
+  button:hover:not(:disabled) { filter:brightness(.95); }
+  button.ghost { background:#fff; color:var(--ink); border:1px solid var(--line); font-weight:500; }
+  button.ghost:hover:not(:disabled) { background:#f6f8f6; }
   button:disabled { opacity:.5; cursor:default; }
-  .pill { display:inline-block; font-size:11px; font-weight:600; padding:1px 8px; border-radius:99px; border:1px solid; white-space:nowrap; }
+  .pill { display:inline-flex; align-items:center; font-size:11px; font-weight:600; padding:2px 9px; border-radius:99px; border:1px solid; white-space:nowrap; line-height:1.4; }
   .ok { color:var(--green); background:var(--green-l); border-color:#bcd9c5; }
   .warn { color:var(--amber); background:var(--amber-l); border-color:#f0d5a8; }
   .bad { color:var(--red); background:var(--red-l); border-color:#efc3b8; }
   .info { color:var(--blue); background:var(--blue-l); border-color:#c5d8ef; }
   .muted { color:var(--muted); }
   .timeline { list-style:none; margin:0; padding:0; }
-  .timeline li { padding:8px 0; border-bottom:1px solid var(--line); }
+  .timeline li { padding:9px 0; border-bottom:1px solid var(--line); font-size:13px; }
   .timeline li:last-child { border-bottom:0; }
-  .msg { font-size:12px; margin-left:6px; }
-  .empty { color:var(--muted); padding:40px; text-align:center; }
-  select { font:inherit; border:1px solid var(--line); border-radius:7px; padding:7px 9px; background:#fff; }
+  .msg { font-size:12px; margin-left:4px; }
+  .empty { color:var(--muted); padding:48px 24px; text-align:center; background:var(--card); border:1px dashed var(--line); border-radius:12px; }
   .addform { padding:12px 14px; border-bottom:1px solid var(--line); background:#fafcfb; display:none; }
-  .addform.open { display:grid; gap:7px; }
+  .addform.open { display:grid; gap:8px; }
   .addform label { font-size:12px; color:var(--muted); display:flex; gap:6px; align-items:center; }
-  .listhead { display:flex; align-items:center; justify-content:space-between; padding:6px 8px 6px 14px; border-bottom:1px solid var(--line); }
-  .listhead h2 { border:0; padding:4px 0; }
-  .own { background:var(--card); border:1px solid var(--amber); border-radius:10px; padding:14px; margin-bottom:12px; }
-  .own h3 { margin:0 0 4px; font-size:14px; }
-  .own .fields { display:grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap:8px 12px; margin:10px 0; }
-  .own .fields label { display:grid; gap:3px; font-size:12px; color:var(--muted); }
+  .listhead { display:flex; align-items:center; justify-content:space-between; padding:8px 10px 8px 14px; border-bottom:1px solid var(--line); background:#fafcfb; }
+  .listhead h2 { border:0; padding:0; }
+  .listhead button.ghost { height:28px; padding:0 10px; font-size:12px; }
+  .own .fields { display:grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap:10px 14px; margin:10px 0 12px; }
+  .own .fields label { display:grid; gap:4px; font-size:12px; color:var(--muted); }
   .toolbar { display:flex; gap:8px; align-items:center; margin-left:auto; }
-  .mode { font-size:12px; padding:3px 10px; border-radius:99px; background:rgba(255,255,255,.18); }
-  .pre label { display:grid; gap:3px; font-size:12px; color:var(--muted); margin-bottom:10px; }
+  .mode { font-size:12px; padding:4px 11px; border-radius:99px; background:rgba(255,255,255,.16); white-space:nowrap; }
+  .pre label { display:grid; gap:4px; font-size:12px; color:var(--muted); margin-bottom:10px; }
   .pre label.tick { display:flex; gap:7px; align-items:center; color:var(--ink); font-size:13px; }
   .pre .cols { display:grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap:0 14px; }
   .pre .say { background:var(--green-l); border-radius:9px; padding:10px 12px; font-size:13px; white-space:pre-wrap; margin-bottom:10px; }
@@ -74,20 +96,20 @@
   .pre .chat div { max-width:75%; padding:6px 10px; border-radius:9px; background:var(--bg); font-size:13px; }
   .pre .chat div.out { background:var(--green-l); justify-self:end; }
   .pre .scroll { overflow-x:auto; }
-  .pre td button.ghost { padding:3px 8px; font-size:12px; margin:0 4px 4px 0; }
+  .pre td button.ghost { height:26px; padding:0 8px; font-size:12px; margin:0 4px 4px 0; }
   .mode.real { background:#ffd9a8; color:#5a3300; font-weight:600; }
-  .casebox { border:1px solid var(--line); border-radius:9px; padding:11px 13px; margin-top:10px; background:#fff; }
+  .casebox { border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-top:10px; background:#fff; }
   .casehead { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
-  .cardhead { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:6px; }
+  .cardhead { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; }
   .cardhead h3 { margin:0; }
   .ownerbar { display:flex; align-items:center; gap:6px; font-size:12px; color:var(--muted); }
-  .govbox { padding:9px 12px; border-radius:8px; border:1px solid #f0b9b4; background:#fff5f5; color:#8b1e28; font-size:12px; margin-top:8px; display:grid; gap:6px; }
+  .govbox { padding:10px 12px; border-radius:8px; border:1px solid #f0b9b4; background:#fff5f5; color:#8b1e28; font-size:12px; margin-top:8px; display:grid; gap:6px; }
   .govbox.paused { border-color:var(--line); background:#f8faf9; color:var(--ink); }
-  .subpanel { padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:#fafcfb; margin-top:8px; display:grid; gap:6px; font-size:12px; }
-  .esc-summary { padding:8px 10px; border-radius:7px; background:#fffbeb; border:1px solid #fde68a; font-size:13px; margin-bottom:8px; display:grid; gap:3px; }
-  .actionrow { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:6px; }
-  .actionrow input[type="text"], .actionrow input:not([type="checkbox"]) { flex:1; min-width:170px; padding:6px 9px; font-size:13px; }
-  button.sm { padding:6px 10px; font-size:12px; }
+  .subpanel { padding:10px 12px; border-radius:8px; border:1px solid var(--line); background:#fafcfb; margin-top:8px; display:grid; gap:6px; font-size:12px; }
+  .esc-summary { padding:8px 10px; border-radius:8px; background:#fffbeb; border:1px solid #fde68a; font-size:13px; margin-bottom:8px; display:grid; gap:3px; }
+  .actionrow { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; }
+  .actionrow input[type="text"], .actionrow input:not([type="checkbox"]):not([type="radio"]) { flex:1; min-width:170px; height:32px; font-size:13px; }
+  button.sm { height:29px; padding:0 10px; font-size:12px; }
   button.btn-purple { background:#7e22ce; }
   button.btn-danger { background:#be123c; }
   button.btn-teal { background:#0f766e; }
@@ -101,7 +123,7 @@
 </style>
 </head>
 <body>
-<header><a id="back" href="/" hidden style="color:#fff;text-decoration:none;font-weight:600;white-space:nowrap">&larr; Agrythm Connect</a><h1>Trust AI</h1><span class="tag">MOCK · DEMO DATA</span><button class="ghost" id="fpotoggle" style="margin-left:12px">FPO page</button><button class="ghost" id="pretoggle">Pre-onboarding</button><span id="mode" class="mode" style="margin-left:auto"></span><span style="font-size:12px;opacity:.85">Stand-in for the real Trust AI, not the final product.</span></header>
+<header><a id="back" href="/" hidden style="color:#fff;text-decoration:none;font-weight:600;white-space:nowrap">&larr; Agrythm Connect</a><h1>Trust AI</h1><span class="tag">MOCK</span><button class="ghost" id="pretoggle">Pre-onboarding</button><span id="mode" class="mode" style="margin-left:auto"></span></header>
 <main>
   <nav class="list">
     <div class="listhead"><h2>Farmers</h2><button class="ghost" id="addtoggle">+ Add farmer</button></div>
@@ -150,7 +172,7 @@ const when = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '');
 const dl = (pairs) => `<dl>${pairs.filter(([, v]) => v !== undefined).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v === '' || v === null ? '<span class="muted">-</span>' : esc(v)}</dd>`).join('')}</dl>`;
 const OUTCOME_CLASS = { 'Completed': 'ok', 'Follow-up Required': 'warn', 'Human Escalation': 'bad', 'Unresolved': 'bad' };
 const DELIVERY_CLASS = { delivered: 'ok', pending: 'info', failed: 'bad', 'not sent': 'warn' };
-let current = null, timer = null;
+let current = null, timer = null, showSeq = 0;
 window.resetSelection = () => { current = null; };
 
 if (HOSTED) $('#back').hidden = false;
@@ -176,10 +198,16 @@ async function loadList() {
   if (!current && list.length) show(list[0].farmer_id);
 }
 
-async function show(id) {
-  current = id; fpoView = false;
+async function show(id, opts = {}) {
+  const seq = ++showSeq;
+  const changed = current !== id;
+  current = id;
   document.querySelectorAll('.farmer').forEach((el) => el.classList.toggle('on', el.dataset.id === id));
+  if (changed && !opts.silent) {
+    $('#detail').innerHTML = `<div class="empty">Loading farmer details…</div>`;
+  }
   const f = await api(`/api/farmers/${encodeURIComponent(id)}`);
+  if (seq !== showSeq || current !== id) return;
   const c = f.crop_cycle, farm = f.farm, loc = f.location;
   const obsInitial = f.draft_observation ? f.draft_observation
     : ((f.visits && f.visits[0] && f.visits[0].observations) || (f.scenario ? f.scenario.observation : '') || '');
@@ -259,10 +287,10 @@ async function show(id) {
   if (window.FieldNotes) window.FieldNotes.renderForFarmer(f);
   loadWeather(id);
   loadCases(id);
-  if (window.Panels) window.Panels.onFarmerShown(f);
+  if (window.Panels) window.Panels.onFarmerShown(f, { forceOverview: Boolean(opts.forceOverview), refreshNotifs: Boolean(opts.refreshNotifs) });
   clearTimeout(timer);
   if (f.events.some((e) => e.delivery === 'pending') || f.events.some((e) => !f.outcomes.find((o) => o.event_id === e.event_id) && e.delivery === 'delivered')) {
-    timer = setTimeout(() => current === id && refresh(), 4000);       // waiting for Agrythm Connect: look again shortly
+    timer = setTimeout(() => current === id && refresh({ silent: true }), 7000); // waiting for Agrythm Connect: look again shortly
   }
 }
 
@@ -275,7 +303,7 @@ function advisoryCard(f) {
   const fpoOp = (f.team && f.team.fpo_operator) ? f.team.fpo_operator : '';
   const hasFpo = Boolean(fpoOp);
   const diagVal = (rx.diagnosis !== undefined && rx.diagnosis !== '') ? rx.diagnosis : (f.draft_diagnosis || '');
-  return `<div class="visit" style="border-color:var(--blue)">
+  return `<div class="visit advisory">
     <h3>Advisory → advisory call</h3>
     ${f.scenario ? `<p style="color:var(--ink);margin-bottom:6px"><b>Demo scenario: ${esc(f.scenario.title)}.</b> ${esc(f.scenario.observation)}</p>` : ''}
     <p>Write the steps, then <b>Approve</b>. Approving notifies any assigned FPO and sends the advisory to Agrythm Connect, which reads out only an approved advisory word for word. Any change makes it a new draft that must be approved again.</p>
@@ -684,6 +712,7 @@ async function assignFarmerOwner(farmerId) {
       owner: sel ? sel.value : '',
       reason: rsn ? rsn.value : 'Changed by Admin in Trust AI',
     });
+    if (window.Panels) window.Panels.invalidateOverview();
     if (current) await loadCases(current);
   } catch (e) {
     if (m) { m.textContent = e.message; m.style.color = 'var(--red)'; }
@@ -695,6 +724,7 @@ async function caseAct(caseId, action, payload, msgKey) {
   try {
     if (m) { m.textContent = 'Updating…'; m.style.color = 'var(--muted)'; }
     await api(`/api/connect/cases/${encodeURIComponent(caseId)}/${encodeURIComponent(action)}`, payload);
+    if (window.Panels) window.Panels.invalidateOverview();
     if (current) await loadCases(current);
     if (window.Panels) await window.Panels.loadNotifications();
   } catch (e) {
@@ -710,6 +740,7 @@ async function approveStopFarmer(caseId) {
     await api(`/api/connect/cases/${encodeURIComponent(caseId)}/approve-stop`, {
       note: (inp && inp.value.trim()) ? inp.value.trim() : 'Ops approved stop request',
     });
+    if (window.Panels) window.Panels.invalidateOverview();
     if (current) await loadCases(current);
   } catch (e) {
     if (m) { m.textContent = e.message; m.style.color = 'var(--red)'; }
@@ -722,49 +753,17 @@ async function resumeCalls(farmerId) {
   try {
     if (m) { m.textContent = 'Updating…'; m.style.color = 'var(--muted)'; }
     await api(`/api/connect/farmers/${encodeURIComponent(farmerId)}/resume`, { reason: inp ? inp.value : '' });
+    if (window.Panels) window.Panels.invalidateOverview();
     if (current) await loadCases(current);
   } catch (e) {
     if (m) { m.textContent = e.message; m.style.color = 'var(--red)'; }
   }
 }
 
-async function refresh() { await loadList(); if (current) await show(current); else if (fpoView) await showFpo(); }
-
-// ---- the FPO page (ACK-118): approved advisories, products ready -> Agrythm Connect calls the farmer with the bill ----
-let fpoView = false;
-async function showFpo() {
-  fpoView = true; current = null; clearTimeout(timer);
-  document.querySelectorAll('.farmer').forEach((el) => el.classList.remove('on'));
-  const orders = await api('/api/fpo/orders');
-  const today = new Date().toISOString().slice(0, 10);
-  $('#detail').innerHTML = `<div class="visit" style="border-color:var(--green)">
-    <h3>FPO · products for approved advisories</h3>
-    <p class="muted" style="font-size:13px">Each approved advisory appears here. Get the products ready, enter the bill and press <b>Products ready</b>: Agrythm Connect calls the farmer with the bill and asks when he will collect. If nothing is pressed by the next morning, Agrythm Connect calls the farmer anyway and asks whether he has the products.</p>
-    ${orders.length ? orders.map((o) => `
-      <div class="visit" style="margin-top:10px">
-        <b>${esc(o.farmer)}</b> <span class="muted">${esc(o.village)} · ${esc(o.crop)} · ${esc(o.prescription_id)} · told ${esc(when(o.notified_at))}</span>
-        <ul style="margin:6px 0 6px 18px">${(o.items || []).map((i) => `<li>${esc(i.product)} · ${esc(i.dose || '')}</li>`).join('')}</ul>
-        ${o.status === 'ready'
-          ? `<span class="pill ok">Ready · ₹${esc(o.bill_amount)} · ${esc(o.fulfilment)} · ${esc(o.ready_on)}</span> <span class="muted" style="font-size:12px">Sent to Agrythm Connect: the farmer gets the call.</span>`
-          : `<span class="pill warn">New: prepare the products</span>
-             <div class="row" style="margin-top:6px">
-               <input class="fpoamt" placeholder="Bill amount (₹)" style="width:150px">
-               <select class="fpohow"><option value="pickup">Pickup at FPO</option><option value="delivery">Delivery to farm</option></select>
-               <input class="fpodate" type="date" value="${today}">
-               <button class="fporeadybtn" data-rx="${esc(o.prescription_id)}">Products ready</button><span class="msg fpomsg"></span></div>`}
-      </div>`).join('') : '<p class="muted">No approved advisories yet. Approve one on the farmer page.</p>'}
-  </div>`;
-  document.querySelectorAll('.fporeadybtn').forEach((btn) => btn.onclick = async () => {
-    const box = btn.closest('.visit');
-    const msg = box.querySelector('.fpomsg');
-    btn.disabled = true; msg.textContent = 'Sending…';
-    try {
-      await api(`/api/fpo/orders/${encodeURIComponent(btn.dataset.rx)}/ready`, {
-        bill_amount: box.querySelector('.fpoamt').value, fulfilment: box.querySelector('.fpohow').value,
-        ready_on: box.querySelector('.fpodate').value });
-      await showFpo();
-    } catch (e) { msg.textContent = e.message; btn.disabled = false; }
-  });
+async function refresh(opts = {}) {
+  if (!opts.silent && window.Panels) window.Panels.invalidateOverview();
+  await loadList();
+  if (current) await show(current, opts);
 }
 
 // ---- Pre-onboarding: soil test messages on WhatsApp (gate0/backend/weathercall/preonboarding.py) ----
@@ -774,7 +773,7 @@ const PRE_KIND = { start: 'First message', day_1: 'Reminder, day 1', day_3: 'Rem
 const preKind = (k) => PRE_KIND[k] || PRE_KIND[k.startsWith('by_hand') ? 'by_hand' : k.split(/[_:]/)[0]] || k;
 const nice = (d) => new Date(d + 'T00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 const base64 = (file) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('the file could not be read')); r.readAsDataURL(file); });
-const preOpen = () => { fpoView = false; current = null; clearTimeout(timer); document.querySelectorAll('.farmer').forEach((el) => el.classList.remove('on')); };
+const preOpen = () => { current = null; clearTimeout(timer); document.querySelectorAll('.farmer').forEach((el) => el.classList.remove('on')); };
 const preBanner = (live) => live ? '<span class="pill bad">Real WhatsApp messages</span>' : '<span class="pill warn">Simulated: no message is sent</span>';
 
 async function showPre() {
@@ -903,8 +902,8 @@ async function showBatch(id) {
     if (send) send.onclick = () => then(api(`${PRE}/members/${encodeURIComponent(el.dataset.chat)}/${b.simulated ? 'simulate' : 'reply'}`, { text: row.nextElementSibling.querySelector('.chattext').value }));
   });
 }
+window.showPre = showPre;
 $('#pretoggle').onclick = () => showPre().catch((e) => { $('#detail').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
-$('#fpotoggle').onclick = showFpo;
 $('#addtoggle').onclick = () => $('#addform').classList.toggle('open');
 $('#addform').onsubmit = addFarmer;
 loadInfo();

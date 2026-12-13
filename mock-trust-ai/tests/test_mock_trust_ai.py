@@ -476,6 +476,8 @@ def test_the_dashboard_script_parses(tmp_path):
         pytest.skip("node is not installed")
     html = (BACKEND_T.parent / "frontend" / "public" / "mock-trust-ai.html").read_text(encoding="utf-8")
     js = tmp_path / "page.js"
-    js.write_text(html[html.index("<script>") + 8:html.rindex("</script>")], encoding="utf-8")
+    start = html.index("<script>") + 8
+    end = html.index("</script>", start)
+    js.write_text(html[start:end], encoding="utf-8")
     r = subprocess.run([node, "--check", str(js)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr[:500]
