@@ -106,4 +106,22 @@ def test_the_sarvam_call_sends_the_opening_as_its_greeting_not_as_a_variable():
     assert d.place("9999999999", "Kannada", {"farmer_name": "Ramu", "_opening": "Namaste ..."}) == "done"
     cfg = sent["app_config"]
     assert "_opening" not in cfg["agent_variables"] and cfg["agent_variables"]["farmer_name"] == "Ramu"
-    assert cfg["app_overrides"] == {"initial_language_name": "Kannada", "initial_bot_message": "Namaste ..."}
+    # also in the per-language greeting, which Sarvam prefers: else the agent's incoming-line greeting is said (13 Dec 2026)
+    assert cfg["app_overrides"] == {"initial_language_name": "Kannada", "initial_bot_message": "Namaste ...",
+                                    "multilingual_initial_bot_message": {"language_text_mapping": {"Kannada": "Namaste ..."},
+                                                                         "default_language": "Kannada"}}
+
+
+def test_a_short_call_without_a_summary_still_keeps_its_transcript():
+    from weathercall.adapters.dialers import SarvamDialler
+    d = SarvamDialler.__new__(SarvamDialler)
+    d.org, d.ws, d.app, d.inbound_app = "o", "w", "a", "a"
+    d.output_vars = ("call_summary", "acknowledged")
+    d._now = lambda: __import__("datetime").datetime(2026, 12, 13, 19, 34)
+    d._sleep = lambda s: None
+    d.poll_every = lambda s: 0
+    d._request = lambda url, body=None: {"items": [{"attempt_id": "A1", "interaction_id": "20261213/x",
+                                                    "agent_variables": {"call_summary": "", "acknowledged": "no_response"}}]}
+    d._transcript = lambda iid, app="": [{"role": "Agent", "text": "Namaste"}]
+    out = d.outputs("A1")
+    assert out["transcript"] == [{"role": "Agent", "text": "Namaste"}] and out["acknowledged"] == "no_response"

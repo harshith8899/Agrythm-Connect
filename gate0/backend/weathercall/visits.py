@@ -560,8 +560,11 @@ class VisitCalls:
                     self._update(event_id, next_try_at="")
                     return self._finish(ev, "skipped", UNRESOLVED, ADVISORY_FIRST)
             etype_call = EVENT_CALLS.get(ev["event_type"])
-            cancelled_ack = self._cancel_pending_visits_for_advisory(ev) if etype_call == PRESCRIPTION else False
-            if etype_call == PRESCRIPTION and attempt_no == 1 and not by_hand and not self._waited(event_id) and not cancelled_ack:
+            if etype_call == PRESCRIPTION:              # the waiting visit call is dropped: the advisory call covers the visit
+                self._cancel_pending_visits_for_advisory(ev)
+            # ACK-118: an approved advisory always goes to the FPO first, also when a visit call was still waiting
+            # (user, 13 Dec 2026): the farmer is called when the FPO presses Products ready, or after the FPO wait
+            if etype_call == PRESCRIPTION and attempt_no == 1 and not by_hand and not self._waited(event_id):
                 until = self._fpo_deadline(self._received(event_id))         # ACK-118: the FPO gets a chance first
                 if until is not None and self._now() < until:
                     self._queue(event_id, 1, until, WAIT_FPO)

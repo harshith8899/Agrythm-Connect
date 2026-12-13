@@ -192,7 +192,13 @@ class SarvamDialler(SarvamAgentTelephony):
         started = self._now()
         variables = dict(variables)
         opening = str(variables.pop("_opening", "") or "").strip()      # not an agent variable: the call's own greeting
-        overrides = {"initial_language_name": language_name, **({"initial_bot_message": opening} if opening else {})}
+        overrides = {"initial_language_name": language_name}
+        if opening:
+            # the agent's own greeting is the incoming-line one and Sarvam keeps it per language, which wins over
+            # initial_bot_message: our opening goes in both, so an outgoing call never says "thank you for calling" (13 Dec 2026)
+            overrides["initial_bot_message"] = opening
+            overrides["multilingual_initial_bot_message"] = {"language_text_mapping": {language_name: opening},
+                                                             "default_language": language_name}
         created = self._request(f"{BASE}/outbounds/v1/orgs/{self.org}/workspaces/{self.ws}/outbounds", {
             "app_config": {
                 "app_id": self.app, "app_version": self.app_version,
@@ -211,6 +217,7 @@ class SarvamDialler(SarvamAgentTelephony):
         app = self.inbound_app if incoming else self.app
         names = tuple(dict.fromkeys((*self.output_vars, *VISIT_OUTPUT_VARS))) if app != self.app else self.output_vars
         filters = json.dumps([{"field": key, "operator": "equals", "value": attempt_id}])
+        seen: dict = {}
         for _ in range(20):                                 # up to a minute, looking every 3 s so the notes show as soon as they are in
             q = urllib.parse.urlencode({
                 "start_datetime": (self._now() - timedelta(hours=24 if incoming else 1)).isoformat(timespec="seconds"),
@@ -218,11 +225,16 @@ class SarvamDialler(SarvamAgentTelephony):
                 "filter_conditions": filters, "limit": 5})
             items = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{app}/attempts?{q}").get("items", [])
             item = next((i for i in items if i.get(key) == attempt_id), {})
+            seen = item or seen
             got = {k: scrub((item.get("agent_variables") or {}).get(k)) for k in names}
             if got.get("call_summary"):
                 got["transcript"] = self._transcript(item.get("interaction_id"), app)
                 return got
             self._sleep(self.poll_every(3))
+        if seen.get("interaction_id"):                      # a short call with no summary still has what was said (13 Dec 2026)
+            got = {k: scrub((seen.get("agent_variables") or {}).get(k)) for k in names}
+            got["transcript"] = self._transcript(seen.get("interaction_id"), app)
+            return got
         return {}
 
     def _transcript(self, interaction_id: str | None, app: str = "") -> list[dict]:
