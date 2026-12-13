@@ -550,7 +550,7 @@ def test_http_endpoints_role_panels_and_validation(tmp_path):
         with opener(f"{base}/static/panels.js", timeout=5) as r:
             js = r.read().decode("utf-8")
             assert r.status == 200
-            for label in ("Admin Panel", "Agronomist Panel", "FPO Panel", "Take Photo", "Upload Image", "Save Bill", "Reject Bill", "Pickup", "Delivery", "Reassign Agronomist", "Approved Advisory", "Farmer &amp; Crop Summary", "renderReadOnlyBill(b, false, f, true)"):
+            for label in ("data-role=\"admin\">Admin<", "data-role=\"agronomist\">Agronomist<", "data-role=\"fpo\">FPO<", "Take Photo", "Upload Image", "Save Bill", "Reject Bill", "Pickup", "Delivery", "Reassign Agronomist", "Approved Advisory", "Farmer &amp; Crop Summary", "renderReadOnlyBill(b, false, f, true)"):
                 assert label in js
 
         st, roles = _http_json(f"{base}/api/roles")

@@ -23,6 +23,13 @@
   .farmer.on { background:var(--green-l); box-shadow: inset 4px 0 0 var(--green); }
   .farmer b { display:block; font-size:14px; margin-bottom:2px; }
   .farmer small { color:var(--muted); font-size:12px; }
+  nav.features { display:flex; gap:6px; margin-left:12px; }
+  nav.features button.on { background:#fff; color:var(--green); }
+  .journey { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 14px; font-size:12px; color:var(--muted); }
+  .journey span { background:var(--green-l); color:var(--green); border-radius:999px; padding:3px 10px; font-weight:600; }
+  details.record { margin-top:14px; }
+  details.record > summary { cursor:pointer; font-weight:700; color:var(--green); padding:10px 0; font-size:14px; }
+  details.record > .grid { margin-top:6px; }
   .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(310px, 1fr)); gap:14px; }
   .card, .visit, .bill-card, .own {
     background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin-bottom:14px; box-shadow:var(--shadow);
@@ -123,7 +130,7 @@
 </style>
 </head>
 <body>
-<header><a id="back" href="/" hidden style="color:#fff;text-decoration:none;font-weight:600;white-space:nowrap">&larr; Agrythm Connect</a><h1>Trust AI</h1><span class="tag">MOCK</span><button class="ghost" id="fpotoggle" style="margin-left:12px">FPO page</button><button class="ghost" id="pretoggle">Pre-onboarding</button><span id="mode" class="mode" style="margin-left:auto"></span></header>
+<header><a id="back" href="/" hidden style="color:#fff;text-decoration:none;font-weight:600;white-space:nowrap">&larr; Agrythm Connect</a><h1>Trust AI</h1><span class="tag">MOCK</span><nav class="features" aria-label="Pages"><button class="ghost" id="farmerstoggle">Farmers</button><button class="ghost" id="fpotoggle">FPO orders</button><button class="ghost" id="pretoggle">Soil tests</button></nav><span id="mode" class="mode" style="margin-left:auto"></span></header>
 <main>
   <nav class="list">
     <div class="listhead"><h2>Farmers</h2><button class="ghost" id="addtoggle">+ Add farmer</button></div>
@@ -218,6 +225,7 @@ async function show(id, opts = {}) {
         <button class="ghost" id="edittoggle">Edit farmer</button>
         ${f.added ? '<button class="ghost" id="remove">Remove farmer</button>' : ''}
       </div></div>
+    <div class="journey" aria-label="How a farmer moves through Agrythm Connect"><span>1 · Visit done → visit call</span><span>2 · Advisory approved → advisory call</span><span>3 · FPO bill ready → products-ready call</span><span>4 · Next morning → after-spray check</span></div>
     <div class="own" id="editpanel" style="display:none">
       <h3>Edit ${esc(f.name)}</h3>
       <p class="muted" style="margin:0;font-size:13px">Saved straight into Agrythm Connect's farmer tables. Language, village, crop and agronomist are what the call uses.</p>
@@ -228,10 +236,9 @@ async function show(id, opts = {}) {
         : `<input data-path="${esc(x.path)}" ${x.kind === 'date' ? 'type="date"' : ''} ${x.path === 'farmers.fpo_operator' ? 'list="fpoOperatorsList"' : ''} value="${esc(x.value)}">`}</label>`).join('')}</div>
       <div class="row"><button id="saveedit">Save</button><button class="ghost" id="closeedit">Cancel</button><span id="editmsg" class="msg"></span></div>
     </div>
-    <div id="adminOverviewSlot"></div>
     <div id="adminReassignSlot"></div>
     <div class="visit" id="visitCard">
-      <h3>Field visit → advisory call</h3>
+      <h3>Step 1 · Field visit → visit call</h3>
       <p>Marking the visit done records it in the visits table and sends a signed <b>visit_completed</b> event to Agrythm Connect. Agrythm Connect reads this farmer's details and calls them with the <b>Advisory</b> voice agent: who visited, and that the advisory is being prepared.</p>
       <div class="row" style="margin-bottom:8px">
         <input id="agro" value="${esc(f.team.agronomist)}" placeholder="Agronomist" style="width:200px">
@@ -250,7 +257,10 @@ async function show(id, opts = {}) {
     <div id="advisoryWrap">${advisoryCard(f)}</div>
     <div id="agroBillsSlot"></div>
     <div id="fpoSummarySlot"></div>
-    <div class="grid" id="detailGrid">
+      <div class="card" id="eventsCard"><h3>Calls by Agrythm Connect</h3>${timeline(f)}</div>
+      <div class="card" id="casesCard"><h3>Open cases</h3><span class="muted">Loading cases…</span></div>
+    <details class="record" id="detailGrid"><summary>Farm record from Trust AI (land, farm, weather, crop, inputs, sprays, irrigation)</summary>
+    <div class="grid">
       <div class="card"><h3>1 · Farmer and land record</h3>${dl([
         ['Village', loc.village], ['Taluk', loc.taluk], ['District', loc.district], ['State', loc.state],
         ['Survey no.', `${loc.survey_no} / ${f.land_record.hissa_no}`], ['Record owner', f.land_record.owner_name],
@@ -270,9 +280,9 @@ async function show(id, opts = {}) {
       <div class="card"><h3>7 · Sprays so far</h3>${f.sprays.length ? `<table><tr><th>Date</th><th>Target</th><th>Product</th></tr>${
         f.sprays.map((s) => `<tr><td>${esc(s.date)}</td><td>${esc(s.target)}</td><td>${esc(s.product)}<br><span class="muted">${esc(s.note)}</span></td></tr>`).join('')}</table>` : '<span class="muted">None yet</span>'}</div>
       <div class="card"><h3>8 · Irrigation</h3>${dl([['Source', f.irrigation.source], ['Method', f.irrigation.method], ['Notes', f.irrigation.notes]])}</div>
-      <div class="card" id="eventsCard" style="grid-column:1/-1"><h3>Events and Agrythm Connect calls</h3>${timeline(f)}</div>
-      <div class="card" id="casesCard" style="grid-column:1/-1"><h3>Case State &amp; Actions</h3><span class="muted">Loading cases…</span></div>
-    </div>`;
+    </div>
+    </details>
+    <div id="adminOverviewSlot" style="margin-top:14px"></div>`;
   if ($('#savephone')) $('#savephone').onclick = savePhone;
   $('#visit').onclick = completeVisit;
   $('#edittoggle').onclick = () => { $('#editpanel').style.display = 'block'; };
@@ -304,7 +314,7 @@ function advisoryCard(f) {
   const hasFpo = Boolean(fpoOp);
   const diagVal = (rx.diagnosis !== undefined && rx.diagnosis !== '') ? rx.diagnosis : (f.draft_diagnosis || '');
   return `<div class="visit advisory">
-    <h3>Advisory → advisory call</h3>
+    <h3>Step 2 · Advisory → advisory call</h3>
     ${f.scenario ? `<p style="color:var(--ink);margin-bottom:6px"><b>Demo scenario: ${esc(f.scenario.title)}.</b> ${esc(f.scenario.observation)}</p>` : ''}
     <p>Write the steps, then <b>Approve</b>. Approving notifies any assigned FPO and sends the advisory to Agrythm Connect, which reads out only an approved advisory word for word. Any change makes it a new draft that must be approved again.</p>
     <div id="fieldNotesSlot"></div>
@@ -531,13 +541,13 @@ async function loadCases(id) {
     const res = await api(`/api/farmers/${encodeURIComponent(id)}/cases`);
     if (id !== current) return;
     if (!res.available) {
-      el.innerHTML = `<h3>Case State &amp; Actions</h3><span class="muted">Agrythm Connect case service is unavailable (${esc(res.error || 'not connected')}).</span>`;
+      el.innerHTML = `<h3>Open cases</h3><span class="muted">Agrythm Connect case service is unavailable (${esc(res.error || 'not connected')}).</span>`;
       return;
     }
     const cases = res.cases || [];
     const owners = res.owners || [];
     if (!cases.length) {
-      el.innerHTML = `<h3>Case State &amp; Actions</h3><span class="muted">No Connect cases recorded for this farmer yet.</span>`;
+      el.innerHTML = `<h3>Open cases</h3><span class="muted">No Connect cases recorded for this farmer yet.</span>`;
       return;
     }
     const openCases = cases.filter((c) => !['S04', 'S14'].includes(c.call_state || ''));
@@ -598,7 +608,7 @@ async function loadCases(id) {
       : '';
 
     el.innerHTML = `<div class="cardhead">
-        <div class="row"><h3>Case State &amp; Actions</h3><span class="pill ${openCases.length ? 'warn' : 'ok'}">${openCases.length ? `${openCases.length} needing action` : 'All caught up'}</span></div>
+        <div class="row"><h3>Open cases</h3><span class="pill ${openCases.length ? 'warn' : 'ok'}">${openCases.length ? `${openCases.length} needing action` : 'All caught up'}</span></div>
         ${ownerHeader}
       </div>
       ${ownerPanel}
@@ -606,7 +616,7 @@ async function loadCases(id) {
       ${activeHtml}
       ${historyHtml}`;
   } catch (e) {
-    el.innerHTML = `<h3>Case State &amp; Actions</h3><span class="muted">${esc(e.message)}</span>`;
+    el.innerHTML = `<h3>Open cases</h3><span class="muted">${esc(e.message)}</span>`;
   }
 }
 
@@ -943,6 +953,11 @@ async function showBatch(id) {
 }
 window.showPre = showPre;
 $('#pretoggle').onclick = () => showPre().catch((e) => { $('#detail').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
+const markPage = (id) => document.querySelectorAll('nav.features button').forEach((b) => b.classList.toggle('on', b.id === id));
+$('#farmerstoggle').onclick = () => { markPage('farmerstoggle'); fpoView = false; const first = document.querySelector('.farmer'); if (first) show(first.dataset.id); };
+$('#fpotoggle').addEventListener('click', () => markPage('fpotoggle'));
+$('#pretoggle').addEventListener('click', () => markPage('pretoggle'));
+markPage('farmerstoggle');
 $('#fpotoggle').onclick = () => showFpo().catch((e) => { $('#detail').innerHTML = `<div class="empty">${esc(e.message)}</div>`; });
 $('#addtoggle').onclick = () => $('#addform').classList.toggle('open');
 $('#addform').onsubmit = addFarmer;
