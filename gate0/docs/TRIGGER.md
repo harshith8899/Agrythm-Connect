@@ -19,6 +19,7 @@ Supabase (every minute)                              Render (free, sleeps when i
 | `retry due` | a retry is pending and due within 13 minutes (or already due) |
 | `callback due` | a callback the farmer asked for is pending and due within 13 minutes (or already due) |
 | `visit call due` | a planned visit, advisory or after-spray call is due within 13 minutes (or already due) |
+| `soil test messages due` | a pre-onboarding batch has WhatsApp messages due within 13 minutes (or already due) |
 | `daily send due` | auto-send is on, it is between 08:47 and 22:00, and today's send has not started |
 | `daily send running` | the send started in the last 2 hours and an active, consenting farmer still has no result today |
 

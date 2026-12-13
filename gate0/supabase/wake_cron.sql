@@ -17,6 +17,30 @@ declare
   token text;
   req   bigint;
 begin
+  -- a planned visit or advisory call, due within 13 minutes (or already due). wake_rules.sql has the same check; it is here
+  -- too because in the live database only the app's own user may change backend_needed() (11 Dec 2026)
+  if why is null and to_regclass('agrythm.visit_retries') is not null then
+    if exists (select 1 from agrythm.visit_retries where status = 'pending' and due_at::timestamptz <= now() + interval '13 minutes') then
+      why := 'visit call due';
+    end if;
+  end if;
+  -- soil test messages (pre-onboarding) are due
+  if why is null and to_regclass('agrythm.soil_batches') is not null then
+    if exists (select 1 from agrythm.soil_batches where status = 'running'
+               and nullif(next_due, '')::timestamptz <= now() + interval '13 minutes') then
+      why := 'soil test messages due';
+    end if;
+  end if;
+  -- the daily weather calls, when their time was changed on the Settings page (wake_rules.sql only knows 09:00)
+  if why is null and to_regclass('agrythm.dash_settings') is not null then
+    if exists (select 1 from agrythm.dash_settings a join agrythm.dash_settings t on t.key = 'cfg:weather_time'
+               where a.key = 'auto_dispatch' and a.value = 'on'
+               and (now() at time zone 'Asia/Kolkata')::time between trim(both '"' from t.value)::time - interval '13 minutes' and time '22:00'
+               and not exists (select 1 from agrythm.dash_settings d where d.key = 'last_auto_run_date'
+                               and d.value = to_char(now() at time zone 'Asia/Kolkata', 'YYYY-MM-DD'))) then
+      why := 'daily send due';
+    end if;
+  end if;
   if why is null then
     return null;
   end if;

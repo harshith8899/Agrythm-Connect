@@ -47,7 +47,8 @@ from .contracts import (
     Language, ProviderCallResult, parse_call_state,
 )
 from .engine import Ports, final_result, prepare_call
-from .messages import (KIND_CALLBACK_MISSED, KIND_CALLBACK_WEATHER, KIND_MISSED, KIND_WEATHER, build_email,
+from .messages import (KIND_CALLBACK_MISSED, KIND_CALLBACK_WEATHER, KIND_MISSED, KIND_WEATHER, KIND_WEATHER_ONLY,
+                       build_email,
                        has_full_weather, whatsapp_values)
 from .script import format_now, weather_variables
 
@@ -263,6 +264,10 @@ class DashboardService:
         except OperationalError:
             pass
         self.settings = Settings.from_env()
+        # changed on the Settings page (app_settings.py); these are the values when nobody has
+        self.call_from, self.call_to, self.daily_time, self.retry_gaps = CALL_FROM, CALL_TO, DAILY_RUN_TIME, RETRY_GAPS_MIN
+        self.message_channel, self.app_settings = "whatsapp_email", None
+        self.weather_calls, self.weather_messages = True, True   # calls and messages are switched separately
         self.tick_jobs: list = []                          # more due work run on every tick (visit call retries, ACK-79)
         self._cancelled: set = set()                       # (farmer, day) taken out of a running send by a person
         self.dialler, self.note = (dialler, note) if dialler else make_dialler(env)
@@ -304,6 +309,8 @@ class DashboardService:
         self._ports_pool: queue.LifoQueue = queue.LifoQueue()
         self._ports_made = 0
         self._pool_lock = threading.Lock()
+        from .app_settings import AppSettings
+        self.app_settings = AppSettings(self)
         self.draining = False                   # set when the host asks the process to stop: finish the calls, start no new one
 
     def _make_ports(self) -> Ports:
@@ -377,7 +384,8 @@ class DashboardService:
         return self.status()
 
     def status(self) -> dict:
-        return {"enabled": self.auto_dispatch_enabled(), "scheduledTime": "09:00 AM IST", "cronSchedule": "0 9 * * *",
+        return {"enabled": self.auto_dispatch_enabled(), "scheduledTime": f"{self.daily_time:%I:%M %p} IST",
+                "cronSchedule": f"{self.daily_time.minute} {self.daily_time.hour} * * *",
                 "lastRun": self._get_setting("last_auto_run") or None, "systemStatus": "Operational",
                 "running": self.running, "callMode": self.dialler.mode, "live": self.dialler.live,
                 "sarvamLive": self.dialler.live,
@@ -396,6 +404,8 @@ class DashboardService:
             self.db.execute("INSERT INTO dash_alerts(at, kind, farmer_id, text) VALUES(?,?,?,?)",
                             (self._now().isoformat(timespec="seconds"), kind, fid, text))
             self.db.commit()
+        if self.app_settings is not None:
+            self.app_settings.alerted(kind, fid, text)
 
     def alerts(self, limit: int = 50) -> list[dict]:
         with self.lock:
@@ -625,7 +635,8 @@ class DashboardService:
         return next(f for f in self.farmers() if f["farmer_id"] == fid)
 
     _FARMER_TABLES = ("dash_results", "dash_callbacks", "dash_stops", "dash_declines", "dash_tests", "dash_paused", "dash_alerts",
-                      "dash_retries", "dash_live", "dash_incoming", "dash_inbound", "dash_messages", "attempts", "day_results")
+                      "dash_retries", "dash_live", "dash_incoming", "dash_inbound", "dash_messages", "attempts", "day_results",
+                      "escalation_notices")
 
     def delete_farmer(self, fid: str) -> dict:
         """Permanently removes one farmer and everything kept about them: results, call history and transcripts, callbacks,
@@ -1222,7 +1233,7 @@ class DashboardService:
         else:
             if error == NETWORK_DROP or status in (AttemptStatus.NO_ANSWER, AttemptStatus.BUSY) or (
                     status is AttemptStatus.ANSWERED and understood in ("no", "unclear", "no_response")):
-                gaps = RETRY_GAPS_MIN          # not picked up, rejected, busy, silent, or heard but never confirmed
+                gaps = self.retry_gaps         # not picked up, rejected, busy, silent, or heard but never confirmed
             elif status is AttemptStatus.FAILED:
                 gaps = FAILURE_RETRY_GAPS_MIN
             else:
@@ -1231,7 +1242,7 @@ class DashboardService:
                 return False
             minutes = gaps[counted - 1]
         due = (at or self._now()) + timedelta(minutes=minutes)
-        if due.date() != day or not (CALL_FROM <= due.timetz().replace(tzinfo=None) <= CALL_TO):
+        if due.date() != day or not (self.call_from <= due.timetz().replace(tzinfo=None) <= self.call_to):
             return False                       # a retry never runs after the calling window or on another day
         with self.lock:
             self.db.execute("INSERT OR REPLACE INTO dash_retries VALUES(?,?,?,?,?,?)", (
@@ -1324,6 +1335,11 @@ class DashboardService:
                             self._finalize_missed_fallback(case_id, fid, date.fromisoformat(day), self._saved_weather(fid, day))
                     except Exception:
                         pass
+                    continue
+                if not self.weather_calls:                 # switched off after the retry was planned: no call
+                    self._retry_update(fid, day, attempt_no, "dropped", "weather calls are off in Settings")
+                    self._live_clear(fid)
+                    self._finalize_outcome(fid, day)
                     continue
                 if self.state_store.is_suspended(fid):
                     self._retry_update(fid, day, attempt_no, "suppressed", "farmer suspended pending stop-call decision")
@@ -1433,7 +1449,7 @@ class DashboardService:
                     self._live_clear(fid)
                     return "cancelled"
                 try:
-                    return self.fire_one(fid, day)
+                    return self.fire_one(fid, day) if self.weather_calls else self.message_one(fid, day)
                 except Exception as exc:                    # one farmer never stops the others
                     self._save(fid, day, status="error", note=type(exc).__name__, mode=self.dialler.mode,
                                outcome=CallOutcome.UNRESOLVED.value)
@@ -1460,6 +1476,40 @@ class DashboardService:
             self.last_run = {"date": day.isoformat(), "counts": counts, "at": self._now().strftime("%H:%M:%S")}
         finally:
             self.running = False
+
+    # -- weather calls off, messages on: the message goes at the time of the call (user, 13 Dec 2026) ----------------
+    def message_one(self, fid: str, day: date) -> str:
+        """The daily run for one farmer while weather calls are off: the same checks as a call, then only the message."""
+        try:
+            if not self.weather_messages:
+                return "no call and no message: both are off in Settings"
+            with self._ports_ctx(None) as p:
+                prepared = prepare_call(CallRequest(fid, day), p, self.settings)
+            if isinstance(prepared, FarmerDayResult):
+                return prepared.skip_reason.value if prepared.skip_reason else prepared.result.value
+            st = self._weather_only(fid, day, prepared.weather)
+            self._save(fid, day, status="skipped", note=f"No call (weather calls are off in Settings): message {st}"[:120],
+                       mode=self.dialler.mode, outcome=CallOutcome.UNRESOLVED.value)
+            return st
+        finally:
+            self._live_clear(fid)
+
+    def _weather_only(self, fid: str, day: date, w=None) -> str:
+        """Today's weather as a message, without a call. Never raises."""
+        try:
+            if not self.weather_messages:
+                return "not sent: weather messages are off in Settings"
+            if w is None:
+                with self._ports_ctx(None) as p:
+                    f = p.farmers.get_context(fid)
+                    w = p.weather.get_weather(f.place_name, f.latitude, f.longitude, day) if f else None
+            if w is None:
+                return "not sent: no weather"
+            weather = {"temp_min": w.temp_min_c, "temp_max": w.temp_max_c, "wind": w.wind_kmh, "rain": w.rain_chance_pct,
+                       "humidity": w.humidity_pct, "source": w.source}
+            return self._send_message(fid, day, KIND_WEATHER_ONLY, weather)
+        except Exception as exc:
+            return f"error: {type(exc).__name__}"
 
     def start_fire(self, day: date) -> bool:
         """Runs fire() in the background; False if a run is already going."""
@@ -1674,8 +1724,9 @@ class DashboardService:
         if due is None:
             return
         due_iso = due.isoformat(timespec="seconds")
-        in_hours = CALL_FROM <= due.timetz().replace(tzinfo=None) <= CALL_TO
-        status, note = ("pending", "") if in_hours else ("skipped", "outside calling hours (5:00 to 22:00 IST)")
+        in_hours = self.call_from <= due.timetz().replace(tzinfo=None) <= self.call_to
+        outside = f"outside calling hours ({self.call_from.hour}:{self.call_from:%M} to {self.call_to:%H:%M} IST)"
+        status, note = ("pending", "") if in_hours else ("skipped", outside)
         cb_state = CallState.SCHEDULED if in_hours else CallState.CLOSED
         with self.lock:
             inserted = self.db.execute(
@@ -1699,7 +1750,7 @@ class DashboardService:
             )
             if not in_hours:
                 self.state_store.transition(
-                    cb_id, CallState.CLOSED, reason="precheck_skipped: outside calling hours (5:00 to 22:00 IST)",
+                    cb_id, CallState.CLOSED, reason=f"precheck_skipped: {outside}",
                     actor_id="system", actor_role="scheduler", event_source="callback_scheduler",
                 )
 
@@ -1736,6 +1787,17 @@ class DashboardService:
                             cb_id, CallState.CLOSED, reason="stop_suppressed: suspended farmer",
                             actor_id="system", actor_role="scheduler", event_source="callback_scheduler",
                         )
+                    continue
+                if not self.weather_calls:                 # no call: the weather goes as a message instead, if on
+                    self._cb_update(fid, due_at, status="cancelled", note="weather calls are off in Settings",
+                                    call_state=CallState.CLOSED.value)
+                    try:
+                        self.state_store.transition(cb_id, CallState.CLOSED, reason="precheck_skipped: weather calls off",
+                                                    actor_id="system", actor_role="scheduler", event_source="callback_scheduler")
+                    except Exception:
+                        pass
+                    self._live_clear(fid)
+                    self._weather_only(fid, datetime.fromisoformat(due_at).date())
                     continue
                 cb_case = self.state_store.get_case(cb_id)
                 if cb_case and cb_case["call_state"] == CallState.CLOSED.value:
@@ -2496,6 +2558,8 @@ class DashboardService:
         last failed attempt, an unanswered call, or a callback that was not picked up. Nothing for a declined farmer, a stop
         request, a provider failure (the team is alerted instead), a call with a retry or callback still to come.
         callback_time ('14:15', 24-hour) is set when this was the call the farmer asked for: the message then says so."""
+        if not self.weather_messages:
+            return                                          # switched off in Settings
         try:
             understood = out.get("understood_weather", "")
             if res.status is AttemptStatus.ANSWERED and understood == "yes":
@@ -2522,11 +2586,16 @@ class DashboardService:
                 return "not sent: farmer not callable"
             if self._simulated(fid):
                 return "not sent: demo farmer (simulated calls, no messages)"
+            if not self.weather_messages:
+                return "not sent: weather messages are off in Settings"
             rk = record_kind or kind                       # the key a message is recorded under (a test call has its own)
-            whatsapp_on = bool(getattr(self.whatsapp, "live", False))
+            whatsapp_on = self._whatsapp_on()
             if rk.startswith("test:") and not self.mail_test_to and not (whatsapp_on and self.whatsapp_test_to):
                 return "not sent: a test call only messages the test address or number"
             name, village, district, email = r[0], r[2], r[3], r[4] or ""
+            no_email = self.message_channel == "whatsapp"
+            if no_email and not whatsapp_on:
+                return "not sent: WhatsApp is not set up"
             # a test call never messages the farmer: only the test number (or the test email below)
             wa_to = self.whatsapp_test_to or ("" if rk.startswith("test:") else (r[7] or "")) if whatsapp_on else ""
             weather = weather or self._saved_weather(fid, day.isoformat())
@@ -2539,6 +2608,8 @@ class DashboardService:
                 return "not sent: already sent"
             status, note, channel = "sent", "", "email"
             test_to = self.mail_test_to
+            if no_email:
+                email = test_to = ""
             wa_failed = ""
             if wa_to and has_full_weather(weather):
                 channel = "whatsapp"
@@ -2576,6 +2647,9 @@ class DashboardService:
         except Exception as exc:
             return f"error: {type(exc).__name__}"
 
+    def _whatsapp_on(self) -> bool:
+        return bool(getattr(self.whatsapp, "live", False)) and self.message_channel != "email"
+
     def send_whatsapp_once(self, fid: str, day: str, record_kind: str, kind: str, values: list[str], phone: str,
                            email: tuple[str, str, str] | None = None, test_mode: bool = False) -> str:
         """One written message for a Trust AI call (visit acknowledgement, advisory or products ready), recorded in the
@@ -2584,7 +2658,9 @@ class DashboardService:
         farmer's email in the farmer tables. test_mode (a test phone is set): never the farmer's own address.
         Never raises; returns what happened."""
         try:
-            whatsapp_on = bool(getattr(self.whatsapp, "live", False))
+            whatsapp_on = self._whatsapp_on()
+            if self.message_channel == "whatsapp":
+                email = None
             wa_to = (self.whatsapp_test_to or phone) if whatsapp_on else ""
             if not wa_to and email is None:
                 return "not sent: WhatsApp is not set up" if not whatsapp_on else "not sent: no phone number"
@@ -2772,13 +2848,13 @@ class DashboardService:
             except Exception:
                 pass                                       # one job's problem never stops the pass
         now = self._now()
-        if (self.auto_dispatch_enabled() and now.time() >= DAILY_RUN_TIME
+        if (self.auto_dispatch_enabled() and now.time() >= self.daily_time
                 and self._get_setting("last_auto_run_date") != now.date().isoformat() and not self.running):
             self._set_setting("last_auto_run_date", now.date().isoformat())
             self._set_setting("last_auto_run", now.isoformat(timespec="seconds"))
-            if now.time() > CALL_TO:                       # backend was down all day: too late to call anyone
+            if now.time() > self.call_to:                  # backend was down all day: too late to call anyone
                 self._alert("run_skipped", "",
-                            f"Today's calls were skipped: the backend was not running until after {CALL_TO:%H:%M}.")
+                            f"Today's calls were skipped: the backend was not running until after {self.call_to:%H:%M}.")
             else:
                 self.start_fire(now.date())
 

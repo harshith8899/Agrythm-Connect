@@ -44,6 +44,7 @@ from pathlib import Path
 
 from .cli import ENV_FILE, load_env_file
 from .db import is_postgres
+from .preonboarding import File, PreOnboarding
 from .service import SIM_PHONE, DashboardService
 from .state_machine import ConcurrencyConflictError, InvalidTransitionError, UnauthorizedTransitionError
 from .system import SystemChecks
@@ -51,6 +52,7 @@ from .adapters.farm_data_reader import FarmDataReader
 from .visits import ADVISORY_FIRST, UNDERSTOOD_LABEL, VisitCalls
 
 MAX_BODY = 2 * 1024 * 1024
+MAX_UPLOAD = 15 * 1024 * 1024              # a 10 MB report as base64, from someone signed in
 DEFAULT_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
 
 _SIGNING_SECRET = secrets.token_bytes(32)
@@ -118,7 +120,7 @@ _VISIT_LABEL = {"visit_completed": "Visit acknowledgement call", "prescription_a
                 "inbound_call": "Incoming call"}                     # ACK-114: the farmer rang about his advisory
 
 
-def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
+def visit_call_rows(calls: list[dict], summaries: list[dict], max_attempts: int = 3) -> list[dict]:
     """The visit acknowledgement and advisory calls (Trust AI loop) as Call Logs rows, next to the weather calls. The
     status is the dashboard's usual word; the disposition shows the standard outcome and the next action. Phone masked."""
     who = {f["farmer_id"]: f for f in summaries}
@@ -161,7 +163,7 @@ def visit_call_rows(calls: list[dict], summaries: list[dict]) -> list[dict]:
             "call_date": day, "created_at": c.get("updated_at") or c.get("received_at"), "status": status,
             "disposition": disposition, "note": c.get("note") or "", "summary": c.get("summary") or "",
             "duration_seconds": c.get("duration_s") or 0, "attempts_used": c.get("attempts") or (0 if st in ("received", "waiting") else 1),
-            "max_attempts": 3, "retry_count": max(0, (c.get("attempts") or 1) - 1),
+            "max_attempts": max_attempts, "retry_count": max(0, (c.get("attempts") or 1) - 1),
             "next_attempt_at": datetime.fromisoformat(next_at).strftime("%d %b, %I:%M %p") if next_at else None, "call_packet": c.get("packet"),
             "weather_temp": None, "callback_requested_text": c.get("callback_time") or "", "transcript": c.get("transcript") or [],
             "attempts_log": [], "is_test": False,
@@ -230,6 +232,7 @@ def make_handler(
     farm_target: str | None = None,
     operators: dict[str, dict] | None = None,
     mock=None,
+    pre=None,
 ):
     """token: when set, every /api call except /api/health must send it as the X-API-Token header or Bearer token."""
     system = system or SystemChecks(service)
@@ -362,6 +365,32 @@ def make_handler(
             self.end_headers()
             self.wfile.write(data)
 
+        def _send_file(self, f: File) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", f.mime)
+            self.send_header("Content-Length", str(len(f.data)))
+            self.send_header("Content-Disposition", f'attachment; filename="{f.name}"')
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            self._cors()
+            self.end_headers()
+            self.wfile.write(f.data)
+
+        def _whatsapp(self, query: dict | None = None) -> None:
+            """Meta's webhook: its one-time check of our address (GET), and what farmers send us (POST, signed)."""
+            if query is not None:
+                challenge = pre.verify(query) if pre else None
+                return self._send_file(File(challenge.encode(), "challenge.txt", "text/plain")) if challenge else \
+                    self._send(403, {"error": "forbidden"})
+            n = int(self.headers.get("Content-Length") or 0)
+            if n > MAX_BODY:
+                return self._send(413, {"error": "request body is too large"})
+            try:
+                code = pre.webhook(self.rfile.read(n), self.headers.get("X-Hub-Signature-256", "")) if pre else 503
+            except Exception:
+                code = 500                               # Meta sends it again later
+            return self._send(code, {"ok": code == 200})
+
         def _send(self, code: int, body) -> None:
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
@@ -371,11 +400,23 @@ def make_handler(
             self.end_headers()
             self.wfile.write(data)
 
-        def _body(self) -> str:
+        def _body(self, limit: int = MAX_BODY) -> str:
             n = int(self.headers.get("Content-Length") or 0)
-            if n > MAX_BODY:
+            if n > limit:
                 raise ValueError("request body is too large")
             return self.rfile.read(n).decode("utf-8-sig") if n else ""
+
+        def _settings_user(self) -> tuple[str, bool] | None:
+            """(who, may change settings) for the Settings page, or None after answering 401. It wants the session of someone
+            signed in, never the API token alone: the Cloudflare Worker adds that to every request, also a stranger's."""
+            auth = self.headers.get("Authorization", "").strip()
+            claims = verify_session_claims(auth[7:]) if auth.lower().startswith("bearer ") else None
+            if claims and claims.get("username"):
+                return claims["username"], claims.get("role") == "ops_manager"
+            if not require_auth:
+                return "ops_admin", True
+            self._send(401, {"error": "unauthorized"})
+            return None
 
         def do_OPTIONS(self):
             self.send_response(204)
@@ -397,9 +438,10 @@ def make_handler(
                 return self._send(404, {"error": "it is switched off on the server (MOCK_TRUST_AI)"})
             from trust_ai_demo.server import route_get, route_post
             if not post:
-                return self._send(*route_get(mock, sub, auth))
-            try:
-                body = json.loads(self._body() or "{}")
+                code, answer = route_get(mock, sub, auth)
+                return self._send_file(answer) if isinstance(answer, File) else self._send(code, answer)
+            try:                                         # a report photo (base64) is bigger than anything else sent here
+                body = json.loads(self._body(MAX_UPLOAD if sub.startswith("/api/pre-onboarding") else MAX_BODY) or "{}")
             except ValueError:
                 return self._send(400, {"error": "bad request"})
             return self._send(*route_post(mock, sub, body if isinstance(body, dict) else {}, auth))
@@ -410,6 +452,8 @@ def make_handler(
             path = u.path.rstrip("/")
             if path.startswith(MOCK_PREFIX + "/"):
                 return self._mock_trust_ai(path)
+            if path == "/api/whatsapp/webhook":
+                return self._whatsapp(q)
             if self._denied(path):
                 return
             try:
@@ -434,7 +478,7 @@ def make_handler(
                         return self._send(404, {"error": "Visit call not found"})
                     return self._send(200, visits.advisory_decisions(eid))
                 if path == "/api/calls":
-                    calls = service.calls() + visit_call_rows(visits.calls(500), farm_reader.summaries())
+                    calls = service.calls() + visit_call_rows(visits.calls(500), farm_reader.summaries(), visits.max_attempts)
                     calls.sort(key=lambda c: c.get("created_at") or "", reverse=True)
                     limit = int(q["limit"][0]) if "limit" in q else None
                     return self._send(200, calls[:limit] if limit else calls)
@@ -483,7 +527,7 @@ def make_handler(
                     return self._send(200, {"available": False, "reason": reason})
                 if path.startswith("/api/calls/"):
                     cid = urllib.parse.unquote(path[len("/api/calls/"):])
-                    call = service.call(cid) or next((c for c in visit_call_rows(visits.calls(500), farm_reader.summaries())
+                    call = service.call(cid) or next((c for c in visit_call_rows(visits.calls(500), farm_reader.summaries(), visits.max_attempts)
                                                       if c["call_id"] == cid), None)
                     return self._send(200, call) if call else self._send(404, {"error": "Call not found"})
                 if path.startswith("/api/farmers/") and path.endswith("/call-options"):
@@ -503,6 +547,9 @@ def make_handler(
                     return self._send(200, service.inbound())
                 if path == "/api/orchestrator/status":
                     return self._send(200, service.status())
+                if path == "/api/settings":
+                    user = self._settings_user()
+                    return self._send(200, service.app_settings.page(user[1])) if user else None
                 if path == "/api/system/checks":
                     return self._send(200, system.checks(refresh="refresh" in q))
                 if path == "/api/usage":
@@ -570,6 +617,8 @@ def make_handler(
             path = urllib.parse.urlparse(self.path).path.rstrip("/")
             if path.startswith(MOCK_PREFIX + "/"):
                 return self._mock_trust_ai(path, post=True)
+            if path == "/api/whatsapp/webhook":
+                return self._whatsapp()
             if self._denied(path):
                 return
             if path == "/api/trust-ai/events":           # signed by Trust AI: the signature is checked on the exact bytes sent
@@ -806,6 +855,18 @@ def make_handler(
                     if not service.start_fire(day):
                         return self._send(409, {"error": "a send is already in progress"})
                     return self._send(202, {"started": True, "date": day.isoformat(), "callMode": service.dialler.mode})
+                if path in ("/api/settings", "/api/settings/test-email"):
+                    user = self._settings_user()
+                    if not user:
+                        return None
+                    if not user[1]:
+                        return self._send(403, {"error": "Only an administrator can change settings"})
+                    fields = json.loads(body or "{}")
+                    fields = fields if isinstance(fields, dict) else {}
+                    if path.endswith("test-email"):
+                        return self._send(200, service.app_settings.test_email(fields.get("email")))
+                    service.app_settings.save(fields.get("changes"), by=user[0])
+                    return self._send(200, service.app_settings.page(True))
                 if path == "/api/tick":
                     return self._send(202, {"started": service.start_tick(), "at": service._now().isoformat(timespec="seconds")})
                 if path == "/api/usage":
@@ -855,8 +916,13 @@ def run(port: int | None = None) -> None:
     service = DashboardService(db)
     visits = VisitCalls(service)
     mock = start_mock(db, os.environ, port, visits.dialler) if mock_on else None
+    pre = PreOnboarding(db)                              # soil test messages on WhatsApp; its page is in the mock Trust AI
+    service.tick_jobs.append(pre.start_tick)
+    service.app_settings.bind_pre(pre)
+    if mock:
+        mock.pre = pre
     origins = {o.strip() for o in os.environ.get("GATE0_CORS_ORIGINS", DEFAULT_ORIGINS).split(",") if o.strip()}
-    server = ThreadingHTTPServer((host, port), make_handler(service, origins, token=token, admin_user=admin_user, admin_password=admin_password, require_auth=True, visits=visits, mock=mock))
+    server = ThreadingHTTPServer((host, port), make_handler(service, origins, token=token, admin_user=admin_user, admin_password=admin_password, require_auth=True, visits=visits, mock=mock, pre=pre))
     threading.Thread(target=service.scheduler_loop, daemon=True).start()   # callbacks, and the daily send if switched on
     threading.Thread(target=service.inbound_loop, daemon=True).start()     # calls to the inbound line, looked at every 10 s
     print(f"Agrythm Connect API on http://{host}:{port}  (database: {'Postgres (Supabase)' if is_postgres(db) else 'SQLite file'}; calls: {service.dialler.mode}; "

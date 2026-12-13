@@ -562,9 +562,10 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
   const toggleAutoDispatcher = async () => {
     try {
       const nextState = !autoDispatcher.enabled;
+      const dailyTime = (autoDispatcher.scheduledTime || '09:00 AM').replace(' IST', '').replace(/^0/, '');
       if (nextState && autoDispatcher.live && !(await confirmDialog({
-        title: 'Turn on the daily 9:00 AM calls?',
-        message: 'Real calls will be placed to every eligible farmer every day at 9:00 AM IST.',
+        title: `Turn on the daily ${dailyTime} calls?`,
+        message: `Real calls will be placed to every eligible farmer every day at ${dailyTime} IST.`,
         confirmLabel: 'Turn on',
         tone: 'danger',
       }))) {

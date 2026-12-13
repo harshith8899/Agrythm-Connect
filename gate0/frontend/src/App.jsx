@@ -8,6 +8,7 @@ import {
   CallDetailDrawer, 
   FarmerDirectory, 
   SystemStatusView,
+  SettingsView,
   CostAnalyticsView,
   ConfirmHost,
   MobileNav,
@@ -188,6 +189,14 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
 
           {activeTab === 'system' && (
             <SystemStatusView isBackendOnline={isBackendOnline} />
+          )}
+
+          {activeTab === 'settings' && !signingIn && (
+            <SettingsView
+              autoDispatcher={autoDispatcher}
+              onToggleAutoDispatcher={toggleAutoDispatcher}
+              onSaved={() => fetchAllData(false)}
+            />
           )}
         </main>
       </div>

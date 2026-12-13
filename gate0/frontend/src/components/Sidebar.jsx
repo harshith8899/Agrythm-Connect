@@ -6,7 +6,8 @@ import {
   IndianRupee,
   X,
   LogOut,
-  Sprout
+  Sprout,
+  Settings
 } from 'lucide-react';
 import { MOCK_TRUST_AI_URL } from '../utils/constants';
 
@@ -38,6 +39,11 @@ export const Sidebar = ({
       id: 'system',
       label: 'System Status',
       icon: ShieldCheck,
+    },
+    {
+      id: 'settings',
+      label: 'Settings',
+      icon: Settings,
     },
     {
       id: 'mock-trust-ai',

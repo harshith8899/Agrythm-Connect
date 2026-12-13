@@ -55,6 +55,7 @@ from datetime import date, datetime, time as dtime, timedelta
 
 from .adapters.dialers import MockVisitDialler, ScenarioVisitDialler, make_visit_dialler
 from .adapters.sarvam_campaign import scrub
+from .adapters.weather_store import StoredWeather
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .advisory_guardrail import evaluate_advisory_reply
 from .call_openings import call_opening
@@ -320,6 +321,8 @@ class VisitCalls:
         if self.inbound_line:
             service.advisory_line = self                   # the service asks it for each caller's advisory
         self.max_attempts = getattr(getattr(service, "settings", None), "max_attempts", MAX_ATTEMPTS)
+        # changed on the Settings page (app_settings.py): "visits" or "advisory" in calls_off / messages_off
+        self.retry_gaps, self.calls_off, self.messages_off = RETRY_GAPS_MIN, set(), set()
         if hasattr(service, "tick_jobs"):                  # visit retries run on the dashboard service's tick
             service.tick_jobs.append(self.run_due_retries)
         self.background = background
@@ -334,6 +337,8 @@ class VisitCalls:
             migrate_call_outcomes(self.db)
             self.state_store = getattr(service, "state_store", None) or CallStateStore(self.db, self.lock, now_fn=self._now)
             migrate_call_states(self.db, now=self._now())
+        if getattr(service, "app_settings", None) is not None:
+            service.app_settings.bind_visits(self)
 
     # -- the webhook --------------------------------------------------------------------------------------------------
     def handle_event(self, body: bytes, signature: str) -> tuple[int, dict]:
@@ -531,6 +536,10 @@ class VisitCalls:
                 return WAITING
             if not demo and not by_hand and not self._in_hours(self._now()):
                 return self._hold(ev, attempt_no)           # Gate 0: what the system places itself, 05:00 to 22:00 only
+            if not by_hand and self._is_paused(ev):
+                return self._wait_paused(ev, attempt_no, IN_WINDOW)
+            if not by_hand and self._kind(ev) in self.calls_off:
+                return self._message_instead(ev, packet, call_type, demo)
             language, call_type = packet.language, packet.call_type
             dialler = ScenarioVisitDialler(packet.call_scenario or "completed") if demo else self.dialler
             phone = "" if demo else (self.test_phone or packet.phone)
@@ -671,12 +680,14 @@ class VisitCalls:
                 pass
             return self._finish(ev, "failed", UNRESOLVED, f"Processing failed ({type(exc).__name__})", write_back=False)
 
-    def _whatsapp_after(self, ev: dict, packet: CallPacket, call_type: str) -> None:
+    def _whatsapp_after(self, ev: dict, packet: CallPacket, call_type: str, no_call: bool = False) -> str:
         """After a visit call: 'the agronomist visited, the advisory is coming'. After an advisory call: the approved
         steps in writing. After a products-ready call: the bill and pickup or delivery. WhatsApp when it is set up, email
         until then (ACK-118); a message problem never disturbs the call."""
         if call_type == SPRAY_CHECK:
-            return                                          # a check call has no written message of its own
+            return "none"                                   # a check call has no written message of its own
+        if self._kind(ev) in self.messages_off:
+            return "not sent: messages are off in Settings"
         try:
             kind = {PRESCRIPTION: KIND_ADVISORY, FPO_READY: KIND_FPO_READY}.get(call_type, KIND_VISIT)
             try:
@@ -688,12 +699,12 @@ class VisitCalls:
                          bill_amount=packet.bill_amount if kind == KIND_FPO_READY else "",
                          fulfilment_text=packet.fulfilment_text if kind == KIND_FPO_READY else "")
             values = trust_ai_whatsapp_values(kind, packet.name, packet.crop, packet.agronomist_spoken, **facts)
-            email = build_trust_ai_email(kind, packet.name, packet.crop, packet.agronomist_spoken, **facts)
-            self._service.send_whatsapp_once(ev["farmer_id"], self._now().date().isoformat(), f"{kind}:{ev['event_id']}", kind,
+            email = build_trust_ai_email(kind, packet.name, packet.crop, packet.agronomist_spoken, no_call=no_call, **facts)
+            return self._service.send_whatsapp_once(ev["farmer_id"], self._now().date().isoformat(), f"{kind}:{ev['event_id']}", kind,
                                              values, self.test_phone or packet.phone,   # test mode: never the farmer
                                              email=email, test_mode=bool(self.test_phone))
-        except Exception:
-            pass
+        except Exception as exc:
+            return f"error: {type(exc).__name__}"
 
     # -- the call details packet (ACK-79) -------------------------------------------------------------------------------
     def _packet(self, ev: dict) -> CallPacket | None:
@@ -969,7 +980,9 @@ class VisitCalls:
             lat, lon = self._service._locate(packet.village, packet.district, "")
             if getattr(self._service, "real_weather", False) and not (lat or lon):
                 return 200, unavailable                     # the village could not be found on the map
-            w = self._service._weather.get_weather(place, lat, lon, self._now().date())
+            # fetched today already (by a weather call too): reused; otherwise fetched now
+            w = StoredWeather(self._service._weather, self._service.db_path, retry_minutes=(), sleep=lambda s: None,
+                              today=lambda: self._now().date()).get_weather(place, lat, lon, self._now().date())
         except Exception:
             w = None
         if w is None:
@@ -1135,7 +1148,7 @@ class VisitCalls:
             with self.lock:
                 n = self.db.execute(
                     f"UPDATE visit_retries SET status='cancelled', note='farmer rang back and heard the advisory' "
-                    f"WHERE status='pending' AND COALESCE(error,'') <> ? AND event_id IN ({','.join('?' * len(rows))})",
+                    f"WHERE status IN ('pending','paused') AND COALESCE(error,'') <> ? AND event_id IN ({','.join('?' * len(rows))})",
                     (SPRAY_WAIT, *rows)).rowcount
                 self.db.commit()
             if n:
@@ -1230,7 +1243,7 @@ class VisitCalls:
             minutes = NETWORK_RETRY_MIN                     # cut off: ring again soon, the attempt does not count
         else:
             if error == NETWORK_DROP or status in (AttemptStatus.NO_ANSWER, AttemptStatus.BUSY, AttemptStatus.ANSWERED):
-                gaps = RETRY_GAPS_MIN
+                gaps = self.retry_gaps
             elif status is AttemptStatus.FAILED:
                 gaps = FAILURE_RETRY_GAPS_MIN
             else:
@@ -1253,6 +1266,74 @@ class VisitCalls:
         self._tell_line(ev)
         return RETRYING
 
+    # -- paused on the Settings page: no automatic call of that kind goes out; calls placed by hand still do ---------------
+    @staticmethod
+    def _kind(ev: dict) -> str:
+        return "visits" if EVENT_CALLS.get(ev["event_type"], CALL_TYPE) == CALL_TYPE else "advisory"
+
+    def _is_paused(self, ev: dict) -> bool:
+        """Calls and messages of this kind both off: the call waits, so nothing is lost."""
+        return self._kind(ev) in self.calls_off and self._kind(ev) in self.messages_off
+
+    def _message_instead(self, ev: dict, packet: CallPacket, call_type: str, demo: bool) -> str:
+        """Calls of this kind are off, messages on: the message goes now, at the time of the call, and no call follows."""
+        if call_type == SPRAY_CHECK:
+            what = "the after-spray check has no message"
+        elif demo:
+            what = "no message for a demo farmer"
+        else:
+            what = "message " + self._whatsapp_after(ev, packet, call_type, no_call=True)
+        self._safe_state(ev["event_id"], CallState.CLOSED, "precheck_skipped: calls off in Settings")
+        self._update(ev["event_id"], next_try_at="")
+        return self._finish(ev, "skipped", UNRESOLVED, f"No call: calls are off in Settings ({what})")
+
+    def _wait_paused(self, ev: dict, attempt_no: int, kind: str) -> str:
+        """Kept as 'paused', which is not 'pending': it is not due, and does not keep the server awake."""
+        with self.lock:
+            self.db.execute("INSERT OR REPLACE INTO visit_retries VALUES(?,?,?,?,?,?)",
+                            (ev["event_id"], attempt_no, self._now().isoformat(timespec="seconds"), "paused", "", kind or ""))
+            self.db.commit()
+        self._update(ev["event_id"], status=WAITING, outcome=UNRESOLVED, next_try_at="",
+                     next_action="Paused in Settings: this call goes out when calls are resumed")
+        return WAITING
+
+    def resume_paused(self) -> int:
+        """The calls of the kinds no longer paused go out now, or when the call window next opens."""
+        due = self._window_fit(self._now())
+        with self.lock:
+            rows = self.db.execute("SELECT event_id, attempt_no FROM visit_retries WHERE status='paused'").fetchall()
+        n = 0
+        for event_id, attempt_no in rows:
+            ev = self._row(event_id)
+            if ev and not self._is_paused(ev):
+                self._set_due(event_id, attempt_no, due, "Calls resumed")
+                n += 1
+        return n
+
+    def fit_waiting(self) -> int:
+        """The call window was changed: calls already planned outside the new one move into it."""
+        with self.lock:
+            rows = self.db.execute("SELECT event_id, attempt_no, due_at FROM visit_retries WHERE status='pending'").fetchall()
+        n = 0
+        for event_id, attempt_no, due_at in rows:
+            try:
+                at = datetime.fromisoformat(due_at)
+            except (TypeError, ValueError):
+                continue
+            fit = self._window_fit(at)
+            if fit != at:
+                self._set_due(event_id, attempt_no, fit, "Call hours changed")
+                n += 1
+        return n
+
+    def _set_due(self, event_id: str, attempt_no: int, due: datetime, why: str) -> None:
+        at = due.isoformat(timespec="seconds")
+        with self.lock:
+            self.db.execute("UPDATE visit_retries SET status='pending', due_at=? WHERE event_id=? AND attempt_no=?",
+                            (at, event_id, attempt_no))
+            self.db.commit()
+        self._update(event_id, next_try_at=at, next_action=f"{why}: calling at {due:%d %b %H:%M}")
+
     def _retry_set(self, event_id: str, attempt_no: int, status: str, note: str = "") -> None:
         with self.lock:
             self.db.execute("UPDATE visit_retries SET status=?, note=? WHERE event_id=? AND attempt_no=?",
@@ -1267,7 +1348,7 @@ class VisitCalls:
             raise KeyError(event_id)
         note = f"Cancelled by {by or 'the team'}" + (f": {reason}" if reason else "")
         with self.lock:
-            n = self.db.execute("UPDATE visit_retries SET status='cancelled', note=? WHERE event_id=? AND status='pending'",
+            n = self.db.execute("UPDATE visit_retries SET status='cancelled', note=? WHERE event_id=? AND status IN ('pending','paused')",
                                 (note[:200], event_id)).rowcount
             self.db.commit()
         if not n:
@@ -1278,7 +1359,7 @@ class VisitCalls:
 
     def cancel_all(self, by: str = "", reason: str = "") -> int:
         with self.lock:
-            ids = [r[0] for r in self.db.execute("SELECT DISTINCT event_id FROM visit_retries WHERE status='pending'")]
+            ids = [r[0] for r in self.db.execute("SELECT DISTINCT event_id FROM visit_retries WHERE status IN ('pending','paused')")]
         count = 0
         for eid in ids:
             try:
@@ -1301,6 +1382,9 @@ class VisitCalls:
             ev = self._row(event_id)
             if not ev:
                 self._retry_set(event_id, attempt_no, "dropped", "call record not found")
+                continue
+            if self._is_paused(ev):
+                self._wait_paused(ev, attempt_no, kind)
                 continue
             if kind in (DATA_WAIT, VISIT_DELAY, WAIT_FPO, PROCURE_CHECK, IN_WINDOW, FARMER_CALLBACK, SPRAY_WAIT):   # a re-check for missing data, or the planned call: run the call again
                 self._retry_set(event_id, attempt_no, "done", "data checked again")
