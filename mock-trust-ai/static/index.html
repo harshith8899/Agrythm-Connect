@@ -157,6 +157,8 @@ async function show(id) {
   document.querySelectorAll('.farmer').forEach((el) => el.classList.toggle('on', el.dataset.id === id));
   const f = await api(`/api/farmers/${encodeURIComponent(id)}`);
   const c = f.crop_cycle, farm = f.farm, loc = f.location;
+  const obsInitial = f.draft_observation ? f.draft_observation
+    : ((f.visits && f.visits[0] && f.visits[0].observations) || (f.scenario ? f.scenario.observation : '') || '');
   $('#detail').innerHTML = `
     <div class="title"><h2>${esc(f.name)}</h2><span>${esc(f.farmer_id)} · ${esc(LANG[f.language] || f.language)} · crop cycle ${esc(c.cycle_id)}</span>
       <span class="pill warn">Demo farmer</span>
@@ -187,7 +189,8 @@ async function show(id) {
         <input id="phone" placeholder="Mobile number (10 digits)" style="width:200px">
         <button class="ghost" id="savephone">Save phone</button>`}
       </div>
-      <textarea id="obs" placeholder="Observations (stay in Trust AI; not read out on the call)">${esc(f.scenario ? f.scenario.observation : '')}</textarea>
+      <textarea id="obs" placeholder="Observations (stay in Trust AI; not read out on the call)">${esc(obsInitial)}</textarea>
+      <div id="visitNotesSlot"></div>
       <div class="row" style="margin-top:8px"><button id="visit">Visit done · call farmer</button><span id="visitmsg" class="msg"></span></div>
     </div>
     <div id="fpoBillSlot"></div>
@@ -228,6 +231,7 @@ async function show(id) {
   $('#advisory').onclick = sendAdvisory;
   if ($('#remove')) $('#remove').onclick = removeFarmer;
   window._lastFarmer = f;
+  if (window.FieldNotes) window.FieldNotes.renderForFarmer(f);
   loadWeather(id);
   loadCases(id);
   if (window.Panels) window.Panels.onFarmerShown(f);
@@ -240,17 +244,24 @@ async function show(id) {
 const RX_CLASS = { approved: 'ok', draft: 'warn', withdrawn: 'bad' };
 const stepRow = (i) => `<tr class="step">${['product', 'dose', 'purchase_quantity', 'purchase_unit', 'method', 'timing'].map((k) =>
   `<td><input data-k="${k}" value="${esc(i[k] ?? '')}" style="width:100%" placeholder="${k === 'purchase_quantity' ? 'e.g. 500' : (k === 'purchase_unit' ? 'g / ml / kg' : '')}"></td>`).join('')}</tr>`;
+window.stepRow = stepRow;
 function advisoryCard(f) {
-  const rx = f.prescription || { items: [], notes: '', status: 'draft', version: 0 };
+  const rx = f.prescription || { items: [], notes: '', diagnosis: '', status: 'draft', version: 0 };
   const fpoOp = (f.team && f.team.fpo_operator) ? f.team.fpo_operator : '';
   const hasFpo = Boolean(fpoOp);
+  const diagVal = (rx.diagnosis !== undefined && rx.diagnosis !== '') ? rx.diagnosis : (f.draft_diagnosis || '');
   return `<div class="visit" style="border-color:var(--blue)">
     <h3>Advisory → advisory call</h3>
     ${f.scenario ? `<p style="color:var(--ink);margin-bottom:6px"><b>Demo scenario: ${esc(f.scenario.title)}.</b> ${esc(f.scenario.observation)}</p>` : ''}
     <p>Write the steps, <b>Approve</b>, then <b>Send advisory call</b>. Agrythm Connect reads out only an approved advisory, word for word. Any change makes it a new draft that must be approved again.</p>
+    <div id="fieldNotesSlot"></div>
     <div id="advFpoNote" class="muted" style="display:none;font-size:12px;margin-bottom:6px">FPO view: read-only approved advisory details for fulfilment verification.</div>
     <div class="row" style="margin-bottom:6px"><span class="pill ${RX_CLASS[rx.status] || 'info'}">${esc(rx.status)}</span>
       <span class="muted" style="font-size:12px">${esc(rx.prescription_id || 'new')} · version ${esc(rx.version)}${rx.status === 'approved' ? ' · approved by ' + esc(rx.approved_by) + ' on ' + esc(rx.approved_on) : ''}</span></div>
+    <div style="margin-bottom:8px">
+      <label for="rxdiagnosis" style="font-size:12px;color:var(--muted);display:block;margin-bottom:3px">Diagnosis <span style="font-weight:400">(optional — only when explicitly stated)</span></label>
+      <input id="rxdiagnosis" value="${esc(diagVal)}" placeholder="Diagnosis (leave blank unless explicitly diagnosed)" style="width:100%">
+    </div>
     <table><thead><tr><th>What</th><th>Spray dose</th><th>Purchase qty</th><th>Unit</th><th>How</th><th>When</th></tr></thead><tbody id="steps">${(rx.items.length ? rx.items : [{}]).map(stepRow).join('')}</tbody></table>
     <textarea id="rxnotes" placeholder="Also (plain words, optional)" style="margin-top:6px">${esc(rx.notes)}</textarea>
     <div class="row" id="advFpoRow" style="margin-top:8px;padding:7px 10px;background:#fafcfb;border:1px solid var(--line);border-radius:7px">
@@ -286,15 +297,27 @@ const rxSteps = () => [...document.querySelectorAll('#steps .step')].map((tr) =>
 });
 
 async function saveAdvisory() {
-  try { await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, { items: rxSteps(), notes: $('#rxnotes').value }); refresh(); }
-  catch (e) { $('#advmsg').textContent = e.message; }
+  try {
+    await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, {
+      items: rxSteps(),
+      notes: $('#rxnotes').value,
+      diagnosis: $('#rxdiagnosis') ? $('#rxdiagnosis').value : '',
+      observation: $('#obs') ? $('#obs').value : '',
+    });
+    refresh();
+  } catch (e) { $('#advmsg').textContent = e.message; }
 }
 
 async function approveAdvisory() {
   try {
     const fpoChk = $('#fpoAvailChk');
     const fpoSel = $('#fpoOpSel');
-    await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, { items: rxSteps(), notes: $('#rxnotes').value });
+    await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, {
+      items: rxSteps(),
+      notes: $('#rxnotes').value,
+      diagnosis: $('#rxdiagnosis') ? $('#rxdiagnosis').value : '',
+      observation: $('#obs') ? $('#obs').value : '',
+    });
     await api(`/api/farmers/${encodeURIComponent(current)}/advisory/approve`, {
       approved_by: $('#approver').value,
       fpo_available: fpoChk ? fpoChk.checked : undefined,
@@ -684,6 +707,7 @@ $('#addform').onsubmit = addFarmer;
 loadInfo();
 loadList();
 </script>
+<script src="/static/field_notes.js"></script>
 <script src="/static/panels.js"></script>
 </body>
 </html>

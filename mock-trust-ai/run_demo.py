@@ -114,6 +114,7 @@ def main(argv: list[str] | None = None) -> None:
                             "GEMINI_API_KEY": env.get("GEMINI_API_KEY", ""),
                             "GOOGLE_API_KEY": env.get("GOOGLE_API_KEY", ""),
                             "GEMINI_OCR_MODEL": env.get("GEMINI_OCR_MODEL", ""),
+                            "GEMINI_NOTES_MODEL": env.get("GEMINI_NOTES_MODEL", ""),
                             "FPO_OCR_PROVIDER": env.get("FPO_OCR_PROVIDER", ""),
                             "TESSERACT_CMD": env.get("TESSERACT_CMD", "")})
     dashboard = ThreadingHTTPServer(("127.0.0.1", args.mock_port), mock_server.make_handler(mock))

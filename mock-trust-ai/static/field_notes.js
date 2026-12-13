@@ -1,0 +1,749 @@
+(function () {
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+
+  const MIC_TARGETS = {
+    advisory: {
+      inputId: 'fieldNotesInput',
+      btnId: 'micBtn',
+      badgeId: 'micListeningBadge',
+      statusId: 'micStatus',
+      interimId: 'micInterim',
+      idleLabel: 'Dictate (English)',
+      unsupportedMsg: 'Voice dictation unavailable in this browser — type or paste field notes below.',
+    },
+    visit: {
+      inputId: 'obs',
+      btnId: 'visitMicBtn',
+      badgeId: 'visitMicListeningBadge',
+      statusId: 'visitMicStatus',
+      interimId: 'visitMicInterim',
+      idleLabel: 'Dictate observation (English)',
+      unsupportedMsg: 'Voice dictation unavailable in this browser — type or paste observations above.',
+    },
+  };
+
+  const state = {
+    farmerId: '',
+    plotId: '',
+    notesByFarmer: {},
+    previewByFarmer: {},
+    visitPreviewByFarmer: {},
+    activeMicTarget: '',
+    recognition: null,
+    interimText: '',
+    micStatusByTarget: {
+      advisory: { msg: '', isError: false },
+      visit: { msg: '', isError: false },
+    },
+  };
+
+  function getSpeechRecognitionCtor() {
+    return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  }
+
+  function appendTranscript(targetKey, chunk) {
+    const clean = String(chunk || '').trim();
+    if (!clean) return;
+    const cfg = MIC_TARGETS[targetKey];
+    if (!cfg) return;
+    const box = document.getElementById(cfg.inputId);
+    if (!box) return;
+    const cur = box.value || '';
+    const sep = cur && !/\s$/.test(cur) ? ' ' : '';
+    box.value = cur + sep + clean;
+    if (targetKey === 'advisory' && state.farmerId) {
+      state.notesByFarmer[state.farmerId] = box.value;
+    }
+  }
+
+  function updateMicUiForTarget(targetKey) {
+    const cfg = MIC_TARGETS[targetKey];
+    if (!cfg) return;
+    const isListening = state.activeMicTarget === targetKey;
+    const sr = getSpeechRecognitionCtor();
+    const st = state.micStatusByTarget[targetKey] || { msg: '', isError: false };
+
+    const btn = document.getElementById(cfg.btnId);
+    const badge = document.getElementById(cfg.badgeId);
+    const statusEl = document.getElementById(cfg.statusId);
+    const interimEl = document.getElementById(cfg.interimId);
+
+    if (btn) {
+      btn.textContent = isListening ? 'Stop listening' : cfg.idleLabel;
+      btn.classList.toggle('btn-danger', isListening);
+      btn.classList.toggle('ghost', !isListening);
+      btn.disabled = !sr && !isListening;
+      btn.title = !sr
+        ? 'Browser speech recognition is unavailable here; type or paste text instead'
+        : (isListening ? 'Stop voice dictation' : cfg.idleLabel);
+    }
+    if (badge) badge.style.display = isListening ? 'inline-block' : 'none';
+    if (statusEl) {
+      const msg = !sr && !st.msg ? cfg.unsupportedMsg : st.msg;
+      statusEl.textContent = msg;
+      statusEl.style.color = st.isError ? 'var(--red)' : 'var(--muted)';
+    }
+    if (interimEl) {
+      const txt = isListening ? state.interimText : '';
+      interimEl.style.display = txt ? 'block' : 'none';
+      interimEl.textContent = txt ? `Hearing: ${txt}` : '';
+    }
+  }
+
+  function updateAllMicUi() {
+    updateMicUiForTarget('advisory');
+    updateMicUiForTarget('visit');
+  }
+
+  function stopRecognition(statusText) {
+    const prevTarget = state.activeMicTarget;
+    if (state.recognition) {
+      const rec = state.recognition;
+      state.recognition = null;
+      try {
+        rec.onresult = null;
+        rec.onerror = null;
+        rec.onend = null;
+        rec.stop();
+      } catch (_) {}
+    }
+    state.activeMicTarget = '';
+    state.interimText = '';
+    if (statusText !== undefined && prevTarget && state.micStatusByTarget[prevTarget]) {
+      state.micStatusByTarget[prevTarget] = { msg: statusText, isError: false };
+    }
+    updateAllMicUi();
+  }
+
+  function toggleMic(targetKey) {
+    if (state.activeMicTarget === targetKey) {
+      stopRecognition('Dictation stopped.');
+      return;
+    }
+    if (state.activeMicTarget) {
+      stopRecognition('Dictation stopped.');
+    }
+    const SpeechRec = getSpeechRecognitionCtor();
+    if (!SpeechRec) {
+      state.micStatusByTarget[targetKey] = {
+        msg: 'Speech recognition is not supported in this browser — existing notes preserved.',
+        isError: true,
+      };
+      updateMicUiForTarget(targetKey);
+      return;
+    }
+
+    let rec;
+    try {
+      rec = new SpeechRec();
+      rec.lang = 'en-IN';
+      rec.continuous = true;
+      rec.interimResults = true;
+    } catch (e) {
+      state.micStatusByTarget[targetKey] = {
+        msg: `Could not start voice dictation (${e.message || 'error'}) — existing notes preserved.`,
+        isError: true,
+      };
+      updateMicUiForTarget(targetKey);
+      return;
+    }
+
+    state.recognition = rec;
+    state.activeMicTarget = targetKey;
+    state.interimText = '';
+    state.micStatusByTarget[targetKey] = {
+      msg: 'Speak clearly in English. Final segments append without clearing typed text.',
+      isError: false,
+    };
+    updateAllMicUi();
+
+    rec.onresult = (event) => {
+      let interim = '';
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const res = event.results[i];
+        const transcript = res && res[0] ? String(res[0].transcript || '') : '';
+        if (res.isFinal) {
+          appendTranscript(targetKey, transcript);
+        } else {
+          interim += (interim ? ' ' : '') + transcript.trim();
+        }
+      }
+      state.interimText = interim.trim();
+      updateMicUiForTarget(targetKey);
+    };
+
+    rec.onerror = (event) => {
+      const code = String((event && event.error) || 'error');
+      const friendly = {
+        'not-allowed': 'Microphone permission denied — existing notes preserved; keep typing.',
+        'service-not-allowed': 'Microphone permission blocked — existing notes preserved; keep typing.',
+        'no-speech': 'No speech detected — existing notes preserved.',
+        'audio-capture': 'No microphone detected — existing notes preserved; keep typing.',
+        'network': 'Speech recognition network error — existing notes preserved; keep typing.',
+      }[code] || `Speech recognition error (${code}) — existing notes preserved.`;
+      state.recognition = null;
+      state.activeMicTarget = '';
+      state.interimText = '';
+      state.micStatusByTarget[targetKey] = { msg: friendly, isError: code !== 'no-speech' };
+      updateAllMicUi();
+    };
+
+    rec.onend = () => {
+      if (state.activeMicTarget === targetKey) {
+        state.recognition = null;
+        state.activeMicTarget = '';
+        state.interimText = '';
+        if (!state.micStatusByTarget[targetKey].isError) {
+          state.micStatusByTarget[targetKey] = { msg: 'Dictation stopped.', isError: false };
+        }
+        updateAllMicUi();
+      }
+    };
+
+    try {
+      rec.start();
+    } catch (e) {
+      state.recognition = null;
+      state.activeMicTarget = '';
+      state.micStatusByTarget[targetKey] = {
+        msg: `Could not start microphone (${e.message || 'error'}) — existing notes preserved.`,
+        isError: true,
+      };
+      updateAllMicUi();
+    }
+  }
+
+  async function requestPolishNotes(rawText) {
+    const headers = window.Panels ? window.Panels.getHeaders() : {};
+    headers['Content-Type'] = 'application/json';
+    const resp = await fetch(`/api/farmers/${encodeURIComponent(state.farmerId)}/advisory/polish-notes`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ notes: rawText, plot_id: state.plotId }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+    return data;
+  }
+
+  function renderComparisonHtml(preview, originalId, flagsId) {
+    const flags = Array.isArray(preview.review_flags) ? preview.review_flags : [];
+    return `
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div>
+          <div style="font-size:12px;font-weight:600;margin-bottom:3px">Original notes (for comparison)</div>
+          <pre id="${originalId}" style="margin:0;white-space:pre-wrap;font-family:inherit;font-size:12px;background:#fff;border:1px solid var(--line);border-radius:7px;padding:7px 9px;min-height:66px">${esc(preview.original_notes || '')}</pre>
+        </div>
+        <div>
+          <div style="font-size:12px;font-weight:600;margin-bottom:3px">Phrases needing clarification</div>
+          <div id="${flagsId}" style="background:#fff;border:1px solid var(--line);border-radius:7px;padding:7px 9px;min-height:66px;font-size:12px">
+            ${flags.length ? `<ul style="margin:0;padding-left:16px">${flags.map((fl) => `<li>${fl.phrase ? `<b>"${esc(fl.phrase)}"</b> ` : ''}<span class="pill warn">${esc(fl.field || 'general')}</span> — ${esc(fl.reason || '')}</li>`).join('')}</ul>` : '<span class="pill ok">No ambiguities flagged</span>'}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function showOverwriteConfirm(confirmBox, msgEl, conflicts, onConfirm, onCancelMsg) {
+    confirmBox.style.display = 'block';
+    confirmBox.innerHTML = `
+      <div style="font-weight:600;color:#7a4f00;margin-bottom:6px">Confirm replacing existing form values</div>
+      <div class="muted" style="font-size:12px;margin-bottom:6px">These populated fields already contain text in the form. Review proposed replacements before overwriting:</div>
+      <table style="margin-bottom:8px">
+        <thead><tr><th>Field</th><th>Current value</th><th>Proposed replacement</th></tr></thead>
+        <tbody>${conflicts.map((c) => `<tr>
+          <td><b>${esc(c.label)}</b></td>
+          <td>${esc(c.current)}</td>
+          <td>${esc(c.proposed)}</td>
+        </tr>`).join('')}</tbody>
+      </table>
+      <div class="row">
+        <button type="button" class="sm btn-amber confirm-apply-yes">Confirm &amp; Apply</button>
+        <button type="button" class="ghost sm confirm-apply-no">Cancel</button>
+      </div>`;
+    if (msgEl) msgEl.textContent = '';
+    confirmBox.querySelector('.confirm-apply-yes').onclick = onConfirm;
+    confirmBox.querySelector('.confirm-apply-no').onclick = () => {
+      confirmBox.style.display = 'none';
+      if (msgEl) {
+        msgEl.style.color = 'var(--muted)';
+        msgEl.textContent = onCancelMsg;
+      }
+    };
+  }
+
+  // -- Visit Observation Polish & Apply ------------------------------------------------------------------------------
+  function applyVisitObservation(nextObs) {
+    const obsEl = document.getElementById('obs');
+    if (obsEl && nextObs) obsEl.value = nextObs;
+    const confirmBox = document.getElementById('visitApplyConfirmBox');
+    if (confirmBox) confirmBox.style.display = 'none';
+    const msg = document.getElementById('visitApplyMsg');
+    if (msg) {
+      msg.style.color = nextObs ? 'var(--green)' : 'var(--amber)';
+      msg.textContent = nextObs
+        ? 'Updated Field Visit Observations above (not saved yet; no farmer call triggered).'
+        : 'Observation preview is blank; existing Visit Observations kept.';
+    }
+  }
+
+  function handleVisitApplyClick() {
+    const prevObsEl = document.getElementById('visitPrevObs');
+    const proposed = prevObsEl ? String(prevObsEl.value || '').trim() : '';
+    const obsEl = document.getElementById('obs');
+    const current = obsEl ? String(obsEl.value || '').trim() : '';
+    const msg = document.getElementById('visitApplyMsg');
+    const confirmBox = document.getElementById('visitApplyConfirmBox');
+
+    if (!proposed) {
+      if (confirmBox) confirmBox.style.display = 'none';
+      if (msg) {
+        msg.style.color = 'var(--amber)';
+        msg.textContent = 'Observation preview is blank; existing Visit Observations kept.';
+      }
+      return;
+    }
+    if (current && current !== proposed && confirmBox) {
+      showOverwriteConfirm(
+        confirmBox,
+        msg,
+        [{ label: 'Visit Observations', current, proposed }],
+        () => applyVisitObservation(String((document.getElementById('visitPrevObs') || {}).value || '').trim()),
+        'Apply cancelled; Visit Observations left unchanged.',
+      );
+      return;
+    }
+    applyVisitObservation(proposed);
+  }
+
+  function renderVisitPreview(preview) {
+    const host = document.getElementById('visitObsPreview');
+    if (!host) return;
+    if (!preview) {
+      host.style.display = 'none';
+      host.innerHTML = '';
+      return;
+    }
+    host.style.display = 'block';
+    host.innerHTML = `
+      <div class="subpanel" style="margin-top:8px;border-color:#bcd9c5;background:#f7fbf8">
+        <div class="cardhead" style="margin-bottom:4px">
+          <b style="font-size:13px;color:var(--green)">Editable Visit Observation Preview (Review before applying)</b>
+          <span class="muted" style="font-size:11px">${preview.model ? `Model: ${esc(preview.model)}` : ''}</span>
+        </div>
+        ${renderComparisonHtml(preview, 'visitPreviewOriginal', 'visitPreviewFlags')}
+        <div style="margin-top:6px">
+          <label style="font-size:12px;font-weight:600;display:block;margin-bottom:3px">Polished visit observation</label>
+          <textarea id="visitPrevObs" rows="2">${esc(preview.observation || '')}</textarea>
+        </div>
+        <div id="visitApplyConfirmBox" class="subpanel" style="display:none;border-color:var(--amber);background:var(--amber-l)"></div>
+        <div class="row" style="margin-top:4px">
+          <button type="button" id="visitApplyBtn">Apply to visit observation</button>
+          <button type="button" id="visitDiscardBtn" class="ghost sm">Discard preview</button>
+          <span id="visitApplyMsg" class="msg"></span>
+        </div>
+      </div>`;
+
+    document.getElementById('visitApplyBtn').onclick = handleVisitApplyClick;
+    document.getElementById('visitDiscardBtn').onclick = () => {
+      if (state.farmerId) delete state.visitPreviewByFarmer[state.farmerId];
+      renderVisitPreview(null);
+    };
+  }
+
+  async function polishVisitObservation() {
+    const obsEl = document.getElementById('obs');
+    const btn = document.getElementById('visitPolishBtn');
+    const msg = document.getElementById('visitPolishMsg');
+    const raw = obsEl ? String(obsEl.value || '').trim() : '';
+    if (!raw) {
+      if (msg) {
+        msg.style.color = 'var(--red)';
+        msg.textContent = 'Type, paste, or dictate visit observations first.';
+      }
+      return;
+    }
+    if (btn) btn.disabled = true;
+    if (msg) {
+      msg.style.color = 'var(--muted)';
+      msg.textContent = 'Polishing visit observation…';
+    }
+    try {
+      const data = await requestPolishNotes(raw);
+      state.visitPreviewByFarmer[state.farmerId] = data;
+      renderVisitPreview(data);
+      if (msg) {
+        msg.style.color = 'var(--green)';
+        msg.textContent = 'Preview ready. Review or edit below, then click Apply to visit observation.';
+      }
+    } catch (e) {
+      if (msg) {
+        msg.style.color = 'var(--red)';
+        msg.textContent = e.message || 'Cleanup failed; your visit observations are unchanged.';
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  // -- Advisory Field Notes Polish & Apply ---------------------------------------------------------------------------
+  function previewStepRow(it) {
+    const cols = ['product', 'dose', 'purchase_quantity', 'purchase_unit', 'method', 'timing'];
+    return `<tr class="prev-step">
+      ${cols.map((k) => {
+        const ph = k === 'purchase_quantity' ? 'qty' : (k === 'purchase_unit' ? 'unit' : '');
+        const val = it && it[k] != null ? it[k] : '';
+        return `<td><input data-pk="${k}" value="${esc(val)}" placeholder="${ph}" style="width:100%"></td>`;
+      }).join('')}
+      <td><button type="button" class="ghost sm prev-del-row" title="Remove row">×</button></td>
+    </tr>`;
+  }
+
+  function readPreviewValues() {
+    const obsEl = document.getElementById('prevObs');
+    const diagEl = document.getElementById('prevDiagnosis');
+    const notesEl = document.getElementById('prevNotes');
+    const items = [];
+    document.querySelectorAll('#prevSteps .prev-step').forEach((tr) => {
+      const row = {};
+      tr.querySelectorAll('input').forEach((inp) => {
+        const k = inp.dataset.pk;
+        const v = String(inp.value || '').trim();
+        if ((k === 'purchase_quantity' || k === 'purchase_unit') && !v) return;
+        if (k === 'purchase_quantity') {
+          const num = Number(v);
+          if (!Number.isNaN(num) && num > 0) row[k] = num;
+        } else {
+          row[k] = v;
+        }
+      });
+      if (row.product || row.dose || row.method || row.timing || row.purchase_quantity != null) {
+        items.push({
+          product: row.product || '',
+          dose: row.dose || '',
+          ...(row.purchase_quantity != null ? { purchase_quantity: row.purchase_quantity } : {}),
+          ...(row.purchase_unit ? { purchase_unit: row.purchase_unit } : {}),
+          method: row.method || '',
+          timing: row.timing || '',
+        });
+      }
+    });
+    return {
+      observation: obsEl ? String(obsEl.value || '').trim() : '',
+      diagnosis: diagEl ? String(diagEl.value || '').trim() : '',
+      items,
+      notes: notesEl ? String(notesEl.value || '').trim() : '',
+    };
+  }
+
+  function formatStepsSummary(items) {
+    return items.map((it) => {
+      const bits = [it.product || '(unspecified product)', it.dose, it.timing].filter(Boolean);
+      const pq = it.purchase_quantity != null ? `buy ${it.purchase_quantity}${it.purchase_unit ? ' ' + it.purchase_unit : ''}` : '';
+      if (pq) bits.push(pq);
+      return bits.join(' · ');
+    }).join('; ');
+  }
+
+  function currentFormSteps() {
+    const out = [];
+    document.querySelectorAll('#steps .step').forEach((tr) => {
+      const row = {};
+      let any = false;
+      tr.querySelectorAll('input').forEach((inp) => {
+        const k = inp.dataset.k;
+        const v = String(inp.value || '').trim();
+        if (v) any = true;
+        row[k] = v;
+      });
+      if (any) out.push(row);
+    });
+    return out;
+  }
+
+  function sameSteps(a, b) {
+    if (a.length !== b.length) return false;
+    const keys = ['product', 'dose', 'purchase_quantity', 'purchase_unit', 'method', 'timing'];
+    return a.every((rowA, idx) => {
+      const rowB = b[idx];
+      return keys.every((k) => String(rowA[k] ?? '').trim() === String(rowB[k] ?? '').trim());
+    });
+  }
+
+  function collectConflicts(reviewed) {
+    const conflicts = [];
+    const obsEl = document.getElementById('obs');
+    const diagEl = document.getElementById('rxdiagnosis');
+    const notesEl = document.getElementById('rxnotes');
+
+    const curObs = obsEl ? String(obsEl.value || '').trim() : '';
+    if (reviewed.observation && curObs && curObs !== reviewed.observation) {
+      conflicts.push({ label: 'Field Visit Observations', current: curObs, proposed: reviewed.observation });
+    }
+    const curDiag = diagEl ? String(diagEl.value || '').trim() : '';
+    if (reviewed.diagnosis && curDiag && curDiag !== reviewed.diagnosis) {
+      conflicts.push({ label: 'Diagnosis', current: curDiag, proposed: reviewed.diagnosis });
+    }
+    const curSteps = currentFormSteps();
+    if (reviewed.items.length && curSteps.length && !sameSteps(curSteps, reviewed.items)) {
+      conflicts.push({
+        label: 'Advisory steps',
+        current: formatStepsSummary(curSteps),
+        proposed: formatStepsSummary(reviewed.items),
+      });
+    }
+    const curNotes = notesEl ? String(notesEl.value || '').trim() : '';
+    if (reviewed.notes && curNotes && curNotes !== reviewed.notes) {
+      conflicts.push({ label: 'Advisory notes', current: curNotes, proposed: reviewed.notes });
+    }
+    return conflicts;
+  }
+
+  function applyReviewedToForm(reviewed) {
+    const updated = [];
+    const obsEl = document.getElementById('obs');
+    const diagEl = document.getElementById('rxdiagnosis');
+    const stepsEl = document.getElementById('steps');
+    const notesEl = document.getElementById('rxnotes');
+
+    if (reviewed.observation && obsEl) {
+      obsEl.value = reviewed.observation;
+      updated.push('Visit Observations');
+    }
+    if (reviewed.diagnosis && diagEl) {
+      diagEl.value = reviewed.diagnosis;
+      updated.push('Diagnosis');
+    }
+    if (reviewed.items.length && stepsEl && typeof window.stepRow === 'function') {
+      stepsEl.innerHTML = reviewed.items.map((it) => window.stepRow(it)).join('');
+      updated.push('Advisory steps');
+    }
+    if (reviewed.notes && notesEl) {
+      notesEl.value = reviewed.notes;
+      updated.push('Advisory notes');
+    }
+
+    const confirmBox = document.getElementById('applyConfirmBox');
+    if (confirmBox) confirmBox.style.display = 'none';
+    const msg = document.getElementById('applyPreviewMsg');
+    if (msg) {
+      msg.style.color = updated.length ? 'var(--green)' : 'var(--amber)';
+      msg.textContent = updated.length
+        ? `Applied (${updated.join(', ')}) to the form (not saved yet; no farmer call triggered). Review and click Save draft when ready.`
+        : 'No populated fields in the preview to apply. Existing form values were kept.';
+    }
+  }
+
+  function handleApplyClick() {
+    const reviewed = readPreviewValues();
+    const msg = document.getElementById('applyPreviewMsg');
+    const confirmBox = document.getElementById('applyConfirmBox');
+    if (!reviewed.observation && !reviewed.diagnosis && !reviewed.items.length && !reviewed.notes) {
+      if (confirmBox) confirmBox.style.display = 'none';
+      if (msg) {
+        msg.style.color = 'var(--amber)';
+        msg.textContent = 'No populated fields in the preview to apply. Existing form values were kept.';
+      }
+      return;
+    }
+    const conflicts = collectConflicts(reviewed);
+    if (conflicts.length && confirmBox) {
+      showOverwriteConfirm(
+        confirmBox,
+        msg,
+        conflicts,
+        () => applyReviewedToForm(readPreviewValues()),
+        'Apply cancelled; existing form values left unchanged.',
+      );
+      return;
+    }
+    applyReviewedToForm(reviewed);
+  }
+
+  function bindPreviewRowButtons() {
+    document.querySelectorAll('#prevSteps .prev-del-row').forEach((btn) => {
+      btn.onclick = () => {
+        const tr = btn.closest('tr');
+        if (tr) tr.remove();
+        const emptyEl = document.getElementById('prevStepsEmpty');
+        if (emptyEl) emptyEl.style.display = document.querySelectorAll('#prevSteps .prev-step').length ? 'none' : 'block';
+      };
+    });
+  }
+
+  function renderPreview(preview) {
+    const host = document.getElementById('fieldNotesPreview');
+    if (!host) return;
+    if (!preview) {
+      host.style.display = 'none';
+      host.innerHTML = '';
+      return;
+    }
+    const items = Array.isArray(preview.items) ? preview.items : [];
+    host.style.display = 'block';
+    host.innerHTML = `
+      <div class="subpanel" style="margin-top:10px;border-color:#c5d8ef;background:#f8fbff">
+        <div class="cardhead" style="margin-bottom:4px">
+          <b style="font-size:13px;color:var(--blue)">Editable AI Preview (Review before applying)</b>
+          <span class="muted" style="font-size:11px">${preview.model ? `Model: ${esc(preview.model)}` : ''}</span>
+        </div>
+        ${renderComparisonHtml(preview, 'previewOriginalNotes', 'previewReviewFlags')}
+        <div style="margin-top:6px">
+          <label style="font-size:12px;font-weight:600;display:block;margin-bottom:3px">Polished observation <span class="muted" style="font-weight:400">(maps to Field Visit Observations)</span></label>
+          <textarea id="prevObs" rows="2">${esc(preview.observation || '')}</textarea>
+        </div>
+        <div>
+          <label style="font-size:12px;font-weight:600;display:block;margin-bottom:3px">Diagnosis <span class="muted" style="font-weight:400">(left blank unless explicitly stated)</span></label>
+          <input id="prevDiagnosis" value="${esc(preview.diagnosis || '')}" placeholder="Blank unless agronomist explicitly stated a diagnosis" style="width:100%">
+        </div>
+        <div>
+          <div class="row" style="justify-content:space-between;margin-bottom:3px">
+            <label style="font-size:12px;font-weight:600">Extracted advisory steps <span class="muted" style="font-weight:400">(blank when no treatment stated)</span></label>
+            <button type="button" id="prevAddStepBtn" class="ghost sm">+ Row</button>
+          </div>
+          <div id="prevStepsEmpty" class="muted" style="font-size:12px;margin-bottom:4px;display:${items.length ? 'none' : 'block'}">No treatment steps extracted from notes (existing advisory steps in the form will be left untouched).</div>
+          <table>
+            <thead><tr><th>What</th><th>Spray dose</th><th>Purchase qty</th><th>Unit</th><th>How</th><th>When</th><th></th></tr></thead>
+            <tbody id="prevSteps">${items.map(previewStepRow).join('')}</tbody>
+          </table>
+        </div>
+        <div>
+          <label style="font-size:12px;font-weight:600;display:block;margin-bottom:3px">Additional advisory notes</label>
+          <textarea id="prevNotes" rows="2" placeholder="Blank unless explicitly stated">${esc(preview.notes || '')}</textarea>
+        </div>
+        <div id="applyConfirmBox" class="subpanel" style="display:none;border-color:var(--amber);background:var(--amber-l)"></div>
+        <div class="row" style="margin-top:4px">
+          <button type="button" id="applyPreviewBtn">Apply to advisory form</button>
+          <button type="button" id="discardPreviewBtn" class="ghost sm">Discard preview</button>
+          <span id="applyPreviewMsg" class="msg"></span>
+        </div>
+      </div>`;
+
+    bindPreviewRowButtons();
+    document.getElementById('prevAddStepBtn').onclick = () => {
+      document.getElementById('prevSteps').insertAdjacentHTML('beforeend', previewStepRow({}));
+      const emptyEl = document.getElementById('prevStepsEmpty');
+      if (emptyEl) emptyEl.style.display = 'none';
+      bindPreviewRowButtons();
+    };
+    document.getElementById('applyPreviewBtn').onclick = handleApplyClick;
+    document.getElementById('discardPreviewBtn').onclick = () => {
+      if (state.farmerId) delete state.previewByFarmer[state.farmerId];
+      renderPreview(null);
+    };
+  }
+
+  async function polishNotes() {
+    const box = document.getElementById('fieldNotesInput');
+    const btn = document.getElementById('polishNotesBtn');
+    const msg = document.getElementById('polishMsg');
+    const raw = box ? String(box.value || '').trim() : '';
+    if (!raw) {
+      if (msg) {
+        msg.style.color = 'var(--red)';
+        msg.textContent = 'Type, paste, or dictate English field notes first.';
+      }
+      return;
+    }
+    if (btn) btn.disabled = true;
+    if (msg) {
+      msg.style.color = 'var(--muted)';
+      msg.textContent = 'Polishing and structuring field notes…';
+    }
+    try {
+      const data = await requestPolishNotes(raw);
+      state.previewByFarmer[state.farmerId] = data;
+      renderPreview(data);
+      if (msg) {
+        msg.style.color = 'var(--green)';
+        msg.textContent = 'Preview ready. Review or edit below, then click Apply to advisory form.';
+      }
+    } catch (e) {
+      if (msg) {
+        msg.style.color = 'var(--red)';
+        msg.textContent = e.message || 'Cleanup failed; your notes and form values are unchanged.';
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function renderForFarmer(f) {
+    stopRecognition();
+    const advSlot = document.getElementById('fieldNotesSlot');
+    const visitSlot = document.getElementById('visitNotesSlot');
+    if (!f) return;
+    const role = window.Panels ? window.Panels.getState().role : 'admin';
+    if (role !== 'agronomist') {
+      if (advSlot) advSlot.innerHTML = '';
+      if (visitSlot) visitSlot.innerHTML = '';
+      return;
+    }
+
+    state.farmerId = f.farmer_id || '';
+    state.plotId = (f.farm && f.farm.plot_id) || '';
+    state.micStatusByTarget = {
+      advisory: { msg: '', isError: false },
+      visit: { msg: '', isError: false },
+    };
+    const crop = (f.crop_cycle && f.crop_cycle.crop) || '';
+
+    if (visitSlot) {
+      visitSlot.innerHTML = `
+        <div style="margin-top:6px">
+          <div id="visitMicInterim" class="muted" style="font-size:12px;font-style:italic;display:none;margin-bottom:4px"></div>
+          <div class="row">
+            <button type="button" id="visitMicBtn" class="ghost sm">Dictate observation (English)</button>
+            <span id="visitMicListeningBadge" class="pill bad" style="display:none">● Listening (English)…</span>
+            <button type="button" id="visitPolishBtn" class="sm" style="background:var(--blue)">Polish observation</button>
+            <span id="visitMicStatus" class="muted" style="font-size:12px"></span>
+          </div>
+          <div id="visitPolishMsg" class="msg" style="margin-left:0"></div>
+          <div id="visitObsPreview" style="display:none"></div>
+        </div>`;
+      document.getElementById('visitMicBtn').onclick = () => toggleMic('visit');
+      document.getElementById('visitPolishBtn').onclick = polishVisitObservation;
+      renderVisitPreview(state.visitPreviewByFarmer[state.farmerId] || null);
+    }
+
+    if (advSlot) {
+      const savedNotes = state.notesByFarmer[state.farmerId] || '';
+      advSlot.innerHTML = `
+        <div class="subpanel" style="margin:0 0 10px 0;background:#fafcfb;border-color:#bcd9c5">
+          <div class="cardhead" style="margin-bottom:2px">
+            <div class="row">
+              <b style="font-size:13px;color:var(--green)">Field notes (English voice or text)</b>
+              <span id="micListeningBadge" class="pill bad" style="display:none">● Listening (English)…</span>
+            </div>
+            <span class="muted" style="font-size:11px">${esc(f.name || '')} · Plot ${esc(state.plotId || '-')}${crop ? ' · ' + esc(crop) : ''}</span>
+          </div>
+          <textarea id="fieldNotesInput" rows="3" placeholder="Type, paste, or click Dictate (English) to capture visit &amp; advisory notes…">${esc(savedNotes)}</textarea>
+          <div id="micInterim" class="muted" style="font-size:12px;font-style:italic;display:none"></div>
+          <div class="row">
+            <button type="button" id="micBtn" class="ghost sm">Dictate (English)</button>
+            <button type="button" id="polishNotesBtn" class="sm" style="background:var(--blue)">Polish and structure</button>
+            <span id="micStatus" class="muted" style="font-size:12px"></span>
+          </div>
+          <div id="polishMsg" class="msg" style="margin-left:0"></div>
+          <div id="fieldNotesPreview" style="display:none"></div>
+        </div>`;
+
+      const inputEl = document.getElementById('fieldNotesInput');
+      inputEl.oninput = () => {
+        state.notesByFarmer[state.farmerId] = inputEl.value;
+      };
+      document.getElementById('micBtn').onclick = () => toggleMic('advisory');
+      document.getElementById('polishNotesBtn').onclick = polishNotes;
+      renderPreview(state.previewByFarmer[state.farmerId] || null);
+    }
+
+    updateAllMicUi();
+  }
+
+  window.FieldNotes = {
+    renderForFarmer,
+    stopRecognition,
+    readPreviewValues,
+  };
+})();

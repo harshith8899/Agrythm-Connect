@@ -32,6 +32,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from mock_trust_ai import ConnectApiError, MockTrustAI  # noqa: E402
+from field_notes_ai import AiProviderError  # noqa: E402
 
 
 def load_env(path: Path) -> None:
@@ -95,6 +96,9 @@ def make_handler(app: MockTrustAI):
                     return self._send(200, (static_dir / "index.html").read_bytes(), "text/html")
                 if path == "/static/panels.js":
                     p = static_dir / "panels.js"
+                    return self._send(200, p.read_bytes(), "application/javascript") if p.is_file() else self._send(404, {"error": "not found"})
+                if path == "/static/field_notes.js":
+                    p = static_dir / "field_notes.js"
                     return self._send(200, p.read_bytes(), "application/javascript") if p.is_file() else self._send(404, {"error": "not found"})
                 if path == "/api/roles":
                     return self._send(200, app.role_options())
@@ -197,8 +201,23 @@ def make_handler(app: MockTrustAI):
                     return self._send(200, app.reject_fpo_bill(urllib.parse.unquote(parts[2]), body, role=role, actor=actor))
                 if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "save"]:
                     items = body.get("items")
-                    return self._send(200, app.save_advisory(urllib.parse.unquote(parts[2]), items if isinstance(items, list) else [],
-                                                             str(body.get("notes") or ""), role=role, actor=actor))
+                    return self._send(200, app.save_advisory(
+                        urllib.parse.unquote(parts[2]),
+                        items if isinstance(items, list) else [],
+                        str(body.get("notes") or ""),
+                        diagnosis=(None if "diagnosis" not in body else str(body.get("diagnosis") or "")),
+                        observation=(None if "observation" not in body else str(body.get("observation") or "")),
+                        role=role,
+                        actor=actor,
+                    ))
+                if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "polish-notes"]:
+                    return self._send(200, app.polish_field_notes(
+                        urllib.parse.unquote(parts[2]),
+                        notes=str(body.get("notes") or ""),
+                        plot_id=str(body.get("plot_id") or ""),
+                        role=role,
+                        actor=actor,
+                    ))
                 if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "approve"]:
                     raw_fa = body.get("fpo_available")
                     return self._send(200, app.approve_advisory(
@@ -241,6 +260,8 @@ def make_handler(app: MockTrustAI):
                 return self._send(413, {"error": str(exc)})
             except PermissionError as exc:
                 return self._send(403, {"error": str(exc)})
+            except AiProviderError as exc:
+                return self._send(exc.status_code, {"error": str(exc)})
             except RuntimeError as exc:
                 return self._send(409, {"error": str(exc)})
             except ConnectApiError as exc:

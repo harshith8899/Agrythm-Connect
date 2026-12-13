@@ -867,6 +867,7 @@
       if (approverInput) approverInput.value = state.actor;
     }
     if (isFpo) {
+      if (window.FieldNotes) window.FieldNotes.stopRecognition();
       const advWrap = document.getElementById('advisoryWrap');
       if (advWrap) advWrap.innerHTML = renderFpoApprovedAdvisory(f);
     } else {

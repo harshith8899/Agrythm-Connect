@@ -55,6 +55,7 @@ if str(BACKEND) not in sys.path:
 from weathercall import db  # noqa: E402
 from weathercall.adapters import farm_data as fd  # noqa: E402
 from fpo_bills import FpoBillStore, normalize_unit  # noqa: E402
+from field_notes_ai import polish_notes_with_gemini, validate_structured_notes  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
 OPEN_METEO = "https://api.open-meteo.com/v1/forecast"
@@ -87,6 +88,7 @@ _MOCK_SCHEMA = """
 -- mock only (dropped with the mock): what Trust AI itself would hold, the events it sent and the outcomes it received
 CREATE TABLE IF NOT EXISTS mock_trust_ai_events(event_id TEXT PRIMARY KEY, farmer_id TEXT, at TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS mock_trust_ai_outcomes(event_id TEXT PRIMARY KEY, farmer_id TEXT, at TEXT, data TEXT);
+CREATE TABLE IF NOT EXISTS mock_advisory_meta(farmer_id TEXT PRIMARY KEY, diagnosis TEXT DEFAULT '', draft_observation TEXT DEFAULT '', updated_at TEXT DEFAULT '');
 """
 _PHONE_IN_TEXT = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)")
 
@@ -179,8 +181,10 @@ class MockTrustAI:
     def __init__(self, db_target=None, data_path: Path = HERE / "demo_data.json",
                  state_path: Path = HERE / "data" / "state.json", env: dict | None = None,
                  opener=urllib.request.urlopen, now=None, background: bool = True,
-                 ocr_fn=None, reminder_interval_s: float = 30.0):
+                 ocr_fn=None, ai_notes_fn=None, reminder_interval_s: float = 30.0):
         e = env if env is not None else os.environ
+        self._env = dict(e)
+        self._ai_notes_fn = ai_notes_fn
         self.demo = {f["farmer_id"]: f for f in json.loads(Path(data_path).read_text(encoding="utf-8"))["farmers"]}
         self.target = str(db_target or e.get("MOCK_DB") or DEFAULT_DB)
         if not db.is_postgres(self.target):
@@ -359,6 +363,7 @@ class MockTrustAI:
         inputs = self._rows("SELECT * FROM crop_inputs WHERE cycle_id=? ORDER BY applied_on, input_id", (cyc.get("cycle_id"),))
         rx = self._one("SELECT * FROM advisories WHERE farmer_id=? AND cycle_id=? ORDER BY updated_at DESC",
                        (fid, cyc.get("cycle_id"))) if cyc else None
+        meta = self._one("SELECT diagnosis, draft_observation FROM mock_advisory_meta WHERE farmer_id=?", (fid,)) or {}
         irr_note = next((i["note"] for i in inputs if i["kind"] == "irrigation"), "")
         seed = cyc.get("seed_treatment") or ""
         demo = self.demo.get(fr.get("source_id") or fid) or {}
@@ -385,8 +390,11 @@ class MockTrustAI:
             "team": {"agronomist": fr["agronomist"] or "", "fpo_operator": fr["fpo_operator"] or ""},
             "scenario": demo.get("scenario"),
             "call_scenario": demo.get("call_scenario", "") if fr["is_demo"] else "",
+            "draft_observation": meta.get("draft_observation") or "",
+            "draft_diagnosis": meta.get("diagnosis") or "",
             "prescription": None if not rx else {
                 "prescription_id": rx["advisory_id"], "items": json.loads(rx["items"] or "[]"), "notes": rx["notes"] or "",
+                "diagnosis": meta.get("diagnosis") or "",
                 "status": rx["status"], "version": rx["version"], "approved_by": rx["approved_by"] or "",
                 "approved_on": rx["approved_on"] or ""},
             "_phone": fr["phone"] or "",
@@ -568,6 +576,8 @@ class MockTrustAI:
                 raise PermissionError("Bill approval belongs to the assigned agronomist, not Admin")
             if write_kind == "bill_submit":
                 raise PermissionError("Switch to FPO Panel to upload or save FPO bills")
+            if write_kind == "field_notes":
+                raise PermissionError("Field notes dictation and AI cleanup are available in Agronomist Panel only")
         return rec
 
     def summaries(self, *, role: str = "", actor: str = "") -> list[dict]:
@@ -653,6 +663,11 @@ class MockTrustAI:
         self._upsert("visits", {"visit_id": visit["visit_id"], "farmer_id": fid, "farm_id": rec["farm"]["plot_id"],
                                 "cycle_id": visit["cycle_id"], "visited_by": visit["agronomist"], "visited_on": now[:10],
                                 "observation": visit["observations"], "status": "done", "done_at": now})
+        self._exec(
+            "INSERT INTO mock_advisory_meta(farmer_id, diagnosis, draft_observation, updated_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(farmer_id) DO UPDATE SET draft_observation=excluded.draft_observation, updated_at=excluded.updated_at",
+            (fid, rec.get("draft_diagnosis") or "", visit["observations"], now),
+        )
         event = {"event_id": "EV-" + uuid.uuid4().hex[:12].upper(), "type": "visit_completed", "occurred_at": now,
                  "farmer_id": fid, "cycle_id": visit["cycle_id"], "visit_id": visit["visit_id"],
                  "agronomist_name": visit["agronomist"], "delivery": "pending", "delivery_note": ""}
@@ -660,7 +675,8 @@ class MockTrustAI:
         self._deliver_later(event["event_id"])
         return {"visit": visit, "event": event}
 
-    def save_advisory(self, fid: str, items: list, notes: str = "", *, role: str = "", actor: str = "") -> dict:
+    def save_advisory(self, fid: str, items: list, notes: str = "", *, diagnosis: str | None = None,
+                      observation: str | None = None, role: str = "", actor: str = "") -> dict:
         """The advisory steps as typed. A change makes it a new draft version: it must be approved again before a call."""
         rec = self._authorize(fid, role=role, actor=actor, write_kind="advisory")
         clean = []
@@ -689,9 +705,22 @@ class MockTrustAI:
         notes = str(notes or "").strip()[:500]
         if _PHONE_IN_TEXT.search(notes):
             raise ValueError("no phone numbers in an advisory")
+        diag = rec.get("draft_diagnosis") or "" if diagnosis is None else str(diagnosis).strip()[:250]
+        if _PHONE_IN_TEXT.search(diag):
+            raise ValueError("no phone numbers in an advisory diagnosis")
+        obs = rec.get("draft_observation") or "" if observation is None else str(observation).strip()[:1000]
+        if _PHONE_IN_TEXT.search(obs):
+            raise ValueError("no phone numbers in observations")
+        now = self._stamp()
+        if diagnosis is not None or observation is not None:
+            self._exec(
+                "INSERT INTO mock_advisory_meta(farmer_id, diagnosis, draft_observation, updated_at) VALUES(?,?,?,?) "
+                "ON CONFLICT(farmer_id) DO UPDATE SET diagnosis=excluded.diagnosis, draft_observation=excluded.draft_observation, updated_at=excluded.updated_at",
+                (fid, diag, obs, now),
+            )
         cur = rec["prescription"]
-        if cur and cur["items"] == clean and cur["notes"] == notes:
-            return cur
+        if cur and cur["items"] == clean and cur["notes"] == notes and cur.get("diagnosis", "") == diag:
+            return self._record(fid)["prescription"]
         rx_id = cur["prescription_id"] if cur else "RX-" + fid.rsplit("-F", 1)[-1]
         new_ver = (cur["version"] + 1) if cur else 1
         self._upsert("advisories", {"advisory_id": rx_id, "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"],
@@ -701,6 +730,27 @@ class MockTrustAI:
         self.bills.mark_advisory_version_changed(fid, rx_id, new_ver)
         self.bills.clear_fpo_notifications(fid)
         return self._record(fid)["prescription"]
+
+    def polish_field_notes(self, fid: str, *, notes: str, plot_id: str = "", role: str = "", actor: str = "") -> dict:
+        """Clean up English field notes and extract structured advisory fields without altering or saving the form."""
+        rec = self._authorize(fid, role=role, actor=actor, write_kind="field_notes")
+        selected_plot = str(plot_id or "").strip()
+        expected_plot = str((rec.get("farm") or {}).get("plot_id") or "").strip()
+        if selected_plot and expected_plot and selected_plot != expected_plot:
+            raise ValueError(f"Selected plot '{selected_plot}' does not match farmer plot '{expected_plot}'")
+        raw = str(notes or "").strip()
+        if not raw:
+            raise ValueError("Enter or dictate field notes first")
+        farmer_ctx = {
+            "farmer_id": fid,
+            "plot_id": expected_plot,
+            "crop": (rec.get("crop_cycle") or {}).get("crop") or "",
+            "stage": (rec.get("crop_cycle") or {}).get("stage") or "",
+        }
+        if self._ai_notes_fn is not None:
+            raw_out = self._ai_notes_fn(raw, farmer_ctx=farmer_ctx)
+            return validate_structured_notes(raw_out, original_notes=raw, provider="custom", model="test")
+        return polish_notes_with_gemini(raw, farmer_ctx=farmer_ctx, env=self._env, opener=self._open)
 
     def set_farmer_fpo(self, fid: str, *, fpo_available: bool, fpo_operator: str = "", role: str = "", actor: str = "") -> dict:
         """Set whether an FPO is available for this farmer (and which operator). Updates FPO notifications if advisory is approved."""
