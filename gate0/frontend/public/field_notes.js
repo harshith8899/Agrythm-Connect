@@ -646,14 +646,14 @@
     if (!raw) {
       if (msg) {
         msg.style.color = 'var(--red)';
-        msg.textContent = 'Type, paste, or dictate English field notes first.';
+        msg.textContent = 'Dictate or type the advisory first.';
       }
       return;
     }
     if (btn) btn.disabled = true;
     if (msg) {
       msg.style.color = 'var(--muted)';
-      msg.textContent = 'Polishing and structuring field notes…';
+      msg.textContent = 'Turning what you said into advisory steps…';
     }
     try {
       const data = await requestPolishNotes(raw);
@@ -691,7 +691,6 @@
       advisory: { msg: '', isError: false },
       visit: { msg: '', isError: false },
     };
-    const crop = (f.crop_cycle && f.crop_cycle.crop) || '';
 
     if (visitSlot) {
       visitSlot.innerHTML = `
@@ -714,19 +713,13 @@
     if (advSlot) {
       const savedNotes = state.notesByFarmer[state.farmerId] || '';
       advSlot.innerHTML = `
-        <div class="subpanel" style="margin:0 0 10px 0;background:#fafcfb;border-color:#bcd9c5">
-          <div class="cardhead" style="margin-bottom:2px">
-            <div class="row">
-              <b style="font-size:13px;color:var(--green)">Field notes (English voice or text)</b>
-              <span id="micListeningBadge" class="pill bad" style="display:none">● Listening (English)…</span>
-            </div>
-            <span class="muted" style="font-size:11px">${esc(f.name || '')} · Plot ${esc(state.plotId || '-')}${crop ? ' · ' + esc(crop) : ''}</span>
-          </div>
-          <textarea id="fieldNotesInput" rows="3" placeholder="Type, paste, or click Dictate (English) to capture visit &amp; advisory notes…">${esc(savedNotes)}</textarea>
+        <div style="margin:0 0 10px 0">
+          <textarea id="fieldNotesInput" rows="2" placeholder="Speak the advisory: click Dictate advisory, say the products, doses and timing in English, then Fill advisory steps">${esc(savedNotes)}</textarea>
           <div id="micInterim" class="muted" style="font-size:12px;font-style:italic;display:none"></div>
           <div class="row">
-            <button type="button" id="micBtn" class="ghost sm">Dictate (English)</button>
-            <button type="button" id="polishNotesBtn" class="sm" style="background:var(--blue)">Polish and structure</button>
+            <button type="button" id="micBtn" class="ghost sm">Dictate advisory (English)</button>
+            <span id="micListeningBadge" class="pill bad" style="display:none">● Listening (English)…</span>
+            <button type="button" id="polishNotesBtn" class="sm" style="background:var(--blue)">Fill advisory steps</button>
             <span id="micStatus" class="muted" style="font-size:12px"></span>
           </div>
           <div id="polishMsg" class="msg" style="margin-left:0"></div>

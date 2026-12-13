@@ -59,6 +59,7 @@ from .adapters.weather_store import StoredWeather
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .advisory_guardrail import evaluate_advisory_reply
 from .call_openings import call_opening
+NEXT_MORNING = dtime(8, 0)      # "tomorrow morning" for a time already past, whatever the call hours (13 Dec 2026)
 from .call_packet import (RECENT_CALLS, SPRAY_CHECK, CallPacket, RecentCall, can_wait, check as check_packet,
                           from_profile, from_trust_ai, visit_max_age_days, with_event)
 from .call_states import CallStateStore, migrate_call_states
@@ -1008,8 +1009,10 @@ class VisitCalls:
                 d = datetime.combine(d.date(), self.plan_from)
             at = d.replace(tzinfo=now.tzinfo)
             break
-        if at is None or at <= now:
-            at = datetime.combine(now.date() + timedelta(days=1), self.plan_from, tzinfo=now.tzinfo)
+        if at is not None and at <= now and at.date() == now.date() and at.hour < 12 and at + timedelta(hours=12) > now:
+            at += timedelta(hours=12)                # "8:12" said in the evening is 20:12, not this morning (13 Dec 2026)
+        if at is None or at <= now:                  # the next morning: never midnight, also when calls run all day
+            at = datetime.combine(now.date() + timedelta(days=1), max(self.plan_from, NEXT_MORNING), tzinfo=now.tzinfo)
         return self._window_fit(at)
 
     def _move_advisory(self, ev: dict, said: str) -> datetime | None:
