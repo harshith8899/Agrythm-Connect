@@ -68,11 +68,10 @@
     bar.id = 'roleBar';
     bar.className = 'rolebar';
     bar.innerHTML = `
-      <span style="font-size:12px;opacity:.85">View as</span>
-      <div class="role-tabs" role="tablist" aria-label="View the page as">
-        <button type="button" class="rtab on" data-role="admin">Admin</button>
-        <button type="button" class="rtab" data-role="agronomist">Agronomist</button>
-        <button type="button" class="rtab" data-role="fpo">FPO</button>
+      <div class="role-tabs" role="tablist" aria-label="Mock Role Panels">
+        <button type="button" class="rtab on" data-role="admin">Admin Panel</button>
+        <button type="button" class="rtab" data-role="agronomist">Agronomist Panel</button>
+        <button type="button" class="rtab" data-role="fpo">FPO Panel</button>
       </div>
       <select id="actorSelect" class="actor-sel" style="display:none" aria-label="Select active user"></select>
       <div class="notif-wrap" id="notifWrap" style="display:none">
@@ -85,6 +84,8 @@
 
     const modeEl = document.getElementById('mode');
     header.insertBefore(bar, modeEl || null);
+    const preBtn = document.getElementById('pretoggle');
+    if (preBtn) bar.appendChild(preBtn);
 
     bar.querySelectorAll('.rtab').forEach((btn) => {
       btn.onclick = () => switchRole(btn.dataset.role);
@@ -118,9 +119,8 @@
       .rtab { background:transparent; color:rgba(255,255,255,.86); height:28px; padding:0 12px; font-size:12px; border-radius:6px; font-weight:600; border:0; }
       .rtab:hover { background:rgba(255,255,255,.14); }
       .rtab.on { background:#fff; color:var(--green); }
-      nav.features button { background:rgba(255,255,255,.16); color:#fff; border:1px solid rgba(255,255,255,.28); height:30px; padding:0 11px; font-size:12px; font-weight:600; border-radius:8px; }
-      nav.features button:hover:not(:disabled) { background:rgba(255,255,255,.25); }
-      nav.features button.on { background:#fff; color:var(--green); }
+      #pretoggle { background:rgba(255,255,255,.16); color:#fff; border:1px solid rgba(255,255,255,.28); height:30px; padding:0 11px; font-size:12px; font-weight:600; border-radius:8px; }
+      #pretoggle:hover:not(:disabled) { background:rgba(255,255,255,.25); }
       .actor-sel { background:#fff; color:var(--ink); font-size:12px; height:30px; padding:0 9px; border-radius:8px; border:0; max-width:190px; }
       .notif-wrap { position:relative; }
       .bell-btn { position:relative; background:rgba(255,255,255,.18); color:#fff; height:30px; padding:0 10px; border-radius:8px; font-size:14px; display:flex; align-items:center; gap:4px; border:0; }
@@ -493,7 +493,7 @@
       const pendingCount = bills.filter((b) => b.status === 'Needs Agronomist Review').length;
       slot.innerHTML = `<div class="card" style="margin-bottom:14px">
         <div class="cardhead">
-          <h3>All farmers at a glance</h3>
+          <h3>Admin Overview — All Farmers, Cases &amp; FPO Bills</h3>
           <div class="row">
             <span class="pill ${pendingCount ? 'warn' : 'ok'}">${pendingCount ? `${pendingCount} bill(s) awaiting agronomist review` : `${bills.length} bill(s) recorded`}</span>
             <button type="button" class="ghost sm" id="adminPreBtn">Pre-onboarding · Soil tests</button>
@@ -548,7 +548,7 @@
     const opts = agros.map((a) => `<option value="${esc(a)}" ${a === cur ? 'selected' : ''}>${esc(a)}</option>`).join('');
     slot.innerHTML = `<div class="visit">
       <div class="cardhead">
-        <h3>Agronomist for this farmer</h3>
+        <h3>Admin · Farmer Assignment</h3>
         <span class="muted" style="font-size:12px">Current agronomist: <b>${esc(cur || 'Unassigned')}</b> · FPO: <b>${esc((f.team && f.team.fpo_operator) || 'None')}</b></span>
       </div>
       <div class="row">
@@ -585,7 +585,7 @@
     const selImg = state.selectedImage;
     slot.innerHTML = `<div class="visit" style="border-color:#0f766e">
       <div class="cardhead">
-        <h3>Step 3 · FPO bill → products-ready call</h3>
+        <h3>FPO Bill</h3>
         <span class="muted" style="font-size:12px">Operator: <b>${esc(state.actor || (f.team && f.team.fpo_operator) || 'FPO')}</b> · Advisory ${esc(rx.prescription_id || 'none')} v${esc(rx.version || 0)} (${esc(rx.status || 'draft')})</span>
       </div>
       <p>Capture or upload the FPO store bill for <b>${esc(f.name)}</b>. Matching printed bills move to <b>Products Ready</b> and trigger the farmer call automatically; unclear or mismatched bills route to <b>${esc((f.team && f.team.agronomist) || 'Agronomist')}</b> for review.</p>
@@ -701,7 +701,7 @@
     const bills = f.bills || [];
     if (!bills.length) {
       slot.innerHTML = `<div class="bill-card">
-        <div class="cardhead"><h3>Step 3 · FPO bills</h3><span class="muted" style="font-size:12px">${f.team && f.team.fpo_operator ? `FPO: ${esc(f.team.fpo_operator)}` : 'Optional · no FPO assigned'}</span></div>
+        <div class="cardhead"><h3>FPO Bills</h3><span class="muted" style="font-size:12px">${f.team && f.team.fpo_operator ? `FPO: ${esc(f.team.fpo_operator)}` : 'Optional · no FPO assigned'}</span></div>
         <span class="muted">No FPO bills uploaded for this farmer yet.</span>
       </div>`;
       return;
@@ -712,7 +712,7 @@
     const cardLabel = pending ? 'Needs Agronomist Review' : (latestStatus === 'Rejected' ? 'Rejected · Awaiting Corrected Bill' : 'All Ready');
     slot.innerHTML = `<div class="bill-card ${pending ? 'pending-rev' : (latestStatus === 'Rejected' ? '' : 'ready')}">
       <div class="cardhead">
-        <h3>Step 3 · FPO bills (${bills.length})</h3>
+        <h3>FPO Bills (${bills.length})</h3>
         <span class="pill ${cardPill}">${esc(cardLabel)}</span>
       </div>
       ${bills.map((b) => (state.role === 'agronomist' && b.status === 'Needs Agronomist Review' && b.assigned_agronomist === state.actor)
