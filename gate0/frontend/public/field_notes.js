@@ -10,7 +10,7 @@
       badgeId: 'micListeningBadge',
       statusId: 'micStatus',
       interimId: 'micInterim',
-      idleLabel: 'Dictate (English)',
+      idleLabel: 'Dictate advisory (English)',
       unsupportedMsg: 'Voice dictation unavailable in this browser — type or paste field notes below.',
     },
     visit: {
