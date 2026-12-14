@@ -14,10 +14,9 @@ from weathercall.adapters.mailer import RecordingMailer
 from weathercall.contracts import AttemptStatus, ProviderCallResult
 from weathercall.server import make_handler
 from weathercall.service import DashboardService
+from weathercall.visits import VisitCalls
 
-
-IST = timezone(timedelta(hours=5, minutes=30))
-T0 = datetime(2026, 12, 2, 11, 30, tzinfo=IST)
+from test_visit_calls import FakeTrustAI, SECRET, T0, event
 WAV_BYTES = b"RIFF$\x00\x00\x00WAVEfmt \x10\x00\x00\x00data\x00\x00\x00\x00"
 
 
@@ -80,6 +79,23 @@ def test_sarvam_dialler_returns_none_when_recording_not_found():
     assert MockDialler().recording("ATT-1") is None
 
 
+class _RecordingVisitDial:
+    mode = "Sarvam (visit agent)"
+    live = True
+
+    def __init__(self, wav: bytes | None = WAV_BYTES):
+        self._wav = wav
+
+    def place(self, phone, language_name, variables):
+        return ProviderCallResult(AttemptStatus.ANSWERED, provider_call_id="ATT-V-REC", duration_s=38)
+
+    def outputs(self, attempt_id):
+        return {"call_summary": "Answered", "acknowledged": "yes", "farmer_issue": "", "callback_time": ""}
+
+    def recording(self, attempt_id):
+        return self._wav if attempt_id == "ATT-V-REC" else None
+
+
 class _RecordingWeatherDial:
     mode = "Sarvam"
     live = True
@@ -107,16 +123,31 @@ def test_http_recording_endpoint_streams_wav_handles_simulated_and_checks_auth(t
     s_live.fire_one("F-LIVE", T0.date(), kind="daily")
     live_cid = [c for c in s_live.calls() if c["farmer_id"] == "F-LIVE"][0]["call_id"]
 
-    # Simulated call
-    s_live.add_farmer({"farmer_id": "F-SIM", "farmer_name": "Sim Farmer", "phone_number": "9000000011",
-                       "preferred_language": "Kannada", "village": "Halbarga", "district": "Bidar",
-                       "state": "Karnataka", "call_consent": "Yes", "active": "Yes"})
-    s_live.fire_one("F-SIM", T0.date(), kind="daily")
-    sim_cid = [c for c in s_live.calls() if c["farmer_id"] == "F-SIM"][0]["call_id"]
+    # Simulated weather call (MockDialler)
+    s_sim = DashboardService(str(tmp_path / "sim.db"), env={"GATE0_WEATHER": "mock"}, now=lambda: T0,
+                             mailer=RecordingMailer())
+    s_sim.add_farmer({"farmer_id": "F-SIM", "farmer_name": "Sim Farmer", "phone_number": "9000000011",
+                      "preferred_language": "Kannada", "village": "Mandya", "district": "Mandya",
+                      "state": "Karnataka", "call_consent": "Yes", "active": "Yes"})
+    s_sim.fire_one("F-SIM", T0.date(), kind="daily")
+    sim_cid = [c for c in s_sim.calls() if c["farmer_id"] == "F-SIM"][0]["call_id"]
 
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(s_live, {"*"}, token="DASH", require_auth=True))
+    v = VisitCalls(
+        s_live,
+        env={"TRUST_AI_WEBHOOK_SECRET": SECRET, "GATE0_VISIT_CALL_DELAY_HOURS": "0"},
+        dialler=_RecordingVisitDial(),
+        trust_ai=FakeTrustAI(),
+        background=False,
+    )
+    body, sig = event(event_id="EV-REC-1")
+    assert v.handle_event(body, sig)[0] == 202
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(s_live, {"*"}, token="DASH", require_auth=True, visits=v))
+    srv_sim = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(s_sim, {"*"}, token="DASH", require_auth=True))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    threading.Thread(target=srv_sim.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
+    base_sim = f"http://127.0.0.1:{srv_sim.server_address[1]}"
     try:
         with pytest.raises(urllib.error.HTTPError) as unauth:
             urllib.request.urlopen(base + f"/api/calls/{live_cid}/recording")
@@ -138,12 +169,22 @@ def test_http_recording_endpoint_streams_wav_handles_simulated_and_checks_auth(t
             assert r.read() == WAV_BYTES
 
         with urllib.request.urlopen(urllib.request.Request(
-            base + f"/api/calls/{sim_cid}/recording",
+            base + "/api/calls/EV-REC-1/recording",
+            headers={"X-API-Token": "DASH"},
+        )) as r:
+            assert r.status == 200
+            assert "audio/wav" in r.headers.get("Content-Type", "")
+            assert r.read() == WAV_BYTES
+
+        with urllib.request.urlopen(urllib.request.Request(
+            base_sim + f"/api/calls/{sim_cid}/recording",
             headers={"X-API-Token": "DASH"},
         )) as r:
             assert r.status == 200
             payload = json.load(r)
-            assert payload["available"] is False
+            assert payload["available"] is False and "Simulated" in payload["reason"]
     finally:
         srv.shutdown()
         srv.server_close()
+        srv_sim.shutdown()
+        srv_sim.server_close()

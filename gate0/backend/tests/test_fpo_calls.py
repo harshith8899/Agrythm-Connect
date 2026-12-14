@@ -74,7 +74,7 @@ def test_products_ready_calls_the_farmer_with_the_bill(tmp_path):
     assert sent["call_type"] == "fpo_ready" and sent["bill_amount"] == "1250"
     assert "collect" in sent["fulfilment_text"].lower() and "Mancozeb" in sent["prescription_text"]
     assert "2026" not in sent["fulfilment_text"]          # never a date: the FPO's ready_on is not a promise (9 Dec 2026)
-    assert set(sent) == {"farmer_name", "agronomist_name", "crop_name", "village_name", "call_type", "now_text",
+    assert set(sent) - {"_opening"} == {"farmer_name", "agronomist_name", "crop_name", "village_name", "call_type", "now_text",
                          "prescription_text", "bill_amount", "fulfilment_text"}
     r = row(v, "EV-BILL")
     assert r["status"] == "completed" and r["outcome"] == COMPLETED and "1250" in json.dumps(r["packet"])

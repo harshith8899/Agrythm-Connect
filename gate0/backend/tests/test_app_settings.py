@@ -439,3 +439,102 @@ def test_the_advisory_agent_gets_the_weather_even_with_weather_calls_off_and_it_
         code, answer = w.visits.weather_for_call(e, "tok")
         assert code == 200 and answer["available"] and answer["temp_max_c"] == 31
     assert src.asked == 1                                           # the second question reuses today's weather
+
+
+# ---- call trigger delays (changeable on Settings while testing) ----------------------------------------------------------
+def test_call_delays_defaults_validation_persistence_and_reschedule(tmp_path):
+    w = World(tmp_path)
+    vals = w.cfg.values()
+    assert vals["visit_delay_min"] == 240 and vals["advisory_delay_min"] == 720
+
+    for bad in ({"visit_delay_min": -1}, {"visit_delay_min": 1441}, {"visit_delay_min": True}, {"advisory_delay_min": "3"}):
+        with pytest.raises(ValueError):
+            w.cfg.save(bad)
+
+    ev_v = w.event("EV-V1", etype="visit_completed")
+    w.visits._queue(ev_v, 1, w.now + timedelta(hours=4), "planned_visit_call")
+    ev_a = w.event("EV-A1", etype="prescription_approved")
+    w.visits._queue(ev_a, 1, w.now + timedelta(hours=12), "waiting_for_fpo")
+
+    w.cfg.save({"visit_delay_min": 3, "advisory_delay_min": 5}, by="tester")
+    assert w.visits.call_delay == timedelta(minutes=3)
+    assert w.visits.fpo_delay == timedelta(minutes=5)
+    assert w.retry("EV-V1")[1] == (w.now + timedelta(minutes=3)).isoformat(timespec="seconds")
+    assert w.retry("EV-A1")[1] == (w.now + timedelta(minutes=5)).isoformat(timespec="seconds")
+
+    # Setting persists across restart and immediate (0 min) updates deadline to now
+    w.open()
+    assert w.visits.call_delay == timedelta(minutes=3) and w.visits.fpo_delay == timedelta(minutes=5)
+    w.cfg.save({"visit_delay_min": 0, "advisory_delay_min": 0}, by="tester")
+    assert w.visits.call_delay == timedelta(0) and w.visits.fpo_delay == timedelta(0)
+    assert w.retry("EV-V1")[1] == w.now.isoformat(timespec="seconds")
+    assert w.retry("EV-A1")[1] == w.now.isoformat(timespec="seconds")
+    assert w.cfg.page(True)["limits"]["delay"] == [0, 1440]
+
+
+def test_test_mode_3min_covers_spray_check_retries_and_fpo_followups(tmp_path):
+    from trust_ai_demo.fpo_bills import FpoBillStore
+    w = World(tmp_path)
+    w.cfg.allow_test_modes = True                       # the local demo (run_demo.py); the live server never allows it
+    bills = FpoBillStore(w.svc.db, w.svc.lock, lambda: w.now, lambda *_: None, env={})
+    w.cfg.bind_bills(bills)
+
+    assert w.cfg.values()["spray_delay_min"] == -1
+    assert w.cfg.values()["fpo_followup_min"] == 720 and w.cfg.values()["fpo_retry_min"] == 360
+    assert w.cfg.values()["fast_retries_3m"] is False
+
+    for bad in ({"spray_delay_min": -2}, {"spray_delay_min": True}, {"fpo_followup_min": -1}, {"fast_retries_3m": "yes"}):
+        with pytest.raises(ValueError):
+            w.cfg.save(bad)
+
+    ev_sc = w.event("EV-ADV", etype="prescription_approved")
+    due_prod = w.visits._plan_spray_check({"event_id": ev_sc, "farmer_id": "F1", "cycle_id": "C1", "visit_id": "V1"})
+    assert due_prod.date() > w.now.date()
+
+    # Enable 3-minute testing mode across all calls
+    w.cfg.save({
+        "visit_delay_min": 3, "advisory_delay_min": 3, "spray_delay_min": 3,
+        "fpo_followup_min": 3, "fpo_retry_min": 3, "fast_retries_3m": True,
+    }, by="tester")
+    assert w.visits.spray_delay == timedelta(minutes=3)
+    assert w.visits.retry_gaps == (3, 3) and w.visits.failure_retry_gaps == (3,)
+    assert bills.followup_delay_min == 3 and bills.followup_retry_min == 3
+    assert w.retry("SC-" + ev_sc)[1] == (w.now + timedelta(minutes=3)).isoformat(timespec="seconds")
+    due_3m = w.visits._plan_spray_check({"event_id": "EV-ADV2", "farmer_id": "F1", "cycle_id": "C1", "visit_id": "V1"})
+    assert due_3m == w.now + timedelta(minutes=3)
+
+    # Restore production rules via call_mode="production"
+    w.cfg.save({"call_mode": "production"}, by="tester")
+    assert w.visits.spray_delay is None
+    assert w.visits.retry_gaps == (30, 60)
+    assert w.visits.bypass_window is False
+    assert bills.followup_delay_min == 720 and bills.followup_retry_min == 360
+
+    # Immediate mode bypasses window and sets 0 min across triggers
+    w.cfg.save({"call_mode": "immediate"}, by="tester")
+    assert w.cfg.values()["visit_delay_min"] == 0 and w.cfg.values()["fpo_followup_min"] == 0
+    assert w.visits.bypass_window is True and w.visits.spray_delay == timedelta(0)
+
+    # Switching back to testing mode applies 3 min flow + 24/7 bypass
+    w.cfg.save({"call_mode": "testing"}, by="tester")
+    assert w.cfg.values()["visit_delay_min"] == 3 and w.cfg.values()["fast_retries_3m"] is True
+    assert w.visits.bypass_window is True and w.visits.retry_gaps == (3, 3)
+
+    with pytest.raises(ValueError):
+        w.cfg.save({"call_mode": "invalid"})
+
+
+def test_the_live_server_only_uses_production_so_real_farmers_are_called_in_the_hours_set(tmp_path):
+    """Testing and Immediate run 24/7: only the local demo may use them (user, 13 Dec 2026)."""
+    w = World(tmp_path)
+    assert w.cfg.page(True)["test_modes"] is False and w.cfg.values()["call_mode"] == "production"
+    for bad in ({"call_mode": "testing"}, {"call_mode": "immediate"}, {"fast_retries_3m": True}):
+        with pytest.raises(ValueError, match="local demo"):
+            w.cfg.save(bad)
+    assert w.visits.bypass_window is False
+    w.svc.db.execute("INSERT INTO dash_settings(key, value) VALUES('cfg:call_mode', '\"testing\"')")  # saved by an older build
+    w.svc.db.commit()
+    w.cfg._apply()
+    assert w.cfg.values()["call_mode"] == "production" and w.visits.bypass_window is False
+    w.cfg.save({"visit_hours": ["09:00", "18:00"], "retry_gaps": [20, 40]})      # the hours set in Settings are used
+    assert (w.visits.plan_from.hour, w.visits.plan_to.hour, w.visits.retry_gaps) == (9, 18, (20, 40))

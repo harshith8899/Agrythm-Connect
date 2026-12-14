@@ -526,6 +526,13 @@ class PreOnboarding:
 
     def _status(self, s: dict) -> None:
         new = str(s.get("status") or "")
+        hook = getattr(self, "on_other_status", None)        # a report about a farmer message of Agrythm Connect's
+        if hook:
+            try:
+                if hook(s):
+                    return
+            except Exception:
+                pass
         for m in self._rows("SELECT message_id, status FROM soil_messages WHERE provider_id=? AND provider_id<>''", (str(s.get("id") or ""),)):
             if new == "failed":
                 err = (s.get("errors") or [{}])[0]

@@ -120,7 +120,7 @@ _VISIT_LABEL = {"visit_completed": "Visit acknowledgement call", "prescription_a
                 "inbound_call": "Incoming call"}                     # ACK-114: the farmer rang about his advisory
 
 
-def visit_call_rows(calls: list[dict], summaries: list[dict], max_attempts: int = 3) -> list[dict]:
+def visit_call_rows(calls: list[dict], summaries: list[dict], max_attempts: int = 3, today_date: str = "") -> list[dict]:
     """The visit acknowledgement and advisory calls (Trust AI loop) as Call Logs rows, next to the weather calls. The
     status is the dashboard's usual word; the disposition shows the standard outcome and the next action. Phone masked."""
     who = {f["farmer_id"]: f for f in summaries}
@@ -169,7 +169,8 @@ def visit_call_rows(calls: list[dict], summaries: list[dict], max_attempts: int 
             "attempts_log": [], "is_test": False,
             "direction": "incoming" if c.get("event_type") == "inbound_call" else "outgoing", "agronomist": c.get("agronomist") or "",
             "farmer_issue": c.get("farmer_issue") or "", "written_back": c.get("written_back") or "",
-            "is_today": False, "messages_sent": 0, "message_sent": c.get("message_sent") or "",
+            "attempt_id": c.get("call_id") or "",
+            "is_today": bool(today_date and day == today_date), "messages_sent": 0, "message_sent": c.get("message_sent") or "",
             "understood": UNDERSTOOD_LABEL.get(c.get("understood") or "", ""),   # ACK-83, advisory calls only
             "spray_record": _spray_lines(c.get("spray"))})                     # ACK-89
     return out
@@ -212,9 +213,18 @@ def start_mock(db_target: str, env, port: int, dialler):
         live = bool(getattr(dialler, "live", False))
         mode = "Calls: REAL for farmers you add" if live else "Calls: simulated (no phone rings)"
         return MockTrustAI(db_target=db_target, env={
-            "CONNECT_EVENTS_URL": f"http://127.0.0.1:{port}/api/trust-ai/events", "MOCK_CALL_MODE": mode,
+            "CONNECT_EVENTS_URL": f"http://127.0.0.1:{port}/api/trust-ai/events",
+            "CONNECT_BASE_URL": f"http://127.0.0.1:{port}",
+            "CONNECT_API_TOKEN": env.get("GATE0_API_TOKEN", ""),
+            "MOCK_CALL_MODE": mode,
             "TRUST_AI_WEBHOOK_SECRET": env["TRUST_AI_WEBHOOK_SECRET"], "TRUST_AI_TOKEN": env["TRUST_AI_TOKEN"],
-            "GATE0_VISIT_TEST_PHONE": env.get("GATE0_VISIT_TEST_PHONE", "")})
+            "GATE0_VISIT_TEST_PHONE": env.get("GATE0_VISIT_TEST_PHONE", ""),
+            "GEMINI_API_KEY": env.get("GEMINI_API_KEY", ""),
+            "GOOGLE_API_KEY": env.get("GOOGLE_API_KEY", ""),
+            "GEMINI_OCR_MODEL": env.get("GEMINI_OCR_MODEL", ""),
+            "GEMINI_NOTES_MODEL": env.get("GEMINI_NOTES_MODEL", ""),
+            "FPO_OCR_PROVIDER": env.get("FPO_OCR_PROVIDER", ""),
+            "TESSERACT_CMD": env.get("TESSERACT_CMD", "")})
     except Exception as exc:
         print(f"Mock Trust AI not started: {type(exc).__name__}", flush=True)
         return None
@@ -237,10 +247,14 @@ def make_handler(
     """token: when set, every /api call except /api/health must send it as the X-API-Token header or Bearer token."""
     system = system or SystemChecks(service)
     visits = visits or VisitCalls(service)               # call 01 of the advisory loop, started by Trust AI events
+    if pre is not None:                                  # Meta's delivery reports also tell us who is not on WhatsApp
+        pre.on_other_status = service.whatsapp_status
     # ACK-106: farmers from the farmer tables (read only, phones masked); farm_target: where those tables are, when
     # not in the dashboard's own database (run_demo keeps its call records in a local file, the farmer tables in Supabase)
     farm_reader = FarmDataReader(farm_target or service.db_path, include_demo=True)
     farm_reader.prepare()                                # creates any missing farmer table (ACK-104)
+    if service.state_store.farm_reader is None:
+        service.state_store.farm_reader = farm_reader
     if visits.farmers is None:
         visits.farmers = farm_reader                     # ACK-79: visit calls read these tables when Trust AI is not connected
     def trust_ai_options(fid: str) -> dict:
@@ -390,7 +404,6 @@ def make_handler(
             except Exception:
                 code = 500                               # Meta sends it again later
             return self._send(code, {"ok": code == 200})
-
         def _send(self, code: int, body) -> None:
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
@@ -423,7 +436,7 @@ def make_handler(
             self._cors()
             self.end_headers()
 
-        def _mock_trust_ai(self, path: str, post: bool = False) -> None:
+        def _mock_trust_ai(self, path: str, post: bool = False, query: dict | None = None) -> None:
             """The live Mock Trust AI (MOCK_TRUST_AI=on). Its buttons can ring real phones, so it wants the session of
             someone signed in: the Cloudflare Worker adds the API token to every request, also a stranger's. Connect's own
             reads (/api/v1/) carry TRUST_AI_TOKEN instead: they hold phone numbers and no browser may ask for them."""
@@ -437,21 +450,23 @@ def make_handler(
             if mock is None:
                 return self._send(404, {"error": "it is switched off on the server (MOCK_TRUST_AI)"})
             from trust_ai_demo.server import route_get, route_post
+            hdrs = dict(self.headers)
             if not post:
-                code, answer = route_get(mock, sub, auth)
+                code, answer = route_get(mock, sub, auth, hdrs, query)
                 return self._send_file(answer) if isinstance(answer, File) else self._send(code, answer)
-            try:                                         # a report photo (base64) is bigger than anything else sent here
-                body = json.loads(self._body(MAX_UPLOAD if sub.startswith("/api/pre-onboarding") else MAX_BODY) or "{}")
+            try:                                         # a report photo (base64) or FPO bill is bigger than anything else sent here
+                is_big = sub.startswith("/api/pre-onboarding") or sub.endswith("/bills")
+                body = json.loads(self._body(MAX_UPLOAD if is_big else MAX_BODY) or "{}")
             except ValueError:
                 return self._send(400, {"error": "bad request"})
-            return self._send(*route_post(mock, sub, body if isinstance(body, dict) else {}, auth))
+            return self._send(*route_post(mock, sub, body if isinstance(body, dict) else {}, auth, hdrs))
 
         def do_GET(self):
             u = urllib.parse.urlparse(self.path)
             q = urllib.parse.parse_qs(u.query)
             path = u.path.rstrip("/")
             if path.startswith(MOCK_PREFIX + "/"):
-                return self._mock_trust_ai(path)
+                return self._mock_trust_ai(path, query=q)
             if path == "/api/whatsapp/webhook":
                 return self._whatsapp(q)
             if self._denied(path):
@@ -478,8 +493,9 @@ def make_handler(
                         return self._send(404, {"error": "Visit call not found"})
                     return self._send(200, visits.advisory_decisions(eid))
                 if path == "/api/calls":
-                    calls = service.calls() + visit_call_rows(visits.calls(500), farm_reader.summaries(), visits.max_attempts)
-                    calls.sort(key=lambda c: c.get("created_at") or "", reverse=True)
+                    today_iso = service._now().date().isoformat()
+                    calls = service.calls() + visit_call_rows(visits.calls(500), farm_reader.summaries(), visits.max_attempts, today_date=today_iso)
+                    calls.sort(key=lambda c: ((c.get("call_date") or (c.get("created_at") or "")[:10]), c.get("created_at") or ""), reverse=True)
                     limit = int(q["limit"][0]) if "limit" in q else None
                     return self._send(200, calls[:limit] if limit else calls)
                 if path == "/api/cases":
@@ -508,12 +524,17 @@ def make_handler(
                 if path.startswith("/api/calls/") and path.endswith("/recording"):
                     cid = urllib.parse.unquote(path[len("/api/calls/"):-len("/recording")])
                     call = service.call(cid)
+                    dialler = service.dialler
+                    if call is None:
+                        call = next((c for c in visit_call_rows(visits.calls(500), farm_reader.summaries(), visits.max_attempts)
+                                     if c["call_id"] == cid), None)
+                        dialler = visits.dialler
                     if call is None:
                         return self._send(404, {"error": "Call not found", "available": False})
                     attempt_id = str(call.get("attempt_id") or "").strip()
                     if not attempt_id:
                         return self._send(200, {"available": False, "reason": "No recording is available because this call did not connect."})
-                    fetch_rec = getattr(service.dialler, "recording", None)
+                    fetch_rec = getattr(dialler, "recording", None)
                     if not callable(fetch_rec):
                         return self._send(200, {"available": False, "reason": "Call recording is not supported by the active telephony mode."})
                     try:
@@ -522,7 +543,7 @@ def make_handler(
                         return self._send(502, {"available": False, "reason": "Could not fetch recording from telephony provider."})
                     if audio_bytes:
                         return self._send_audio(audio_bytes, f"{cid}.wav")
-                    is_sim = (not getattr(service.dialler, "live", False)) or attempt_id.startswith("SIM-") or "simulated" in str(call.get("note") or "").lower()
+                    is_sim = (not getattr(dialler, "live", False)) or attempt_id.startswith("SIM-") or "simulated" in str(call.get("note") or "").lower()
                     reason = "Simulated call — no live audio recording." if is_sim else "No recording available for this call."
                     return self._send(200, {"available": False, "reason": reason})
                 if path.startswith("/api/calls/"):
@@ -651,6 +672,16 @@ def make_handler(
                         field_id=str(fields.get("field_id") or ""),
                         idempotency_key=str(fields.get("idempotency_key") or ""),
                         call_id=str(fields.get("call_id") or ""),
+                        language=str(fields.get("language") or ""),
+                        registered_caller=fields["registered_caller"] if isinstance(fields.get("registered_caller"), bool) else True,
+                        alternate_phone_verified=fields.get("alternate_phone_verified") if isinstance(fields.get("alternate_phone_verified"), bool) else None,
+                        third_party_caller=bool(fields.get("third_party_caller")),
+                        farmer_absent_at_visit=bool(fields.get("farmer_absent_at_visit")),
+                        procurement_confirmed=fields.get("procurement_confirmed") if isinstance(fields.get("procurement_confirmed"), bool) else None,
+                        procurement_attempts=int(fields.get("procurement_attempts") or 0),
+                        procurement_gate_required=bool(fields.get("procurement_gate_required")),
+                        callback_window=str(fields.get("callback_window") or ""),
+                        owner_name=str(fields.get("owner_name") or ""),
                     )
                     return self._send(200, ans)
                 if path == "/api/auth/login":

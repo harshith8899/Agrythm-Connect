@@ -453,3 +453,45 @@ export const getFarmersReachedMetrics = (callLogs = [], farmers = [], options = 
     isCustomOtherDate,
   };
 };
+
+export const clampShort = (text, maxLen = 34) => {
+  const str = String(text || '').trim();
+  if (!str || str.length <= maxLen) return str;
+  return `${str.slice(0, maxLen - 1).trimEnd()}…`;
+};
+
+/**
+ * Shorten verbose dispositions and redundant prefixes so log rows and same-day attempt cards stay concise.
+ */
+export const shortenDisposition = (text) => {
+  if (!text) return 'Delivered';
+  let str = String(text).trim();
+
+  // Strip repeated ACK-75 outcome prefix and parenthetical prose
+  str = str.replace(/^(?:Completed|Follow-up Required|Human Escalation|Unresolved)\s*:\s*/i, '').trim();
+  str = str.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+
+  if (/callback requested/i.test(str)) {
+    const timeMatch = str.match(/for\s+(?:at\s+)?([^()]+?)(?:\s*\(|$)/i);
+    if (timeMatch && timeMatch[1]) {
+      return `Callback: ${timeMatch[1].trim()}`;
+    }
+    return 'Callback requested';
+  }
+  if (/farmer asked to be called at\s+/i.test(str)) {
+    return `Callback: ${str.replace(/^.*farmer asked to be called at\s+/i, '').trim()}`;
+  }
+  if (/advisory pending/i.test(str)) return 'Advisory pending';
+  if (/prescription understood/i.test(str)) return 'Prescription confirmed';
+  if (/agronomist to review/i.test(str)) return 'Agronomist review';
+  if (/farmer not reached/i.test(str)) return 'Farmer not reached';
+  if (/farmer did not confirm/i.test(str)) return 'Not confirmed';
+  if (/no email address/i.test(str)) return 'No email';
+  if (/carrier telecom pulse timeout/i.test(str) || /network congestion/i.test(str)) {
+    return 'Carrier timeout';
+  }
+  if (/callback not placed in time/i.test(str)) return 'Missed callback window';
+  if (/no answer or rejected/i.test(str)) return 'No answer / rejected';
+
+  return clampShort(str, 34);
+};

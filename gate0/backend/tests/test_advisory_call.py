@@ -91,3 +91,20 @@ def test_the_simulated_advisory_call_asks_whether_the_farmer_understood():
     out = d.outputs(res.provider_call_id)
     said = " ".join(t["text"] for t in out["transcript"])
     assert out["understood"] == "yes" and "Did you understand them?" in said and "say back" not in said.lower()
+
+
+def test_a_visit_call_still_waiting_does_not_let_the_advisory_skip_the_fpo(tmp_path):
+    """Visit done, then the advisory approved before the visit call went (user, 13 Dec 2026): the visit call is dropped
+    (the advisory call covers the visit) and the advisory still waits for the FPO; nobody is rung at once."""
+    v, dial, clock = setup(tmp_path, out=heard(procured="yes", understood="yes"),
+                           env={"GATE0_ADVISORY_FPO_WAIT": "", "GATE0_VISIT_CALL_DELAY_HOURS": "4"})
+    v.handle_event(*ev(event_id="EV-VISIT", type="visit_completed", visit_id="V-1", prescription_id=""))
+    assert dial.placed == [] and row(v, "EV-VISIT")["status"] == "waiting"
+    v.handle_event(*ev())
+    assert dial.placed == []                                                 # not at once
+    assert row(v, "EV-VISIT")["status"] == "skipped"
+    r = row(v, "EV-RX")
+    assert r["status"] == "waiting" and r["next_try_at"] == NEXT_MORNING.isoformat()
+    clock.at = NEXT_MORNING
+    v.run_due_retries()
+    assert [p[2]["call_type"] for p in dial.placed] == ["prescription"]     # no FPO by then: the farmer is called

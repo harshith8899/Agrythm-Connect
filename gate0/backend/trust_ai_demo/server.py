@@ -34,10 +34,33 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PAGE = HERE.parents[1] / "frontend" / "public" / "mock-trust-ai.html"   # one page, local and on the live dashboard
-sys.path.insert(0, str(HERE))
+for _p in (str(HERE), str(HERE.parent)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-from mock_trust_ai import MockTrustAI  # noqa: E402
-from weathercall.preonboarding import File, PreOnboarding  # noqa: E402
+if __package__:
+    from .field_notes_ai import AiProviderError
+    from .mock_trust_ai import ConnectApiError, MockTrustAI
+else:
+    from field_notes_ai import AiProviderError  # type: ignore[import-not-found]  # noqa: E402
+    from mock_trust_ai import ConnectApiError, MockTrustAI  # type: ignore[import-not-found]  # noqa: E402
+from weathercall.preonboarding import File, PreOnboarding  # type: ignore[import-not-found]  # noqa: E402
+
+PUBLIC_DIR = HERE.parents[1] / "frontend" / "public"
+
+
+def _role_actor(headers: dict | None, query: dict | None = None) -> tuple[str, str]:
+    h = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+    role = h.get("x-mock-role", "").strip().lower()
+    actor = h.get("x-mock-actor", "").strip()
+    if query:
+        if not role:
+            rv = query.get("role", "")
+            role = str(rv[0] if isinstance(rv, list) and rv else rv or "").strip().lower()
+        if not actor:
+            av = query.get("actor", "")
+            actor = str(av[0] if isinstance(av, list) and av else av or "").strip()
+    return role, actor
 
 
 def load_env(path: Path) -> None:
@@ -50,12 +73,30 @@ def load_env(path: Path) -> None:
             os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
 
 
-def route_get(app: MockTrustAI, path: str, auth: str = "") -> tuple[int, object]:
+def route_get(app: MockTrustAI, path: str, auth: str = "", headers: dict | None = None, query: dict | None = None) -> tuple[int, object]:
     """(status, answer) for a GET under /api. Also used by the Agrythm Connect server, which hosts the live copy."""
-    parts = path.strip("/").split("/")
+    parts = [urllib.parse.unquote(p) for p in path.strip("/").split("/") if p]
+    q = query or {}
+    role, actor = _role_actor(headers, q)
     try:
+        if path in ("/panels.js", "/static/panels.js"):
+            p = PUBLIC_DIR / "panels.js"
+            return (200, File(p.read_bytes(), "panels.js", "application/javascript")) if p.is_file() else (404, {"error": "not found"})
+        if path in ("/field_notes.js", "/static/field_notes.js"):
+            p = PUBLIC_DIR / "field_notes.js"
+            return (200, File(p.read_bytes(), "field_notes.js", "application/javascript")) if p.is_file() else (404, {"error": "not found"})
+        if path == "/api/roles":
+            return (200, app.role_options())
+        if path == "/api/admin/overview":
+            return (200, app.admin_overview(role=role, actor=actor))
         if path == "/api/farmers":
-            return (200, app.summaries())
+            return (200, app.summaries(role=role, actor=actor))
+        if path == "/api/bills":
+            raw_fid = q.get("farmer_id", "")
+            fid = str(raw_fid[0] if isinstance(raw_fid, list) and raw_fid else raw_fid or "")
+            return (200, app.list_fpo_bills(farmer_id=fid, role=role, actor=actor))
+        if path == "/api/notifications":
+            return (200, app.notifications(role=role, actor=actor))
         if parts[:2] == ["api", "pre-onboarding"] and app.pre:
             return app.pre.get(parts[2:])
         if path == "/api/fpo/orders":                       # the FPO page (ACK-118)
@@ -65,15 +106,23 @@ def route_get(app: MockTrustAI, path: str, auth: str = "") -> tuple[int, object]
                                     "signing": bool(app.secret), "team_phones": len(app.team),
                                     "database": "Supabase" if app.target.startswith("postgres") else "local file"})
         if len(parts) == 3 and parts[:2] == ["api", "farmers"]:
-            f = app.farmer(parts[2])
+            f = app.farmer(parts[2], role=role, actor=actor)
             return (200, f) if f else (404, {"error": "no such farmer"})
         if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "weather":
             return (200, app.weather(parts[2]))
+        if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "cases":
+            return (200, app.farmer_cases(parts[2], role=role, actor=actor))
+        if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "bills":
+            return (200, app.list_fpo_bills(farmer_id=parts[2], role=role, actor=actor))
         if len(parts) == 4 and parts[:3] == ["api", "v1", "context"]:
             if not app.authorized(auth):
                 return 401, {"error": "unauthorized"}
             c = app.context(parts[3])
             return (200, c) if c else (404, {"error": "no such farmer"})
+    except ConnectApiError as exc:
+        return exc.code, {"error": exc.message}
+    except PermissionError as exc:
+        return 403, {"error": str(exc)}
     except KeyError:
         return 404, {"error": "not found"}
     except ValueError as exc:
@@ -83,33 +132,83 @@ def route_get(app: MockTrustAI, path: str, auth: str = "") -> tuple[int, object]
     return 404, {"error": "not found"}
 
 
-def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "") -> tuple[int, object]:
-    parts = path.strip("/").split("/")
+def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers: dict | None = None) -> tuple[int, object]:
+    parts = [urllib.parse.unquote(p) for p in path.strip("/").split("/") if p]
+    role, actor = _role_actor(headers)
     try:
         if parts[:2] == ["api", "pre-onboarding"] and app.pre:
             return app.pre.post(parts[2:], body)
         if path == "/api/farmers":
-            return (201, app.add_farmer(body.get("name"), body.get("village"), body.get("district"),
-                                                  str(body.get("phone") or ""), str(body.get("language") or "kn"),
-                                                  bool(body.get("consent"))))
+            if role == "fpo":
+                raise PermissionError("FPO Panel cannot add farmers")
+            return (201, app.add_farmer(
+                body.get("name"), body.get("village"), body.get("district"),
+                str(body.get("phone") or ""), str(body.get("language") or "kn"),
+                bool(body.get("consent", True)),          # added only after the farmer agreed (MoM 13 Dec 2026)
+                fpo_available=True if body.get("fpo_available") is None else bool(body.get("fpo_available")),
+                fpo_operator=str(body.get("fpo_operator") or ""),
+            ))
+        if path == "/api/reminders/check":
+            return (200, {"queued": app.bills.check_six_hour_reminders()})
+        if path == "/api/followups/check":
+            return (200, {"processed": app.check_delivery_followups()})
+        if len(parts) == 4 and parts[:2] == ["api", "bills"] and parts[3] == "delivery-check":
+            raw_deliv = body.get("delivered")
+            return (200, app.trigger_delivery_followup(
+                parts[2], delivered=(None if raw_deliv is None else bool(raw_deliv)), force=True, role=role, actor=actor
+            ))
+        if len(parts) == 4 and parts[:2] == ["api", "notifications"] and parts[3] == "ack":
+            return (200, app.ack_agronomist_notification(parts[2], role=role, actor=actor))
         if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "remove":
+            app._authorize(parts[2], role=role, actor=actor, write_kind="edit")
             return (200, app.remove_farmer(parts[2]))
         if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "edit":
+            app._authorize(parts[2], role=role, actor=actor, write_kind="edit")
             values = body.get("values")
             return (200, app.update_farmer(parts[2], values if isinstance(values, dict) else {}))
+        if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "fpo":
+            return (200, app.set_farmer_fpo(
+                parts[2], fpo_available=bool(body.get("fpo_available")),
+                fpo_operator=str(body.get("fpo_operator") or ""), role=role, actor=actor,
+            ))
+        if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "reassign":
+            return (200, app.reassign_farmer_agronomist(
+                parts[2], str(body.get("agronomist") or ""), str(body.get("reason") or ""), role=role, actor=actor
+            ))
+        if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "bills":
+            bill, dup = app.submit_fpo_bill(parts[2], body, role=role, actor=actor)
+            return (200 if dup else 201, {**bill, "duplicate": dup})
+        if len(parts) == 4 and parts[:2] == ["api", "bills"] and parts[3] == "approve":
+            return (200, app.approve_fpo_bill(parts[2], body, role=role, actor=actor))
+        if len(parts) == 4 and parts[:2] == ["api", "bills"] and parts[3] == "reject":
+            return (200, app.reject_fpo_bill(parts[2], body, role=role, actor=actor))
         if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "save"]:
             items = body.get("items")
-            return (200, app.save_advisory(parts[2], items if isinstance(items, list) else [],
-                                                     str(body.get("notes") or "")))
+            return (200, app.save_advisory(
+                parts[2], items if isinstance(items, list) else [], str(body.get("notes") or ""),
+                diagnosis=(None if "diagnosis" not in body else str(body.get("diagnosis") or "")),
+                observation=(None if "observation" not in body else str(body.get("observation") or "")),
+                role=role, actor=actor,
+            ))
+        if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "polish-notes"]:
+            return (200, app.polish_field_notes(
+                parts[2], notes=str(body.get("notes") or ""), plot_id=str(body.get("plot_id") or ""), role=role, actor=actor
+            ))
         if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "approve"]:
-            return (200, app.approve_advisory(parts[2], str(body.get("approved_by") or "")))
+            raw_fa = body.get("fpo_available")
+            return (200, app.approve_advisory(
+                parts[2], str(body.get("approved_by") or actor or ""), role=role, actor=actor,
+                fpo_available=(None if raw_fa is None else bool(raw_fa)),
+                fpo_operator=str(body.get("fpo_operator") or ""),
+            ))
         if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "phone":
+            app._authorize(parts[2], role=role, actor=actor, write_kind="edit")
             return (200, app.set_phone(parts[2], str(body.get("phone") or "")))
         if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "visits":
             return (201, app.complete_visit(parts[2], str(body.get("agronomist") or ""),
-                                                      str(body.get("observations") or "")))
+                                              str(body.get("observations") or ""), role=role, actor=actor))
         if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "advisory":
-            return (201, app.send_advisory(parts[2]))
+            return (201, app.send_advisory(parts[2], role=role, actor=actor))
         if len(parts) == 5 and parts[:3] == ["api", "fpo", "orders"] and parts[4] == "ready":
             return (201, app.fpo_ready(parts[3], body.get("bill_amount"), str(body.get("fulfilment") or "pickup"),
                                                  str(body.get("ready_on") or "")))
@@ -119,6 +218,30 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "") -> tuple
             if not app.authorized(auth):
                 return 401, {"error": "unauthorized"}
             return (200, app.record_outcome(body))
+        if len(parts) == 5 and parts[:3] == ["api", "connect", "cases"]:
+            if role == "fpo":
+                raise PermissionError("FPO Panel cannot mutate Connect cases")
+            return (200, app.connect_case_action(parts[3], parts[4], {**body, **({"actor_id": actor} if actor else {})}))
+        if len(parts) == 5 and parts[:3] == ["api", "connect", "farmers"] and parts[4] == "resume":
+            if role == "fpo":
+                raise PermissionError("FPO Panel cannot resume farmer calls")
+            return (200, app.connect_resume_calls(parts[3], body))
+        if len(parts) == 5 and parts[:3] == ["api", "connect", "farmers"] and parts[4] == "assign":
+            if role not in ("", "admin"):
+                raise PermissionError("Only Admin can reassign case owners")
+            return (200, app.connect_assign_farmer_owner(parts[3], body))
+    except OverflowError as exc:
+        return 413, {"error": str(exc)}
+    except ConnectApiError as exc:
+        return exc.code, {"error": exc.message}
+    except PermissionError as exc:
+        return 403, {"error": str(exc)}
+    except AiProviderError as exc:
+        return exc.status_code, {"error": str(exc)}
+    except RuntimeError as exc:
+        return 409, {"error": str(exc)}
+    except ConnectApiError as exc:
+        return exc.code, {"error": exc.message}
     except KeyError:
         return 404, {"error": "not found"}
     except ValueError as exc:
@@ -141,7 +264,7 @@ def make_handler(app: MockTrustAI):
             data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode()
             try:
                 self.send_response(code)
-                self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith(("text/", "application/json")) else ""))
+                self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith(("text/", "application/json", "application/javascript")) else ""))
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
@@ -154,13 +277,18 @@ def make_handler(app: MockTrustAI):
         def _body(self) -> dict:
             n = int(self.headers.get("Content-Length") or 0)
             raw = self.rfile.read(n) if n else b"{}"
-            return json.loads(raw or b"{}")
+            parsed = json.loads(raw or b"{}")
+            if not isinstance(parsed, dict):
+                raise ValueError("JSON object expected")
+            return parsed
 
         def do_GET(self):
-            path = urllib.parse.urlparse(self.path).path.rstrip("/") or "/"
+            u = urllib.parse.urlparse(self.path)
+            path = u.path.rstrip("/") or "/"
             if path in ("/", "/index.html"):
                 return self._send(200, index, "text/html")
-            self._send(*route_get(app, path, self.headers.get("Authorization", "")))
+            res = route_get(app, path, self.headers.get("Authorization", ""), dict(self.headers), urllib.parse.parse_qs(u.query))
+            self._send(*res)
 
         def do_POST(self):
             path = urllib.parse.urlparse(self.path).path.rstrip("/")
@@ -168,7 +296,8 @@ def make_handler(app: MockTrustAI):
                 body = self._body()
             except ValueError as exc:
                 return self._send(400, {"error": str(exc)})
-            self._send(*route_post(app, path, body, self.headers.get("Authorization", "")))
+            res = route_post(app, path, body, self.headers.get("Authorization", ""), dict(self.headers))
+            self._send(*res)
 
     return Handler
 

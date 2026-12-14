@@ -43,7 +43,6 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
     triggerDemo,
     availableDistricts,
     availableLanguages,
-    availableOwners,
     activeTab,
     setActiveTab,
     selectedCall,
@@ -60,14 +59,12 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
     setLanguageFilter,
     statusFilter,
     setStatusFilter,
-    ownerFilter,
-    setOwnerFilter,
     fetchAllData,
     resetFilters,
   } = useVoiceAgentData({ enabled: !signingIn });
 
   // Check if any filter is active
-  const isFiltered = Boolean(searchQuery || dateFilter !== 'today' || districtFilter !== 'all' || languageFilter !== 'all' || statusFilter !== 'all' || ownerFilter !== 'all');
+  const isFiltered = Boolean(searchQuery || dateFilter !== 'today' || districtFilter !== 'all' || languageFilter !== 'all' || statusFilter !== 'all');
 
   // Handle clicking "View Call Logs" from Farmer Directory
   const handleSelectFarmerFromDirectory = (farmerName) => {
@@ -147,14 +144,11 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
                 setLanguageFilter={setLanguageFilter}
                 statusFilter={statusFilter}
                 setStatusFilter={setStatusFilter}
-                ownerFilter={ownerFilter}
-                setOwnerFilter={setOwnerFilter}
                 totalCount={callLogs.length}
                 filteredCount={filteredCallLogs.length}
                 resetFilters={resetFilters}
                 availableDistricts={availableDistricts}
                 availableLanguages={availableLanguages}
-                availableOwners={availableOwners}
               />
 
               {/* Call History Table */}

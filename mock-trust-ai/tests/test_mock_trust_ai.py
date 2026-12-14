@@ -80,7 +80,7 @@ def test_demo_farmers_are_seeded_into_the_farmer_tables_as_demo(tmp_path):
 def test_the_screens_read_the_tables_and_edits_survive_a_restart(tmp_path):
     a = app(tmp_path)
     f = a.farmer("TA-F001")
-    assert f["crop_cycle"]["crop"] == "Ginger" and f["farm"]["lat"] == pytest.approx(18.0412)
+    assert f["crop_cycle"]["crop"] == "Chilli" and f["farm"]["lat"] == pytest.approx(14.6778)
     assert f["basal_inputs"] and f["sprays"] and f["irrigation"]["method"] == "Drip" and f["seed_treatment"]["done"]
     assert f["prescription"]["status"] == "approved" and f["prescription"]["items"][0]["product"]
     a.update_farmer("TA-F001", {"crop_cycles.crop": "Turmeric"})
@@ -163,9 +163,11 @@ def test_a_farmer_added_in_the_form_is_stored_in_the_tables_with_their_own_place
 def test_edit_changes_what_the_call_uses_and_refuses_bad_values(tmp_path):
     a = app(tmp_path)
     a.update_farmer("TA-F001", {"farmers.language": "te", "farmers.agronomist": "Asha Rao", "farms.area_acres": "3",
-                                "crop_cycles.crop": "Turmeric", "farmers.consent": False})
+                                "crop_cycles.crop": "Turmeric"})
     c = a.context("TA-F001")
-    assert c["farmer"]["language"] == "te" and c["team"]["agronomist"] == "Asha Rao" and not c["farmer"]["consent"]
+    assert c["farmer"]["language"] == "te" and c["team"]["agronomist"] == "Asha Rao"
+    with pytest.raises(ValueError):                 # no consent box: farmers are added only after they agreed (MoM 13 Dec)
+        a.update_farmer("TA-F001", {"farmers.consent": False})
     assert c["crop_cycle"]["crop"] == "Turmeric" and a.farmer("TA-F001")["farm"]["area_acres"] == 3
     fields = {x["path"]: x for x in a.farmer("TA-F001")["edit_fields"]}
     assert fields["crop_cycles.crop"]["value"] == "Turmeric" and fields["farmers.name"]["label"]
@@ -246,7 +248,7 @@ def test_the_demo_advisory_is_approved_and_carried_in_context(tmp_path):
     ev = json.loads(op.requests[0].data)
     assert ev["prescription_id"] == "RX-002" and ev["cycle_id"] == "TA-C002"
     rx = a.context("TA-F002")["prescription"]
-    assert rx["status"] == "approved" and rx["items"][0]["product"].startswith("Metalaxyl")
+    assert rx["status"] == "approved" and rx["items"][0]["product"].startswith("Thiamethoxam")
     assert a.farmer("TA-F002")["scenario"]["title"]
 
 
@@ -339,6 +341,103 @@ def test_a_browser_that_leaves_before_the_answer_is_not_an_error():
     assert h.close_connection is True
 
 
+def test_mock_trust_ai_displays_and_acts_on_connect_cases(tmp_path):
+    """Case State & Actions moved to Mock Trust AI: fetch farmer cases and resolve/close S12 -> S13 -> S14."""
+    import threading
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+    import server as mock_server
+    from weathercall.adapters.trust_ai_http import to_context
+    from weathercall.server import make_handler as connect_handler
+    from weathercall.service import DashboardService
+    from weathercall.visits import VisitCalls
+
+    class EscDial:
+        mode, live = "mock", False
+
+        def place(self, phone, language_name, variables):
+            from weathercall.contracts import AttemptStatus, ProviderCallResult
+            return ProviderCallResult(AttemptStatus.ANSWERED, provider_call_id="ATT-MOCK-1", duration_s=12)
+
+        def outputs(self, cid):
+            return {
+                "acknowledged": "no",
+                "farmer_issue": "Can I mix Neem oil with Mancozeb?",
+                "callback_time": "",
+                "call_summary": "Farmer asked about tank mixing.",
+                "transcript": [],
+            }
+
+    service = DashboardService(str(tmp_path / "connect.db"), env={"GATE0_TELEPHONY": "mock"})
+    connect_srv = ThreadingHTTPServer(("127.0.0.1", 0), None)
+    cport = connect_srv.server_address[1]
+    mock_env = {
+        "CONNECT_EVENTS_URL": f"http://127.0.0.1:{cport}/api/trust-ai/events",
+        "CONNECT_BASE_URL": f"http://127.0.0.1:{cport}",
+        "TRUST_AI_WEBHOOK_SECRET": "s3",
+        "TRUST_AI_TOKEN": "tok",
+    }
+    a = MockTrustAI(db_target=tmp_path / "connect.db", state_path=tmp_path / "state.json", env=mock_env, background=False)
+
+    class TrustAI:
+        def context(self, fid):
+            return to_context(a.context(fid))
+
+        def post_outcome(self, outcome):
+            a.record_outcome(outcome)
+
+    visits = VisitCalls(service, env={"TRUST_AI_WEBHOOK_SECRET": "s3", "GATE0_VISIT_CALL_DELAY_HOURS": "0"}, dialler=EscDial(), trust_ai=TrustAI(), background=False)
+    connect_srv.RequestHandlerClass = connect_handler(service, {"*"}, token="DASH", require_auth=True, visits=visits)
+    threading.Thread(target=connect_srv.serve_forever, daemon=True).start()
+
+    mock_srv = ThreadingHTTPServer(("127.0.0.1", 0), mock_server.make_handler(a))
+    threading.Thread(target=mock_srv.serve_forever, daemon=True).start()
+    mbase = f"http://127.0.0.1:{mock_srv.server_address[1]}"
+
+    def mreq(method, path, payload=None):
+        data = json.dumps(payload).encode() if payload is not None else None
+        req = urllib.request.Request(mbase + path, data=data, method=method, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read().decode())
+
+    try:
+        a.complete_visit("TA-F003", "Vikram Kulkarni", "Leaf spot check")
+        res = mreq("GET", "/api/farmers/TA-F003/cases")
+        assert res["available"] is True and len(res["cases"]) >= 1
+        c = res["cases"][0]
+        cid = c["case_id"]
+        assert c["call_state"] == "S12"
+        assert c["assigned_owner"] == "Vikram Kulkarni"
+
+        assigned = mreq("POST", "/api/connect/farmers/TA-F003/assign", {
+            "owner": "Basavaraj K",
+            "reason": "Single farmer-level assignment",
+        })
+        assert assigned["owner"] == "Basavaraj K" and assigned["updated_count"] >= 1
+        reassigned = mreq("POST", "/api/connect/farmers/TA-F003/assign", {
+            "owner": "Vikram Kulkarni",
+            "reason": "Assign back for resolution",
+        })
+        assert reassigned["owner"] == "Vikram Kulkarni"
+
+        assert res["default_owner"] == "Vikram Kulkarni"
+        resolved = mreq("POST", f"/api/connect/cases/{cid}/resolve", {
+            "resolution_note": "Advised farmer separately.",
+            "expected_version": next(x["version"] for x in reassigned["cases"] if x["case_id"] == cid),
+        })
+        assert resolved["call_state"] == "S13"
+
+        closed = mreq("POST", f"/api/connect/cases/{cid}/close", {
+            "verified": True,
+            "verification_note": "Confirmed complete.",
+            "expected_version": resolved["version"],
+        })
+        assert closed["call_state"] == "S14"
+    finally:
+        mock_srv.shutdown()
+        connect_srv.shutdown()
+
+
 # ---- ACK-118: the FPO -------------------------------------------------------------------------------------------------
 def test_approving_tells_the_fpo_and_sends_the_advisory_once(tmp_path):
     op = Opener()
@@ -379,6 +478,8 @@ def test_the_dashboard_script_parses(tmp_path):
         pytest.skip("node is not installed")
     html = (BACKEND_T.parent / "frontend" / "public" / "mock-trust-ai.html").read_text(encoding="utf-8")
     js = tmp_path / "page.js"
-    js.write_text(html[html.index("<script>") + 8:html.rindex("</script>")], encoding="utf-8")
+    start = html.index("<script>") + 8
+    end = html.index("</script>", start)
+    js.write_text(html[start:end], encoding="utf-8")
     r = subprocess.run([node, "--check", str(js)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr[:500]

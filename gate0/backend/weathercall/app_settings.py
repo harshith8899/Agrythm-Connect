@@ -29,18 +29,42 @@ HOURS = {"visit_hours": ("Visit and advisory call hours", "06:00", "21:00"),
          "weather_hours": ("Weather call hours", "05:00", "22:00"),
          "soil_hours": ("Soil test message hours", "06:00", "22:00")}
 LABELS = {**{k: v[0] for k, v in HOURS.items()}, "weather_time": "Daily weather call time", "attempts": "Tries per call",
-          "retry_gaps": "Wait between tries", "weather_calls": "Weather calls", "weather_messages": "Weather messages",
+          "retry_gaps": "Wait between tries", "call_mode": "Call timing mode",
+          "visit_delay_min": "Visit call delay", "advisory_delay_min": "Advisory FPO wait",
+          "spray_delay_min": "After-spray check delay", "fpo_followup_min": "FPO delivery follow-up delay",
+          "fpo_retry_min": "FPO delivery retry delay", "fast_retries_3m": "3-minute retry gaps (testing)",
+          "weather_calls": "Weather calls", "weather_messages": "Weather messages",
           "visit_calls": "Visit calls", "visit_messages": "Visit messages", "advisory_calls": "Advisory calls",
           "advisory_messages": "Advisory messages",
           "message_channel": "Messages to farmers", "notify_on": "Escalation emails", "notify_level": "Escalations to email",
           "contacts": "People told about escalations"}
 CHANNELS = ("whatsapp_email", "whatsapp", "email")
+CALL_MODES = ("testing", "immediate", "production")
+MODE_PRESETS = {
+    "testing": {
+        "visit_delay_min": 3, "advisory_delay_min": 3, "spray_delay_min": 3,
+        "fpo_followup_min": 3, "fpo_retry_min": 3, "fast_retries_3m": True,
+    },
+    "immediate": {
+        "visit_delay_min": 0, "advisory_delay_min": 0, "spray_delay_min": 0,
+        "fpo_followup_min": 0, "fpo_retry_min": 0, "fast_retries_3m": False,
+    },
+    "production": {
+        "visit_hours": ["08:00", "20:00"], "visit_delay_min": 240, "advisory_delay_min": 720,
+        "spray_delay_min": -1, "fpo_followup_min": 720, "fpo_retry_min": 360,
+        "attempts": 3, "retry_gaps": [30, 60], "fast_retries_3m": False,
+    },
+}
 SWITCHES = ("weather_calls", "weather_messages", "visit_calls", "visit_messages", "advisory_calls", "advisory_messages")
+DELAYS = ("visit_delay_min", "advisory_delay_min", "spray_delay_min")
+BILL_DELAYS = ("fpo_followup_min", "fpo_retry_min")
 TRUST_AI = ("visits", "advisory")
 LEVELS = ("farmer", "all")                  # farmer: the farmer needs a person; all: also calls that failed technically
 GETS = ("own", "all", "backup")             # own: their own farmers; backup: only when nobody else is told
 MAX_CONTACTS, MAX_TRIES = 20, 3
 MIN_GAP, MAX_GAP = 10, 240                  # minutes between two tries
+MIN_DELAY_MIN, MAX_DELAY_MIN = 0, 1440      # 0 (immediate) to 24 hours, for visit ack / advisory FPO wait
+MIN_SPRAY_MIN = -1                          # -1 = next morning at visit_hours start (production GR-11)
 ALERTS = ("advisory_not_understood", "incoming_escalation", "visit_farmer_issue")   # escalations that are only an alert
 _EMAIL = re.compile(r"[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[A-Za-z]{2,}")
 _TECHNICAL = re.compile(r"fail|error|interrupted|dropped|unavailable|uncallable|missing|not found|fallback", re.I)
@@ -59,13 +83,18 @@ def _who(name: str) -> str:
 
 
 class AppSettings:
+    # Testing and Immediate modes skip the calling hours: only the local demo turns them on (run_demo.py). The live server
+    # calls real farmers, so there it is always Production, with the hours and waits saved here (user, 13 Dec 2026).
+    allow_test_modes = False
+
     def __init__(self, service, background: bool = True):
         self.service, self.background = service, background
-        self.visits = self.pre = None
+        self.visits = self.pre = self.bills = None
         self._saving, self._sending = threading.Lock(), threading.Lock()
         self.defaults = {
             "weather_hours": _hours(service.call_from, service.call_to), "weather_time": service.daily_time.strftime("%H:%M"),
             "attempts": min(3, max(1, service.settings.max_attempts)), "retry_gaps": list(service.retry_gaps),
+            "call_mode": "production", "fpo_followup_min": 720, "fpo_retry_min": 360,
             "message_channel": "whatsapp_email", "weather_calls": True, "weather_messages": True, "notify_on": False, "notify_level": "farmer", "contacts": []}
         with service.lock:
             service.db.executescript(SCHEMA)
@@ -77,12 +106,48 @@ class AppSettings:
     # -- the services the settings work on -----------------------------------------------------------------------------
     def bind_visits(self, visits) -> None:
         self.visits = visits
-        self.defaults.update(visit_hours=_hours(visits.plan_from, visits.plan_to), **{f"{k}_{x}": True for k in ("visit", "advisory") for x in ("calls", "messages")})
+        visit_delay = max(MIN_DELAY_MIN, min(MAX_DELAY_MIN, round(visits.call_delay.total_seconds() / 60)))
+        fw = str(getattr(visits, "fpo_wait", "12") or "").strip().lower()
+        if fw in ("0", "off", "no", ""):
+            adv_delay = 0
+        elif fw == "morning":
+            adv_delay = 720
+        else:
+            try:
+                adv_delay = max(MIN_DELAY_MIN, min(MAX_DELAY_MIN, round(float(fw) * 60)))
+            except ValueError:
+                adv_delay = 720
+        sd = getattr(visits, "spray_delay", None)
+        spray_min = -1 if sd is None else max(0, min(MAX_DELAY_MIN, round(sd.total_seconds() / 60)))
+        fast_3m = getattr(visits, "env_retry_gaps", None) == (3, 3)
+        if visit_delay == 3 and adv_delay == 3 and spray_min == 3:
+            mode = "testing"
+        elif visit_delay == 0 and adv_delay == 0 and spray_min == 0:
+            mode = "immediate"
+        else:
+            mode = "production"
+        if not self.allow_test_modes:
+            mode, fast_3m = "production", False
+        self.defaults.update(
+            call_mode=mode,
+            visit_hours=_hours(visits.plan_from, visits.plan_to),
+            visit_delay_min=visit_delay,
+            advisory_delay_min=adv_delay,
+            spray_delay_min=spray_min,
+            fast_retries_3m=fast_3m,
+            **{f"{k}_{x}": True for k in ("visit", "advisory") for x in ("calls", "messages")},
+        )
         self._apply()
 
     def bind_pre(self, pre) -> None:
         self.pre = pre
         self.defaults["soil_hours"] = _hours(pre.open, pre.close)
+        self._apply()
+
+    def bind_bills(self, bills) -> None:
+        self.bills = bills
+        self.defaults["fpo_followup_min"] = max(MIN_DELAY_MIN, min(MAX_DELAY_MIN, int(getattr(bills, "followup_delay_min", 720))))
+        self.defaults["fpo_retry_min"] = max(MIN_DELAY_MIN, min(MAX_DELAY_MIN, int(getattr(bills, "followup_retry_min", 360))))
         self._apply()
 
     # -- reading and saving --------------------------------------------------------------------------------------------
@@ -126,9 +191,25 @@ class AppSettings:
                     isinstance(x, bool) or not isinstance(x, int) or not MIN_GAP <= x <= MAX_GAP for x in v):
                 raise ValueError(f"{label}: from {MIN_GAP} to {MAX_GAP} minutes")
             return v
-        if name in SWITCHES or name == "notify_on":
+        if name == "spray_delay_min":
+            if isinstance(v, bool) or not isinstance(v, int) or not MIN_SPRAY_MIN <= v <= MAX_DELAY_MIN:
+                raise ValueError(f"{label}: -1 (next morning) or {MIN_DELAY_MIN} to {MAX_DELAY_MIN} minutes")
+            return v
+        if name in ("visit_delay_min", "advisory_delay_min", *BILL_DELAYS):
+            if isinstance(v, bool) or not isinstance(v, int) or not MIN_DELAY_MIN <= v <= MAX_DELAY_MIN:
+                raise ValueError(f"{label}: from {MIN_DELAY_MIN} to {MAX_DELAY_MIN} minutes")
+            return v
+        if name in (*SWITCHES, "notify_on", "fast_retries_3m"):
             if not isinstance(v, bool):
                 raise ValueError(f"{label}: on or off")
+            if name == "fast_retries_3m" and v and not self.allow_test_modes:
+                raise ValueError(f"{label}: only in the local demo")
+            return v
+        if name == "call_mode":
+            if v not in CALL_MODES:
+                raise ValueError(f"{label}: choose testing, immediate, or production")
+            if v != "production" and not self.allow_test_modes:
+                raise ValueError(f"{label}: Testing and Immediate are only for the local demo; the live server uses Production")
             return v
         if name in ("message_channel", "notify_level"):
             if v not in (CHANNELS if name == "message_channel" else LEVELS):
@@ -162,7 +243,13 @@ class AppSettings:
             old = self.values()
             if any(name not in old for name in changes):
                 raise ValueError("unknown setting")
-            clean = {name: self._clean(name, v) for name, v in changes.items()}
+            expanded = dict(changes)
+            if "call_mode" in expanded:
+                cm = self._clean("call_mode", expanded["call_mode"])
+                for k, pv in MODE_PRESETS[cm].items():
+                    if k in old and k not in expanded:
+                        expanded[k] = list(pv) if isinstance(pv, list) else pv
+            clean = {name: self._clean(name, v) for name, v in expanded.items()}
             new = {**old, **clean}
             if not _clock(new["weather_hours"][0]) <= _clock(new["weather_time"]) <= _clock(new["weather_hours"][1]):
                 raise ValueError("The daily weather call time must be inside the weather call hours")
@@ -195,6 +282,12 @@ class AppSettings:
             return " to ".join(v)
         if name == "retry_gaps":
             return f"{v[0]} then {v[1]} minutes"
+        if name == "spray_delay_min":
+            return "next morning" if v < 0 else ("immediate (0 min)" if v == 0 else f"{v} min")
+        if name in ("visit_delay_min", "advisory_delay_min", *BILL_DELAYS):
+            return "immediate (0 min)" if v == 0 else f"{v} min"
+        if name == "call_mode":
+            return {"testing": "Testing (3 min flow)", "immediate": "Immediate flow", "production": "Production (original flow)"}.get(v, str(v))
         if isinstance(v, bool):
             return "on" if v else "off"
         return {"whatsapp_email": "WhatsApp, then email", "whatsapp": "WhatsApp only", "email": "Email only",
@@ -213,24 +306,49 @@ class AppSettings:
         s.daily_time = _clock(v["weather_time"])
         if s._get_setting("cfg:attempts"):                  # else whatever GATE0_MAX_ATTEMPTS says
             s.settings = replace(s.settings, max_attempts=v["attempts"])
-        s.retry_gaps, s.message_channel = tuple(v["retry_gaps"]), v["message_channel"]
+        fast = bool(v.get("fast_retries_3m")) and self.allow_test_modes
+        s.retry_gaps = (3, 3) if fast else tuple(v["retry_gaps"])
+        s.message_channel = v["message_channel"]
         s.weather_calls, s.weather_messages = v["weather_calls"], v["weather_messages"]
         if self.visits is not None:
             c = self.visits
             c.plan_from, c.plan_to = (_clock(x) for x in v["visit_hours"])
-            c.retry_gaps, c.max_attempts = s.retry_gaps, s.settings.max_attempts
+            c.bypass_window = self.allow_test_modes and v.get("call_mode") in ("testing", "immediate")
+            if s._get_setting("cfg:visit_delay_min") is not None:
+                c.call_delay = timedelta(minutes=v["visit_delay_min"])
+            if s._get_setting("cfg:advisory_delay_min") is not None:
+                c.fpo_delay = timedelta(minutes=v["advisory_delay_min"])
+            if s._get_setting("cfg:spray_delay_min") is not None:
+                c.spray_delay = None if v["spray_delay_min"] < 0 else timedelta(minutes=v["spray_delay_min"])
+            if fast:
+                c.retry_gaps = (3, 3)
+                c.failure_retry_gaps = (3,)
+            else:
+                from .visits import FAILURE_RETRY_GAPS_MIN
+                c.retry_gaps = tuple(v["retry_gaps"])
+                c.failure_retry_gaps = FAILURE_RETRY_GAPS_MIN
+            c.max_attempts = s.settings.max_attempts
             c.calls_off = {k for k in TRUST_AI if not v[k.rstrip("s") + "_calls"]}
             c.messages_off = {k for k in TRUST_AI if not v[k.rstrip("s") + "_messages"]}
+        if self.bills is not None and (
+            s._get_setting("cfg:fpo_followup_min") is not None or s._get_setting("cfg:fpo_retry_min") is not None
+        ):
+            self.bills.followup_delay_min = v["fpo_followup_min"]
+            self.bills.followup_retry_min = v["fpo_retry_min"]
         if self.pre is not None:
             self.pre.open, self.pre.close = (_clock(x) for x in v["soil_hours"])
 
     def _after(self, changed: list[str], new: dict) -> None:
         """Calls and messages already waiting follow the new hours; a call type that is resumed goes on."""
         if self.visits is not None:
-            if "visit_hours" in changed:
+            if "visit_hours" in changed or "call_mode" in changed:
                 self.visits.fit_waiting()
+            if any(k in changed for k in DELAYS) or "call_mode" in changed:
+                self.visits.reschedule_delays()
             if any(n in changed and new[n] for n in SWITCHES[2:]):        # a call or message switched on again
                 self.visits.resume_paused()
+        if self.bills is not None and any(k in changed for k in BILL_DELAYS):
+            self.bills.set_followup_delays(new["fpo_followup_min"], new["fpo_retry_min"])
         if self.pre is not None and "soil_hours" in changed:
             self.pre.fit_waiting()
 
@@ -251,10 +369,10 @@ class AppSettings:
         except Exception:
             people = []
         return {"values": v, "defaults": self.defaults, "can_edit": can_edit, "people": people, "history": self.history(),
-                "limits": {**{k: list(h[1:]) for k, h in HOURS.items()}, "gap": [MIN_GAP, MAX_GAP]},
+                "limits": {**{k: list(h[1:]) for k, h in HOURS.items()}, "gap": [MIN_GAP, MAX_GAP], "delay": [MIN_DELAY_MIN, MAX_DELAY_MIN], "spray_delay": [MIN_SPRAY_MIN, MAX_DELAY_MIN]},
                 "email_ready": bool(getattr(s.mailer, "live", False)), "email_test_mode": bool(s.mail_test_to),
                 "whatsapp_ready": bool(getattr(s.whatsapp, "live", False)), "soil_ready": bool(self.pre and self.pre.sender),
-                "notices": self._notices()}
+                "notices": self._notices(), "test_modes": self.allow_test_modes}
 
     def _notices(self) -> dict:
         with self.service.lock:

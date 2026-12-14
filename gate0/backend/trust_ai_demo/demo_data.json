@@ -3,32 +3,32 @@
   "farmers": [
     {
       "farmer_id": "TA-F001",
-      "name": "Ravi Kumar Patil",
+      "name": "Prakash Gowda",
       "language": "kn",
       "consent": true,
       "active": true,
       "location": {
         "state": "Karnataka",
-        "district": "Bidar",
-        "taluk": "Bhalki",
-        "village": "Halbarga",
-        "survey_no": "50"
+        "district": "Haveri",
+        "taluk": "Byadgi",
+        "village": "Kaginele",
+        "survey_no": "118"
       },
       "land_record": {
         "source": "Government land record (demo)",
-        "owner_name": "Ravi Kumar Patil",
-        "survey_no": "50",
-        "hissa_no": "2",
-        "recorded_area_acres": 2.5
+        "owner_name": "Prakash Gowda",
+        "survey_no": "118",
+        "hissa_no": "3",
+        "recorded_area_acres": 3.0
       },
       "farm": {
         "plot_id": "TA-P001",
-        "area_acres": 2.5,
-        "cultivated_acres": 2.0,
-        "land_type": "Irrigated upland",
-        "soil_type": "Red loam",
-        "lat": 18.0412,
-        "lon": 77.2063
+        "area_acres": 3.0,
+        "cultivated_acres": 2.5,
+        "land_type": "Irrigated red upland",
+        "soil_type": "Red sandy loam",
+        "lat": 14.6778,
+        "lon": 75.4872
       },
       "weather_setup": {
         "source": "Open-Meteo",
@@ -39,216 +39,106 @@
       "crop_cycle": {
         "cycle_id": "TA-C001",
         "season": "Kharif 2026",
-        "crop": "Ginger",
-        "variety": "Mahima",
-        "establishment_method": "Rhizome planting",
-        "planned_planting_date": "2026-05-20",
-        "actual_planting_date": "2026-05-24",
-        "stage": "Rhizome development"
+        "crop": "Chilli",
+        "variety": "Byadgi Kaddi",
+        "establishment_method": "Raised-bed transplanting",
+        "planned_planting_date": "2026-06-10",
+        "actual_planting_date": "2026-06-15",
+        "stage": "Flowering and fruit set"
       },
       "basal_inputs": [
         {
-          "input": "Farmyard manure (FYM)",
-          "quantity": 5,
-          "unit": "tonnes/acre",
-          "applied_on": "2026-05-18"
+          "input": "Neem cake",
+          "quantity": 100,
+          "unit": "kg/acre",
+          "applied_on": "2026-06-12"
         },
         {
-          "input": "DAP",
+          "input": "19:19:19 NPK complex",
+          "quantity": 40,
+          "unit": "kg/acre",
+          "applied_on": "2026-06-14"
+        },
+        {
+          "input": "Single Super Phosphate (SSP)",
           "quantity": 50,
           "unit": "kg/acre",
-          "applied_on": "2026-05-23"
-        },
-        {
-          "input": "Potash (MOP)",
-          "quantity": 25,
-          "unit": "kg/acre",
-          "applied_on": "2026-05-23"
+          "applied_on": "2026-06-14"
         }
       ],
       "seed_treatment": {
         "done": true,
-        "details": "Seed rhizomes treated before planting (demo record)",
-        "treated_on": "2026-05-23"
+        "details": "Seedlings dipped in Pseudomonas fluorescens solution before transplanting",
+        "treated_on": "2026-06-15"
       },
       "sprays": [
         {
-          "date": "2026-08-14",
-          "target": "Leaf spot",
-          "product": "Demo fungicide A",
-          "note": "One spray on the whole plot"
+          "date": "2026-08-22",
+          "target": "Thrips and mites",
+          "product": "Neem oil 1500 ppm",
+          "note": "Preventive foliar spray along borders"
         }
       ],
       "irrigation": {
         "source": "Borewell",
         "method": "Drip",
-        "notes": "About every 4 to 5 days in dry spells"
+        "notes": "45 minutes every 3 days through inline drip laterals"
       },
       "team": {
-        "agronomist": "Chetan Dabke",
-        "fpo_operator": "Hanumanth"
+        "agronomist": "Kavya Hegde",
+        "fpo_operator": "Basavaraj K"
       },
       "scenario": {
-        "title": "Leaf spot starting in ginger",
-        "observation": "Small brown spots with yellow edges on lower leaves of about 10% of plants, mostly near the drain. Rhizomes healthy. Soil moist."
+        "title": "Anthracnose and fruit rot symptoms in Byadgi chilli",
+        "observation": "Sunken dark lesions noticed on early green pods in about 12% of plants after humid evenings. Canopy healthy overall."
       },
       "prescription": {
         "prescription_id": "RX-001",
         "items": [
           {
-            "product": "Mancozeb 75% WP",
-            "dose": "2.5 grams per litre of water",
-            "method": "Spray on the leaves, covering both sides",
-            "timing": "Within 2 days, in the morning or evening"
-          },
-          {
-            "product": "Repeat spray",
-            "dose": "same dose",
-            "method": "Spray on the leaves",
-            "timing": "15 days after the first spray, only if new spots appear"
+            "product": "Azoxystrobin 23% SC",
+            "dose": "200 ml per acre in 200 litres of water",
+            "purchase_quantity": 250,
+            "purchase_unit": "ml",
+            "method": "Spray thoroughly on foliage and pods",
+            "timing": "Within 2 days, late afternoon"
           }
         ],
-        "notes": "Clear the drain so water does not stand near the plants.",
+        "notes": "Pick out visibly rotted pods before spraying and avoid overhead watering for 48 hours.",
         "status": "approved",
-        "approved_by": "Chetan Dabke",
-        "approved_on": "2026-12-03",
-        "source": "Demo prescription (made up for testing calls, not agronomic advice)"
+        "approved_by": "Kavya Hegde",
+        "approved_on": "2026-12-08"
       },
       "call_scenario": "completed"
     },
     {
       "farmer_id": "TA-F002",
-      "name": "Shankrappa Gowda",
+      "name": "Anitha Deshmukh",
       "language": "hi",
       "consent": true,
       "active": true,
       "location": {
         "state": "Karnataka",
-        "district": "Bidar",
-        "taluk": "Humnabad",
-        "village": "Ghatboral",
-        "survey_no": "118"
+        "district": "Belagavi",
+        "taluk": "Bailhongal",
+        "village": "Kittur",
+        "survey_no": "74"
       },
       "land_record": {
         "source": "Government land record (demo)",
-        "owner_name": "Shankrappa Gowda",
-        "survey_no": "118",
+        "owner_name": "Anitha Deshmukh",
+        "survey_no": "74",
         "hissa_no": "1",
         "recorded_area_acres": 4.0
       },
       "farm": {
         "plot_id": "TA-P002",
         "area_acres": 4.0,
-        "cultivated_acres": 3.0,
-        "land_type": "Rainfed with protective irrigation",
-        "soil_type": "Black clay",
-        "lat": 17.7703,
-        "lon": 77.1305
-      },
-      "weather_setup": {
-        "source": "Open-Meteo",
-        "model": "best_match",
-        "radius_km": 2,
-        "weather_station": {
-          "name": "Farm station (demo)",
-          "id": "WS-DEMO-02"
-        }
-      },
-      "crop_cycle": {
-        "cycle_id": "TA-C002",
-        "season": "Kharif 2026",
-        "crop": "Ginger",
-        "variety": "Varada",
-        "establishment_method": "Rhizome planting",
-        "planned_planting_date": "2026-05-28",
-        "actual_planting_date": "2026-06-02",
-        "stage": "Tillering"
-      },
-      "basal_inputs": [
-        {
-          "input": "Farmyard manure (FYM)",
-          "quantity": 4,
-          "unit": "tonnes/acre",
-          "applied_on": "2026-05-26"
-        },
-        {
-          "input": "Urea",
-          "quantity": 20,
-          "unit": "kg/acre",
-          "applied_on": "2026-06-01"
-        }
-      ],
-      "seed_treatment": {
-        "done": false,
-        "details": "",
-        "treated_on": ""
-      },
-      "sprays": [],
-      "irrigation": {
-        "source": "Open well",
-        "method": "Furrow",
-        "notes": "Only when rain fails"
-      },
-      "team": {
-        "agronomist": "Chetan Dabke",
-        "fpo_operator": "Hanumanth"
-      },
-      "scenario": {
-        "title": "Rhizome rot risk after heavy rain",
-        "observation": "Water stood in two low patches after rain. A few plants yellowing from the lower leaves; one clump soft at the base."
-      },
-      "prescription": {
-        "prescription_id": "RX-002",
-        "items": [
-          {
-            "product": "Metalaxyl 8% + Mancozeb 64% WP",
-            "dose": "2.5 grams per litre of water",
-            "method": "Pour at the base of each plant in the affected patches",
-            "timing": "Within 2 days"
-          },
-          {
-            "product": "Remove affected clumps",
-            "dose": "-",
-            "method": "Pull out soft clumps and keep them away from the field",
-            "timing": "Before the drench"
-          }
-        ],
-        "notes": "Open a small channel so rain water drains out of the low patches.",
-        "status": "approved",
-        "approved_by": "Chetan Dabke",
-        "approved_on": "2026-12-03",
-        "source": "Demo prescription (made up for testing calls, not agronomic advice)"
-      },
-      "call_scenario": "no_answer"
-    },
-    {
-      "farmer_id": "TA-F003",
-      "name": "Lakshmi Devi",
-      "language": "te",
-      "consent": true,
-      "active": true,
-      "location": {
-        "state": "Karnataka",
-        "district": "Bidar",
-        "taluk": "Aurad",
-        "village": "Santhpur",
-        "survey_no": "27"
-      },
-      "land_record": {
-        "source": "Government land record (demo)",
-        "owner_name": "Lakshmi Devi",
-        "survey_no": "27",
-        "hissa_no": "3",
-        "recorded_area_acres": 1.5
-      },
-      "farm": {
-        "plot_id": "TA-P003",
-        "area_acres": 1.5,
-        "cultivated_acres": 1.5,
-        "land_type": "Irrigated lowland",
-        "soil_type": "Clay loam",
-        "lat": 18.2569,
-        "lon": 77.3975
+        "cultivated_acres": 3.5,
+        "land_type": "Medium black rainfed plot",
+        "soil_type": "Black cotton soil",
+        "lat": 15.6019,
+        "lon": 74.7911
       },
       "weather_setup": {
         "source": "Open-Meteo",
@@ -257,88 +147,196 @@
         "weather_station": null
       },
       "crop_cycle": {
+        "cycle_id": "TA-C002",
+        "season": "Kharif 2026",
+        "crop": "Soybean",
+        "variety": "JS-335",
+        "establishment_method": "Tractor seed-drill sowing",
+        "planned_planting_date": "2026-06-24",
+        "actual_planting_date": "2026-06-28",
+        "stage": "Pod elongation"
+      },
+      "basal_inputs": [
+        {
+          "input": "Compost",
+          "quantity": 3,
+          "unit": "tonnes/acre",
+          "applied_on": "2026-06-20"
+        },
+        {
+          "input": "DAP",
+          "quantity": 45,
+          "unit": "kg/acre",
+          "applied_on": "2026-06-28"
+        },
+        {
+          "input": "Sulphur bentonite",
+          "quantity": 10,
+          "unit": "kg/acre",
+          "applied_on": "2026-06-28"
+        }
+      ],
+      "seed_treatment": {
+        "done": true,
+        "details": "Rhizobium and PSB slurry coated on seed day of sowing",
+        "treated_on": "2026-06-28"
+      },
+      "sprays": [
+        {
+          "date": "2026-08-18",
+          "target": "Defoliators",
+          "product": "Chlorpyrifos 20% EC",
+          "note": "Spot spray along eastern bund"
+        }
+      ],
+      "irrigation": {
+        "source": "Farm pond",
+        "method": "Furrow",
+        "notes": "One protective irrigation during dry spell"
+      },
+      "team": {
+        "agronomist": "Vikram Kulkarni",
+        "fpo_operator": "Basavaraj K"
+      },
+      "scenario": {
+        "title": "Girdle beetle and whitefly pressure in soybean",
+        "observation": "Two parallel rings noticed on upper stems in scattered patches; scattered whiteflies under upper canopy leaves."
+      },
+      "prescription": {
+        "prescription_id": "RX-002",
+        "items": [
+          {
+            "product": "Thiamethoxam 12.6% + Lambda-cyhalothrin 9.5% ZC",
+            "dose": "80 ml per acre in 200 litres of water",
+            "method": "Uniform foliar spray",
+            "timing": "Within 48 hours on clear morning"
+          },
+          {
+            "product": "Potassium Schoenite",
+            "dose": "2 kg per acre in foliar spray",
+            "method": "Separate nutrient spray after 4 days",
+            "timing": "4 days after insecticide spray"
+          }
+        ],
+        "notes": "Pull and destroy girdled stems outside the plot boundary.",
+        "status": "approved",
+        "approved_by": "Vikram Kulkarni",
+        "approved_on": "2026-12-08"
+      },
+      "call_scenario": "no_answer"
+    },
+    {
+      "farmer_id": "TA-F003",
+      "name": "Venkat Rao Naidu",
+      "language": "te",
+      "consent": true,
+      "active": true,
+      "location": {
+        "state": "Karnataka",
+        "district": "Ballari",
+        "taluk": "Siruguppa",
+        "village": "Tekkalakote",
+        "survey_no": "209"
+      },
+      "land_record": {
+        "source": "Government land record (demo)",
+        "owner_name": "Venkat Rao Naidu",
+        "survey_no": "209",
+        "hissa_no": "4",
+        "recorded_area_acres": 5.0
+      },
+      "farm": {
+        "plot_id": "TA-P003",
+        "area_acres": 5.0,
+        "cultivated_acres": 4.5,
+        "land_type": "Alluvial irrigated flat",
+        "soil_type": "Deep clay loam",
+        "lat": 15.6311,
+        "lon": 76.8794
+      },
+      "weather_setup": {
+        "source": "Open-Meteo",
+        "model": "best_match",
+        "radius_km": 2,
+        "weather_station": {
+          "id": "WS-BLR-03",
+          "name": "Tekkalakote FPO Weather Station"
+        }
+      },
+      "crop_cycle": {
         "cycle_id": "TA-C003",
         "season": "Kharif 2026",
-        "crop": "Rice (paddy)",
-        "variety": "BPT 5204 (Sona Masuri)",
-        "establishment_method": "Transplanting",
-        "planned_planting_date": "2026-07-05",
-        "actual_planting_date": "2026-07-09",
-        "stage": "Panicle initiation"
+        "crop": "Groundnut",
+        "variety": "Kadiri-6",
+        "establishment_method": "Bullock-drawn seed drill",
+        "planned_planting_date": "2026-07-01",
+        "actual_planting_date": "2026-07-05",
+        "stage": "Pegging and pod filling"
       },
       "basal_inputs": [
         {
           "input": "DAP",
           "quantity": 40,
           "unit": "kg/acre",
-          "applied_on": "2026-07-08"
-        },
-        {
-          "input": "Urea",
-          "quantity": 25,
-          "unit": "kg/acre",
-          "applied_on": "2026-07-08"
+          "applied_on": "2026-07-04"
         },
         {
           "input": "Potash (MOP)",
           "quantity": 20,
           "unit": "kg/acre",
-          "applied_on": "2026-07-08"
+          "applied_on": "2026-07-04"
         }
       ],
       "seed_treatment": {
         "done": true,
-        "details": "Seed soaked and treated before nursery sowing (demo record)",
-        "treated_on": "2026-06-10"
+        "details": "Kernels treated with Trichoderma viride 4 g/kg before sowing",
+        "treated_on": "2026-07-05"
       },
       "sprays": [
         {
-          "date": "2026-08-20",
-          "target": "Stem borer",
-          "product": "Demo insecticide B",
-          "note": "Spot treatment on the east side"
-        },
-        {
-          "date": "2026-09-12",
-          "target": "Blast",
-          "product": "Demo fungicide C",
-          "note": "Whole plot"
+          "date": "2026-09-02",
+          "target": "Leaf miner",
+          "product": "Quinalphos 25% EC",
+          "note": "Whole plot foliar spray"
         }
       ],
       "irrigation": {
-        "source": "Canal",
-        "method": "Flood",
-        "notes": "Standing water kept 2 to 5 cm"
+        "source": "Tungabhadra canal",
+        "method": "Sprinkler",
+        "notes": "Light sprinkler turns every 7 days during pod filling"
       },
       "team": {
-        "agronomist": "Chetan Dabke",
-        "fpo_operator": "Hanumanth"
+        "agronomist": "Vikram Kulkarni",
+        "fpo_operator": ""
       },
       "scenario": {
-        "title": "Stem borer in transplanted rice",
-        "observation": "Dead hearts in about 5% of hills; egg masses seen on leaf tips. Crop at active tillering."
+        "title": "Tikka leaf spot and pegging nutrition in groundnut",
+        "observation": "Circular dark brown spots with yellow halo on lower leaflets; soil moisture good during pegging stage."
       },
       "prescription": {
         "prescription_id": "RX-003",
         "items": [
           {
-            "product": "Chlorantraniliprole 18.5% SC",
-            "dose": "60 ml per acre in 200 litres of water",
-            "method": "Spray on the crop",
+            "product": "Hexaconazole 5% EC",
+            "dose": "300 ml per acre in 200 litres of water",
+            "purchase_quantity": 500,
+            "purchase_unit": "ml",
+            "method": "Spray evenly across foliage",
             "timing": "Within 3 days"
           },
           {
-            "product": "Urea top dressing",
-            "dose": "25 kg per acre",
-            "method": "Broadcast evenly",
-            "timing": "After the spray, when the field has a thin layer of water"
+            "product": "Gypsum",
+            "dose": "200 kg per acre near root zone",
+            "purchase_quantity": 200,
+            "purchase_unit": "kg",
+            "method": "Broadcast evenly along pegging rows",
+            "timing": "Before the next sprinkler irrigation"
           }
         ],
-        "notes": "Keep 2 to 3 cm of water in the field for a week.",
+        "notes": "No FPO linked yet; toggle FPO available in Advisory to share directly with FPO.",
         "status": "approved",
-        "approved_by": "Chetan Dabke",
-        "approved_on": "2026-12-03",
-        "source": "Demo prescription (made up for testing calls, not agronomic advice)"
+        "approved_by": "Vikram Kulkarni",
+        "approved_on": "2026-12-08"
       },
       "call_scenario": "farmer_issue"
     }

@@ -28,6 +28,7 @@ import {
   hasIndicScript,
   isTodayDateStr,
   isCallToday,
+  shortenDisposition,
   getAdminUser,
   getAdminRole,
   getCaseDetail,
@@ -46,6 +47,10 @@ import { CallDirectionBadge } from './CallDirectionBadge';
 import { WeatherVisualBadge } from './WeatherVisualBadge';
 
 const INDIC_FONTS = "'Noto Sans Kannada', 'Noto Sans Telugu', 'Noto Sans Devanagari', 'Nirmala UI', 'Mangal', Inter, system-ui, sans-serif";
+const localTodayIso = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
 
 const AttemptRowWithHover = ({ attempt, isCurrent, onSelect }) => {
   const [showTooltip, setShowTooltip] = useState(false);
@@ -78,6 +83,11 @@ const AttemptRowWithHover = ({ attempt, isCurrent, onSelect }) => {
               <span className="font-mono font-bold text-xs text-slate-900">
                 {attempt.call_id}
               </span>
+              {attempt.call_type && (
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white text-slate-700 border border-slate-200">
+                  {attempt.call_type}
+                </span>
+              )}
               <span className="text-[10px] text-slate-500 font-mono">
                 {attempt.created_at ? attempt.created_at.slice(0, 16).replace('T', ' ') : (attempt.call_date || '')}
               </span>
@@ -93,7 +103,9 @@ const AttemptRowWithHover = ({ attempt, isCurrent, onSelect }) => {
               {attempt.disposition && (
                 <>
                   <span className="shrink-0">•</span>
-                  <span className="text-slate-600 font-medium" title={attempt.disposition}>{attempt.disposition}</span>
+                  <span className="text-slate-600 font-medium max-w-[210px] truncate" title={attempt.disposition}>
+                    {shortenDisposition(attempt.disposition)}
+                  </span>
                 </>
               )}
               <span className="shrink-0">•</span>
@@ -160,6 +172,84 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
   const [callNote, setCallNote] = useState(null);
   const [transcriptMode, setTranscriptMode] = useState('original');       // 'original' or 'translated'
   const [translation, setTranslation] = useState({ key: '', turns: null, error: '' });   // the English of one call's turns
+  const [recording, setRecording] = useState({ key: '', loading: true, available: false, blobUrl: '', reason: '', error: '' });
+
+  // The English is asked from the server when "Translate to English" is chosen. The key names the call and its length, so
+  // another call, or new turns on this one, is never shown with an old answer.
+  const translationKey = `${call?.call_id || ''}:${call?.transcript?.length || 0}`;
+  React.useEffect(() => {
+    if (transcriptMode !== 'translated' || !call?.call_id) return undefined;
+    let stopped = false;
+    getCallTranslation(call.call_id)
+      .then((r) => { if (!stopped) setTranslation({ key: translationKey, turns: r?.turns || [], error: r?.error || '' }); })
+      .catch((err) => { if (!stopped) setTranslation({ key: translationKey, turns: null, error: err.message || 'Could not translate' }); });
+    return () => { stopped = true; };
+  }, [transcriptMode, call?.call_id, translationKey]);
+  const translated = translation.key === translationKey ? translation : null;
+  const translating = transcriptMode === 'translated' && !translated;
+
+  const recordingKey = `${call?.call_id || ''}:${call?.attempt_id || ''}`;
+  React.useEffect(() => {
+    if (!call?.call_id) return undefined;
+    let cancelled = false;
+    let createdUrl = '';
+    getCallRecording(call.call_id)
+      .then((res) => {
+        if (res.blobUrl) createdUrl = res.blobUrl;
+        if (cancelled) {
+          if (createdUrl) {
+            URL.revokeObjectURL(createdUrl);
+            createdUrl = '';
+          }
+          return;
+        }
+        setRecording({
+          key: recordingKey,
+          loading: false,
+          available: Boolean(res.available && res.blobUrl),
+          blobUrl: res.blobUrl || '',
+          reason: res.reason || '',
+          error: '',
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setRecording({
+            key: recordingKey,
+            loading: false,
+            available: false,
+            blobUrl: '',
+            reason: '',
+            error: err?.message || 'Could not load recording',
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [call?.call_id, recordingKey]);
+  const activeRecording = recording.key === recordingKey ? recording : { loading: true, available: false, blobUrl: '', reason: '', error: '' };
+
+
+  const rawTranscript = call.transcript_preview || call.transcript || '';
+
+  const formatDuration = (seconds) => {
+    const s = parseInt(seconds, 10);
+    if (isNaN(s) || s <= 0) return '0s';
+    const mins = Math.floor(s / 60);
+    const secs = s % 60;
+    if (mins > 0) return `${mins}m ${secs}s`;
+    return `${secs}s`;
+  };
+
+  const isToday = call.is_today ?? (isTodayDateStr(call.call_date) || isCallToday(call.call_date || call.created_at || call.call_timestamp));
+  const isPendingCallback = isToday && (call.status === 'Callback Scheduled' || call.callback_status === 'pending');
+  const isCallback = (isToday && (Boolean(call.scheduled_callback_time) || call.disposition === 'Callback Requested' || isPendingCallback)) || call.callback_status === 'pending';
+  const isPastMissedCb = !isToday && (call.status === 'Callback Scheduled' || call.callback_status === 'missed' || call.callback_status === 'pending');
+  const attempts = Array.isArray(call.attempts_log) ? call.attempts_log : [];
+
+  // a weather call's case: state, owner, fallback message, stop requests, history (as in main, user 13 Dec 2026)
   const [caseDetail, setCaseDetail] = useState(null);
   const [eligibleOwners, setEligibleOwners] = useState([]);
   const [assignOpen, setAssignOpen] = useState(false);
@@ -258,151 +348,94 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
       setActionBusy(false);
     }
   };
-  const [recording, setRecording] = useState({ key: '', loading: true, available: false, blobUrl: '', reason: '', error: '' });
 
-  // The English is asked from the server when "Translate to English" is chosen. The key names the call and its length, so
-  // another call, or new turns on this one, is never shown with an old answer.
-  const translationKey = `${call?.call_id || ''}:${call?.transcript?.length || 0}`;
-  React.useEffect(() => {
-    if (transcriptMode !== 'translated' || !call?.call_id) return undefined;
-    let stopped = false;
-    getCallTranslation(call.call_id)
-      .then((r) => { if (!stopped) setTranslation({ key: translationKey, turns: r?.turns || [], error: r?.error || '' }); })
-      .catch((err) => { if (!stopped) setTranslation({ key: translationKey, turns: null, error: err.message || 'Could not translate' }); });
-    return () => { stopped = true; };
-  }, [transcriptMode, call?.call_id, translationKey]);
-  const translated = translation.key === translationKey ? translation : null;
-  const translating = transcriptMode === 'translated' && !translated;
-
-  const recordingKey = `${call?.call_id || ''}:${call?.attempt_id || ''}`;
-  React.useEffect(() => {
-    if (!call?.call_id) return undefined;
-    let cancelled = false;
-    let createdUrl = '';
-    getCallRecording(call.call_id)
-      .then((res) => {
-        if (res.blobUrl) createdUrl = res.blobUrl;
-        if (cancelled) {
-          if (createdUrl) {
-            URL.revokeObjectURL(createdUrl);
-            createdUrl = '';
-          }
-          return;
-        }
-        setRecording({
-          key: recordingKey,
-          loading: false,
-          available: Boolean(res.available && res.blobUrl),
-          blobUrl: res.blobUrl || '',
-          reason: res.reason || '',
-          error: '',
-        });
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setRecording({
-            key: recordingKey,
-            loading: false,
-            available: false,
-            blobUrl: '',
-            reason: '',
-            error: err?.message || 'Could not load recording',
-          });
-        }
-      });
-    return () => {
-      cancelled = true;
-      if (createdUrl) URL.revokeObjectURL(createdUrl);
+  // All calls / attempts made to this farmer strictly on the same day as the inspected call
+  const { farmerAttempts, sameDayDateLabel } = useMemo(() => {
+    if (!call) return { farmerAttempts: [], sameDayDateLabel: 'Today' };
+    const todayIso = localTodayIso();
+    const normDigits = (raw) => {
+      const s = String(raw || '').trim();
+      if (!s || s === 'N/A' || s.includes('*')) return '';
+      const d = s.replace(/\D/g, '');
+      return d.length >= 10 ? d.slice(-10) : '';
     };
-  }, [call?.call_id, recordingKey]);
-  const activeRecording = recording.key === recordingKey ? recording : { loading: true, available: false, blobUrl: '', reason: '', error: '' };
-
-
-  const rawTranscript = call.transcript_preview || call.transcript || '';
-
-  const formatDuration = (seconds) => {
-    const s = parseInt(seconds, 10);
-    if (isNaN(s) || s <= 0) return '0s';
-    const mins = Math.floor(s / 60);
-    const secs = s % 60;
-    if (mins > 0) return `${mins}m ${secs}s`;
-    return `${secs}s`;
-  };
-
-  const isToday = call.is_today ?? (isTodayDateStr(call.call_date) || isCallToday(call.call_date || call.created_at || call.call_timestamp));
-  const isPendingCallback = isToday && (call.status === 'Callback Scheduled' || call.callback_status === 'pending');
-  const isCallback = (isToday && (Boolean(call.scheduled_callback_time) || call.disposition === 'Callback Requested' || isPendingCallback)) || call.callback_status === 'pending';
-  const isPastMissedCb = !isToday && (call.status === 'Callback Scheduled' || call.callback_status === 'missed' || call.callback_status === 'pending');
-  const attempts = Array.isArray(call.attempts_log) ? call.attempts_log : [];
-
-  // All recorded attempts/calls for this farmer strictly on the current day of the clicked call
-  const farmerAttempts = useMemo(() => {
-    if (!call) return [];
-    const fid = String(call.farmer_id || '').trim();
-    const phone = String(call.phone_number || call.phone || '').trim();
+    const fid = String(call.farmer_id || '').trim().toLowerCase();
+    const phoneDigits = normDigits(call.phone_number || call.phone);
+    const fname = String(call.farmer_name || '').trim().toLowerCase();
     const getCallDateString = (c) => {
       if (!c) return '';
       if (c.call_date && /^\d{4}-\d{2}-\d{2}/.test(c.call_date)) return c.call_date.slice(0, 10);
       if (c.date && /^\d{4}-\d{2}-\d{2}/.test(c.date)) return c.date.slice(0, 10);
       if (c.created_at && /^\d{4}-\d{2}-\d{2}/.test(c.created_at)) return c.created_at.slice(0, 10);
+      if (c.call_timestamp && /^\d{4}-\d{2}-\d{2}/.test(c.call_timestamp)) return c.call_timestamp.slice(0, 10);
       const match = String(c.call_id || '').match(/\d{4}-\d{2}-\d{2}/);
       if (match) return match[0];
+      if (c.is_today || isTodayDateStr(c.call_date) || isCallToday(c.call_date || c.created_at || c.call_timestamp)) {
+        return todayIso;
+      }
       return '';
     };
-    const targetDate = getCallDateString(call);
+    const targetDate = getCallDateString(call) || todayIso;
 
-    // 1. Filter allCalls to match this farmer AND strictly match the selected call's date
+    // 1. Collect all call logs for this farmer strictly on targetDate
     let sameDayCalls = [];
-    if (Array.isArray(allCalls) && allCalls.length > 0 && (fid || phone)) {
+    if (Array.isArray(allCalls) && allCalls.length > 0 && (fid || phoneDigits || fname)) {
       sameDayCalls = allCalls.filter((c) => {
+        const cfid = String(c.farmer_id || '').trim().toLowerCase();
+        const cphone = normDigits(c.phone_number || c.phone);
+        const cname = String(c.farmer_name || '').trim().toLowerCase();
         const matchFarmer =
-          (fid && String(c.farmer_id || '').trim() === fid) ||
-          (phone && String(c.phone_number || c.phone || '').trim() === phone);
+          (fid && cfid && cfid === fid) ||
+          (phoneDigits && cphone && cphone === phoneDigits) ||
+          (!fid && !cfid && !phoneDigits && fname && cname === fname);
         if (!matchFarmer) return false;
-        if (targetDate) {
-          const cDate = getCallDateString(c);
-          return cDate === targetDate;
-        }
-        return true;
+        const cDate = getCallDateString(c);
+        return cDate === targetDate;
       });
     }
 
-    // Ensure the current call is included in the list
     if (!sameDayCalls.some((c) => c.call_id === call.call_id)) {
       sameDayCalls.push(call);
     }
 
-    // 2. If there are multiple separate call log rows on this day, display them
+    // 2. If there are multiple separate calls on this day, show them all sorted newest first
     if (sameDayCalls.length > 1) {
-      return sameDayCalls.sort((a, b) => {
-        const da = a.created_at || a.time || a.call_timestamp || '';
-        const db = b.created_at || b.time || b.call_timestamp || '';
-        return db.localeCompare(da);
-      });
+      return {
+        sameDayDateLabel: targetDate,
+        farmerAttempts: sameDayCalls.sort((a, b) => {
+          const da = a.created_at || a.time || a.call_timestamp || '';
+          const db = b.created_at || b.time || b.call_timestamp || '';
+          return db.localeCompare(da);
+        }),
+      };
     }
 
-    // 3. If there is only 1 call log row on this day, check if it contains multiple attempts in attempts_log
+    // 3. Otherwise, expand individual retry attempts from attempts_log on this call if multiple exist
     const attemptsLog = Array.isArray(call.attempts_log) ? call.attempts_log : [];
     if (attemptsLog.length > 1) {
-      return attemptsLog.map((att, idx) => {
-        const attNum = att.attempt_number || idx + 1;
-        const isCurrent = idx === attemptsLog.length - 1;
-        return {
-          ...call,
-          call_id: `${call.call_id} (Attempt ${attNum})`,
-          attempt_number: attNum,
-          status: att.status || (isCurrent ? call.status : 'Retrying'),
-          disposition: att.disposition || att.error_message || (isCurrent ? call.disposition : `Attempt ${attNum}`),
-          duration_seconds: att.duration_seconds != null ? att.duration_seconds : 0,
-          created_at: att.created_at || att.time || call.created_at,
-          direction: att.direction || call.direction,
-          isCurrent,
-        };
-      }).reverse();
+      return {
+        sameDayDateLabel: targetDate,
+        farmerAttempts: attemptsLog.map((att, idx) => {
+          const attNum = att.attempt_number || idx + 1;
+          const isCurrent = idx === attemptsLog.length - 1;
+          return {
+            ...call,
+            call_id: `${call.call_id} (Attempt ${attNum})`,
+            attempt_number: attNum,
+            status: att.status || (isCurrent ? call.status : 'Retrying'),
+            disposition: att.disposition || att.error_message || (isCurrent ? call.disposition : `Attempt ${attNum}`),
+            duration_seconds: att.duration_seconds != null ? att.duration_seconds : 0,
+            created_at: att.created_at || att.time || call.created_at,
+            direction: att.direction || call.direction,
+            isCurrent,
+          };
+        }).reverse(),
+      };
     }
 
-    return sameDayCalls;
+    return { sameDayDateLabel: targetDate, farmerAttempts: sameDayCalls };
   }, [call, allCalls]);
+  const otherSameDayCount = farmerAttempts.filter((att) => !(att.call_id === call.call_id || att.isCurrent)).length;
 
   const lastAttempt = attempts.length > 0 ? attempts[attempts.length - 1] : null;
   const retryNote = (() => {
@@ -477,6 +510,8 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
             </div>
           )}
 
+          {/* A weather call's case, as before (user, 13 Dec 2026). Visit and advisory calls are handled on the Trust AI page. */}
+          {!call.call_type && (<>
           {/* ACK-76 Case State, Ownership & Transition Audit */}
           <div className="p-4 rounded-2xl bg-white border border-slate-200/80 space-y-4 shadow-2xs">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
@@ -917,6 +952,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
               </div>
             )}
           </div>
+          </>)}
 
           {/* Farmer Profile Card */}
           <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
@@ -965,20 +1001,22 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
 
           <CallPacketPanel packet={call.call_packet} />
 
-          {/* Farmer Attempt History (Only attempts for this farmer on the selected day) */}
+          {/* Same-Day Calls to This Farmer */}
           {farmerAttempts.length > 0 && (
             <div className="p-4 rounded-2xl bg-white border border-slate-200/80 space-y-3 shadow-2xs">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div>
                   <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
-                    Farmer Attempt History
+                    Same-Day Calls to This Farmer
                   </span>
                   <h4 className="text-xs font-bold text-slate-800 mt-0.5">
-                    {call.farmer_name || `Farmer ${call.farmer_id}`} • {call.created_at ? call.created_at.slice(0, 10) : (call.call_date || call.date || 'Today')} ({farmerAttempts.length} Attempt{farmerAttempts.length === 1 ? '' : 's'})
+                    {call.farmer_name || `Farmer ${call.farmer_id}`} • {sameDayDateLabel}
                   </h4>
                 </div>
-                <span className="text-[11px] text-slate-500 font-mono">
-                  {farmerAttempts.length} Record{farmerAttempts.length > 1 ? 's' : ''} on {call.created_at ? call.created_at.slice(0, 10) : (call.call_date || call.date || 'this day')}
+                <span className="text-[11px] text-slate-600 font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 font-mono">
+                  {otherSameDayCount > 0
+                    ? `${otherSameDayCount} other call${otherSameDayCount === 1 ? '' : 's'} on ${sameDayDateLabel}`
+                    : `${farmerAttempts.length} call on ${sameDayDateLabel}`}
                 </span>
               </div>
 
@@ -992,6 +1030,11 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
                   />
                 ))}
               </div>
+              {otherSameDayCount === 0 && (
+                <p className="text-[11px] text-slate-500">
+                  No other calls were made to this farmer on {sameDayDateLabel}.
+                </p>
+              )}
             </div>
           )}
 
@@ -1079,7 +1122,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
                     Understood: {call.understood_weather}
                   </span>
                 )}
-                {call.stop_calls_requested === 'yes' && !stopRequested && !stopApproved && (
+                {call.stop_calls_requested === 'yes' && (
                   <span className="px-2.5 py-0.5 rounded-full border bg-rose-50 border-rose-200 text-rose-700 font-semibold">
                     Asked to stop calls
                   </span>
@@ -1222,7 +1265,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
             )}
           </div>
 
-          {/* Call Recording (at the end after Transcription) */}
+          {/* Call Recording (Always shown at the bottom after Transcription) */}
           <div className="p-4 rounded-2xl bg-white border border-slate-200/80 space-y-3 shadow-2xs">
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
               <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase flex items-center gap-1.5">
