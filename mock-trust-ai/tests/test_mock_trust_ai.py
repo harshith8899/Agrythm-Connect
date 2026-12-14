@@ -483,3 +483,25 @@ def test_the_dashboard_script_parses(tmp_path):
     js.write_text(html[start:end], encoding="utf-8")
     r = subprocess.run([node, "--check", str(js)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr[:500]
+
+
+# ---- two kinds of advisory (CEO, MoM 13 Dec 2026) ------------------------------------------------------------------------
+def test_a_custom_advisory_is_advice_only_and_never_goes_to_the_fpo(tmp_path):
+    op = Opener()
+    a = app(tmp_path, opener=op)
+    with pytest.raises(ValueError):
+        a.save_advisory("TA-F001", [], "", kind="custom")                     # the advice itself is needed
+    rx = a.save_advisory("TA-F001", STEPS, "Harvest within 5 days.", kind="custom")
+    assert rx["kind"] == "custom" and rx["items"] == [] and rx["notes"] == "Harvest within 5 days."
+    out = a.approve_advisory("TA-F001", "Chetan Dabke", fpo_available=True, fpo_operator="Hanumanth")
+    assert out["event"]["type"] == "prescription_approved" and len(op.requests) == 1
+    assert a.fpo_orders() == []                                               # nothing for the FPO to prepare
+    ctx = a.context("TA-F001")
+    assert ctx["prescription"]["kind"] == "custom"
+
+
+def test_a_product_advisory_still_needs_a_product(tmp_path):
+    a = app(tmp_path)
+    with pytest.raises(ValueError):
+        a.save_advisory("TA-F001", [], "only words", kind="product")
+    assert a.save_advisory("TA-F001", STEPS, "")["kind"] == "product"

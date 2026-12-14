@@ -574,7 +574,8 @@ class VisitCalls:
                 self._cancel_pending_visits_for_advisory(ev)
             # ACK-118: an approved advisory always goes to the FPO first, also when a visit call was still waiting
             # (user, 13 Dec 2026): the farmer is called when the FPO presses Products ready, or after the FPO wait
-            if etype_call == PRESCRIPTION and attempt_no == 1 and not by_hand and not self._waited(event_id):
+            if (etype_call == PRESCRIPTION and attempt_no == 1 and not by_hand and not self._waited(event_id)
+                    and packet.advisory_kind != "custom"):    # a custom advisory has no products: no FPO, call directly
                 until = self._fpo_deadline(self._received(event_id))         # ACK-118: the FPO gets a chance first
                 if until is not None and self._now() < until:
                     self._queue(event_id, 1, until, WAIT_FPO)
@@ -640,7 +641,7 @@ class VisitCalls:
                     out = dialler.outputs(res.provider_call_id) or {}
                 except Exception:
                     out = {}
-            if (res.status is AttemptStatus.ANSWERED and call_type == PRESCRIPTION
+            if (res.status is AttemptStatus.ANSWERED and call_type == PRESCRIPTION and packet.advisory_kind != "custom"
                     and str(out.get("procured") or "").strip().lower() == "no"):
                 return self._not_procured(ev, res, out)                       # GR-09 / GR-10: no advice read yet
             if (res.status is AttemptStatus.ANSWERED and str(out.get("callback_time") or "").strip()
@@ -758,7 +759,7 @@ class VisitCalls:
                 moved = self._move_advisory(ev, _farmer_time(out))
                 if moved:
                     next_action = f"{next_action}; advisory call at {moved:%d %b %H:%M}"
-            if (call_type == PRESCRIPTION and res.status is AttemptStatus.ANSWERED
+            if (call_type == PRESCRIPTION and res.status is AttemptStatus.ANSWERED and packet.advisory_kind != "custom"
                     and str(out.get("understood") or "").strip().lower() in ("yes", "after_repeat")):
                 check_at = self._plan_spray_check(ev)
                 if check_at:

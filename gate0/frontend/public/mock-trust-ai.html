@@ -78,6 +78,11 @@
   .timeline li:last-child { border-bottom:0; }
   .msg { font-size:12px; margin-left:4px; }
   .empty { color:var(--muted); padding:48px 24px; text-align:center; background:var(--card); border:1px dashed var(--line); border-radius:12px; }
+  .advkinds { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:4px 0 10px; }
+  .advkind { display:flex; gap:8px; align-items:flex-start; padding:9px 11px; border:1px solid var(--line); border-radius:8px; cursor:pointer; background:#fff; }
+  .advkind.on { border-color:var(--green); background:#f3faf5; }
+  .advkind span { display:flex; flex-direction:column; gap:2px; }
+  .advkind small { font-size:11.5px; color:var(--muted); line-height:1.35; }
   .addform { padding:12px 14px; border-bottom:1px solid var(--line); background:#fafcfb; display:none; }
   .addform.open { display:grid; gap:8px; }
   .addform label { font-size:12px; color:var(--muted); display:flex; gap:6px; align-items:center; }
@@ -282,6 +287,8 @@ async function show(id, opts = {}) {
   $('#addstep').onclick = () => $('#steps').insertAdjacentHTML('beforeend', stepRow({}));
   $('#saverx').onclick = saveAdvisory;
   $('#approverx').onclick = approveAdvisory;
+  document.querySelectorAll('input[name=advkind]').forEach((r) => { r.onchange = syncAdvKind; });
+  syncAdvKind();
   if ($('#advisory')) $('#advisory').onclick = sendAdvisory;
   if ($('#remove')) $('#remove').onclick = removeFarmer;
   window._lastFarmer = f;
@@ -304,10 +311,18 @@ function advisoryCard(f) {
   const fpoOp = (f.team && f.team.fpo_operator) ? f.team.fpo_operator : '';
   const hasFpo = Boolean(fpoOp);
   const diagVal = (rx.diagnosis !== undefined && rx.diagnosis !== '') ? rx.diagnosis : (f.draft_diagnosis || '');
+  const custom = rx.kind === 'custom';
   return `<div class="visit advisory">
     <h3>Advisory → advisory call</h3>
+    <!-- two kinds (CEO, MoM 13 Dec 2026): a product advisory goes through the FPO; a custom advisory is advice only -->
+    <div class="advkinds" role="radiogroup" aria-label="Kind of advisory">
+      <label class="advkind"><input type="radio" name="advkind" value="product" ${custom ? '' : 'checked'}>
+        <span><b>Product advisory</b><small>Products and doses. The farmer buys them at the FPO; we call when they are ready.</small></span></label>
+      <label class="advkind"><input type="radio" name="advkind" value="custom" ${custom ? 'checked' : ''}>
+        <span><b>Custom advisory</b><small>Advice only, no products: harvest timing, irrigation, fertigation. We call the farmer directly.</small></span></label>
+    </div>
     ${f.scenario ? `<p style="color:var(--ink);margin-bottom:6px"><b>Demo scenario: ${esc(f.scenario.title)}.</b> ${esc(f.scenario.observation)}</p>` : ''}
-    <p>Write the steps, then <b>Approve</b>. Approving notifies any assigned FPO and sends the advisory to Agrythm Connect, which reads out only an approved advisory word for word. Any change makes it a new draft that must be approved again.</p>
+    <p id="advHelp">Write the advisory, then <b>Approve</b>. Agrythm Connect reads out only an approved advisory. Any change makes it a new draft that must be approved again.</p>
     <div id="fieldNotesSlot"></div><!-- the advisory by voice, like the visit observation (user, 13 Dec 2026) -->
     <div id="advFpoNote" class="muted" style="display:none;font-size:12px;margin-bottom:6px">FPO view: read-only approved advisory details for fulfilment verification.</div>
     <div class="row" style="margin-bottom:6px"><span class="pill ${RX_CLASS[rx.status] || 'info'}">${esc(rx.status)}</span>
@@ -316,8 +331,13 @@ function advisoryCard(f) {
       <label for="rxdiagnosis" style="font-size:12px;color:var(--muted);display:block;margin-bottom:3px">Diagnosis <span style="font-weight:400">(optional — only when explicitly stated)</span></label>
       <input id="rxdiagnosis" value="${esc(diagVal)}" placeholder="Diagnosis (leave blank unless explicitly diagnosed)" style="width:100%">
     </div>
+    <div id="advCustom" ${custom ? '' : 'style="display:none"'}>
+      <label for="rxadvice" style="font-size:12px;color:var(--muted);display:block;margin-bottom:3px">Advice for the farmer</label>
+      <textarea id="rxadvice" rows="3" maxlength="1000" placeholder="In plain words, e.g. Harvest the crop within the next 5 days. Stop irrigation 2 days before harvest.">${esc(custom ? rx.notes : '')}</textarea>
+    </div>
+    <div id="advProduct" ${custom ? 'style="display:none"' : ''}>
     <table><thead><tr><th>What</th><th>Spray dose</th><th>Purchase qty</th><th>Unit</th><th>How</th><th>When</th></tr></thead><tbody id="steps">${(rx.items.length ? rx.items : [{}]).map(stepRow).join('')}</tbody></table>
-    <textarea id="rxnotes" placeholder="Also (plain words, optional)" style="margin-top:6px">${esc(rx.notes)}</textarea>
+    <textarea id="rxnotes" placeholder="Also (plain words, optional)" style="margin-top:6px">${esc(custom ? '' : rx.notes)}</textarea>
     <div class="row" id="advFpoRow" style="margin-top:8px;padding:7px 10px;background:#fafcfb;border:1px solid var(--line);border-radius:7px">
       <label style="font-size:13px;display:flex;gap:6px;align-items:center">
         <input type="checkbox" id="fpoAvailChk" ${hasFpo ? 'checked' : ''}> <b>FPO available</b> for this farmer
@@ -326,6 +346,7 @@ function advisoryCard(f) {
         <option value="${esc(fpoOp || 'Basavaraj K')}">${esc(fpoOp || 'Basavaraj K')}</option>
       </select>
       <span id="fpoAvailHint" class="muted" style="font-size:12px">${hasFpo ? 'Approved advisory details and notification will be sent to FPO.' : 'No FPO assigned — advisory details will NOT be sent to any FPO.'}</span>
+    </div>
     </div>
     <div class="row" id="advControls" style="margin-top:8px">
       <button class="ghost" id="addstep">+ Step</button><button class="ghost" id="saverx">Save draft</button>
@@ -349,14 +370,25 @@ const rxSteps = () => [...document.querySelectorAll('#steps .step')].map((tr) =>
   return row;
 });
 
+// Product or Custom advisory (MoM 13 Dec 2026): what is saved for each
+const advKind = () => (document.querySelector('input[name=advkind]:checked') || {}).value || 'product';
+function advisoryBody() {
+  const custom = advKind() === 'custom';
+  return { kind: advKind(), items: custom ? [] : rxSteps(), notes: custom ? $('#rxadvice').value : $('#rxnotes').value,
+    diagnosis: $('#rxdiagnosis') ? $('#rxdiagnosis').value : '', observation: $('#obs') ? $('#obs').value : '' };
+}
+function syncAdvKind() {
+  const custom = advKind() === 'custom';
+  if ($('#advCustom')) $('#advCustom').style.display = custom ? '' : 'none';
+  if ($('#advProduct')) $('#advProduct').style.display = custom ? 'none' : '';
+  if ($('#addstep')) $('#addstep').style.display = custom ? 'none' : '';
+  document.querySelectorAll('.advkind').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+}
+window.advKind = advKind;
+
 async function saveAdvisory() {
   try {
-    await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, {
-      items: rxSteps(),
-      notes: $('#rxnotes').value,
-      diagnosis: $('#rxdiagnosis') ? $('#rxdiagnosis').value : '',
-      observation: $('#obs') ? $('#obs').value : '',
-    });
+    await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, advisoryBody());
     refresh();
   } catch (e) { $('#advmsg').textContent = e.message; }
 }
@@ -365,15 +397,11 @@ async function approveAdvisory() {
   try {
     const fpoChk = $('#fpoAvailChk');
     const fpoSel = $('#fpoOpSel');
-    await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, {
-      items: rxSteps(),
-      notes: $('#rxnotes').value,
-      diagnosis: $('#rxdiagnosis') ? $('#rxdiagnosis').value : '',
-      observation: $('#obs') ? $('#obs').value : '',
-    });
+    const custom = advKind() === 'custom';
+    await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, advisoryBody());
     await api(`/api/farmers/${encodeURIComponent(current)}/advisory/approve`, {
       approved_by: $('#approver').value,
-      fpo_available: fpoChk ? fpoChk.checked : undefined,
+      fpo_available: fpoChk && !custom ? fpoChk.checked : undefined,
       fpo_operator: (fpoChk && fpoChk.checked && fpoSel && fpoSel.value !== '__custom__') ? fpoSel.value : '',
     });
     refresh();

@@ -670,6 +670,15 @@
     }
     try {
       const data = await requestPolishNotes(raw);
+      if (typeof window.advKind === 'function' && window.advKind() === 'custom') {
+        // custom advisory: the polished advice goes in the advice box, still editable; no products or steps
+        const advice = String((data && (data.notes || data.observation)) || raw).trim();
+        const adviceEl = document.getElementById('rxadvice');
+        if (adviceEl) adviceEl.value = advice;
+        if (data && data.diagnosis && document.getElementById('rxdiagnosis')) document.getElementById('rxdiagnosis').value = data.diagnosis;
+        if (msg) { msg.style.color = 'var(--green)'; msg.textContent = 'Put in the advice below: check or edit it, then Save draft or Approve.'; }
+        return;
+      }
       const items = Array.isArray(data && data.items) ? data.items : [];
       // straight into the advisory form (steps, diagnosis, notes), still editable; the observation is left alone
       applyReviewedToForm({ observation: '', diagnosis: String((data && data.diagnosis) || '').trim(), items,
@@ -732,12 +741,12 @@
       const savedNotes = state.notesByFarmer[state.farmerId] || '';
       advSlot.innerHTML = `
         <div style="margin:0 0 10px 0">
-          <textarea id="fieldNotesInput" rows="2" placeholder="Speak the advisory: click Dictate advisory, say the products, doses and timing in English, then Fill advisory steps">${esc(savedNotes)}</textarea>
+          <textarea id="fieldNotesInput" rows="2" placeholder="Speak the advisory in English (products and doses, or plain advice for a custom advisory), then stop: it is filled in below">${esc(savedNotes)}</textarea>
           <div id="micInterim" class="muted" style="font-size:12px;font-style:italic;display:none"></div>
           <div class="row">
             <button type="button" id="micBtn" class="ghost sm">Dictate advisory (English)</button>
             <span id="micListeningBadge" class="pill bad" style="display:none">● Listening (English)…</span>
-            <button type="button" id="polishNotesBtn" class="sm" style="background:var(--blue)">Fill advisory steps</button>
+            <button type="button" id="polishNotesBtn" class="sm" style="background:var(--blue)">Fill the advisory</button>
             <span id="micStatus" class="muted" style="font-size:12px"></span>
           </div>
           <div id="polishMsg" class="msg" style="margin-left:0"></div>

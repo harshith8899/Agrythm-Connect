@@ -59,8 +59,11 @@ class TrustAIHttp:
         return f"TrustAIHttp({self.base!r})"
 
 
-def prescription_text(items: list, notes: str = "") -> str:
-    """The approved prescription as one plain English text the agent reads from (it speaks it in the farmer's language)."""
+def prescription_text(items: list, notes: str = "", kind: str = "product") -> str:
+    """The approved prescription as one plain English text the agent reads from (it speaks it in the farmer's language).
+    A custom advisory (no products) is the agronomist's advice itself (MoM 13 Dec 2026)."""
+    if kind == "custom":
+        return ("Advice: " + str(notes or "").strip())[:1500] if str(notes or "").strip() else ""
     parts = []
     for n, i in enumerate(items or [], 1):
         if not isinstance(i, dict) or not str(i.get("product") or "").strip():
@@ -70,6 +73,11 @@ def prescription_text(items: list, notes: str = "") -> str:
     if str(notes or "").strip():
         parts.append("Also: " + str(notes).strip())
     return " ".join(parts)[:1500]
+
+
+def advisory_kind(rx: dict) -> str:
+    """'custom' for advice without products (no FPO, no spray check), else 'product'."""
+    return "custom" if str((rx or {}).get("kind") or "").strip().lower() == "custom" else "product"
 
 
 def _normalize_prescription_items(items: list) -> list[dict]:
@@ -128,7 +136,8 @@ def to_context(raw: dict) -> dict:
             "prescription_items": rx_items, "prescription_notes": rx_notes,
             "prescription_approved_by": str(rx.get("approved_by") or ""),
             "prescription_harvest_waiting_period": rx_phi,
-            "prescription_text": prescription_text(rx.get("items") or [], rx_notes),
+            "prescription_text": prescription_text(rx.get("items") or [], rx_notes, advisory_kind(rx)),
+            "advisory_kind": advisory_kind(rx),
             # when the agronomist finished the last visit (ISO time), for the WhatsApp after a visit call
             "visit_date": str(last_visit.get("completed_at") or "")[:10],
             "visit_id": str(last_visit.get("visit_id") or ""),

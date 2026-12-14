@@ -398,6 +398,7 @@ class MockTrustAI:
             "draft_diagnosis": meta.get("diagnosis") or "",
             "prescription": None if not rx else {
                 "prescription_id": rx["advisory_id"], "items": json.loads(rx["items"] or "[]"), "notes": rx["notes"] or "",
+                "kind": "custom" if (rx.get("kind") or "") == "custom" else "product",
                 "diagnosis": meta.get("diagnosis") or "",
                 "status": rx["status"], "version": rx["version"], "approved_by": rx["approved_by"] or "",
                 "approved_on": rx["approved_on"] or ""},
@@ -751,9 +752,14 @@ class MockTrustAI:
         return {"visit": visit, "event": event}
 
     def save_advisory(self, fid: str, items: list, notes: str = "", *, diagnosis: str | None = None,
-                      observation: str | None = None, role: str = "", actor: str = "") -> dict:
-        """The advisory steps as typed. A change makes it a new draft version: it must be approved again before a call."""
+                      observation: str | None = None, role: str = "", actor: str = "", kind: str = "product") -> dict:
+        """The advisory as typed. A change makes it a new draft version: it must be approved again before a call.
+        kind 'product': steps with products, bought at the FPO; 'custom': advice in plain words in notes, no products,
+        no FPO (harvest in time, irrigation, fertigation; MoM 13 Dec 2026)."""
         rec = self._authorize(fid, role=role, actor=actor, write_kind="advisory")
+        kind = "custom" if str(kind or "").strip().lower() == "custom" else "product"
+        if kind == "custom":
+            items = []
         clean = []
         for i in items or []:
             if not isinstance(i, dict):
@@ -775,9 +781,11 @@ class MockTrustAI:
                 raise ValueError("no phone numbers in an advisory")
             if step["product"]:
                 clean.append(step)
-        if not clean:
+        if kind == "product" and not clean:
             raise ValueError("an advisory needs at least one step with a product")
-        notes = str(notes or "").strip()[:500]
+        notes = str(notes or "").strip()[:1000 if kind == "custom" else 500]
+        if kind == "custom" and not notes:
+            raise ValueError("write the advice for the farmer first")
         if _PHONE_IN_TEXT.search(notes):
             raise ValueError("no phone numbers in an advisory")
         diag = rec.get("draft_diagnosis") or "" if diagnosis is None else str(diagnosis).strip()[:250]
@@ -794,12 +802,14 @@ class MockTrustAI:
                 (fid, diag, obs, now),
             )
         cur = rec["prescription"]
-        if cur and cur["items"] == clean and cur["notes"] == notes and cur.get("diagnosis", "") == diag:
+        if (cur and cur["items"] == clean and cur["notes"] == notes and cur.get("diagnosis", "") == diag
+                and cur.get("kind", "product") == kind):
             return self._record(fid)["prescription"]
         rx_id = cur["prescription_id"] if cur else "RX-" + fid.rsplit("-F", 1)[-1]
         new_ver = (cur["version"] + 1) if cur else 1
         self._upsert("advisories", {"advisory_id": rx_id, "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"],
                                     "items": json.dumps(clean, ensure_ascii=False), "notes": notes, "status": "draft",
+                                    "kind": kind,
                                     "version": new_ver, "approved_by": "", "approved_on": "",
                                     "source": "connect"})
         self.bills.mark_advisory_version_changed(fid, rx_id, new_ver)
@@ -850,24 +860,26 @@ class MockTrustAI:
         rec = self._authorize(fid, role=role, actor=actor, write_kind="advisory")
         rx = rec["prescription"]
         was = (rx or {}).get("status")
-        if not rx or not rx["items"]:
-            raise ValueError("write the advisory steps first")
+        custom = (rx or {}).get("kind") == "custom"
+        if not rx or not (rx["items"] or (custom and rx["notes"])):
+            raise ValueError("write the advice first" if custom else "write the advisory steps first")
         by = str(approved_by or rec["team"]["agronomist"] or "").strip()[:60]
         if not by:
             raise ValueError("who approves it? (the agronomist)")
-        if fpo_available is not None:
+        if fpo_available is not None and not custom:
             self.set_farmer_fpo(fid, fpo_available=bool(fpo_available), fpo_operator=fpo_operator, role=role, actor=actor)
         self._upsert("advisories", {"advisory_id": rx["prescription_id"], "status": "approved", "approved_by": by,
                                     "approved_on": self._now().date().isoformat()})
         updated = self._record(fid)
-        if str(((updated.get("team") or {}).get("fpo_operator")) or "").strip():
+        if str(((updated.get("team") or {}).get("fpo_operator")) or "").strip() and not custom:
             self.bills.notify_fpo_advisory_approved(farmer=updated, advisory=updated["prescription"])
-        else:
+        else:                                           # a custom advisory has no products: nothing for the FPO
             self.bills.clear_fpo_notifications(fid)
         out = updated["prescription"]
         if notify and was != "approved":
-            self._exec("INSERT OR REPLACE INTO mock_fpo_orders(prescription_id, farmer_id, at, data) VALUES(?,?,?,?)",
-                       (rx["prescription_id"], fid, self._stamp(), json.dumps({"status": "new", "notified_at": self._stamp()})))
+            if not custom:
+                self._exec("INSERT OR REPLACE INTO mock_fpo_orders(prescription_id, farmer_id, at, data) VALUES(?,?,?,?)",
+                           (rx["prescription_id"], fid, self._stamp(), json.dumps({"status": "new", "notified_at": self._stamp()})))
             out = {**out, "event": self.send_advisory(fid, role=role, actor=actor)["event"]}
         return out
 
@@ -916,7 +928,7 @@ class MockTrustAI:
         farmer with the advisory agent and reads it out."""
         rec = self._authorize(fid, role=role, actor=actor, write_kind="advisory")
         rx = rec["prescription"] or {}
-        if rx.get("status") != "approved" or not rx.get("items"):
+        if rx.get("status") != "approved" or not (rx.get("items") or (rx.get("kind") == "custom" and rx.get("notes"))):
             raise ValueError("this farmer has no approved advisory: approve it first")
         now = self._stamp()
         event = {"event_id": "EV-" + uuid.uuid4().hex[:12].upper(), "type": "prescription_approved", "occurred_at": now,
