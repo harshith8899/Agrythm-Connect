@@ -187,6 +187,14 @@ def validate_structured_notes(payload: dict, *, original_notes: str = "", provid
     }
 
 
+# a custom advisory (user, 14 Dec 2026): the text is what the farmer should do, not what was seen
+ADVICE_RULE = (
+    "THIS TEXT IS ADVICE FOR THE FARMER, not an observation. Put the cleaned advice in 'notes' as short, polite "
+    "instructions to the farmer, keeping every number, day and time (e.g. 'harvest in 5 days' -> 'Harvest the crop "
+    "within 5 days.'). Never turn it into a statement such as 'Harvest is scheduled'. Leave 'observation' empty.\n\n"
+)
+
+
 def _build_cleanup_prompt(raw_notes: str, *, farmer_ctx: dict | None = None) -> str:
     """Build prompt separating trusted instructions from untrusted field_notes source data."""
     ctx = farmer_ctx or {}
@@ -230,7 +238,8 @@ def _build_cleanup_prompt(raw_notes: str, *, farmer_ctx: dict | None = None) -> 
         '  "notes": "",\n'
         '  "review_flags": []\n'
         "}\n\n"
-        f"Plot context (reference only):\n{context_block}\n\n"
+        + (ADVICE_RULE if ctx.get("mode") == "advice" else "")
+        + f"Plot context (reference only):\n{context_block}\n\n"
         f"<field_notes>\n{raw_notes}\n</field_notes>"
     )
 

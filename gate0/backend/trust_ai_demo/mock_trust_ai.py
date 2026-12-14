@@ -607,8 +607,7 @@ class MockTrustAI:
                 raise PermissionError("Bill approval belongs to the assigned agronomist, not Admin")
             if write_kind == "bill_submit":
                 raise PermissionError("Switch to FPO Panel to upload or save FPO bills")
-            if write_kind == "field_notes":
-                raise PermissionError("Field notes dictation and AI cleanup are available in Agronomist Panel only")
+            # the admin writes visits and advisories too, so dictation and polish work there (user, 14 Dec 2026)
 
     def summaries(self, *, role: str = "", actor: str = "") -> list[dict]:
         r = str(role or "").strip().lower()
@@ -816,7 +815,8 @@ class MockTrustAI:
         self.bills.clear_fpo_notifications(fid)
         return self._record(fid)["prescription"]
 
-    def polish_field_notes(self, fid: str, *, notes: str, plot_id: str = "", role: str = "", actor: str = "") -> dict:
+    def polish_field_notes(self, fid: str, *, notes: str, plot_id: str = "", role: str = "", actor: str = "",
+                           mode: str = "") -> dict:
         """Clean up English field notes and extract structured advisory fields without altering or saving the form."""
         rec = self._authorize(fid, role=role, actor=actor, write_kind="field_notes")
         selected_plot = str(plot_id or "").strip()
@@ -831,6 +831,7 @@ class MockTrustAI:
             "plot_id": expected_plot,
             "crop": (rec.get("crop_cycle") or {}).get("crop") or "",
             "stage": (rec.get("crop_cycle") or {}).get("stage") or "",
+            "mode": "advice" if mode == "advice" else "",     # a custom advisory: keep it an instruction to the farmer
         }
         if self._ai_notes_fn is not None:
             raw_out = self._ai_notes_fn(raw, farmer_ctx=farmer_ctx)

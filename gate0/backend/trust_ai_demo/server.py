@@ -192,7 +192,8 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
             ))
         if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "polish-notes"]:
             return (200, app.polish_field_notes(
-                parts[2], notes=str(body.get("notes") or ""), plot_id=str(body.get("plot_id") or ""), role=role, actor=actor
+                parts[2], notes=str(body.get("notes") or ""), plot_id=str(body.get("plot_id") or ""), role=role, actor=actor,
+                mode=str(body.get("mode") or ""),
             ))
         if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "approve"]:
             raw_fa = body.get("fpo_available")

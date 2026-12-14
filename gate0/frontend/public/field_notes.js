@@ -6,6 +6,8 @@
   const MIC_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="22"/></svg>';
   const STOP_ICON = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
 
+  const POLISH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>';
+
   const MIC_TARGETS = {
     advisory: {
       inputId: 'fieldNotesInput',
@@ -229,7 +231,7 @@
     }
   }
 
-  async function requestPolishNotes(rawText) {
+  async function requestPolishNotes(rawText, mode = '') {
     const hosted = typeof location !== 'undefined' && String(location.pathname || '').startsWith('/mock-trust-ai');
     const token = (() => { try { return sessionStorage.getItem('gate0_session_token') || ''; } catch { return ''; } })();
     const headers = window.Panels ? window.Panels.getHeaders() : {};
@@ -239,7 +241,7 @@
     const resp = await fetch(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ notes: rawText, plot_id: state.plotId }),
+      body: JSON.stringify({ notes: rawText, plot_id: state.plotId, mode }),
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
@@ -688,10 +690,10 @@
     }
     const diagEl = document.getElementById('rxdiagnosis');
     try {
-      const data = await requestPolishNotes(raw);
+      const data = await requestPolishNotes(raw, custom ? 'advice' : '');
       if (custom) {
         const before = { advice: box.value, diag: diagEl ? diagEl.value : '' };
-        box.value = String((data && (data.notes || data.observation)) || raw).trim();
+        box.value = String((data && (data.notes || data.observation)) || raw).trim();   // advice mode: in notes
         if (data && data.diagnosis && diagEl) diagEl.value = data.diagnosis;
         askOkay('polishMsg', 'Polished.', () => { box.value = before.advice; if (diagEl) diagEl.value = before.diag; });
         return;
@@ -727,7 +729,7 @@
     const visitSlot = document.getElementById('visitNotesSlot');
     if (!f) return;
     const role = window.Panels ? window.Panels.getState().role : 'admin';
-    if (role !== 'agronomist') {
+    if (role === 'fpo') {                          // the agronomist and the admin write visits and advisories
       if (advSlot) advSlot.innerHTML = '';
       if (visitSlot) visitSlot.innerHTML = '';
       return;
@@ -745,6 +747,7 @@
         <div style="margin-top:6px">
           <div class="tools" id="visitTools">
             <button type="button" id="visitMicBtn" class="iconbtn ghost" aria-label="Speak the observation"></button>
+            <button type="button" id="visitPolishBtn" class="iconbtn polishbtn" title="Polish" aria-label="Polish the observation">${POLISH_ICON}</button>
           </div>
           <div id="visitMicInterim" class="muted" style="font-size:12px;font-style:italic;display:none;margin-bottom:4px"></div>
           <span id="visitMicListeningBadge" class="pill bad" style="display:none">● Listening (English)…</span>
@@ -755,6 +758,7 @@
       document.getElementById('visitMicBtn').onclick = () => toggleMic('visit');
       const obsBox = document.getElementById('obs');          // typed text is polished when the box is left
       if (obsBox) obsBox.onchange = polishVisitObservation;
+      document.getElementById('visitPolishBtn').onclick = polishVisitObservation;
       renderVisitPreview(state.visitPreviewByFarmer[state.farmerId] || null);
     }
 
@@ -767,6 +771,7 @@
           </div>
           <div class="tools" id="advTools">
             <button type="button" id="micBtn" class="iconbtn ghost" aria-label="Speak the advisory"></button>
+            <button type="button" id="polishNotesBtn" class="iconbtn polishbtn" title="Polish" aria-label="Polish the advisory">${POLISH_ICON}</button>
           </div>
           <div id="micInterim" class="muted" style="font-size:12px;font-style:italic;display:none"></div>
           <span id="micListeningBadge" class="pill bad" style="display:none">● Listening (English)…</span>
@@ -781,6 +786,7 @@
       };
       document.getElementById('micBtn').onclick = () => toggleMic('advisory');
       inputEl.onchange = polishNotes;
+      document.getElementById('polishNotesBtn').onclick = polishNotes;
       const adviceBox = document.getElementById('rxadvice');
       if (adviceBox) adviceBox.onchange = polishNotes;
       renderPreview(state.previewByFarmer[state.farmerId] || null);
