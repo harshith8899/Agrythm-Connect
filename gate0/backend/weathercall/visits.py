@@ -1539,6 +1539,11 @@ class VisitCalls:
                                   "AND due_at<=? ORDER BY due_at", (now.isoformat(timespec="seconds"),)).fetchall()
         placed = 0
         for event_id, attempt_no, due_at, kind in due:
+            with self.lock:                         # still waiting? one call rings for minutes: it may be cancelled meanwhile
+                r = self.db.execute("SELECT status FROM visit_retries WHERE event_id=? AND attempt_no=?",
+                                    (event_id, attempt_no)).fetchone()
+            if not r or r[0] != "pending":
+                continue
             ev = self._row(event_id)
             if not ev:
                 self._retry_set(event_id, attempt_no, "dropped", "call record not found")

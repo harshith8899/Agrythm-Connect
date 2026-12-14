@@ -366,3 +366,31 @@ def test_fpo_events_are_checked_stored_once_and_never_call(tmp_path, etype):
     rows = v.db.execute("SELECT event_id, event_type, farmer_id, source, received_at FROM fpo_events").fetchall()
     assert len(rows) == 1 and rows[0][:4] == ("FPO-1", etype, "TA-F001", "fpo") and rows[0][4]
     assert dial.placed == [] and v.calls() == []                # not a call: kept out of visit_calls and Call Logs
+
+
+def test_a_call_cancelled_while_another_rings_is_not_dialled_afterwards(tmp_path):
+    """14 Dec 2026: two retries due at once; the first rang for two minutes, the second was cancelled from the call
+    details meanwhile, and was dialled anyway from the list taken before (it ended as 'failed')."""
+    clock = Clock(T0)
+    dial = Dial(status=A.NO_ANSWER)
+    v = make(tmp_path, dial, now=clock)
+    v.handle_event(*event())
+    v.handle_event(*event(event_id="EV-2"))
+    assert len(dial.placed) == 2
+    due = max(next_try(v, "EV-1"), next_try(v, "EV-2"))
+    ringing = dial.place
+
+    def place_and_cancel(*a):
+        if len(dial.placed) == 2:                 # while the first retry rings, EV-2 is cancelled from the call details
+            v.cancel("EV-2", "demo", "cancelled from the call details")
+        return ringing(*a)
+    dial.place = place_and_cancel
+    clock.at = due
+    v.run_due_retries()
+    assert len(dial.placed) == 3                  # only the first retry was dialled
+    r = next(c for c in v.calls() if c["event_id"] == "EV-2")
+    assert r["status"] == "cancelled"
+
+
+def next_try(v, event_id):
+    return datetime.fromisoformat(next(c for c in v.calls() if c["event_id"] == event_id)["next_try_at"])
