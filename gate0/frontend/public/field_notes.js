@@ -48,7 +48,9 @@
     if (!clean) return;
     const cfg = MIC_TARGETS[targetKey];
     if (!cfg) return;
-    const box = document.getElementById(cfg.inputId);
+    // one box (user, 14 Dec 2026): a custom advisory is dictated straight into "Advice for the farmer"; a product
+    // advisory into a hidden buffer that is turned into the step rows
+    const box = document.getElementById(targetKey === 'advisory' && isCustom() ? 'rxadvice' : cfg.inputId);
     if (!box) return;
     const cur = box.value || '';
     const sep = cur && !/\s$/.test(cur) ? ' ' : '';
@@ -386,13 +388,11 @@
       const polished = String((data && data.observation) || '').trim();
       if (polished && obsEl) obsEl.value = polished;               // straight into the observation, still editable
       state.lastRawObs = raw;
-      if (msg) {
-        msg.style.color = polished ? 'var(--green)' : 'var(--amber)';
-        msg.innerHTML = polished
-          ? 'Polished and put in the observation above: edit it if needed, then save. <a href="#" id="visitUndoPolish">Undo</a>'
-          : 'Nothing to polish; your observation is unchanged.';
-        const undo = document.getElementById('visitUndoPolish');
-        if (undo) undo.onclick = (e) => { e.preventDefault(); if (obsEl) obsEl.value = state.lastRawObs || ''; msg.textContent = 'Back to what you said.'; };
+      if (polished) {
+        askOkay('visitPolishMsg', 'Polished the observation.', () => { if (obsEl) obsEl.value = raw; });
+      } else if (msg) {
+        msg.style.color = 'var(--amber)';
+        msg.textContent = 'Nothing to polish; your observation is unchanged.';
       }
     } catch (e) {
       if (msg) {
@@ -651,49 +651,69 @@
     };
   }
 
+  function isCustom() {
+    return typeof window.advKind === 'function' && window.advKind() === 'custom';
+  }
+
+  // "Is this okay?" after an automatic polish: Okay keeps it, Undo puts back what was there before (user, 14 Dec 2026)
+  function askOkay(msgId, text, onUndo) {
+    const msg = document.getElementById(msgId);
+    if (!msg) return;
+    msg.style.color = 'var(--green)';
+    msg.innerHTML = `${esc(text)} Is this okay? <button type="button" class="sm" data-ok>Okay</button> `
+      + '<button type="button" class="ghost sm" data-undo>Undo</button>';
+    msg.querySelector('[data-ok]').onclick = () => { msg.textContent = 'Kept. Save draft or Approve when ready.'; };
+    msg.querySelector('[data-undo]').onclick = () => { onUndo(); msg.textContent = 'Undone: back to what you had.'; };
+  }
+
   async function polishNotes() {
-    const box = document.getElementById('fieldNotesInput');
+    const custom = isCustom();
+    const box = document.getElementById(custom ? 'rxadvice' : 'fieldNotesInput');
     const btn = document.getElementById('polishNotesBtn');
     const msg = document.getElementById('polishMsg');
     const raw = box ? String(box.value || '').trim() : '';
     if (!raw) {
       if (msg) {
         msg.style.color = 'var(--red)';
-        msg.textContent = 'Dictate or type the advisory first.';
+        msg.textContent = custom ? 'Dictate or type the advice first.' : 'Dictate the advisory first, or type the steps in the table.';
       }
       return;
     }
     if (btn) btn.disabled = true;
     if (msg) {
       msg.style.color = 'var(--muted)';
-      msg.textContent = 'Turning what you said into advisory steps…';
+      msg.textContent = 'Polishing…';
     }
+    const diagEl = document.getElementById('rxdiagnosis');
     try {
       const data = await requestPolishNotes(raw);
-      if (typeof window.advKind === 'function' && window.advKind() === 'custom') {
-        // custom advisory: the polished advice goes in the advice box, still editable; no products or steps
-        const advice = String((data && (data.notes || data.observation)) || raw).trim();
-        const adviceEl = document.getElementById('rxadvice');
-        if (adviceEl) adviceEl.value = advice;
-        if (data && data.diagnosis && document.getElementById('rxdiagnosis')) document.getElementById('rxdiagnosis').value = data.diagnosis;
-        if (msg) { msg.style.color = 'var(--green)'; msg.textContent = 'Put in the advice below: check or edit it, then Save draft or Approve.'; }
+      if (custom) {
+        const before = { advice: box.value, diag: diagEl ? diagEl.value : '' };
+        box.value = String((data && (data.notes || data.observation)) || raw).trim();
+        if (data && data.diagnosis && diagEl) diagEl.value = data.diagnosis;
+        askOkay('polishMsg', 'Polished the advice.', () => { box.value = before.advice; if (diagEl) diagEl.value = before.diag; });
         return;
       }
+      const stepsEl = document.getElementById('steps');
+      const notesEl = document.getElementById('rxnotes');
+      const before = { steps: stepsEl ? stepsEl.innerHTML : '', notes: notesEl ? notesEl.value : '', diag: diagEl ? diagEl.value : '', raw };
       const items = Array.isArray(data && data.items) ? data.items : [];
-      // straight into the advisory form (steps, diagnosis, notes), still editable; the observation is left alone
       applyReviewedToForm({ observation: '', diagnosis: String((data && data.diagnosis) || '').trim(), items,
         notes: String((data && data.notes) || '').trim() });
-      if (msg) {
-        const filled = items.length || (data && (data.diagnosis || data.notes));
-        msg.style.color = filled ? 'var(--green)' : 'var(--amber)';
-        msg.textContent = filled
-          ? `Filled ${items.length} advisory step${items.length === 1 ? '' : 's'} below: check or edit them, then Save draft or Approve.`
-          : 'No products or steps were heard; the advisory form is unchanged.';
+      box.value = '';                                       // the buffer is used up
+      if (!items.length && !(data && (data.diagnosis || data.notes))) {
+        if (msg) { msg.style.color = 'var(--amber)'; msg.textContent = 'No products or steps were heard; the advisory is unchanged.'; }
+        return;
       }
+      askOkay('polishMsg', `Filled ${items.length} step${items.length === 1 ? '' : 's'}.`, () => {
+        if (stepsEl) stepsEl.innerHTML = before.steps;
+        if (notesEl) notesEl.value = before.notes;
+        if (diagEl) diagEl.value = before.diag;
+      });
     } catch (e) {
       if (msg) {
         msg.style.color = 'var(--red)';
-        msg.textContent = e.message || 'Cleanup failed; your notes and form values are unchanged.';
+        msg.textContent = e.message || 'Polishing failed; nothing was changed.';
       }
     } finally {
       if (btn) btn.disabled = false;
@@ -726,7 +746,7 @@
           <div class="row">
             <button type="button" id="visitMicBtn" class="ghost sm">Dictate observation (English)</button>
             <span id="visitMicListeningBadge" class="pill bad" style="display:none">● Listening (English)…</span>
-            <button type="button" id="visitPolishBtn" class="sm" style="background:var(--blue)">Polish observation</button>
+            <button type="button" id="visitPolishBtn" class="sm" style="background:var(--blue)">Polish</button>
             <span id="visitMicStatus" class="muted" style="font-size:12px"></span>
           </div>
           <div id="visitPolishMsg" class="msg" style="margin-left:0"></div>
@@ -741,12 +761,12 @@
       const savedNotes = state.notesByFarmer[state.farmerId] || '';
       advSlot.innerHTML = `
         <div style="margin:0 0 10px 0">
-          <textarea id="fieldNotesInput" rows="2" placeholder="Speak the advisory in English (products and doses, or plain advice for a custom advisory), then stop: it is filled in below">${esc(savedNotes)}</textarea>
+          <textarea id="fieldNotesInput" style="display:none">${esc(savedNotes)}</textarea>
           <div id="micInterim" class="muted" style="font-size:12px;font-style:italic;display:none"></div>
           <div class="row">
             <button type="button" id="micBtn" class="ghost sm">Dictate advisory (English)</button>
             <span id="micListeningBadge" class="pill bad" style="display:none">● Listening (English)…</span>
-            <button type="button" id="polishNotesBtn" class="sm" style="background:var(--blue)">Fill the advisory</button>
+            <button type="button" id="polishNotesBtn" class="sm" style="background:var(--blue)" title="Polish what is written">Polish</button>
             <span id="micStatus" class="muted" style="font-size:12px"></span>
           </div>
           <div id="polishMsg" class="msg" style="margin-left:0"></div>
