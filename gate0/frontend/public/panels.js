@@ -462,7 +462,7 @@
             <input type="date" id="bill-ddate-${bid}" value="${esc(b.delivery_date || '')}" style="display:${b.fulfilment_mode === 'delivery' ? 'inline-block' : 'none'}">
           </div>
           <div class="row" style="margin-top:8px">
-            <input id="bill-reason-${bid}" placeholder="Note / reason (required for mismatch approval or bill rejection)" style="flex:1;min-width:240px">
+            <input id="bill-reason-${bid}" placeholder="Reason" style="flex:1;min-width:240px">
             <button type="button" class="bill-approve-btn" data-bid="${bid}">Approve &amp; Trigger Call</button>
             <button type="button" class="btn-danger bill-reject-btn" data-bid="${bid}">Reject Bill</button>
           </div>
@@ -589,7 +589,6 @@
         <h3>FPO Bill</h3>
         <span class="muted" style="font-size:12px">Operator: <b>${esc(state.actor || (f.team && f.team.fpo_operator) || 'FPO')}</b> · Advisory ${esc(rx.prescription_id || 'none')} v${esc(rx.version || 0)} (${esc(rx.status || 'draft')})</span>
       </div>
-      <p>Capture or upload the FPO store bill for <b>${esc(f.name)}</b>. Matching printed bills move to <b>Products Ready</b> and trigger the farmer call automatically; unclear or mismatched bills route to <b>${esc((f.team && f.team.agronomist) || 'Agronomist')}</b> for review.</p>
       <input type="file" id="fpoCameraInput" accept="image/*" capture="environment" style="display:none">
       <input type="file" id="fpoUploadInput" accept="image/png,image/jpeg,image/webp" style="display:none">
       <div class="seg-row">
@@ -781,7 +780,7 @@
         const msg = document.getElementById(`bill-msg-${bid}`);
         const reasonVal = (document.getElementById(`bill-reason-${bid}`).value || '').trim();
         if (!reasonVal) {
-          msg.textContent = 'Enter a rejection reason (e.g. products do not match advisory) before rejecting.';
+          msg.textContent = 'Enter a reason first.';
           return;
         }
         btn.disabled = true;
@@ -922,9 +921,7 @@
         }
         if (fpoSel) fpoSel.disabled = !avail;
         if (fpoHint) {
-          fpoHint.textContent = avail
-            ? 'Approved advisory details and notification will be sent to FPO.'
-            : 'No FPO assigned — advisory details will NOT be sent to any FPO.';
+          fpoHint.textContent = '';
         }
         try {
           await roleApi(`/api/farmers/${encodeURIComponent(f.farmer_id)}/fpo`, {

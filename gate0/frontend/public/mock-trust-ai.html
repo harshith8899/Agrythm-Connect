@@ -78,6 +78,14 @@
   .timeline li:last-child { border-bottom:0; }
   .msg { font-size:12px; margin-left:4px; }
   .empty { color:var(--muted); padding:48px 24px; text-align:center; background:var(--card); border:1px dashed var(--line); border-radius:12px; }
+  /* chat-style box: type, or press the mic inside it and speak; the arrow polishes (user, 14 Dec 2026) */
+  .composer { position:relative; }
+  .composer textarea { padding-right:52px; min-height:64px; }
+  .composer .tools { position:absolute; right:8px; bottom:8px; display:flex; gap:6px; align-items:center; }
+  .iconbtn { width:34px; height:34px; border-radius:50%; padding:0; display:inline-flex; align-items:center; justify-content:center; }
+  .iconbtn svg { width:17px; height:17px; }
+  .iconbtn.listening { background:var(--red); color:#fff; border-color:var(--red); animation:pulse 1.2s infinite; }
+  @keyframes pulse { 0%,100% { box-shadow:0 0 0 0 rgba(200,40,40,.45); } 50% { box-shadow:0 0 0 6px rgba(200,40,40,0); } }
   .advkinds { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:4px 0 10px; }
   .advkind { display:flex; gap:8px; align-items:flex-start; padding:9px 11px; border:1px solid var(--line); border-radius:8px; cursor:pointer; background:#fff; }
   .advkind.on { border-color:var(--green); background:#f3faf5; }
@@ -135,7 +143,7 @@
     <form class="addform" id="addform" autocomplete="off">
       <input name="name" placeholder="Farmer name" required maxlength="60">
       <input name="village" placeholder="Village" required maxlength="60">
-      <input name="district" placeholder="District (helps find the village)" maxlength="60">
+      <input name="district" placeholder="District" maxlength="60">
       <input name="phone" placeholder="Phone (10 digits)" inputmode="tel" maxlength="16">
       <select name="language"><option value="kn">Kannada</option><option value="hi">Hindi</option><option value="te">Telugu</option><option value="en">English</option></select>
       <label><input type="checkbox" name="fpo_available" id="addFpoChk" checked> FPO available for this farmer</label>
@@ -144,7 +152,6 @@
       <input name="fpo_operator_new" id="addFpoNew" placeholder="New FPO operator name" maxlength="60" style="display:none">
       <datalist id="fpoOperatorsList"><option value="Basavaraj K"></datalist>
       <div class="row"><button type="submit">Add farmer</button><span id="addmsg" class="msg"></span></div>
-      <span class="muted" style="font-size:11px">Farm, crop and a draft advisory start from the default demo data. Use "Edit farmer" to change them. A farmer you add is a <b>real farmer</b>: real calls to their phone. Add only farmers who agreed to calls.</span>
     </form>
     <div id="farmers"></div>
   </nav>
@@ -226,7 +233,6 @@ async function show(id, opts = {}) {
       </div></div>
     <div class="own" id="editpanel" style="display:none">
       <h3>Edit ${esc(f.name)}</h3>
-      <p class="muted" style="margin:0;font-size:13px">Saved straight into Agrythm Connect's farmer tables. Language, village, crop and agronomist are what the call uses.</p>
       <div class="fields">${f.edit_fields.map((x) => `<label>${esc(x.label)}${x.kind === 'language'
         ? `<select data-path="${esc(x.path)}">${Object.entries(LANG).map(([k, v]) => `<option value="${k}" ${x.value === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`
         : x.kind === 'bool'
@@ -238,7 +244,6 @@ async function show(id, opts = {}) {
     <div id="adminReassignSlot"></div>
     <div class="visit" id="visitCard">
       <h3>Field visit → advisory call</h3>
-      <p>Marking the visit done records it in the visits table and sends a signed <b>visit_completed</b> event to Agrythm Connect. Agrythm Connect reads this farmer's details and calls them with the <b>Advisory</b> voice agent: who visited, and that the advisory is being prepared.</p>
       <div class="row" style="margin-bottom:8px">
         <input id="agro" value="${esc(f.team.agronomist)}" placeholder="Agronomist" style="width:200px">
         ${f.is_demo
@@ -247,10 +252,9 @@ async function show(id, opts = {}) {
         <input id="phone" placeholder="Mobile number (10 digits)" style="width:200px">
         <button class="ghost" id="savephone">Save phone</button>`}
       </div>
-      <textarea id="obs" placeholder="Observations from the visit (without them Agrythm Connect makes no acknowledgement call)">${esc(obsInitial)}</textarea>
+      <div class="composer" id="obsComposer"><textarea id="obs" placeholder="Observations">${esc(obsInitial)}</textarea></div>
       <div id="visitNotesSlot"></div>
       <div class="row" style="margin-top:8px"><button id="visit">Visit done</button><span id="visitmsg" class="msg"></span></div>
-      <div class="muted" style="font-size:12px;margin-top:4px">Agrythm Connect calls about 4 hours later (between 9:00 and 18:00) if there are observations, and skips the call if the advisory is approved before then.</div>
     </div>
     <div id="fpoBillSlot"></div>
     <div id="advisoryWrap">${advisoryCard(f)}</div>
@@ -304,40 +308,32 @@ async function show(id, opts = {}) {
 
 const RX_CLASS = { approved: 'ok', draft: 'warn', withdrawn: 'bad' };
 const stepRow = (i) => `<tr class="step">${['product', 'dose', 'purchase_quantity', 'purchase_unit', 'method', 'timing'].map((k) =>
-  `<td><input data-k="${k}" value="${esc(i[k] ?? '')}" style="width:100%" placeholder="${k === 'purchase_quantity' ? 'e.g. 500' : (k === 'purchase_unit' ? 'g / ml / kg' : '')}"></td>`).join('')}</tr>`;
+  `<td><input data-k="${k}" value="${esc(i[k] ?? '')}" style="width:100%" placeholder="${k === 'purchase_quantity' ? 'Qty' : (k === 'purchase_unit' ? 'Unit' : '')}"></td>`).join('')}</tr>`;
 window.stepRow = stepRow;
 function advisoryCard(f) {
   const rx = f.prescription || { items: [], notes: '', diagnosis: '', status: 'draft', version: 0 };
   const fpoOp = (f.team && f.team.fpo_operator) ? f.team.fpo_operator : '';
   const hasFpo = Boolean(fpoOp);
-  const diagVal = (rx.diagnosis !== undefined && rx.diagnosis !== '') ? rx.diagnosis : (f.draft_diagnosis || '');
   const custom = rx.kind === 'custom';
   return `<div class="visit advisory">
     <h3>Advisory → advisory call</h3>
     <!-- two kinds (CEO, MoM 13 Dec 2026): a product advisory goes through the FPO; a custom advisory is advice only -->
     <div class="advkinds" role="radiogroup" aria-label="Kind of advisory">
       <label class="advkind"><input type="radio" name="advkind" value="product" ${custom ? '' : 'checked'}>
-        <span><b>Product advisory</b><small>Products and doses. The farmer buys them at the FPO; we call when they are ready.</small></span></label>
+        <span><b>Product advisory</b><small>Products from the FPO</small></span></label>
       <label class="advkind"><input type="radio" name="advkind" value="custom" ${custom ? 'checked' : ''}>
-        <span><b>Custom advisory</b><small>Advice only, no products: harvest timing, irrigation, fertigation. We call the farmer directly.</small></span></label>
+        <span><b>Custom advisory</b><small>Advice only</small></span></label>
     </div>
-    ${f.scenario ? `<p style="color:var(--ink);margin-bottom:6px"><b>Demo scenario: ${esc(f.scenario.title)}.</b> ${esc(f.scenario.observation)}</p>` : ''}
-    <p id="advHelp">Write the advisory, then <b>Approve</b>. Agrythm Connect reads out only an approved advisory. Any change makes it a new draft that must be approved again.</p>
     <div id="fieldNotesSlot"></div><!-- the advisory by voice, like the visit observation (user, 13 Dec 2026) -->
     <div id="advFpoNote" class="muted" style="display:none;font-size:12px;margin-bottom:6px">FPO view: read-only approved advisory details for fulfilment verification.</div>
     <div class="row" style="margin-bottom:6px"><span class="pill ${RX_CLASS[rx.status] || 'info'}">${esc(rx.status)}</span>
       <span class="muted" style="font-size:12px">${esc(rx.prescription_id || 'new')} · version ${esc(rx.version)}${rx.status === 'approved' ? ' · approved by ' + esc(rx.approved_by) + ' on ' + esc(rx.approved_on) : ''}</span></div>
-    <div style="margin-bottom:8px">
-      <label for="rxdiagnosis" style="font-size:12px;color:var(--muted);display:block;margin-bottom:3px">Diagnosis <span style="font-weight:400">(optional — only when explicitly stated)</span></label>
-      <input id="rxdiagnosis" value="${esc(diagVal)}" placeholder="Diagnosis (leave blank unless explicitly diagnosed)" style="width:100%">
-    </div>
     <div id="advCustom" ${custom ? '' : 'style="display:none"'}>
-      <label for="rxadvice" style="font-size:12px;color:var(--muted);display:block;margin-bottom:3px">Advice for the farmer</label>
-      <textarea id="rxadvice" rows="3" maxlength="1000" placeholder="In plain words, e.g. Harvest the crop within the next 5 days. Stop irrigation 2 days before harvest.">${esc(custom ? rx.notes : '')}</textarea>
+      <div class="composer" id="adviceComposer"><textarea id="rxadvice" rows="3" maxlength="1000" placeholder="Advice">${esc(custom ? rx.notes : '')}</textarea></div>
     </div>
     <div id="advProduct" ${custom ? 'style="display:none"' : ''}>
     <table><thead><tr><th>What</th><th>Spray dose</th><th>Purchase qty</th><th>Unit</th><th>How</th><th>When</th></tr></thead><tbody id="steps">${(rx.items.length ? rx.items : [{}]).map(stepRow).join('')}</tbody></table>
-    <textarea id="rxnotes" placeholder="Also (plain words, optional)" style="margin-top:6px">${esc(custom ? '' : rx.notes)}</textarea>
+    <textarea id="rxnotes" placeholder="Also (optional)" style="margin-top:6px">${esc(custom ? '' : rx.notes)}</textarea>
     <div class="row" id="advFpoRow" style="margin-top:8px;padding:7px 10px;background:#fafcfb;border:1px solid var(--line);border-radius:7px">
       <label style="font-size:13px;display:flex;gap:6px;align-items:center">
         <input type="checkbox" id="fpoAvailChk" ${hasFpo ? 'checked' : ''}> <b>FPO available</b> for this farmer
@@ -345,7 +341,7 @@ function advisoryCard(f) {
       <select id="fpoOpSel" style="font-size:12px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:#fff" ${hasFpo ? '' : 'disabled'}>
         <option value="${esc(fpoOp || 'Basavaraj K')}">${esc(fpoOp || 'Basavaraj K')}</option>
       </select>
-      <span id="fpoAvailHint" class="muted" style="font-size:12px">${hasFpo ? 'Approved advisory details and notification will be sent to FPO.' : 'No FPO assigned — advisory details will NOT be sent to any FPO.'}</span>
+      <span id="fpoAvailHint" class="muted" style="font-size:12px"></span>
     </div>
     </div>
     <div class="row" id="advControls" style="margin-top:8px">
@@ -383,6 +379,7 @@ function syncAdvKind() {
   if ($('#advProduct')) $('#advProduct').style.display = custom ? 'none' : '';
   if ($('#addstep')) $('#addstep').style.display = custom ? 'none' : '';
   document.querySelectorAll('.advkind').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+  if (window.FieldNotes && window.FieldNotes.placeTools) window.FieldNotes.placeTools();
 }
 window.advKind = advKind;
 
@@ -827,7 +824,6 @@ async function showFpo() {
   const today = new Date().toISOString().slice(0, 10);
   $('#detail').innerHTML = `<div class="visit" style="border-color:var(--green)">
     <h3>FPO · products for approved advisories</h3>
-    <p class="muted" style="font-size:13px">Each approved advisory appears here. Get the products ready, enter the bill and press <b>Products ready</b>: Agrythm Connect calls the farmer with the bill and asks when he will collect. If nothing is pressed by the next morning, Agrythm Connect calls the farmer anyway and asks whether he has the products.</p>
     ${orders.length ? orders.map((o) => `
       <div class="visit" style="margin-top:10px">
         <b>${esc(o.farmer)}</b> <span class="muted">${esc(o.village)} · ${esc(o.crop)} · ${esc(o.prescription_id)} · told ${esc(when(o.notified_at))}</span>
@@ -873,14 +869,13 @@ async function showPre() {
     <div class="title"><h2>Pre-onboarding · soil tests</h2>${preBanner(o.live)}</div>
     ${o.live && !o.receiving ? '<p class="pill bad">Replies cannot be received yet: META_WA_APP_SECRET is not set.</p>' : ''}
     <div class="visit"><h3>New batch</h3>
-      <p>Each farmer gets a private WhatsApp message. Reminders go on day 1, day 3, the day before and the last date, then once after it, only to farmers who have not sent a report. A report, or values typed as text, pauses the reminders until you mark it <b>Good</b> or <b>Not usable</b>.</p>
       <form id="preform" autocomplete="off">
         <div class="cols">
           <label>Batch name<input name="name" maxlength="80" required placeholder="Soil test, Bidar meeting"></label>
           <label>Reports due by<input name="deadline" type="date" required value="${inDays(7)}" min="${inDays(1)}"></label>
           <label>Language, when the list gives none<select name="language">${Object.entries(o.languages).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
         </div>
-        <label>Tests to get done<input name="tests" maxlength="300" required placeholder="pH, EC, organic carbon, nitrogen, phosphorus, potassium"></label>
+        <label>Tests to get done<input name="tests" maxlength="300" required placeholder="Tests"></label>
         <div class="cols">
           <label>Farmer list, Excel or CSV (name, mobile, village, language)<input name="file" type="file" accept=".xlsx,.xlsm,.csv"></label>
           <label>Or paste the numbers, one farmer on each line<textarea name="pasted" placeholder="Farmer name, mobile number"></textarea></label>
