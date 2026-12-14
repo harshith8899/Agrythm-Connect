@@ -212,9 +212,30 @@ async function loadList() {
   if (!current && list.length) show(list[0].farmer_id);
 }
 
+// what is typed but not saved survives the page looking again (user, 14 Dec 2026: Custom switched back to Product)
+function formDraft() {
+  if (!$('#advisoryWrap')) return null;
+  const val = (sel) => ($(sel) ? $(sel).value : undefined);
+  return { kind: advKind(), advice: val('#rxadvice'), notes: val('#rxnotes'), obs: val('#obs'), said: val('#fieldNotesInput'),
+    steps: $('#steps') ? $('#steps').innerHTML : undefined };
+}
+function restoreDraft(d) {
+  if (!d) return;
+  const put = (sel, v) => { if (v !== undefined && $(sel)) $(sel).value = v; };
+  const radio = document.querySelector(`input[name=advkind][value=${d.kind}]`);
+  if (radio) radio.checked = true;
+  put('#rxadvice', d.advice); put('#rxnotes', d.notes); put('#obs', d.obs); put('#fieldNotesInput', d.said);
+  if (d.steps !== undefined && $('#steps')) $('#steps').innerHTML = d.steps;
+  syncAdvKind();
+}
+// typing or speaking: do not redraw the farmer now
+const busyHere = () => (document.activeElement && $('#detail').contains(document.activeElement)
+  && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) || Boolean(document.querySelector('.iconbtn.listening'));
+
 async function show(id, opts = {}) {
   const seq = ++showSeq;
   const changed = current !== id;
+  const draft = !changed && opts.silent ? formDraft() : null;
   current = id;
   document.querySelectorAll('.farmer').forEach((el) => el.classList.toggle('on', el.dataset.id === id));
   if (changed && !opts.silent) {
@@ -298,12 +319,14 @@ async function show(id, opts = {}) {
   if ($('#remove')) $('#remove').onclick = removeFarmer;
   window._lastFarmer = f;
   if (window.FieldNotes) window.FieldNotes.renderForFarmer(f);
+  restoreDraft(draft);
   loadWeather(id);
   loadCases(id);
   if (window.Panels) window.Panels.onFarmerShown(f, { forceOverview: Boolean(opts.forceOverview), refreshNotifs: Boolean(opts.refreshNotifs) });
   clearTimeout(timer);
   if (f.events.some((e) => e.delivery === 'pending') || f.events.some((e) => !f.outcomes.find((o) => o.event_id === e.event_id) && e.delivery === 'delivered')) {
-    timer = setTimeout(() => current === id && refresh({ silent: true }), 7000); // waiting for Agrythm Connect: look again shortly
+    const again = () => { if (current !== id) return; if (busyHere()) { timer = setTimeout(again, 7000); return; } refresh({ silent: true }); };
+    timer = setTimeout(again, 7000); // waiting for Agrythm Connect: look again shortly (not while typing or speaking)
   }
 }
 
