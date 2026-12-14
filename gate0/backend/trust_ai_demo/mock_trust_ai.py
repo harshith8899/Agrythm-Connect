@@ -66,7 +66,7 @@ DEFAULT_DB = HERE / "data" / "connect-demo.db"
 # What the Edit farmer form can change: (table.column, label, kind). The call uses language, village, crop and agronomist.
 EDIT_FIELDS = [
     ("farmers.name", "Name", "name"), ("farmers.language", "Call language", "language"),
-    ("farmers.consent", "Agreed to calls", "bool"), ("farmers.active", "Active", "bool"),
+    ("farmers.active", "Active", "bool"),   # consent is taken before a farmer is added: no box (MoM 13 Dec 2026)
     ("farmers.village", "Village", "text"), ("farmers.taluk", "Taluk", "text"), ("farmers.district", "District", "text"),
     ("farmers.state", "State", "text"), ("farmers.agronomist", "Agronomist", "text"),
     ("farmers.fpo_operator", "FPO operator", "text"),
@@ -435,7 +435,7 @@ class MockTrustAI:
         return digits
 
     def add_farmer(self, name: str, village: str, district: str = "", phone: str = "", language: str = "kn",
-                   consent: bool = False, fpo_available: bool = True, fpo_operator: str = "") -> dict:
+                   consent: bool = True, fpo_available: bool = True, fpo_operator: str = "") -> dict:
         """A farmer typed in the form. Their farm, crop and advisory start as a copy of the first demo farmer's; the advisory
         starts as a draft, so it must be approved before it is ever read out."""
         name, village, district = (str(x or "").strip()[:60] for x in (name, village, district))

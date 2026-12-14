@@ -860,7 +860,7 @@
         <dt>Village</dt><dd>${esc(loc.village || '-')}</dd>
         <dt>Taluk</dt><dd>${esc(loc.taluk || '-')}</dd>
         <dt>District</dt><dd>${esc(loc.district || '-')}</dd>
-        <dt>Consent</dt><dd>${f.consent ? 'Yes' : 'No'}</dd>
+
         <dt>Crop</dt><dd>${esc(c.crop || '-')}</dd>
         <dt>Variety</dt><dd>${esc(c.variety || '-')}</dd>
         <dt>Season</dt><dd>${esc(c.season || '-')}</dd>

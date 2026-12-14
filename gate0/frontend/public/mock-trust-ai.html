@@ -133,14 +133,13 @@
       <input name="district" placeholder="District (helps find the village)" maxlength="60">
       <input name="phone" placeholder="Phone (10 digits)" inputmode="tel" maxlength="16">
       <select name="language"><option value="kn">Kannada</option><option value="hi">Hindi</option><option value="te">Telugu</option><option value="en">English</option></select>
-      <label><input type="checkbox" name="consent"> Farmer agreed to receive calls</label>
       <label><input type="checkbox" name="fpo_available" id="addFpoChk" checked> FPO available for this farmer</label>
       <!-- a real dropdown of every FPO operator, plus Other for a new one (user, 13 Dec 2026) -->
       <select name="fpo_choice" id="addFpoSel" aria-label="FPO operator"><option value="Basavaraj K">Basavaraj K</option><option value="__custom__">Other FPO operator…</option></select>
       <input name="fpo_operator_new" id="addFpoNew" placeholder="New FPO operator name" maxlength="60" style="display:none">
       <datalist id="fpoOperatorsList"><option value="Basavaraj K"></datalist>
       <div class="row"><button type="submit">Add farmer</button><span id="addmsg" class="msg"></span></div>
-      <span class="muted" style="font-size:11px">Farm, crop and a draft advisory start from the default demo data. Use "Edit farmer" to change them. A farmer you add is a <b>real farmer</b>: real calls to their phone, only if they agreed to calls.</span>
+      <span class="muted" style="font-size:11px">Farm, crop and a draft advisory start from the default demo data. Use "Edit farmer" to change them. A farmer you add is a <b>real farmer</b>: real calls to their phone. Add only farmers who agreed to calls.</span>
     </form>
     <div id="farmers"></div>
   </nav>
@@ -239,7 +238,7 @@ async function show(id, opts = {}) {
         <input id="agro" value="${esc(f.team.agronomist)}" placeholder="Agronomist" style="width:200px">
         ${f.is_demo
           ? `<span class="muted" style="font-size:12px"><b>Demo farmer: calls are simulated, no phone rings.</b> Test result: <b>${esc(SCENARIO_LABEL[f.call_scenario] || f.call_scenario || 'Completed')}</b></span>`
-          : `<span class="muted" style="font-size:12px">Real farmer. Phone: <b id="phonemask">${esc(f.phone_masked || 'not set')}</b> · consent: <b>${f.consent ? 'yes' : 'no'}</b></span>
+          : `<span class="muted" style="font-size:12px">Real farmer. Phone: <b id="phonemask">${esc(f.phone_masked || 'not set')}</b></span>
         <input id="phone" placeholder="Mobile number (10 digits)" style="width:200px">
         <button class="ghost" id="savephone">Save phone</button>`}
       </div>
@@ -257,7 +256,7 @@ async function show(id, opts = {}) {
         ['Village', loc.village], ['Taluk', loc.taluk], ['District', loc.district], ['State', loc.state],
         ['Survey no.', `${loc.survey_no} / ${f.land_record.hissa_no}`], ['Record owner', f.land_record.owner_name],
         ['Recorded area', `${f.land_record.recorded_area_acres} acres`], ['Source', f.land_record.source],
-        ['Consent', f.consent ? 'Yes' : 'No'], ['Active', f.active ? 'Yes' : 'No']])}</div>
+        ['Active', f.active ? 'Yes' : 'No']])}</div>
       <div class="card"><h3>2 · Farm</h3>${dl([
         ['Plot', farm.plot_id], ['Area', `${farm.area_acres} acres`], ['Cultivated', `${farm.cultivated_acres} acres`],
         ['Land type', farm.land_type], ['Soil', farm.soil_type], ['GPS', `${farm.lat}, ${farm.lon}${farm.gps_note ? ' (' + farm.gps_note + ')' : ''}`]])}</div>
@@ -503,7 +502,7 @@ async function addFarmer(ev) {
   $('#addmsg').textContent = 'Adding…';
   try {
     const r = await api('/api/farmers', { name: fd.get('name'), village: fd.get('village'), district: fd.get('district'),
-      phone: fd.get('phone'), language: fd.get('language'), consent: fd.get('consent') === 'on',
+      phone: fd.get('phone'), language: fd.get('language'), consent: true,   // farmers are added only after they agreed (MoM 13 Dec 2026)
       fpo_available: fd.get('fpo_available') === 'on', fpo_operator: addFpoOperator(fd) });
     ev.target.reset(); syncAddFpo(); $('#addmsg').textContent = ''; $('#addform').classList.remove('open');
     if (window.Panels) await window.Panels.loadRolesMeta();

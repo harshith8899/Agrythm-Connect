@@ -247,6 +247,8 @@ def make_handler(
     """token: when set, every /api call except /api/health must send it as the X-API-Token header or Bearer token."""
     system = system or SystemChecks(service)
     visits = visits or VisitCalls(service)               # call 01 of the advisory loop, started by Trust AI events
+    if pre is not None:                                  # Meta's delivery reports also tell us who is not on WhatsApp
+        pre.on_other_status = service.whatsapp_status
     # ACK-106: farmers from the farmer tables (read only, phones masked); farm_target: where those tables are, when
     # not in the dashboard's own database (run_demo keeps its call records in a local file, the farmer tables in Supabase)
     farm_reader = FarmDataReader(farm_target or service.db_path, include_demo=True)

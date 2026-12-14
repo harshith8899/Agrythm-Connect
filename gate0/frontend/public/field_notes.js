@@ -117,9 +117,16 @@
     updateAllMicUi();
   }
 
+  // fewer clicks (MoM 13 Dec 2026): stopping the dictation polishes it and puts it straight in the form, still editable
+  function afterDictation(targetKey) {
+    if (targetKey === 'visit') polishVisitObservation();
+    else if (targetKey === 'advisory') polishNotes();
+  }
+
   function toggleMic(targetKey) {
     if (state.activeMicTarget === targetKey) {
       stopRecognition('Dictation stopped.');
+      afterDictation(targetKey);
       return;
     }
     if (state.activeMicTarget) {
@@ -199,6 +206,7 @@
           state.micStatusByTarget[targetKey] = { msg: 'Dictation stopped.', isError: false };
         }
         updateAllMicUi();
+        afterDictation(targetKey);
       }
     };
 
@@ -375,11 +383,16 @@
     }
     try {
       const data = await requestPolishNotes(raw);
-      state.visitPreviewByFarmer[state.farmerId] = data;
-      renderVisitPreview(data);
+      const polished = String((data && data.observation) || '').trim();
+      if (polished && obsEl) obsEl.value = polished;               // straight into the observation, still editable
+      state.lastRawObs = raw;
       if (msg) {
-        msg.style.color = 'var(--green)';
-        msg.textContent = 'Preview ready. Review or edit below, then click Apply to visit observation.';
+        msg.style.color = polished ? 'var(--green)' : 'var(--amber)';
+        msg.innerHTML = polished
+          ? 'Polished and put in the observation above: edit it if needed, then save. <a href="#" id="visitUndoPolish">Undo</a>'
+          : 'Nothing to polish; your observation is unchanged.';
+        const undo = document.getElementById('visitUndoPolish');
+        if (undo) undo.onclick = (e) => { e.preventDefault(); if (obsEl) obsEl.value = state.lastRawObs || ''; msg.textContent = 'Back to what you said.'; };
       }
     } catch (e) {
       if (msg) {
@@ -657,11 +670,16 @@
     }
     try {
       const data = await requestPolishNotes(raw);
-      state.previewByFarmer[state.farmerId] = data;
-      renderPreview(data);
+      const items = Array.isArray(data && data.items) ? data.items : [];
+      // straight into the advisory form (steps, diagnosis, notes), still editable; the observation is left alone
+      applyReviewedToForm({ observation: '', diagnosis: String((data && data.diagnosis) || '').trim(), items,
+        notes: String((data && data.notes) || '').trim() });
       if (msg) {
-        msg.style.color = 'var(--green)';
-        msg.textContent = 'Preview ready. Review or edit below, then click Apply to advisory form.';
+        const filled = items.length || (data && (data.diagnosis || data.notes));
+        msg.style.color = filled ? 'var(--green)' : 'var(--amber)';
+        msg.textContent = filled
+          ? `Filled ${items.length} advisory step${items.length === 1 ? '' : 's'} below: check or edit them, then Save draft or Approve.`
+          : 'No products or steps were heard; the advisory form is unchanged.';
       }
     } catch (e) {
       if (msg) {

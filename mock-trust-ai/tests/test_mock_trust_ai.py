@@ -163,9 +163,11 @@ def test_a_farmer_added_in_the_form_is_stored_in_the_tables_with_their_own_place
 def test_edit_changes_what_the_call_uses_and_refuses_bad_values(tmp_path):
     a = app(tmp_path)
     a.update_farmer("TA-F001", {"farmers.language": "te", "farmers.agronomist": "Asha Rao", "farms.area_acres": "3",
-                                "crop_cycles.crop": "Turmeric", "farmers.consent": False})
+                                "crop_cycles.crop": "Turmeric"})
     c = a.context("TA-F001")
-    assert c["farmer"]["language"] == "te" and c["team"]["agronomist"] == "Asha Rao" and not c["farmer"]["consent"]
+    assert c["farmer"]["language"] == "te" and c["team"]["agronomist"] == "Asha Rao"
+    with pytest.raises(ValueError):                 # no consent box: farmers are added only after they agreed (MoM 13 Dec)
+        a.update_farmer("TA-F001", {"farmers.consent": False})
     assert c["crop_cycle"]["crop"] == "Turmeric" and a.farmer("TA-F001")["farm"]["area_acres"] == 3
     fields = {x["path"]: x for x in a.farmer("TA-F001")["edit_fields"]}
     assert fields["crop_cycles.crop"]["value"] == "Turmeric" and fields["farmers.name"]["label"]

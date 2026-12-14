@@ -144,7 +144,7 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
             return (201, app.add_farmer(
                 body.get("name"), body.get("village"), body.get("district"),
                 str(body.get("phone") or ""), str(body.get("language") or "kn"),
-                bool(body.get("consent")),
+                bool(body.get("consent", True)),          # added only after the farmer agreed (MoM 13 Dec 2026)
                 fpo_available=True if body.get("fpo_available") is None else bool(body.get("fpo_available")),
                 fpo_operator=str(body.get("fpo_operator") or ""),
             ))
