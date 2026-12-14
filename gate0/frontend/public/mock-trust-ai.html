@@ -87,6 +87,10 @@
   .iconbtn svg { width:17px; height:17px; }
   .iconbtn.listening { background:var(--red); color:#fff; border-color:var(--red); animation:pulse 1.2s infinite; }
   @keyframes pulse { 0%,100% { box-shadow:0 0 0 0 rgba(200,40,40,.45); } 50% { box-shadow:0 0 0 6px rgba(200,40,40,0); } }
+  /* an approved advisory is green at a glance; a changed one (draft again) is not (user, 14 Dec 2026) */
+  .visit.advisory.is-approved { background:#eef8f1; border-color:var(--green); box-shadow:inset 4px 0 0 var(--green); }
+  .visit.advisory.is-approved .pill.ok { font-size:13px; padding:4px 12px; }
+  .visit.advisory.is-approved.edited { background:#fff; box-shadow:none; }
   .advkinds { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:4px 0 10px; }
   .advkind { display:flex; gap:8px; align-items:flex-start; padding:9px 11px; border:1px solid var(--line); border-radius:8px; cursor:pointer; background:#fff; }
   .advkind.on { border-color:var(--green); background:#f3faf5; }
@@ -212,7 +216,11 @@ async function loadList() {
   if (!current && list.length) show(list[0].farmer_id);
 }
 
-// what is typed but not saved survives the page looking again (user, 14 Dec 2026: Custom switched back to Product)
+// what is typed or spoken but not saved is kept per farmer until Save, Approve or Visit done: it survives the page
+// looking again, switching Product/Custom and switching panels (user, 14 Dec 2026)
+const drafts = {};
+function keepDraft() { if (current && $('#advisoryWrap')) drafts[current] = formDraft(); }
+window.keepDraft = keepDraft;
 function formDraft() {
   if (!$('#advisoryWrap')) return null;
   const val = (sel) => ($(sel) ? $(sel).value : undefined);
@@ -235,7 +243,8 @@ const busyHere = () => (document.activeElement && $('#detail').contains(document
 async function show(id, opts = {}) {
   const seq = ++showSeq;
   const changed = current !== id;
-  const draft = !changed && opts.silent ? formDraft() : null;
+  if (!changed) keepDraft();
+  const draft = drafts[id] || null;
   current = id;
   document.querySelectorAll('.farmer').forEach((el) => el.classList.toggle('on', el.dataset.id === id));
   if (changed && !opts.silent) {
@@ -313,7 +322,14 @@ async function show(id, opts = {}) {
   $('#addstep').onclick = () => $('#steps').insertAdjacentHTML('beforeend', stepRow({}));
   $('#saverx').onclick = saveAdvisory;
   $('#approverx').onclick = approveAdvisory;
-  document.querySelectorAll('input[name=advkind]').forEach((r) => { r.onchange = syncAdvKind; });
+  document.querySelectorAll('input[name=advkind]').forEach((r) => { r.onchange = () => {
+    if (window.FieldNotes && window.FieldNotes.stopMic) window.FieldNotes.stopMic();   // the words stay in their own box
+    syncAdvKind(); keepDraft();
+  }; });
+  $('#detail').oninput = (e) => {               // a change to an approved advisory is no longer the approved one
+    if (e.target.closest('.advisory')) document.querySelector('.visit.advisory')?.classList.add('edited');
+    keepDraft();
+  };
   syncAdvKind();
   if ($('#advisory')) $('#advisory').onclick = sendAdvisory;
   if ($('#remove')) $('#remove').onclick = removeFarmer;
@@ -339,7 +355,7 @@ function advisoryCard(f) {
   const fpoOp = (f.team && f.team.fpo_operator) ? f.team.fpo_operator : '';
   const hasFpo = Boolean(fpoOp);
   const custom = rx.kind === 'custom';
-  return `<div class="visit advisory">
+  return `<div class="visit advisory ${rx.status === 'approved' ? 'is-approved' : ''}">
     <h3>Advisory → advisory call</h3>
     <!-- two kinds (CEO, MoM 13 Dec 2026): a product advisory goes through the FPO; a custom advisory is advice only -->
     <div class="advkinds" role="radiogroup" aria-label="Kind of advisory">
@@ -350,7 +366,7 @@ function advisoryCard(f) {
     </div>
     <div id="fieldNotesSlot"></div><!-- the advisory by voice, like the visit observation (user, 13 Dec 2026) -->
     <div id="advFpoNote" class="muted" style="display:none;font-size:12px;margin-bottom:6px">FPO view: read-only approved advisory details for fulfilment verification.</div>
-    <div class="row" style="margin-bottom:6px"><span class="pill ${RX_CLASS[rx.status] || 'info'}">${esc(rx.status)}</span>
+    <div class="row" style="margin-bottom:6px"><span class="pill ${RX_CLASS[rx.status] || 'info'}">${rx.status === 'approved' ? '✓ Approved' : esc(rx.status)}</span>
       <span class="muted" style="font-size:12px">${esc(rx.prescription_id || 'new')} · version ${esc(rx.version)}${rx.status === 'approved' ? ' · approved by ' + esc(rx.approved_by) + ' on ' + esc(rx.approved_on) : ''}</span></div>
     <div id="advCustom" ${custom ? '' : 'style="display:none"'}>
       <div class="composer" id="adviceComposer"><textarea id="rxadvice" rows="3" maxlength="1000" placeholder="Advice">${esc(custom ? rx.notes : '')}</textarea></div>
@@ -410,9 +426,12 @@ window.advKind = advKind;
 async function saveAdvisory() {
   try {
     await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, advisoryBody());
+    forgetAdvisoryDraft();
     refresh();
   } catch (e) { $('#advmsg').textContent = e.message; }
 }
+// after Save or Approve the advisory shows as saved; an unsent observation is kept
+function forgetAdvisoryDraft() { const d = drafts[current]; drafts[current] = d ? { obs: d.obs } : undefined; }
 
 async function approveAdvisory() {
   try {
@@ -425,6 +444,7 @@ async function approveAdvisory() {
       fpo_available: fpoChk && !custom ? fpoChk.checked : undefined,
       fpo_operator: (fpoChk && fpoChk.checked && fpoSel && fpoSel.value !== '__custom__') ? fpoSel.value : '',
     });
+    forgetAdvisoryDraft();
     refresh();
   } catch (e) { $('#advmsg').textContent = e.message; }
 }
@@ -491,6 +511,7 @@ async function completeVisit() {
   const noObs = !$('#obs').value.trim();
   try {
     await api(`/api/farmers/${encodeURIComponent(current)}/visits`, { agronomist: $('#agro').value, observations: $('#obs').value });
+    if (drafts[current]) drafts[current].obs = undefined;
     $('#visitmsg').textContent = noObs
       ? 'Visit recorded without observations: Agrythm Connect makes no acknowledgement call (nothing new to tell the farmer).'
       : 'Visit recorded and sent to Agrythm Connect. It plans the call; the result shows below when the call ends.';

@@ -55,11 +55,13 @@
     if (!cfg) return;
     // one box (user, 14 Dec 2026): a custom advisory is dictated straight into "Advice for the farmer"; a product
     // advisory into a hidden buffer that is turned into the step rows
-    const box = document.getElementById(targetKey === 'advisory' && isCustom() ? 'rxadvice' : cfg.inputId);
+    // the box chosen when the mic was pressed: switching Product/Custom never moves the words (user, 14 Dec 2026)
+    const box = document.getElementById(state.micBox || (targetKey === 'advisory' && isCustom() ? 'rxadvice' : cfg.inputId));
     if (!box) return;
     const cur = box.value || '';
     const sep = cur && !/\s$/.test(cur) ? ' ' : '';
     box.value = cur + sep + clean;
+    if (typeof window.keepDraft === 'function') window.keepDraft();
     if (targetKey === 'advisory' && state.farmerId) {
       state.notesByFarmer[state.farmerId] = box.value;
     }
@@ -117,6 +119,7 @@
       } catch (_) {}
     }
     state.activeMicTarget = '';
+    state.micBox = '';
     state.interimText = '';
     if (statusText !== undefined && prevTarget && state.micStatusByTarget[prevTarget]) {
       state.micStatusByTarget[prevTarget] = { msg: statusText, isError: false };
@@ -166,6 +169,7 @@
 
     state.recognition = rec;
     state.activeMicTarget = targetKey;
+    state.micBox = targetKey === 'advisory' && isCustom() ? 'rxadvice' : MIC_TARGETS[targetKey].inputId;
     state.interimText = '';
     state.micStatusByTarget[targetKey] = { msg: 'Listening… press the mic again when you are done.', isError: false };
     updateAllMicUi();
@@ -664,10 +668,12 @@
   // the polish applies by itself; the only choice is to take it back (user, 14 Dec 2026)
   function askOkay(msgId, text, onUndo) {
     const msg = document.getElementById(msgId);
+    if (typeof window.keepDraft === 'function') window.keepDraft();
     if (!msg) return;
     msg.style.color = 'var(--green)';
     msg.innerHTML = `${esc(text)} <button type="button" class="ghost sm" data-undo>Undo polish</button>`;
-    msg.querySelector('[data-undo]').onclick = () => { onUndo(); msg.textContent = ''; };
+    msg.querySelector('[data-undo]').onclick = () => { onUndo(); msg.textContent = '';
+      if (typeof window.keepDraft === 'function') window.keepDraft(); };
   }
 
   async function polishNotes() {
@@ -809,7 +815,13 @@
     if (vt && oc && vt.parentElement !== oc) oc.appendChild(vt);
   }
 
+  // switching Product/Custom ends the dictation; what was said stays in its own box, as said (Polish when wanted)
+  function stopMic() {
+    if (state.activeMicTarget) stopRecognition('');
+  }
+
   window.FieldNotes = {
+    stopMic,
     placeTools,
     renderForFarmer,
     stopRecognition,
