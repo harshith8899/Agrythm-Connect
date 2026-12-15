@@ -350,18 +350,21 @@ const rxSteps = () => [...document.querySelectorAll('#steps .step')].map((tr) =>
 
 async function saveAdvisory() {
   try {
+    if (window.FieldNotes && window.FieldNotes.flushBeforeSubmit) await window.FieldNotes.flushBeforeSubmit();
     await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, {
       items: rxSteps(),
       notes: $('#rxnotes').value,
       diagnosis: $('#rxdiagnosis') ? $('#rxdiagnosis').value : '',
       observation: $('#obs') ? $('#obs').value : '',
     });
+    if (window.FieldNotes && window.FieldNotes.clearComparison) window.FieldNotes.clearComparison(current);
     refresh();
   } catch (e) { $('#advmsg').textContent = e.message; }
 }
 
 async function approveAdvisory() {
   try {
+    if (window.FieldNotes && window.FieldNotes.flushBeforeSubmit) await window.FieldNotes.flushBeforeSubmit();
     const fpoChk = $('#fpoAvailChk');
     const fpoSel = $('#fpoOpSel');
     await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, {
@@ -375,6 +378,7 @@ async function approveAdvisory() {
       fpo_available: fpoChk ? fpoChk.checked : undefined,
       fpo_operator: (fpoChk && fpoChk.checked && fpoSel && fpoSel.value !== '__custom__') ? fpoSel.value : '',
     });
+    if (window.FieldNotes && window.FieldNotes.clearComparison) window.FieldNotes.clearComparison(current);
     refresh();
   } catch (e) { $('#advmsg').textContent = e.message; }
 }
@@ -438,9 +442,11 @@ async function completeVisit() {
   const btn = $('#visit');
   btn.disabled = true;
   $('#visitmsg').textContent = 'Recording…';
-  const noObs = !$('#obs').value.trim();
   try {
+    if (window.FieldNotes && window.FieldNotes.flushBeforeSubmit) await window.FieldNotes.flushBeforeSubmit();
+    const noObs = !$('#obs').value.trim();
     await api(`/api/farmers/${encodeURIComponent(current)}/visits`, { agronomist: $('#agro').value, observations: $('#obs').value });
+    if (window.FieldNotes && window.FieldNotes.clearComparison) window.FieldNotes.clearComparison(current);
     $('#visitmsg').textContent = noObs
       ? 'Visit recorded without observations: Agrythm Connect makes no acknowledgement call (nothing new to tell the farmer).'
       : 'Visit recorded and sent to Agrythm Connect. It plans the call; the result shows below when the call ends.';

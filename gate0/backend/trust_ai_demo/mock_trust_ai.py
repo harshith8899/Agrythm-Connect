@@ -1178,6 +1178,8 @@ class MockTrustAI:
             content_type=str(data.get("content_type") or ""),
             idempotency_key=str(data.get("idempotency_key") or ""),
             ocr_text_override=str(data.get("ocr_text_override") or ""),
+            photo_type=str(data.get("photo_type") or "bill"),
+            total_cost=data.get("total_cost"),
         )
         if not dup and bill.get("status") == "Products Ready":
             self._send_bill_ready_event(rec, bill)

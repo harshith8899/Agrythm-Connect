@@ -180,10 +180,14 @@ def test_http_polish_rbac_plot_check_and_non_call_save_flow(tmp_path):
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{srv.server_address[1]}"
     try:
-        # Static JS assets load cleanly
+        # Static JS assets load cleanly and expose direct auto-apply + undo handlers
         with urllib.request.urlopen(base + "/field_notes.js", timeout=5) as r:
             assert r.status == 200
-            assert b"SpeechRecognition" in r.read()
+            js_src = r.read()
+            assert b"SpeechRecognition" in js_src
+            assert b"applyVisitObservation" in js_src
+            assert b"applyReviewedToForm" in js_src
+            assert b"flushBeforeSubmit" in js_src
 
         # FPO role cannot polish notes
         code, _ = _http_req(

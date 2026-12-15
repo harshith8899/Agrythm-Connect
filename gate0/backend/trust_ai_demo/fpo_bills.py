@@ -372,13 +372,24 @@ def _normalize_gemini_bill_payload(payload: dict) -> tuple[dict, str]:
     return extracted, raw_text
 
 
+def _normalize_photo_type(photo_type: str = "") -> str:
+    pt = str(photo_type or "bill").strip().lower()
+    if pt in ("", "bill"):
+        return "bill"
+    if pt in ("products", "product"):
+        return "products"
+    raise ValueError("photo_type must be 'bill' or 'products'")
+
+
 def run_gemini_ocr(
     image_bytes: bytes,
     mime: str,
     env: dict | None = None,
     opener=urllib.request.urlopen,
+    *,
+    photo_type: str = "bill",
 ) -> tuple[bool, str, dict | None, str]:
-    """Extract bill fields cleanly via the Gemini Vision REST API (standard-library urllib)."""
+    """Extract bill or physical-products fields cleanly via Gemini Vision REST API (standard-library urllib)."""
     e = env if env is not None else os.environ
     api_key = str(e.get("GEMINI_API_KEY") or e.get("GOOGLE_API_KEY") or "").strip()
     if not api_key:
@@ -394,22 +405,41 @@ def run_gemini_ocr(
     ):
         if m and m not in models_to_try:
             models_to_try.append(m)
-    prompt = (
-        "Read this agricultural FPO store bill image and return JSON only matching this exact schema:\n"
-        "{\n"
-        '  "handwritten_or_unclear": boolean,\n'
-        '  "raw_text": string,\n'
-        '  "farmer_ref": string,\n'
-        '  "farmer_id": string,\n'
-        '  "bill_date": string,\n'
-        '  "items": [{"product": string, "quantity": number, "unit": string, "amount": number | null}],\n'
-        '  "total_cost": number | null\n'
-        "}\n"
-        "Rules:\n"
-        "- Set handwritten_or_unclear=true if handwritten, blurry, cropped, or illegible; do not guess values.\n"
-        "- Extract purchased quantities and units (g, kg, ml, l, packet, bottle, bag, unit), NOT spray dilution doses.\n"
-        "- Normalize bill_date as YYYY-MM-DD when clearly printed."
-    )
+    ptype = _normalize_photo_type(photo_type)
+    if ptype == "products":
+        prompt = (
+            "Inspect this photo of agricultural FPO products (bottles, packets, pouches, or bags) and return JSON only matching this exact schema:\n"
+            "{\n"
+            '  "handwritten_or_unclear": boolean,\n'
+            '  "raw_text": string,\n'
+            '  "farmer_ref": string,\n'
+            '  "farmer_id": string,\n'
+            '  "bill_date": string,\n'
+            '  "items": [{"product": string, "quantity": number, "unit": string, "amount": number | null}],\n'
+            '  "total_cost": number | null\n'
+            "}\n"
+            "Rules:\n"
+            "- Read visible product names and total net pack quantities/units from labels or packs (e.g. 2 bottles x 250 ml = quantity 500, unit ml; 1 packet x 500 g = quantity 500, unit g).\n"
+            "- Set handwritten_or_unclear=true only if labels are blurry, obscured, or unreadable; do not guess values.\n"
+            "- Leave farmer_ref, farmer_id, bill_date, and total_cost empty or null unless clearly visible."
+        )
+    else:
+        prompt = (
+            "Read this agricultural FPO store bill image and return JSON only matching this exact schema:\n"
+            "{\n"
+            '  "handwritten_or_unclear": boolean,\n'
+            '  "raw_text": string,\n'
+            '  "farmer_ref": string,\n'
+            '  "farmer_id": string,\n'
+            '  "bill_date": string,\n'
+            '  "items": [{"product": string, "quantity": number, "unit": string, "amount": number | null}],\n'
+            '  "total_cost": number | null\n'
+            "}\n"
+            "Rules:\n"
+            "- Set handwritten_or_unclear=true if handwritten, blurry, cropped, or illegible; do not guess values.\n"
+            "- Extract purchased quantities and units (g, kg, ml, l, packet, bottle, bag, unit), NOT spray dilution doses.\n"
+            "- Normalize bill_date as YYYY-MM-DD when clearly printed."
+        )
     body = json.dumps({
         "contents": [{
             "parts": [
@@ -577,27 +607,31 @@ def verify_bill_against_advisory(
     ocr_available: bool,
     ocr_error: str,
     extracted: dict,
+    photo_type: str = "bill",
 ) -> tuple[bool, list[str], list[dict]]:
-    """Verify OCR output against farmer identity, approved advisory version, explicit purchase quantities, and total."""
+    """Verify OCR/vision output against farmer identity (for bills), approved advisory version, and purchase quantities."""
+    ptype = _normalize_photo_type(photo_type)
+    is_products_photo = ptype == "products"
     reasons: list[str] = []
     if not ocr_available:
         reasons.append(ocr_error or "OCR is unavailable; agronomist review required")
         return False, reasons, []
     if extracted.get("handwritten_or_unclear"):
-        reasons.append("Bill appears handwritten or unclear")
+        reasons.append("Product labels appear blurry or unclear" if is_products_photo else "Bill appears handwritten or unclear")
     if not advisory or advisory.get("status") != "approved":
         reasons.append("Farmer does not have an approved advisory matching this bill")
 
-    # Farmer identity match on extracted text
+    # Farmer identity match on extracted text (required for store bills; optional on raw products photo)
     ext_fid = str(extracted.get("farmer_id") or "").strip().upper()
     ext_name = norm_product(extracted.get("farmer_ref") or "")
     exp_fid = str(farmer.get("farmer_id") or "").strip().upper()
     exp_name = norm_product(farmer.get("name") or "")
     if not ext_fid and not ext_name:
-        reasons.append("Farmer name or reference is missing on the bill")
+        if not is_products_photo:
+            reasons.append("Farmer name or reference is missing on the bill")
     else:
         fid_ok = bool(ext_fid and ext_fid == exp_fid)
-        name_ok = bool(ext_name and (ext_name == exp_name or exp_name in ext_name or ext_name in ext_name))
+        name_ok = bool(ext_name and (ext_name == exp_name or exp_name in ext_name or ext_name in exp_name))
         if ext_fid and not fid_ok:
             reasons.append(f"Bill farmer reference {ext_fid} does not match {exp_fid}")
         elif not ext_fid and not name_ok:
@@ -605,9 +639,13 @@ def verify_bill_against_advisory(
 
     ext_items = extracted.get("items") or []
     if not ext_items:
-        reasons.append("No product rows with quantity and unit could be extracted from the bill")
+        reasons.append(
+            "No product labels with quantity and unit could be read from the products photo"
+            if is_products_photo else
+            "No product rows with quantity and unit could be extracted from the bill"
+        )
     total_cost = extracted.get("total_cost")
-    if total_cost is None or float(total_cost) <= 0:
+    if not is_products_photo and (total_cost is None or float(total_cost) <= 0):
         reasons.append("Final payable total is missing on the bill")
 
     expected_items, missing_qty = normalize_advisory_purchase_items(advisory)
@@ -674,19 +712,19 @@ def build_bill_call_script(
     *,
     farmer_name: str,
     items: list[dict],
-    total_cost: float,
+    total_cost: float | None,
     fulfilment_mode: str,
     delivery_date: str = "",
 ) -> str:
-    """Generate spoken simulated farmer call script covering products, quantities, total cost, and exact fulfilment text."""
+    """Generate spoken simulated farmer call script covering products, quantities, total cost (when known), and exact fulfilment text."""
     parts = []
     for it in items:
         q = float(it["quantity"])
         q_txt = f"{int(q)}" if q.is_integer() else f"{q:g}"
         parts.append(f"{it['product']} ({q_txt} {it['unit']})")
     item_summary = ", ".join(parts)
-    tot = float(total_cost)
-    tot_txt = f"Rs {int(tot)}" if tot.is_integer() else f"Rs {tot:.2f}"
+    tot = float(total_cost) if total_cost not in (None, "") else 0.0
+    cost_clause = (f" Total cost is Rs {int(tot)}." if tot.is_integer() else f" Total cost is Rs {tot:.2f}.") if tot > 0 else ""
 
     if fulfilment_mode == "pickup":
         tail = "Your products are ready for pickup at the FPO."
@@ -697,7 +735,7 @@ def build_bill_call_script(
 
     return (
         f"Namaste {farmer_name}, calling from team Agrythm about your approved FPO inputs: "
-        f"{item_summary}. Total cost is {tot_txt}. {tail}"
+        f"{item_summary}.{cost_clause} {tail}"
     )
 
 
@@ -836,6 +874,7 @@ class FpoBillStore:
                 b[dest] = json.loads(raw or default)
             except (ValueError, TypeError):
                 b[dest] = {} if default == "{}" else []
+        b["photo_type"] = str((b.get("extracted") or {}).get("photo_type") or "bill").strip().lower()
         with self.lock:
             c_row = self.db.execute(
                 "SELECT call_id, trigger_source, script, transcript, outcome, informed, acknowledged, ack_note, created_at "
@@ -1032,8 +1071,11 @@ class FpoBillStore:
         content_type: str = "",
         idempotency_key: str = "",
         ocr_text_override: str = "",
+        photo_type: str = "bill",
+        total_cost: float | None = None,
     ) -> tuple[dict, bool]:
-        """Store FPO bill idempotently, run OCR & matching, and either trigger call or notify agronomist."""
+        """Store FPO bill or products photo idempotently, run OCR/vision matching, and trigger call or agronomist review."""
+        ptype = _normalize_photo_type(photo_type)
         fid = str(farmer.get("farmer_id") or "").strip()
         if not fid:
             raise ValueError("farmer_id is required")
@@ -1054,14 +1096,14 @@ class FpoBillStore:
         sha = hashlib.sha256(img_bytes).hexdigest()
         rx_id = str(advisory.get("prescription_id") or "")
         rx_ver = int(advisory.get("version") or 1)
-        idem = str(idempotency_key or "").strip()[:120] or f"auto:{fid}:{rx_id}:{rx_ver}:{mode}:{deliv}:{sha[:16]}"
+        idem = str(idempotency_key or "").strip()[:120] or f"auto:{fid}:{rx_id}:{rx_ver}:{ptype}:{mode}:{deliv}:{sha[:16]}"
 
         with self.lock:
             dup = self.db.execute("SELECT bill_id FROM fpo_bills WHERE idempotency_key=?", (idem,)).fetchone()
         if dup:
             return self.get_bill(dup[0]), True
 
-        # Run OCR (test override / configured ocr_fn / Gemini Vision API / Tesseract fallback)
+        # Run OCR / Vision (test override / configured ocr_fn / Gemini Vision API / Tesseract fallback)
         structured_override: dict | None = None
         provider = str(self.env.get("FPO_OCR_PROVIDER") or "").strip().lower()
         has_gemini = bool(str(self.env.get("GEMINI_API_KEY") or self.env.get("GOOGLE_API_KEY") or "").strip())
@@ -1071,7 +1113,7 @@ class FpoBillStore:
             ocr_ok, raw_text, ocr_err = self.ocr_fn(img_bytes, mime)
         elif provider != "tesseract" and has_gemini:
             ocr_ok, raw_text, structured_override, ocr_err = run_gemini_ocr(
-                img_bytes, mime, self.env, opener=self._open,
+                img_bytes, mime, self.env, opener=self._open, photo_type=ptype,
             )
             if not ocr_ok and find_tesseract_cmd(self.env):
                 ocr_ok, raw_text, ocr_err = run_tesseract_ocr(img_bytes, mime, self.env)
@@ -1087,15 +1129,23 @@ class FpoBillStore:
             extracted = structured_override
         else:
             extracted = parse_printed_bill_text(raw_text)
+        if total_cost not in (None, ""):
+            try:
+                man_tot = float(total_cost)
+                if man_tot > 0:
+                    extracted["total_cost"] = man_tot
+            except (TypeError, ValueError):
+                pass
+        extracted["photo_type"] = ptype
         verified, reasons, approved_items = verify_bill_against_advisory(
-            farmer=farmer, advisory=advisory, ocr_available=ocr_ok, ocr_error=ocr_err, extracted=extracted,
+            farmer=farmer, advisory=advisory, ocr_available=ocr_ok, ocr_error=ocr_err, extracted=extracted, photo_type=ptype,
         )
 
         now_dt = self._now()
         now = self._stamp(now_dt)
         bill_id = "BILL-" + uuid.uuid4().hex[:10].upper()
         status = "Products Ready" if verified else "Needs Agronomist Review"
-        history = [{"at": now, "actor": fpo_op or "FPO", "action": "submitted", "status": status, "reasons": reasons}]
+        history = [{"at": now, "actor": fpo_op or "FPO", "action": "submitted", "photo_type": ptype, "status": status, "reasons": reasons}]
 
         with self.lock:
             self.db.execute(
@@ -1152,6 +1202,7 @@ class FpoBillStore:
             if call_info.get("acknowledged", True):
                 notif_id = f"NTF-{bill_id}"
                 msg_now = self._stamp()
+                tot_note = f" (Rs {bill['total_cost']:g})" if bill.get("total_cost") not in (None, "", 0, 0.0) else ""
                 with self.lock:
                     self.db.execute(
                         "INSERT OR REPLACE INTO agronomist_notifications(notif_id, bill_id, farmer_id, assigned_agronomist, title, message, status, created_at, updated_at) "
@@ -1159,7 +1210,7 @@ class FpoBillStore:
                         (
                             notif_id, bill_id, fid, agro,
                             f"Call placed & acknowledged · {farmer['name']} ({bill_id})",
-                            f"Product details informed via {call_info.get('call_id', '')} · Farmer acknowledged (Rs {bill.get('total_cost') or 0:g})",
+                            f"Product details informed via {call_info.get('call_id', '')} · Farmer acknowledged{tot_note}",
                             "unread", msg_now, msg_now,
                         ),
                     )
@@ -1226,8 +1277,14 @@ class FpoBillStore:
         if not clean_items:
             raise ValueError("Enter at least one valid product with quantity and unit before approving")
 
-        final_total = float(total_cost) if total_cost not in (None, "") else float(bill.get("total_cost") or 0.0)
-        if final_total <= 0:
+        raw_tot = total_cost if total_cost not in (None, "") else bill.get("total_cost")
+        try:
+            final_total: float | None = float(raw_tot) if raw_tot not in (None, "") else None
+        except (TypeError, ValueError):
+            final_total = None
+        if final_total is not None and final_total <= 0:
+            final_total = None
+        if (bill.get("photo_type") or "bill") != "products" and final_total is None:
             raise ValueError("Enter a valid payable total cost before approving")
 
         mode = str(fulfilment_mode or bill["fulfilment_mode"] or "pickup").strip().lower()

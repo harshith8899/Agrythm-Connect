@@ -23,6 +23,8 @@
     overviewDirty: true,
     pendingScrollTarget: null,
     selectedImage: null, // { dataUrl, filename, contentType, idempotencyKey }
+    fpoPhotoType: 'bill',
+    fpoManualTotal: '',
     fpoFulfilMode: 'pickup',
     fpoDeliveryDate: '',
     notifOpen: false,
@@ -377,6 +379,7 @@
         <div class="row">
           <b>${esc(b.bill_id)}</b>
           <span class="pill ${BILL_PILL[b.status] || 'info'}">${esc(b.status)}</span>
+          <span class="pill info">${b.photo_type === 'products' ? 'Products photo' : 'Bill photo'}</span>
           <span class="muted" style="font-size:12px">Advisory ${esc(b.advisory_id)} v${esc(b.advisory_version)} · ${ful}</span>
         </div>
         <span class="muted" style="font-size:11px">Saved ${esc(fmtTime(b.created_at))}</span>
@@ -395,10 +398,10 @@
         </div>
         <div>
           ${(b.review_reasons || []).length ? `<div style="font-size:12px;color:#8b1e28;margin-bottom:6px"><b>Review reasons:</b> ${b.review_reasons.map(esc).join('; ')}</div>` : ''}
-          <div style="font-size:12px"><b>Extracted from OCR:</b> Total ${ext.total_cost != null ? 'Rs ' + esc(ext.total_cost) : 'missing'} · Items: ${renderApprovedItemsSummary(ext.items || [])}</div>
+          <div style="font-size:12px"><b>${b.photo_type === 'products' ? 'Extracted from products photo:' : 'Extracted from OCR:'}</b> Total ${ext.total_cost != null ? 'Rs ' + esc(ext.total_cost) : (b.photo_type === 'products' ? 'optional' : 'missing')} · Items: ${renderApprovedItemsSummary(ext.items || [])}</div>
           ${b.status === 'Rejected'
             ? `<div class="drift-warn"><b>Rejected by ${esc(b.approved_by || b.assigned_agronomist)}</b> on ${esc(fmtTime(b.approved_at))}${b.approval_reason ? ' · Reason: ' + esc(b.approval_reason) : ''}</div>`
-            : `<div style="font-size:12px;margin-top:6px"><b>Approved details:</b> Total ${b.total_cost != null ? 'Rs ' + esc(b.total_cost) : '-'} ${renderApprovedItemsSummary(b.approved_items || [])}</div>${b.approved_by ? `<div class="muted" style="font-size:12px;margin-top:6px">Approved by <b>${esc(b.approved_by)}</b> on ${esc(fmtTime(b.approved_at))}${b.approval_reason ? ' · Reason: ' + esc(b.approval_reason) : ''}</div>` : ''}`}
+            : `<div style="font-size:12px;margin-top:6px"><b>Approved details:</b> Total ${b.total_cost != null ? 'Rs ' + esc(b.total_cost) : (b.photo_type === 'products' ? 'not set' : '-')} ${renderApprovedItemsSummary(b.approved_items || [])}</div>${b.approved_by ? `<div class="muted" style="font-size:12px;margin-top:6px">Approved by <b>${esc(b.approved_by)}</b> on ${esc(fmtTime(b.approved_at))}${b.approval_reason ? ' · Reason: ' + esc(b.approval_reason) : ''}</div>` : ''}`}
           ${hideCallTranscript ? '' : renderCallBox(b.simulated_call, b)}
           ${renderReviewHistory(b.review_history)}
         </div>
@@ -421,6 +424,7 @@
         <div class="row">
           <b>${bid}</b>
           <span class="pill warn">${esc(b.status)}</span>
+          <span class="pill info">${b.photo_type === 'products' ? 'Products photo' : 'Bill photo'}</span>
           <span class="muted" style="font-size:12px">Saved against ${esc(b.advisory_id)} v${esc(b.advisory_version)} by ${esc(b.fpo_operator || 'FPO')}</span>
         </div>
         <span class="muted" style="font-size:11px">${esc(fmtTime(b.created_at))}</span>
@@ -583,12 +587,22 @@
     const bills = f.bills || [];
     const rx = f.prescription || {};
     const selImg = state.selectedImage;
+    const isProductsPhoto = state.fpoPhotoType === 'products';
     slot.innerHTML = `<div class="visit" style="border-color:#0f766e">
       <div class="cardhead">
-        <h3>FPO Bill</h3>
+        <h3>FPO Bill / Products</h3>
         <span class="muted" style="font-size:12px">Operator: <b>${esc(state.actor || (f.team && f.team.fpo_operator) || 'FPO')}</b> · Advisory ${esc(rx.prescription_id || 'none')} v${esc(rx.version || 0)} (${esc(rx.status || 'draft')})</span>
       </div>
-      <p>Capture or upload the FPO store bill for <b>${esc(f.name)}</b>. Matching printed bills move to <b>Products Ready</b> and trigger the farmer call automatically; unclear or mismatched bills route to <b>${esc((f.team && f.team.agronomist) || 'Agronomist')}</b> for review.</p>
+      <p>Upload either the <b>FPO store bill</b> or a <b>photo of the products</b> prepared for <b>${esc(f.name)}</b>. Matching photos move to <b>Products Ready</b> and trigger the farmer call automatically; unclear or mismatched photos route to <b>${esc((f.team && f.team.agronomist) || 'Agronomist')}</b> for review.</p>
+      <div class="seg-row" style="margin-bottom:8px">
+        <span style="font-size:12px;font-weight:600">Photo type:</span>
+        <label style="font-size:13px;display:flex;gap:4px;align-items:center">
+          <input type="radio" name="fpoPhotoType" value="bill" ${!isProductsPhoto ? 'checked' : ''}> Bill photo (receipt)
+        </label>
+        <label style="font-size:13px;display:flex;gap:4px;align-items:center">
+          <input type="radio" name="fpoPhotoType" value="products" ${isProductsPhoto ? 'checked' : ''}> Products photo (bottles / bags)
+        </label>
+      </div>
       <input type="file" id="fpoCameraInput" accept="image/*" capture="environment" style="display:none">
       <input type="file" id="fpoUploadInput" accept="image/png,image/jpeg,image/webp" style="display:none">
       <div class="seg-row">
@@ -608,9 +622,12 @@
         <label id="fpoDateWrap" style="display:${state.fpoFulfilMode === 'delivery' ? 'flex' : 'none'};font-size:12px;gap:6px;align-items:center">
           Delivery date <input type="date" id="fpoDeliveryDate" value="${esc(state.fpoDeliveryDate || '')}">
         </label>
+        <label id="fpoManualTotWrap" style="display:${isProductsPhoto ? 'flex' : 'none'};font-size:12px;gap:6px;align-items:center">
+          Bill total (Rs, optional) <input type="number" min="0" step="0.01" id="fpoManualTotal" value="${esc(state.fpoManualTotal || '')}" placeholder="Optional" style="width:110px">
+        </label>
       </div>
       <div class="row" style="margin-top:10px">
-        <button type="button" id="fpoSaveBillBtn">Save Bill</button>
+        <button type="button" id="fpoSaveBillBtn">${isProductsPhoto ? 'Save Products Photo' : 'Save Bill'}</button>
         <span id="fpoBillMsg" class="msg"></span>
       </div>
       ${bills.length ? `<div style="margin-top:14px"><b style="font-size:13px">Saved FPO Bills (${bills.length})</b>${bills.map((b) => renderReadOnlyBill(b, false, f, true)).join('')}</div>` : ''}
@@ -647,6 +664,20 @@
     document.getElementById('fpoCameraInput').onchange = (e) => handleFile(e.target.files && e.target.files[0]);
     document.getElementById('fpoUploadInput').onchange = (e) => handleFile(e.target.files && e.target.files[0]);
 
+    slot.querySelectorAll('input[name="fpoPhotoType"]').forEach((r) => {
+      r.onchange = () => {
+        if (r.checked) state.fpoPhotoType = r.value;
+        const isProd = state.fpoPhotoType === 'products';
+        const totWrap = document.getElementById('fpoManualTotWrap');
+        if (totWrap) totWrap.style.display = isProd ? 'flex' : 'none';
+        const saveBtn = document.getElementById('fpoSaveBillBtn');
+        if (saveBtn) saveBtn.textContent = isProd ? 'Save Products Photo' : 'Save Bill';
+      };
+    });
+    const manTotInput = document.getElementById('fpoManualTotal');
+    if (manTotInput) {
+      manTotInput.oninput = () => { state.fpoManualTotal = manTotInput.value; };
+    }
     slot.querySelectorAll('input[name="fpoFulfil"]').forEach((r) => {
       r.onchange = () => {
         if (r.checked) state.fpoFulfilMode = r.value;
@@ -667,20 +698,27 @@
       }
       const modeEl = slot.querySelector('input[name="fpoFulfil"]:checked');
       const mode = modeEl ? modeEl.value : 'pickup';
+      const photoEl = slot.querySelector('input[name="fpoPhotoType"]:checked');
+      const photoType = photoEl ? photoEl.value : (state.fpoPhotoType || 'bill');
+      const manTotRaw = document.getElementById('fpoManualTotal') ? document.getElementById('fpoManualTotal').value : '';
       const ddate = document.getElementById('fpoDeliveryDate') ? document.getElementById('fpoDeliveryDate').value : '';
       const btn = document.getElementById('fpoSaveBillBtn');
       btn.disabled = true;
-      msg.textContent = 'Saving bill & running OCR check…';
+      msg.textContent = photoType === 'products' ? 'Saving products photo & verifying items…' : 'Saving bill & running OCR check…';
       try {
         await roleApi(`/api/farmers/${encodeURIComponent(f.farmer_id)}/bills`, {
           image_data: state.selectedImage.dataUrl,
           filename: state.selectedImage.filename,
           content_type: state.selectedImage.contentType,
+          photo_type: photoType,
+          ...(photoType === 'products' && manTotRaw !== '' ? { total_cost: Number(manTotRaw) } : {}),
           fulfilment_mode: mode,
           delivery_date: mode === 'delivery' ? ddate : '',
           idempotency_key: state.selectedImage.idempotencyKey,
         });
         state.selectedImage = null;
+        state.fpoPhotoType = 'bill';
+        state.fpoManualTotal = '';
         state.fpoFulfilMode = 'pickup';
         state.fpoDeliveryDate = '';
         invalidateOverview();
@@ -759,7 +797,7 @@
         try {
           await roleApi(`/api/bills/${encodeURIComponent(bid)}/approve`, {
             items: rows,
-            total_cost: Number(totalVal),
+            total_cost: String(totalVal || '').trim() !== '' ? Number(totalVal) : null,
             fulfilment_mode: modeVal,
             delivery_date: modeVal === 'delivery' ? dateVal : '',
             reason: reasonVal,

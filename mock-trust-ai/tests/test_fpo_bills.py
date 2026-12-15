@@ -1164,3 +1164,67 @@ def test_12h_delivery_check_and_6h_retry_then_advisory_explanation(tmp_path):
             srv.shutdown()
             srv.server_close()
         app.close()
+
+
+def test_fpo_products_photo_verifies_without_farmer_ref_or_total_cost(tmp_path):
+    clk = Clock()
+    app = make_app(
+        tmp_path,
+        clock=clk,
+        ocr_fn=lambda *_a: (True, "Item: Azoxystrobin 23% SC | Qty: 250 ml", ""),
+    )
+    try:
+        bill, dup = app.submit_fpo_bill(
+            "TA-F001",
+            {
+                "image_data": make_png_data_url(),
+                "photo_type": "products",
+                "fulfilment_mode": "pickup",
+                "idempotency_key": "prod-photo-1",
+            },
+            role="fpo",
+            actor="Basavaraj K",
+        )
+        assert not dup
+        assert bill["photo_type"] == "products"
+        assert bill["status"] == "Products Ready"
+        assert bill["simulated_call"] is not None
+        assert "Azoxystrobin 23% SC (250 ml)" in bill["simulated_call"]["script"]
+        assert "Total cost is" not in bill["simulated_call"]["script"]
+        assert bill["simulated_call"]["script"].endswith("Your products are ready for pickup at the FPO.")
+
+        # Products photo with wrong product still escalates cleanly to agronomist and approves without mandatory total
+        app2 = make_app(
+            tmp_path / "wrong_prod",
+            clock=clk,
+            ocr_fn=lambda *_a: (True, "Item: Sulphur 80% WDG | Qty: 500 g", ""),
+        )
+        try:
+            b_bad, _ = app2.submit_fpo_bill(
+                "TA-F001",
+                {
+                    "image_data": make_png_data_url(),
+                    "photo_type": "products",
+                    "fulfilment_mode": "delivery",
+                    "idempotency_key": "prod-photo-bad",
+                },
+                role="fpo",
+                actor="Basavaraj K",
+            )
+            assert b_bad["photo_type"] == "products"
+            assert b_bad["status"] == "Needs Agronomist Review"
+            approved = app2.approve_fpo_bill(
+                b_bad["bill_id"],
+                {
+                    "items": [{"product": "Azoxystrobin 23% SC", "quantity": 250, "unit": "ml"}],
+                    "reason": "Verified replacement bottle in pack",
+                },
+                role="agronomist",
+                actor="Kavya Hegde",
+            )
+            assert approved["status"] == "Products Ready"
+            assert approved["simulated_call"]["script"].endswith("Your products will be delivered soon.")
+        finally:
+            app2.close()
+    finally:
+        app.close()
