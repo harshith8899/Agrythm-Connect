@@ -105,21 +105,17 @@ def has_full_weather(weather: dict) -> bool:
 
 # -- WhatsApp (ACK-71): the same facts as the email, as the values of an approved template ------------------------------
 # Template text to submit (Utility category). {{1}} name, {{2}} place, {{3}} to {{7}} the weather, {{8}} the callback time.
-WHATSAPP_TEMPLATE_TEXT = {
-    KIND_WEATHER: "Hello {{1}}, thank you for speaking with us today. Today's weather for {{2}}: temperature {{3}} to "
-                  "{{4}} degrees Celsius, wind up to {{5}} km/h, chance of rain {{6}} percent, humidity {{7}} percent. "
-                  "Team Agrythm",
-    KIND_MISSED: "Hello {{1}}, we tried to call you today but could not reach you. Today's weather for {{2}}: temperature "
-                 "{{3}} to {{4}} degrees Celsius, wind up to {{5}} km/h, chance of rain {{6}} percent, humidity {{7}} "
-                 "percent. Team Agrythm",
-    KIND_CALLBACK_WEATHER: "Hello {{1}}, thank you for speaking with us at {{8}}. Today's weather for {{2}}: temperature "
-                           "{{3}} to {{4}} degrees Celsius, wind up to {{5}} km/h, chance of rain {{6}} percent, humidity "
-                           "{{7}} percent. Team Agrythm",
-    KIND_CALLBACK_MISSED: "Hello {{1}}, we called you back at {{8}} as you asked, but could not reach you. Today's weather "
-                          "for {{2}}: temperature {{3}} to {{4}} degrees Celsius, wind up to {{5}} km/h, chance of rain "
-                          "{{6}} percent, humidity {{7}} percent. Team Agrythm",
-    KIND_WEATHER_ONLY: "Hello {{1}}, today's weather for {{2}}: temperature {{3}} to {{4}} degrees Celsius, wind up to {{5}} "
-                       "km/h, chance of rain {{6}} percent, humidity {{7}} percent. Team Agrythm",
+WHATSAPP_TEMPLATE_TEXT = {      # minimal: a greeting and only the facts (user, 15 Dec 2026)
+    KIND_WEATHER: "Namaste {{1}}, thank you for the call. Weather today in {{2}}: {{3}} to {{4}} C, wind {{5}} km/h, "
+                  "rain chance {{6}} percent, humidity {{7}} percent. Team Agrythm",
+    KIND_MISSED: "Namaste {{1}}, we could not reach you today. Weather today in {{2}}: {{3}} to {{4}} C, wind {{5}} km/h, "
+                 "rain chance {{6}} percent, humidity {{7}} percent. Team Agrythm",
+    KIND_CALLBACK_WEATHER: "Namaste {{1}}, thank you for the call at {{8}}. Weather today in {{2}}: {{3}} to {{4}} C, wind "
+                           "{{5}} km/h, rain chance {{6}} percent, humidity {{7}} percent. Team Agrythm",
+    KIND_CALLBACK_MISSED: "Namaste {{1}}, we called at {{8}} as asked but could not reach you. Weather today in {{2}}: {{3}} "
+                          "to {{4}} C, wind {{5}} km/h, rain chance {{6}} percent, humidity {{7}} percent. Team Agrythm",
+    KIND_WEATHER_ONLY: "Namaste {{1}}, weather today in {{2}}: {{3}} to {{4}} C, wind {{5}} km/h, rain chance {{6}} "
+                       "percent, humidity {{7}} percent. Team Agrythm",
 }
 
 
@@ -140,15 +136,37 @@ KIND_ADVISORY = "advisory"
 KIND_FPO_READY = "fpo_ready"                  # ACK-118: after the products-ready call
 TRUST_AI_TEMPLATE_TEXT = {
     # {{1}} name, {{2}} crop, {{3}} bill in rupees, {{4}} pickup or delivery in plain words
-    KIND_FPO_READY: "Hello {{1}}, the products for your {{2}} advisory are ready. Bill: Rs {{3}}. {{4}}. We will call "
-                    "you to explain how to use them. Team Agrythm",
+    KIND_FPO_READY: "Namaste {{1}}, the products for your {{2}} advisory are ready. Bill: Rs {{3}}. {{4}}. Team Agrythm",
     # {{1}} name, {{2}} agronomist, {{3}} crop, {{4}} visit date
-    KIND_VISIT: "Hello {{1}}, {{2}} from Agrythm visited your {{3}} field on {{4}}. Your crop advisory is being prepared "
-                "and we will send it to you soon. Team Agrythm",
-    # {{1}} name, {{2}} crop, {{3}} agronomist, {{4}} the approved steps in short (product, dose, method, timing)
-    KIND_ADVISORY: "Hello {{1}}, here is the advisory for your {{2}} crop, approved by {{3}}: {{4}} Please follow it as "
-                   "advised. For any doubt, please contact your agronomist. Team Agrythm",
+    KIND_VISIT: "Namaste {{1}}, {{2}} visited your {{3}} field on {{4}}. Your advisory is being prepared. Team Agrythm",
+    # {{1}} name, {{2}} crop, {{3}} agronomist, {{4}} the approved advisory (products and doses, or the advice)
+    KIND_ADVISORY: "Namaste {{1}}, the advisory for your {{2}} crop from {{3}}: {{4}} Team Agrythm",
 }
+
+# every farmer message as an approved WhatsApp template (Utility, English), names as created on Meta (15 Dec 2026)
+FARMER_TEMPLATES = {
+    KIND_WEATHER: "agrythm_weather_update", KIND_MISSED: "agrythm_weather_missed_call",
+    KIND_CALLBACK_WEATHER: "agrythm_weather_callback", KIND_CALLBACK_MISSED: "agrythm_weather_callback_missed",
+    KIND_WEATHER_ONLY: "agrythm_weather_today", KIND_VISIT: "agrythm_visit_acknowledgement",
+    KIND_ADVISORY: "agrythm_crop_advisory", KIND_FPO_READY: "agrythm_products_ready",
+}
+FARMER_TEMPLATE_TEXT = {**WHATSAPP_TEMPLATE_TEXT, **TRUST_AI_TEMPLATE_TEXT}
+_W = ["Ravi", "Halbarga", "21", "33", "12", "20", "55"]
+FARMER_SAMPLES = {     # example values Meta asks for when a template is submitted
+    KIND_WEATHER: _W, KIND_MISSED: _W, KIND_WEATHER_ONLY: _W,
+    KIND_CALLBACK_WEATHER: _W + ["5:00 PM"], KIND_CALLBACK_MISSED: _W + ["5:00 PM"],
+    KIND_VISIT: ["Ravi", "Chetan Dabke", "Ginger", "02 Dec 2026"],
+    KIND_ADVISORY: ["Ravi", "Ginger", "Chetan Dabke", "1. Mancozeb 75% WP; 2.5 g per litre; spray on the leaves."],
+    KIND_FPO_READY: ["Ravi", "Ginger", "1250", "Ready to pick up at the FPO"],
+}
+
+
+def filled_text(kind: str, values: list[str]) -> str:
+    """The template's text with its values: what an SMS says when the farmer has no WhatsApp."""
+    text = FARMER_TEMPLATE_TEXT[kind]
+    for i, v in enumerate(values, 1):
+        text = text.replace("{{%d}}" % i, str(v))
+    return text
 
 
 def _one_line(text: str, limit: int) -> str:

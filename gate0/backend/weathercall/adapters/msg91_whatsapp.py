@@ -51,6 +51,15 @@ class WhatsAppHTTPError(RuntimeError):
         self.safe_text = safe_text
 
 
+class WhatsAppHeld(WhatsAppHTTPError):
+    """Meta took the message but holds it (held_for_quality_assessment, paused): not failed, not yet sent. Its id lets
+    Meta's delivery report tell later whether it went (15 Dec 2026)."""
+
+    def __init__(self, status: str, provider_id: str):
+        super().__init__(f"held by Meta: {status}")
+        self.status, self.provider_id = status, provider_id
+
+
 _DIGITS10 = re.compile(r"(?<!\d)\d{10,12}(?!\d)")
 
 

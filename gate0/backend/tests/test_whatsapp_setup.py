@@ -25,14 +25,17 @@ def run(templates=(), fail="", languages=("en",)):
 
 def test_it_creates_each_template_with_an_example_for_every_blank():
     ok, made, said = run()
-    assert ok and [m[1]["name"] for m in made] == list(ws.TEMPLATES.values()) and "SECRET" not in said
+    from weathercall.messages import FARMER_TEMPLATES      # the 8 farmer messages too (15 Dec 2026)
+    assert ok and [m[1]["name"] for m in made] == [*ws.TEMPLATES.values(), *FARMER_TEMPLATES.values()] and "SECRET" not in said
     for _, t in made:
         body = t["components"][0]
         assert t["category"] == "UTILITY" and len(body["example"]["body_text"][0]) == body["text"].count("{{")
 
 
 def test_what_is_already_there_is_left_alone():
-    have = [{"name": n, "language": "en", "status": "APPROVED", "category": "UTILITY"} for n in ws.TEMPLATES.values()]
+    from weathercall.messages import FARMER_TEMPLATES
+    have = [{"name": n, "language": "en", "status": "APPROVED", "category": "UTILITY"}
+            for n in [*ws.TEMPLATES.values(), *FARMER_TEMPLATES.values()]]
     ok, made, _ = run(have)
     assert ok and made == []
     have[0].update(status="REJECTED")

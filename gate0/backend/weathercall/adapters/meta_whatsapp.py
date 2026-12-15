@@ -25,7 +25,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from .msg91_whatsapp import DEFAULT_TEMPLATES, WhatsAppHTTPError, _safe_text, to_msisdn
+from .msg91_whatsapp import DEFAULT_TEMPLATES, WhatsAppHeld, WhatsAppHTTPError, _safe_text, to_msisdn
 
 
 MEDIA_HOSTS = (".fbsbx.com", ".facebook.com", ".fbcdn.net", ".whatsapp.net")
@@ -105,7 +105,7 @@ class MetaWhatsApp:
                                     .strip()[:120])
         status = msgs[0].get("message_status") or "accepted"
         if status != "accepted":                      # held_for_quality_assessment or paused: not sent yet
-            raise WhatsAppHTTPError(f"not sent: {status}")
+            raise WhatsAppHeld(str(status), str(msgs[0]["id"]))
         return str(msgs[0]["id"])
 
     def __repr__(self) -> str:                       # never shows the token
