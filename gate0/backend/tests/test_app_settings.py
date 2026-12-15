@@ -445,7 +445,7 @@ def test_the_advisory_agent_gets_the_weather_even_with_weather_calls_off_and_it_
 def test_call_delays_defaults_validation_persistence_and_reschedule(tmp_path):
     w = World(tmp_path)
     vals = w.cfg.values()
-    assert vals["visit_delay_min"] == 240 and vals["advisory_delay_min"] == 720
+    assert vals["visit_delay_min"] == 240 and vals["advisory_delay_min"] == -1      # -1: the T+1 rule (MoM 13 Dec)
 
     for bad in ({"visit_delay_min": -1}, {"visit_delay_min": 1441}, {"visit_delay_min": True}, {"advisory_delay_min": "3"}):
         with pytest.raises(ValueError):

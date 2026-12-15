@@ -152,7 +152,16 @@ LINE_VARS = ("farmer_name", "agronomist_name", "crop_name", "village_name", "pre
 # ACK-83 (user, 9 Dec 2026): the FPO may never press Products ready, so the advisory waits a fixed 12 hours after the
 # approval, then Agrythm Connect calls the farmer itself (a time outside the call window moves to its next start, so in
 # practice the next morning at 09:00). 12, not 24 (user, 9 Dec 2026): the wait is only the FPO's chance to go first.
-FPO_WAIT_HOURS = "12"
+FPO_WAIT_HOURS = "t+1"
+# T+1 / T+2 (MoM 13 Dec 2026, confirmed by the user 15 Dec): T is the day the advisory is approved in the agronomist's
+# hours, 06:00-18:00 (approved after 18:00: T is the next day). The FPO has until 21:00 on T+1 to upload the bill, with
+# a reminder email every 3 hours in working hours and no extension. A bill in time: the farmer is called at once. No bill
+# by then: Agrythm Connect calls the farmer at 08:00 on T+2 to check whether he got the products.
+T_DAY_ENDS = dtime(18, 0)
+FPO_BILL_BY = dtime(21, 0)
+T2_CHECK_AT = dtime(8, 0)
+FPO_REMIND_EVERY = timedelta(hours=3)
+FPO_REMIND_HOURS = (dtime(6, 0), dtime(21, 0))
 WAIT_FPO = "waiting_for_fpo"            # visit_retries.error of the advisory's wait for the FPO
 PROCURE_CHECK = "procurement_follow_up" # visit_retries.error of the next advisory call after "not yet"
 IN_WINDOW = "planned_in_window"         # visit_retries.error of a call moved into the call window
@@ -375,12 +384,14 @@ class VisitCalls:
                 self.spray_delay = None
         if hasattr(service, "tick_jobs"):                  # visit retries run on the dashboard service's tick
             service.tick_jobs.append(self.run_due_retries)
+            service.tick_jobs.append(self.run_fpo_reminders)
         self.background = background
         with self.lock:
             self.db.executescript(_SCHEMA)
             have = table_columns(self.db, "visit_calls")
             for col in ("source TEXT", "packet TEXT", "attempts INT", "next_try_at TEXT", "occurred_at TEXT",
-                        "details TEXT", "procure_checks INT", "waited TEXT", "understood TEXT", "callbacks INT", "spray TEXT"):
+                        "details TEXT", "procure_checks INT", "waited TEXT", "understood TEXT", "callbacks INT", "spray TEXT",
+                        "fpo_deadline TEXT", "fpo_reminders INT", "fpo_reminded_at TEXT"):
                 if col.split()[0] not in have:             # source: where the event came from; the rest: ACK-79
                     self.db.execute(f"ALTER TABLE visit_calls ADD COLUMN {col}")
             self.db.commit()
@@ -576,12 +587,14 @@ class VisitCalls:
             # (user, 13 Dec 2026): the farmer is called when the FPO presses Products ready, or after the FPO wait
             if (etype_call == PRESCRIPTION and attempt_no == 1 and not by_hand and not self._waited(event_id)
                     and packet.advisory_kind != "custom"):    # a custom advisory has no products: no FPO, call directly
-                until = self._fpo_deadline(self._received(event_id))         # ACK-118: the FPO gets a chance first
+                window = self.fpo_window(self._received(event_id))         # ACK-118: the FPO gets a chance first
+                until = window[1] if window else None
                 if until is not None and self._now() < until:
                     self._queue(event_id, 1, until, WAIT_FPO)
                     self._update(event_id, status=WAITING, outcome=UNRESOLVED, next_try_at=until.isoformat(timespec="seconds"),
-                                 waited="fpo", next_action=f"Waiting for the FPO to get the products ready (until "
-                                 f"{until:%d %b %H:%M}); then the advisory call checks with the farmer")
+                                 waited="fpo", fpo_deadline=window[0].isoformat(timespec="seconds"),
+                                 next_action=f"Waiting for the FPO's bill until {window[0]:%d %b %H:%M}; no bill by then: "
+                                 f"the farmer is called at {until:%d %b %H:%M} to check the products")
                     return WAITING
             if etype_call == FPO_READY and attempt_no == 1 and not self._in_plan_window(self._now()):
                 at = self._window_fit(self._now())                           # products ready late: next morning
@@ -652,6 +665,8 @@ class VisitCalls:
                 # the written copy: a real farmer only, answered or after the last attempt; none after a provider
                 # failure (as for weather), and none while a retry is still coming
                 self._whatsapp_after(ev, packet, call_type)
+                if call_type == FPO_READY and packet.prescription_text.strip():
+                    self._whatsapp_after(ev, packet, PRESCRIPTION)      # with the bill, the dosage in writing (MoM 13 Dec)
             outcome, next_action = classify(res.status, out, call_type)
             status = "completed" if res.status is AttemptStatus.ANSWERED else res.status.value
             transcript = out.get("transcript") or []
@@ -967,11 +982,30 @@ class VisitCalls:
             r = self.db.execute("SELECT waited FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()
         return bool(r and r[0])
 
+    def fpo_window(self, received: datetime) -> tuple[datetime, datetime] | None:
+        """(the FPO's bill deadline, when the farmer is called if no bill came) for an advisory approved at `received`.
+        T+1 rule by default: 21:00 on T+1, then 08:00 on T+2. A delay in minutes from Settings (Testing mode: 3) is used
+        as it is: the deadline that many minutes after the approval and the call then. None: no wait for the FPO."""
+        if self.fpo_delay is not None and self.fpo_delay >= timedelta(0):
+            if self.fpo_delay == timedelta(0):
+                return None
+            deadline = received + self.fpo_delay
+            return deadline, self._window_fit(deadline)
+        if (self.fpo_delay is not None and self.fpo_delay < timedelta(0)) or self.fpo_wait in ("t+1", "t1"):
+            t = received.date() if received.timetz().replace(tzinfo=None) < T_DAY_ENDS else received.date() + timedelta(days=1)
+            deadline = datetime.combine(t + timedelta(days=1), FPO_BILL_BY, tzinfo=received.tzinfo)
+            check = datetime.combine(t + timedelta(days=2), T2_CHECK_AT, tzinfo=received.tzinfo)
+            return deadline, self._window_fit(check)
+        check = self._fpo_deadline_legacy(received)
+        return (check, check) if check else None
+
     def _fpo_deadline(self, received: datetime) -> datetime | None:
-        """Until when an approved advisory waits for the FPO: FPO_WAIT_HOURS (12) after the approval by default, moved into
-        the call window; "morning" waits for the start of the window next morning; 0 does not wait."""
-        if self.fpo_delay is not None:
-            return self._window_fit(received + self.fpo_delay) if self.fpo_delay > timedelta(0) else None
+        """When the waiting advisory call goes, if the FPO uploads no bill first (see fpo_window)."""
+        w = self.fpo_window(received)
+        return w[1] if w else None
+
+    def _fpo_deadline_legacy(self, received: datetime) -> datetime | None:
+        """GATE0_ADVISORY_FPO_WAIT as hours or "morning" (before the T+1 rule)."""
         if self.fpo_wait in ("0", "off", "no", ""):
             return None
         if self.fpo_wait == "morning":
@@ -1528,6 +1562,67 @@ class VisitCalls:
             except (KeyError, ValueError):
                 pass
         return count
+
+    # -- T+1: reminder emails to the FPO while the bill is missing (MoM 13 Dec 2026) -------------------------------------
+    def run_fpo_reminders(self, now: datetime | None = None) -> int:
+        """Every 3 hours in working hours (06:00-21:00), an email to the FPO of each approved advisory still waiting for its
+        bill, until the bill comes in or the deadline (21:00 on T+1) passes. Testing mode (a short wait in Settings): every
+        minute, at any hour. Never the farmer's phone. Returns how many were sent."""
+        now = now or self._now()
+        testing = self.fpo_delay is not None and timedelta(0) < self.fpo_delay <= timedelta(minutes=30)
+        gap = timedelta(minutes=1) if testing else FPO_REMIND_EVERY
+        if not testing and not FPO_REMIND_HOURS[0] <= now.timetz().replace(tzinfo=None) <= FPO_REMIND_HOURS[1]:
+            return 0
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT event_id, farmer_id, cycle_id, received_at, fpo_deadline, fpo_reminders, fpo_reminded_at "
+                "FROM visit_calls WHERE event_type='prescription_approved' AND waited='fpo' AND status=? "
+                "AND fpo_deadline IS NOT NULL AND fpo_deadline<>'' AND fpo_deadline>?",
+                (WAITING, now.isoformat(timespec="seconds"))).fetchall()
+        sent = 0
+        for event_id, fid, cycle_id, received, deadline, count, last in rows:
+            last_at = datetime.fromisoformat(last or received)
+            if now - last_at < gap:
+                continue
+            with self.lock:                          # the bill came in: no more reminders
+                billed = self.db.execute("SELECT 1 FROM visit_calls WHERE farmer_id=? AND cycle_id=? AND event_type='bill_ready' "
+                                         "AND received_at>=?", (fid, cycle_id, received)).fetchone()
+            if billed:
+                continue
+            note = self._remind_fpo(fid, datetime.fromisoformat(deadline))
+            with self.lock:
+                self.db.execute("UPDATE visit_calls SET fpo_reminders=?, fpo_reminded_at=? WHERE event_id=?",
+                                ((count or 0) + (1 if note == "sent" else 0), now.isoformat(timespec="seconds"), event_id))
+                self.db.commit()
+            sent += note == "sent"
+        return sent
+
+    def _remind_fpo(self, fid: str, deadline: datetime) -> str:
+        """One reminder email to the farmer's FPO (or the test address). Returns sent, or why not."""
+        from .adapters.mailer import MailNotConfigured
+        if self.trust_ai is None:
+            return "no Trust AI"
+        try:
+            ctx = self.trust_ai.context(fid) or {}
+        except Exception:
+            return "Trust AI not reachable"
+        to = getattr(self._service, "mail_test_to", "") or str(ctx.get("fpo_email") or "").strip()
+        if not to:
+            return "no FPO email"
+        fpo, name, crop = ctx.get("fpo_operator") or "FPO", ctx.get("name") or fid, ctx.get("crop") or "crop"
+        when = f"{deadline:%I:%M %p on %d %b %Y}".lstrip("0")
+        subject = f"Reminder: upload the bill for {name} ({crop}) by {when}"
+        body = (f"Dear {fpo},\n\nThe approved advisory for {name}'s {crop} is waiting for its products. Please upload the bill "
+                f"or a photo of the products in the FPO Panel by {when}. This deadline cannot be extended.\n\nTeam Agrythm")
+        import html as _html
+        html = "<p>" + _html.escape(body).replace("\n\n", "</p><p>") + "</p>"
+        try:
+            self._service.mailer.send(to, subject, body, html)
+        except MailNotConfigured:
+            return "email not set up"
+        except Exception as exc:
+            return f"failed ({type(exc).__name__})"
+        return "sent"
 
     def run_due_retries(self, now: datetime | None = None) -> int:
         """Places the visit and advisory attempts whose time has come (retries, and first calls held until 05:00). Like

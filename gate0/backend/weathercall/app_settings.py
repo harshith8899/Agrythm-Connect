@@ -50,7 +50,7 @@ MODE_PRESETS = {
         "fpo_followup_min": 0, "fpo_retry_min": 0, "fast_retries_3m": False,
     },
     "production": {
-        "visit_hours": ["08:00", "20:00"], "visit_delay_min": 240, "advisory_delay_min": 720,
+        "visit_hours": ["08:00", "20:00"], "visit_delay_min": 240, "advisory_delay_min": -1,
         "spray_delay_min": -1, "fpo_followup_min": 720, "fpo_retry_min": 360,
         "attempts": 3, "retry_gaps": [30, 60], "fast_retries_3m": False,
     },
@@ -107,8 +107,10 @@ class AppSettings:
     def bind_visits(self, visits) -> None:
         self.visits = visits
         visit_delay = max(MIN_DELAY_MIN, min(MAX_DELAY_MIN, round(visits.call_delay.total_seconds() / 60)))
-        fw = str(getattr(visits, "fpo_wait", "12") or "").strip().lower()
-        if fw in ("0", "off", "no", ""):
+        fw = str(getattr(visits, "fpo_wait", "t+1") or "").strip().lower()
+        if fw in ("t+1", "t1"):
+            adv_delay = -1                          # the T+1 rule (MoM 13 Dec 2026)
+        elif fw in ("0", "off", "no", ""):
             adv_delay = 0
         elif fw == "morning":
             adv_delay = 720
@@ -194,6 +196,10 @@ class AppSettings:
         if name == "spray_delay_min":
             if isinstance(v, bool) or not isinstance(v, int) or not MIN_SPRAY_MIN <= v <= MAX_DELAY_MIN:
                 raise ValueError(f"{label}: -1 (next morning) or {MIN_DELAY_MIN} to {MAX_DELAY_MIN} minutes")
+            return v
+        if name == "advisory_delay_min":            # -1: the T+1 rule (bill by 21:00 next day, check call 08:00 after)
+            if isinstance(v, bool) or not isinstance(v, int) or not -1 <= v <= MAX_DELAY_MIN:
+                raise ValueError(f"{label}: -1 (T+1 rule) or {MIN_DELAY_MIN} to {MAX_DELAY_MIN} minutes")
             return v
         if name in ("visit_delay_min", "advisory_delay_min", *BILL_DELAYS):
             if isinstance(v, bool) or not isinstance(v, int) or not MIN_DELAY_MIN <= v <= MAX_DELAY_MIN:
@@ -284,6 +290,8 @@ class AppSettings:
             return f"{v[0]} then {v[1]} minutes"
         if name == "spray_delay_min":
             return "next morning" if v < 0 else ("immediate (0 min)" if v == 0 else f"{v} min")
+        if name == "advisory_delay_min" and v < 0:
+            return "T+1 (bill by 9 PM next day, check call 8 AM the day after)"
         if name in ("visit_delay_min", "advisory_delay_min", *BILL_DELAYS):
             return "immediate (0 min)" if v == 0 else f"{v} min"
         if name == "call_mode":

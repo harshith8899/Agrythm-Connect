@@ -210,6 +210,8 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
                                               str(body.get("observations") or ""), role=role, actor=actor))
         if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "advisory":
             return (201, app.send_advisory(parts[2], role=role, actor=actor))
+        if path == "/api/fpo/email":                          # an FPO's email, for its bill reminders
+            return (200, app.set_fpo_email(str(body.get("operator") or ""), str(body.get("email") or "")))
         if len(parts) == 5 and parts[:3] == ["api", "fpo", "orders"] and parts[4] == "ready":
             return (201, app.fpo_ready(parts[3], body.get("bill_amount"), str(body.get("fulfilment") or "pickup"),
                                                  str(body.get("ready_on") or "")))

@@ -322,6 +322,11 @@ async function show(id, opts = {}) {
   $('#addstep').onclick = () => $('#steps').insertAdjacentHTML('beforeend', stepRow({}));
   $('#saverx').onclick = saveAdvisory;
   $('#approverx').onclick = approveAdvisory;
+  if ($('#fpoEmail')) $('#fpoEmail').onchange = async () => {     // where the FPO's bill reminders go (T+1 rule)
+    const op = $('#fpoOpSel') ? $('#fpoOpSel').value : '';
+    try { await api('/api/fpo/email', { operator: op, email: $('#fpoEmail').value }); $('#fpoAvailHint').textContent = 'Saved'; }
+    catch (e) { $('#fpoAvailHint').textContent = e.message; }
+  };
   document.querySelectorAll('input[name=advkind]').forEach((r) => { r.onchange = () => {
     if (window.FieldNotes && window.FieldNotes.stopMic) window.FieldNotes.stopMic();   // the words stay in their own box
     syncAdvKind(); keepDraft();
@@ -381,6 +386,7 @@ function advisoryCard(f) {
       <select id="fpoOpSel" style="font-size:12px;padding:4px 8px;border:1px solid var(--line);border-radius:6px;background:#fff" ${hasFpo ? '' : 'disabled'}>
         <option value="${esc(fpoOp || 'Basavaraj K')}">${esc(fpoOp || 'Basavaraj K')}</option>
       </select>
+      <input id="fpoEmail" type="email" placeholder="FPO email" value="${esc((f.team && f.team.fpo_email) || '')}" style="width:200px;font-size:12px" ${hasFpo ? '' : 'disabled'} aria-label="FPO email for bill reminders">
       <span id="fpoAvailHint" class="muted" style="font-size:12px"></span>
     </div>
     </div>

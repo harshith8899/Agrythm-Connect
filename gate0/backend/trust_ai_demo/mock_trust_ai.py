@@ -90,6 +90,7 @@ CREATE TABLE IF NOT EXISTS mock_trust_ai_events(event_id TEXT PRIMARY KEY, farme
 CREATE TABLE IF NOT EXISTS mock_trust_ai_outcomes(event_id TEXT PRIMARY KEY, farmer_id TEXT, at TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS mock_advisory_meta(farmer_id TEXT PRIMARY KEY, diagnosis TEXT DEFAULT '', draft_observation TEXT DEFAULT '', updated_at TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS mock_fpo_orders(prescription_id TEXT PRIMARY KEY, farmer_id TEXT, at TEXT, data TEXT);
+CREATE TABLE IF NOT EXISTS mock_fpo_contacts(operator TEXT PRIMARY KEY, email TEXT, updated_at TEXT);
 """
 _PHONE_IN_TEXT = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)")
 
@@ -391,7 +392,8 @@ class MockTrustAI:
             "sprays": [{"date": i["applied_on"] or "", "target": i["target"] or "", "product": i["product"] or "", "note": i["note"] or ""}
                        for i in inputs if i["kind"] == "spray"],
             "irrigation": {"source": farm.get("irrigation_source") or "", "method": farm.get("irrigation_method") or "", "notes": irr_note or ""},
-            "team": {"agronomist": fr["agronomist"] or "", "fpo_operator": fr["fpo_operator"] or ""},
+            "team": {"agronomist": fr["agronomist"] or "", "fpo_operator": fr["fpo_operator"] or "",
+                     "fpo_email": self.fpo_email(fr["fpo_operator"] or "")},
             "scenario": demo.get("scenario"),
             "call_scenario": demo.get("call_scenario", "") if fr["is_demo"] else "",
             "draft_observation": meta.get("draft_observation") or "",
@@ -885,6 +887,21 @@ class MockTrustAI:
         return out
 
     # -- the FPO (ACK-118) -----------------------------------------------------------------------------------------------
+    # -- each FPO's email, for its bill reminders (T+1 rule, MoM 13 Dec 2026) --------------------------------------------
+    def fpo_email(self, operator: str) -> str:
+        r = self._one("SELECT email FROM mock_fpo_contacts WHERE operator=?", (str(operator or "").strip(),)) if operator else None
+        return (r or {}).get("email") or ""
+
+    def set_fpo_email(self, operator: str, email: str) -> dict:
+        operator, email = str(operator or "").strip()[:60], str(email or "").strip()[:120]
+        if not operator:
+            raise ValueError("which FPO operator?")
+        if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            raise ValueError("that is not an email address")
+        self._exec("INSERT INTO mock_fpo_contacts(operator, email, updated_at) VALUES(?,?,?) ON CONFLICT(operator) "
+                   "DO UPDATE SET email=excluded.email, updated_at=excluded.updated_at", (operator, email, self._stamp()))
+        return {"operator": operator, "email": email}
+
     def fpo_orders(self) -> list[dict]:
         """What the FPO sees: each approved prescription, its products, and whether the products are ready."""
         out = []

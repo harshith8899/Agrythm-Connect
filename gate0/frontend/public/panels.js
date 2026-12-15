@@ -920,6 +920,8 @@
           op = entered;
         }
         if (fpoSel) fpoSel.disabled = !avail;
+        const fpoMail = document.getElementById('fpoEmail');
+        if (fpoMail) fpoMail.disabled = !avail;
         if (fpoHint) {
           fpoHint.textContent = '';
         }

@@ -131,7 +131,9 @@ def to_context(raw: dict) -> dict:
             "field_id": str(rx.get("field_id") or rx.get("plot_id") or farm.get("plot_id") or farm.get("farm_id") or ""),
             "cycle_id": str(crop.get("cycle_id") or ""), "crop": str(crop.get("crop") or ""), "variety": str(crop.get("variety") or ""),
             "stage": str(crop.get("stage") or ""), "agronomist": str(team.get("agronomist") or ""),
-            "fpo_operator": str(team.get("fpo_operator") or ""), "context_version": str(raw.get("context_version") or ""),
+            "fpo_operator": str(team.get("fpo_operator") or ""),
+            "fpo_email": str(team.get("fpo_email") or ""),           # for the bill reminders (T+1 rule)
+            "context_version": str(raw.get("context_version") or ""),
             "prescription_id": str(rx.get("prescription_id") or ""), "prescription_status": str(rx.get("status") or ""),
             "prescription_items": rx_items, "prescription_notes": rx_notes,
             "prescription_approved_by": str(rx.get("approved_by") or ""),

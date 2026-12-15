@@ -5,6 +5,7 @@ import { getSettings, saveSettings, testEscalationEmail, confirmDialog } from '.
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const fmtMin = (m) => {
   const n = Number(m);
+  if (n === -1) return 'T+1: bill by 9 PM next day, else call 8 AM the day after';
   if (!Number.isFinite(n) || n <= 0) return 'Immediate (0 min)';
   if (n >= 60 && n % 60 === 0) return `+${n / 60}h (${n} min)`;
   return `+${n} min`;
@@ -278,7 +279,7 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
                   id: 'production',
                   title: '3. Production (Original flow)',
                   desc: 'Visit +4h, Advisory +12h, FPO Ready 0m, Delivery +12h/+6h, After-Spray next morning 08:00, retries 30m/60m, 08:00–20:00.',
-                  patch: { call_mode: 'production', visit_hours: ['08:00', '20:00'], visit_delay_min: 240, advisory_delay_min: 720, fpo_followup_min: 720, fpo_retry_min: 360, spray_delay_min: -1, attempts: 3, retry_gaps: [30, 60], fast_retries_3m: false },
+                  patch: { call_mode: 'production', visit_hours: ['08:00', '20:00'], visit_delay_min: 240, advisory_delay_min: -1, fpo_followup_min: 720, fpo_retry_min: 360, spray_delay_min: -1, attempts: 3, retry_gaps: [30, 60], fast_retries_3m: false },
                 },
               ].map((opt) => {
                 const active = draft.call_mode === opt.id;
@@ -332,11 +333,11 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
                 onChange={(e) => set('visit_delay_min', e.target.value === '' ? '' : Number(e.target.value))}
               />
             </Row>
-            <Row label="Advisory wait for FPO (minutes)" hint="Wait after Advisory Approve before placing the advisory call (3 = test, 0 = immediate, 720 = 12h prod). FPO bill ready always triggers immediately.">
+            <Row label="Advisory wait for FPO (minutes)" hint="-1 = T+1 rule: the FPO has until 9 PM the next day for the bill; no bill, the farmer is called at 8 AM the day after (production). 3 = test, 0 = immediate. A bill in time calls the farmer at once.">
               <input
                 type="number"
                 inputMode="numeric"
-                min={page.limits.delay?.[0] ?? 0}
+                min={-1}
                 max={page.limits.delay?.[1] ?? 1440}
                 className={`${field} w-28`}
                 value={draft.advisory_delay_min}

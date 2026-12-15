@@ -505,3 +505,14 @@ def test_a_product_advisory_still_needs_a_product(tmp_path):
     with pytest.raises(ValueError):
         a.save_advisory("TA-F001", [], "only words", kind="product")
     assert a.save_advisory("TA-F001", STEPS, "")["kind"] == "product"
+
+
+def test_each_fpo_has_an_email_for_its_bill_reminders(tmp_path):
+    """T+1 rule (MoM 13 Dec 2026): the FPO gets reminder emails, so Trust AI gives Connect the FPO's email."""
+    a = app(tmp_path)
+    op = a.context("TA-F001")["team"]["fpo_operator"]
+    assert a.context("TA-F001")["team"]["fpo_email"] == ""
+    with pytest.raises(ValueError):
+        a.set_fpo_email(op, "not-an-email")
+    a.set_fpo_email(op, "fpo@example.com")
+    assert a.context("TA-F001")["team"]["fpo_email"] == "fpo@example.com"
