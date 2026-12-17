@@ -671,7 +671,7 @@
     if (typeof window.keepDraft === 'function') window.keepDraft();
     if (!msg) return;
     msg.style.color = 'var(--green)';
-    msg.innerHTML = `${esc(text)} <button type="button" class="ghost sm" data-undo>Undo polish</button>`;
+    msg.innerHTML = `${esc(text)} <button type="button" class="lnk" data-undo>Undo polish</button>`;
     msg.querySelector('[data-undo]').onclick = () => { onUndo(); msg.textContent = '';
       if (typeof window.keepDraft === 'function') window.keepDraft(); };
   }
@@ -771,9 +771,9 @@
     if (advSlot) {
       const savedNotes = state.notesByFarmer[state.farmerId] || '';
       advSlot.innerHTML = `
-        <div style="margin:0 0 10px 0">
+        <div style="margin:0 0 4px 0">
           <div class="composer" id="productComposer">
-            <textarea id="fieldNotesInput" rows="3" placeholder="Advisory">${esc(savedNotes)}</textarea>
+            <textarea id="fieldNotesInput" rows="3" aria-label="Say or type the advice" placeholder="Say or type the advice: products, dose, when. Polish fills the steps below.">${esc(savedNotes)}</textarea>
           </div>
           <div class="tools" id="advTools">
             <button type="button" id="micBtn" class="iconbtn ghost" aria-label="Speak the advisory"></button>

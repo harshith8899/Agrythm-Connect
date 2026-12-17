@@ -655,6 +655,7 @@ class MockTrustAI:
                 "has_phone": bool(phone),
                 "added": fid not in self.demo,
                 "last_visit": last_visits.get(fid, ""),
+                "advisory": rx_status.get((fid, cid), ""),          # the list's status dot (redesign, 17 Dec 2026)
                 "agronomist": agro,
                 "fpo_operator": fpo,
             })
