@@ -94,6 +94,7 @@ class CallPacket:
     # FPO products-ready call only (ACK-118): from the FPO's bill_ready event
     bill_amount: str = ""           # rupees, digits only
     fulfilment_text: str = ""       # pickup or delivery, in plain words
+    plot: str = ""                  # survey/hissa: which of the farmer's plots (one call for all of them, 17 Dec 2026)
     returned_farmer_id: str = ""    # what the source said the farmer is (a different one means a mix-up)
     phone: str = field(default="", repr=False)   # sensitive: for the dialler only
 
@@ -173,7 +174,7 @@ def from_trust_ai(ctx: dict, call_type: str, recent: tuple = ()) -> CallPacket:
         recent_calls=tuple(recent), prescription_id=str(ctx.get("prescription_id") or ""),
         prescription_status=str(ctx.get("prescription_status") or ""),
         prescription_text=str(ctx.get("prescription_text") or ""), phone=str(ctx.get("phone") or ""),
-        advisory_kind="custom" if ctx.get("advisory_kind") == "custom" else "product")
+        advisory_kind="custom" if ctx.get("advisory_kind") == "custom" else "product", plot=str(ctx.get("plot") or ""))
 
 
 def from_profile(p: FarmerProfile, call_type: str, recent: tuple = (), prescription_text: str = "") -> CallPacket:

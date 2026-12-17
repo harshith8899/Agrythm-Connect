@@ -1,0 +1,105 @@
+"""Every visit and advisory call at one time of day, one call per farmer with all their plots (CEO, 17 Dec 2026)."""
+import json
+import threading
+from datetime import datetime
+
+from test_visit_calls import SECRET, Clock, context, make
+from weathercall.contracts import AttemptStatus, ProviderCallResult
+from weathercall.service import IST
+from weathercall.visits import WAITING, sign
+
+MORNING = datetime(2026, 12, 19, 10, 0, tzinfo=IST)
+SEVEN = datetime(2026, 12, 19, 19, 0, tzinfo=IST)
+
+
+class Plots:
+    """Trust AI with one record per plot: two plots of one farmer (same phone) and another farmer."""
+    def __init__(self):
+        rx = {"prescription_status": "approved", "prescription_id": "RX-1",
+              "prescription_text": "1. Mancozeb 75% WP; 2.5 g per litre; spray on the leaves in the evening."}
+        self.ctx = {
+            "TA-F010": context(farmer_id="TA-F010", cycle_id="C10", plot="190/8", observations="Leaf spots on lower leaves", **rx),
+            "TA-F011": context(farmer_id="TA-F011", cycle_id="C11", plot="190/7", observations="Fruit set is good"),
+            "TA-F020": context(farmer_id="TA-F020", cycle_id="C20", phone="9876500020", name="Other Farmer",
+                               observations="Over-irrigated: water stands between rows"),
+        }
+        self.outcomes = []
+
+    def context(self, farmer_id):
+        return self.ctx[farmer_id]
+
+    def post_outcome(self, outcome):
+        self.outcomes.append(outcome)
+
+
+class SlowDial:
+    """Records each call; each one takes a moment, so calls at the same time overlap."""
+    mode, live = "test", False
+
+    def __init__(self):
+        self.placed, self.lock, self.active, self.most = [], threading.Lock(), 0, 0
+
+    def place(self, phone, language_name, variables):
+        with self.lock:
+            self.active += 1
+            self.most = max(self.most, self.active)
+            self.placed.append((phone, dict(variables)))
+        threading.Event().wait(0.2)
+        with self.lock:
+            self.active -= 1
+        return ProviderCallResult(AttemptStatus.ANSWERED, provider_call_id=f"ATT-{phone[-2:]}", duration_s=60)
+
+    def outputs(self, attempt_id):
+        return {"call_summary": "Farmer understood.", "acknowledged": "yes", "understood": "yes", "farmer_issue": "",
+                "callback_time": "", "transcript": []}
+
+
+def send(v, event_id, kind, farmer_id, cycle_id):
+    body = json.dumps({"event_id": event_id, "type": kind, "occurred_at": "2026-12-19T10:00:00+05:30", "farmer_id": farmer_id,
+                       "cycle_id": cycle_id, "visit_id": "V-1", "prescription_id": "RX-1",
+                       "agronomist_name": "Chetan Dabke"}).encode()
+    return v.handle_event(body, sign(SECRET, body))
+
+
+def setup(tmp_path):
+    clock, dial = Clock(MORNING), SlowDial()
+    v = make(tmp_path, dial, Plots(), env={"GATE0_EVENING_CALL_AT": "19:00", "SARVAM_VISIT_OBSERVATIONS": "on"}, now=clock)
+    v._now = clock
+    return v, dial, clock
+
+
+def test_nothing_rings_before_the_set_time(tmp_path):
+    v, dial, _ = setup(tmp_path)
+    send(v, "EV-V10", "visit_completed", "TA-F010", "C10")
+    send(v, "EV-A10", "prescription_approved", "TA-F010", "C10")
+    assert dial.placed == []
+    rows = {r["event_id"]: r for r in v.calls()}
+    assert rows["EV-V10"]["status"] == WAITING and "19:00" in rows["EV-A10"]["next_action"]
+
+
+def test_one_call_per_farmer_with_every_plot_and_farmers_rung_together(tmp_path):
+    v, dial, clock = setup(tmp_path)
+    send(v, "EV-V10", "visit_completed", "TA-F010", "C10")
+    send(v, "EV-A10", "prescription_approved", "TA-F010", "C10")
+    send(v, "EV-V11", "visit_completed", "TA-F011", "C11")
+    send(v, "EV-V20", "visit_completed", "TA-F020", "C20")
+    clock.at = SEVEN
+    v.run_due_retries(SEVEN)
+    phones = sorted(p for p, _ in dial.placed)
+    assert phones == ["9876500020", "9876543210"]                 # two farmers, two calls: not four
+    assert dial.most == 2                                          # rung at the same time
+    two_plots = next(var for p, var in dial.placed if p == "9876543210")
+    assert two_plots["call_type"] == "custom_advisory"            # the advice is read out, no products check
+    assert "Plot 190/8: Leaf spots" in two_plots["observations_text"]
+    assert "Plot 190/7: Fruit set is good" in two_plots["observations_text"]
+    assert "Plot 190/8: 1. Mancozeb" in two_plots["prescription_text"]
+    rows = {r["event_id"]: r for r in v.calls()}
+    assert all(rows[e]["status"] == "completed" for e in ("EV-V10", "EV-A10", "EV-V11", "EV-V20"))
+    assert rows["EV-V11"]["call_id"] == rows["EV-A10"]["call_id"]  # the other plot carries the same call
+
+
+def test_off_by_default(tmp_path):
+    dial = SlowDial()
+    v = make(tmp_path, dial, Plots(), now=Clock(MORNING))
+    send(v, "EV-V20", "visit_completed", "TA-F020", "C20")
+    assert len(dial.placed) == 1

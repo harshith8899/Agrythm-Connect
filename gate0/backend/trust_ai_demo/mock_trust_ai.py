@@ -1077,7 +1077,9 @@ class MockTrustAI:
                            "consent": rec["consent"], "active": rec["active"], "is_demo": rec["is_demo"],
                            # demo farmers only: which result their simulated call gives (demo_data.json call_scenario)
                            "call_scenario": (self.demo.get(fid) or {}).get("call_scenario", "") if rec["is_demo"] else ""},
-                "location": rec["location"], "farm": rec["farm"], "crop_cycle": rec["crop_cycle"], "team": rec["team"],
+                "location": {**rec["location"], "plot": "/".join(str(x) for x in (rec["location"].get("survey_no"),
+                             (rec.get("land_record") or {}).get("hissa_no")) if x)},
+                "farm": rec["farm"], "crop_cycle": rec["crop_cycle"], "team": rec["team"],
                 "prescription": rec["prescription"], "last_visit": visits[-1] if visits else None,
                 "context_version": self._stamp()}
 

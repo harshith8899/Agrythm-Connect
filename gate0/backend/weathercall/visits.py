@@ -173,6 +173,8 @@ CALLBACK_MAX = 2
 _IN_TIME = re.compile(r"\b(?:in|after)?\s*(\d{1,3})\s*(min|minute|minutes|mins|hour|hours|hr|hrs)\b", re.I)
 # After an advisory the farmer understood, Agrythm Connect calls him the next morning at the start of the call window to
 # ask whether he sprayed and how the crop looks (user, 10 Dec 2026; guardrail GR-11: never a fixed 2 or 3 hours later).
+EVENING = "evening_call_planned"         # visit_retries.error: held for the one call at the set time (17 Dec 2026)
+EVENING_WORKERS = 10                     # farmers rung at the same time at that moment
 SPRAY_WAIT = "spray_check_planned"     # visit_retries.error of the planned after-spray check call
 SPRAYED = {"yes": (COMPLETED, "Farmer sprayed as advised and reported no problem"),
            "no": (FOLLOW_UP, "Farmer has not sprayed yet: check with him when he will")}
@@ -373,6 +375,13 @@ class VisitCalls:
             self.retry_gaps = self.env_retry_gaps
         self.bypass_window: bool = False
         self.fpo_delay: timedelta | None = None
+        # every visit and advisory call at one time of day, one call per farmer with all their plots (17 Dec 2026)
+        try:
+            self.evening_at = dtime.fromisoformat(str(e.get("GATE0_EVENING_CALL_AT") or "").strip()) \
+                if (e.get("GATE0_EVENING_CALL_AT") or "").strip() else None
+        except ValueError:
+            self.evening_at = None
+        self._merged: dict[str, list] = {}     # the lead call's event -> [(event_id, packet)] told in the same call
         raw_spray = str(e.get("GATE0_SPRAY_DELAY_MIN") or "").strip().lower()
         if raw_spray in ("", "morning", "next_day", "-1"):
             self.spray_delay: timedelta | None = None
@@ -568,7 +577,16 @@ class VisitCalls:
                 return self._finish(ev, "skipped", UNRESOLVED, reason)
             demo = packet.is_demo                           # a demo (test) farmer is never really called: simulated result
             by_hand = ev["event_id"].startswith("AC-") and attempt_no == 1   # the Call button: any time (team, 15 Nov)
-            if EVENT_CALLS.get(ev["event_type"]) == CALL_TYPE and attempt_no == 1 and not by_hand and self.call_delay:
+            if (self.evening_at and attempt_no == 1 and not by_hand and not self._waited(event_id)
+                    and EVENT_CALLS.get(ev["event_type"]) in (CALL_TYPE, PRESCRIPTION)):
+                at = self._evening_time(self._now())                  # held: one call per farmer at the set time
+                self._queue(event_id, 1, at, EVENING)
+                self._update(event_id, status=WAITING, outcome=UNRESOLVED, next_try_at=at.isoformat(timespec="seconds"),
+                             waited="evening", next_action=f"Calling at {at:%d %b %H:%M}: the day's visit and advisory, "
+                                                           "every plot of the farmer, in one call")
+                return WAITING
+            evening = self._waited_how(event_id) == "evening"
+            if EVENT_CALLS.get(ev["event_type"]) == CALL_TYPE and attempt_no == 1 and not by_hand and self.call_delay and not evening:
                 planned = self._planned_time(self._received(event_id))       # ACK-80: not at once
                 if self._now() < planned:
                     self._queue(event_id, 1, planned, VISIT_DELAY)
@@ -614,6 +632,9 @@ class VisitCalls:
             identity = None
             if self.send_identity or isinstance(dialler, MockVisitDialler):   # simulated calls script both openings
                 identity = self._confirmed_calls(ev["farmer_id"], event_id) < self.identity_calls
+            if evening:                                     # the one evening call: every plot, the advice read out at once
+                packet = self._evening_packet(event_id, packet)
+                call_type = packet.call_type
             variables = packet.variables(format_now(self._now()), self.send_observations, identity)   # only the packet's values
             # the whole greeting, in the farmer's language, like the weather call's: who, why, and one question (user,
             # 9 Dec 2026). Always sent: since agent v27 the agent's greeting is this opening (13 Dec 2026)
@@ -977,6 +998,37 @@ class VisitCalls:
                 "AND received_at>=? AND event_id<>?", (ev["farmer_id"], ev["cycle_id"], r[0], ev["event_id"])).fetchone())
 
     # -- ACK-118: the FPO, and the procurement check -------------------------------------------------------------------
+    def _waited_how(self, event_id: str) -> str:
+        with self.lock:
+            r = self.db.execute("SELECT waited FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()
+        return str(r[0] or "") if r else ""
+
+    def _evening_time(self, now: datetime) -> datetime:
+        """Today at the set time, or tomorrow when it has passed."""
+        at = datetime.combine(now.date(), self.evening_at, tzinfo=now.tzinfo)
+        return at if now < at else at + timedelta(days=1)
+
+    def _evening_packet(self, event_id: str, packet: CallPacket) -> CallPacket:
+        """The lead call's packet with what every plot in its group says: the observations, then the advice, each named by
+        its survey/hissa when the farmer has more than one. An advisory is read out in this call (as a custom one: no
+        products check), so the farmer hears everything in one call (CEO, 17 Dec 2026)."""
+        group = [(event_id, packet)] + [x for x in self._merged.get(event_id, []) if x[0] != event_id]
+        plots: dict[str, dict] = {}
+        for _, p in group:
+            cur = plots.setdefault(p.farmer_id, {"plot": p.plot or p.village, "obs": "", "rx": ""})
+            if p.observations:
+                cur["obs"] = p.observations.strip()
+            if p.call_type == PRESCRIPTION and p.prescription_status == "approved" and p.prescription_text.strip():
+                cur["rx"] = p.prescription_text.strip()
+        many = len(plots) > 1
+        tag = lambda x: (f"Plot {x['plot']}: " if many and x["plot"] else "")
+        obs = " ".join(f"{tag(x)}{x['obs'].rstrip('.')}." for x in plots.values() if x["obs"])
+        rx = " ".join(f"{tag(x)}{x['rx']}" for x in plots.values() if x["rx"])
+        if rx:
+            return replace(packet, call_type=PRESCRIPTION, advisory_kind="custom", observations=obs or packet.observations,
+                           prescription_text=rx, prescription_status="approved")
+        return replace(packet, observations=obs or packet.observations)
+
     def _waited(self, event_id: str) -> bool:
         with self.lock:
             r = self.db.execute("SELECT waited FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()
@@ -1633,6 +1685,10 @@ class VisitCalls:
             due = self.db.execute("SELECT event_id, attempt_no, due_at, error FROM visit_retries WHERE status='pending' "
                                   "AND due_at<=? ORDER BY due_at", (now.isoformat(timespec="seconds"),)).fetchall()
         placed = 0
+        evening = [d for d in due if d[3] == EVENING]
+        if evening:
+            placed += self._run_evening(evening)
+            due = [d for d in due if d[3] != EVENING]
         for event_id, attempt_no, due_at, kind in due:
             with self.lock:                         # still waiting? one call rings for minutes: it may be cancelled meanwhile
                 r = self.db.execute("SELECT status FROM visit_retries WHERE event_id=? AND attempt_no=?",
@@ -1650,6 +1706,7 @@ class VisitCalls:
                 self._retry_set(event_id, attempt_no, "done", "data checked again")
                 if self.process(event_id, attempt_no) not in (WAITING, "skipped", "failed"):
                     placed += 1
+                self._settle_merged(event_id)
                 continue
             if datetime.fromisoformat(due_at) < now - timedelta(minutes=GRACE_MINUTES):
                 self._retry_set(event_id, attempt_no, "missed", f"not placed within {GRACE_MINUTES} min")
@@ -1673,8 +1730,85 @@ class VisitCalls:
             self._retry_set(event_id, attempt_no, "calling", now.isoformat(timespec="seconds"))
             status = self.process(event_id, attempt_no)
             self._retry_set(event_id, attempt_no, "done", status)
+            self._settle_merged(event_id)
             placed += 1
         return placed
+
+    # -- the one call at the set time (CEO, 17 Dec 2026) ----------------------------------------------------------------
+    def _run_evening(self, rows: list) -> int:
+        """The calls held for the set time: grouped by the farmer's phone (all their plots, visit and advisory), one call
+        per group, every group rung at the same time. The call is led by an advisory when there is one."""
+        from concurrent.futures import ThreadPoolExecutor
+        groups: dict[str, list] = {}
+        for event_id, attempt_no, _, _ in rows:
+            with self.lock:
+                r = self.db.execute("SELECT status FROM visit_retries WHERE event_id=? AND attempt_no=?",
+                                    (event_id, attempt_no)).fetchone()
+            if not r or r[0] != "pending":
+                continue
+            ev = self._row(event_id)
+            if not ev:
+                self._retry_set(event_id, attempt_no, "dropped", "call record not found")
+                continue
+            self._retry_set(event_id, attempt_no, "done", "evening call")
+            try:
+                packet = self._packet(ev)
+            except Exception:
+                packet = None
+            key = re.sub(r"\D", "", (packet.phone if packet else "") or "")[-10:] or ev["farmer_id"]
+            groups.setdefault(key, []).append((event_id, attempt_no, ev, packet))
+
+        def lead_of(items):
+            rank = lambda it: (it[3] is not None and it[3].call_type == PRESCRIPTION and it[3].prescription_status == "approved",
+                               it[2].get("occurred_at") or "")
+            return max(items, key=rank)
+
+        jobs = []
+        for items in groups.values():
+            lead = lead_of(items)
+            self._merged[lead[0]] = [(it[0], it[3]) for it in items if it[3] is not None]
+            for it in items:
+                if it[0] != lead[0]:
+                    self._update(it[0], status=WAITING, next_action=f"In the evening call with the farmer's other plots ({lead[0]})")
+            jobs.append(lead)
+
+        def ring(lead) -> int:
+            try:
+                status = self.process(lead[0], lead[1])
+            except Exception:
+                status = "failed"
+            self._settle_merged(lead[0])
+            return int(status not in (WAITING, "skipped", "failed"))
+
+        if not jobs:
+            return 0
+        with ThreadPoolExecutor(max_workers=min(EVENING_WORKERS, len(jobs))) as pool:
+            return sum(pool.map(ring, jobs))
+
+    def _settle_merged(self, lead_id: str) -> None:
+        """Once the lead call has its result, the other plots' records get the same one (they were in that call)."""
+        group = self._merged.get(lead_id)
+        if not group:
+            return
+        cols = ("status", "outcome", "call_id", "acknowledged", "understood", "summary", "farmer_issue", "duration_s")
+        with self.lock:
+            r = self.db.execute(f"SELECT {', '.join(cols)} FROM visit_calls WHERE event_id=?", (lead_id,)).fetchone()
+        lead = dict(zip(cols, r)) if r else {}
+        if not lead or lead.get("status") in (WAITING, RETRYING, "calling"):
+            return                                          # still trying: settle when it ends
+        self._merged.pop(lead_id, None)
+        for eid, _ in group:
+            if eid == lead_id:
+                continue
+            ev = self._row(eid)
+            if not ev:
+                continue
+            self._update(eid, call_id=lead.get("call_id") or "", acknowledged=lead.get("acknowledged") or "",
+                         understood=lead.get("understood") or "", summary=lead.get("summary") or "",
+                         farmer_issue=lead.get("farmer_issue") or "", duration_s=lead.get("duration_s") or 0)
+            self._safe_state(eid, CallState.CLOSED, f"told_in_evening_call: {lead_id}")
+            self._finish(ev, lead.get("status") or "completed", lead.get("outcome") or UNRESOLVED,
+                         f"Told in the evening call with the farmer's other plots ({lead_id})")
 
     def _finish(self, ev: dict, status: str, outcome: str, next_action: str, error: str = "", write_back: bool = True) -> str:
         note = (error or "")[:120]

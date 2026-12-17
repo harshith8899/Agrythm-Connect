@@ -128,6 +128,7 @@ def to_context(raw: dict) -> dict:
             # a demo (test) farmer is never really called: its call is simulated with the given result
             "is_demo": bool(f.get("is_demo")), "call_scenario": str(f.get("call_scenario") or ""),
             "village": str(loc.get("village") or ""), "district": str(loc.get("district") or ""),
+            "plot": str(loc.get("plot") or ""),                      # survey/hissa, when the farmer has more than one
             "field_id": str(rx.get("field_id") or rx.get("plot_id") or farm.get("plot_id") or farm.get("farm_id") or ""),
             "cycle_id": str(crop.get("cycle_id") or ""), "crop": str(crop.get("crop") or ""), "variety": str(crop.get("variety") or ""),
             "stage": str(crop.get("stage") or ""), "agronomist": str(team.get("agronomist") or ""),
