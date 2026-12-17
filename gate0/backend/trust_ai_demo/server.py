@@ -101,8 +101,12 @@ def route_get(app: MockTrustAI, path: str, auth: str = "", headers: dict | None 
             return app.pre.get(parts[2:])
         if path == "/api/fpo/orders":                       # the FPO page (ACK-118)
             return (200, app.fpo_orders())
+        if path == "/api/demo-mode":                         # the Real / Simulated switch: the local demo only
+            return (200, app.demo_mode.status()) if app.demo_mode else (404, {"error": "no mode switch here"})
         if path == "/api/info":
+            wait = app.visit_wait() if callable(app.visit_wait) else None
             return (200, {"call_mode": app.call_mode, "events_url_set": bool(app.events_url),
+                          "visit_wait_min": round(wait.total_seconds() / 60) if wait is not None else None,
                                     "signing": bool(app.secret), "team_phones": len(app.team),
                                     "database": "Supabase" if app.target.startswith("postgres") else "local file"})
         if len(parts) == 3 and parts[:2] == ["api", "farmers"]:
@@ -210,6 +214,10 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
                                               str(body.get("observations") or ""), role=role, actor=actor))
         if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "advisory":
             return (201, app.send_advisory(parts[2], role=role, actor=actor))
+        if path == "/api/demo-mode":                         # Real: real calls, emails and WhatsApp; Simulated: none
+            if not app.demo_mode:
+                return (404, {"error": "no mode switch here"})
+            return (200, app.demo_mode.set(bool(body.get("real"))))
         if path == "/api/fpo/email":                          # an FPO's email, for its bill reminders
             return (200, app.set_fpo_email(str(body.get("operator") or ""), str(body.get("email") or "")))
         if len(parts) == 5 and parts[:3] == ["api", "fpo", "orders"] and parts[4] == "ready":

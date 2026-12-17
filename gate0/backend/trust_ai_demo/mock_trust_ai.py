@@ -204,6 +204,8 @@ class MockTrustAI:
         self._sqlite = self._pg = None
         self._stop_event = threading.Event()
         self.pre = None                                 # the Pre-onboarding page (weathercall/preonboarding.py), when wired in
+        self.demo_mode = None                           # the local demo's Real / Simulated switch (run_demo.py); none live
+        self.visit_wait = None                          # () -> timedelta: Connect's wait before a visit call, for the page
         self._weather_cache: dict[str, tuple[datetime, dict]] = {}
         with self.lock:
             conn = self._db()

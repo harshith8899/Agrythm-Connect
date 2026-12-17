@@ -66,6 +66,10 @@
   .roles { display:flex; background:rgba(255,255,255,.12); border-radius:999px; padding:3px; }
   .roles button { border:0; background:none; color:#fff; padding:4px 14px; border-radius:999px; min-height:30px; font-size:13px; font-weight:500; }
   .roles button.on { background:#fff; color:var(--ink); font-weight:600; }
+  .modesw { display:flex; background:rgba(255,255,255,.12); border-radius:999px; padding:3px; }
+  .modesw button { border:0; background:none; color:#fff; padding:4px 12px; border-radius:999px; min-height:30px; font-size:13px; font-weight:500; }
+  .modesw button.on[data-real="0"] { background:#fff; color:var(--ink); font-weight:600; }
+  .modesw button.on[data-real="1"] { background:var(--red); color:#fff; font-weight:600; }
   .who { font-size:13px; display:flex; gap:8px; align-items:center; }
   .who select { border:0; min-height:30px; padding:4px 8px; max-width:200px; }
   .bar button.ghost { background:rgba(255,255,255,.1); border-color:rgba(255,255,255,.35); color:#fff; }
@@ -295,6 +299,10 @@
     <button type="button" class="rtab" data-role="agronomist" aria-pressed="false">Agronomist</button>
     <button type="button" class="rtab" data-role="fpo" aria-pressed="false">FPO</button>
   </div>
+  <div class="modesw" id="modeSwitch" role="group" aria-label="Calls, emails and WhatsApp" hidden>
+    <button type="button" data-real="0" class="on" aria-pressed="true">Simulated</button>
+    <button type="button" data-real="1" aria-pressed="false">Real</button>
+  </div>
   <label class="who" id="whoWrap" hidden>Acting as <select id="actorSelect" aria-label="Acting as"></select></label>
   <span class="sp"></span>
   <a id="back" class="back" href="/">Agrythm Connect dashboard</a>
@@ -417,6 +425,51 @@ function renderNav() {
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[i]}"/></svg>${l}</button>`).join('');
   nav.querySelectorAll('button').forEach((b, idx) => { b.onclick = items[idx][3]; });
 }
+
+// ---- what Connect is set to: the wait before a visit call, and the local demo's Real / Simulated switch ----
+let visitWaitMin = null;
+function waitText() {
+  if (visitWaitMin === null || visitWaitMin === undefined) return 'Connect calls the farmer after the wait set in its Settings.';
+  if (visitWaitMin <= 0) return 'Connect calls the farmer right away.';
+  const t = visitWaitMin < 60 ? `${visitWaitMin} minute${visitWaitMin === 1 ? '' : 's'}`
+    : `${Math.round(visitWaitMin / 6) / 10} hour${visitWaitMin === 60 ? '' : 's'}`;
+  return `Connect calls the farmer about ${t} later.`;
+}
+async function loadInfo() {
+  try { const i = await api('/api/info'); visitWaitMin = i.visit_wait_min; } catch (e) { /* the general text stays */ }
+  if ($('#visitmsg') && !$('#visit').disabled) $('#visitmsg').textContent = waitText();
+}
+function drawMode(m) {
+  const sw = $('#modeSwitch');
+  sw.hidden = false;
+  sw.querySelectorAll('button').forEach((b) => {
+    const on = (b.dataset.real === '1') === Boolean(m.real);
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+  });
+  const off = Object.entries(m.parts || {}).filter(([, v]) => v === 'not set up').map(([k]) => k);
+  sw.title = m.real ? `Real: calls, emails and WhatsApp go out${off.length ? ` (not set up, so still simulated: ${off.join(', ')})` : ''}`
+    + (m.test_phone ? `. All calls go to the test number ${m.test_phone}` : '') : 'Simulated: no phone rings, no email or WhatsApp is sent';
+}
+async function loadMode() {
+  try { drawMode(await api('/api/demo-mode')); } catch (e) { $('#modeSwitch').hidden = true; }   // the live server has no switch
+}
+$('#modeSwitch').onclick = async (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const real = b.dataset.real === '1';
+  let m;
+  try { m = await api('/api/demo-mode'); } catch (err) { return toast(err.message); }
+  if (Boolean(m.real) === real) return;
+  if (real) {
+    const off = Object.entries(m.ready || {}).filter(([, ok]) => !ok).map(([k]) => k);
+    const say = 'Switch to Real? Farmers you added get real phone calls, emails and WhatsApp messages. Demo farmers stay simulated.'
+      + (off.length ? `\n\nNot set up in gate0/.env, so still simulated: ${off.join(', ')}.` : '')
+      + (m.test_phone ? `\n\nAll calls go to the test number ${m.test_phone} (GATE0_VISIT_TEST_PHONE).` : '');
+    if (!confirm(say)) return;
+  }
+  try { drawMode(await api('/api/demo-mode', { real })); toast(real ? 'Real: calls, emails and WhatsApp now go out.' : 'Simulated: nothing is sent and no phone rings.'); }
+  catch (err) { toast(err.message); }
+};
 
 // ---- the farmer list ----
 function listDot(f) {
@@ -577,7 +630,7 @@ function farmerView(f, obsInitial) {
           </div>
           <div class="composer" id="obsComposer"><textarea id="obs" aria-label="Observations" placeholder="Observations: say or type what you saw">${esc(obsInitial)}</textarea></div>
           <div id="visitNotesSlot"></div>
-          <div class="row mt"><button type="button" id="visit">Mark visit done</button><span id="visitmsg" class="msg">Connect calls the farmer about 4 hours later.</span></div>
+          <div class="row mt"><button type="button" id="visit">Mark visit done</button><span id="visitmsg" class="msg">${esc(waitText())}</span></div>
         </section>
         <div id="fpoBillSlot"></div>
         <div id="advisoryWrap" data-tab="advisory">${advisoryCard(f)}</div>
@@ -587,8 +640,7 @@ function farmerView(f, obsInitial) {
       <div class="col">
         <section class="sec" data-tab="calls"><h2>Calls</h2>
           <div id="eventsCard">${timeline(f)}</div>
-          <h3>Case state and actions</h3>
-          <div id="casesCard"><span class="muted">Loading cases…</span></div>
+          <div id="casesCard"></div>
         </section>
         <section class="sec" data-tab="farm"><h2>Farm</h2>
           <h3 style="margin-top:0">Weather at the farm</h3>
@@ -793,6 +845,7 @@ function callItem(at, title, o, ev) {
     o && o.farmer_issue ? `<p class="sm-t"><b>Farmer said:</b> ${esc(o.farmer_issue)}</p>` : '',
     o && o.callback_time ? `<p class="sm-t">Callback: ${esc(o.callback_time)}</p>` : '',
     failed ? `<p class="sm-t">Not sent to Agrythm Connect. <button type="button" class="lnk" onclick="resend('${esc(ev.event_id)}')">Send again</button></p>` : '',
+    !o && !failed && ev ? `<p class="sm-t" data-plan="${esc(ev.event_id)}">Waiting in Agrythm Connect.</p>` : '',
   ].join('');
   const head = `<span class="ti">${esc(title)}</span>${pill}<time>${esc(when(at))}</time>`;
   const cls = o ? OUTCOME_CLASS[o.outcome] || '' : failed ? 'bad' : '';
@@ -817,8 +870,7 @@ async function loadWeather(id) {
       <div class="tw"><table><tr><th>Day</th><th>Temp °C</th><th>Rain</th><th>Wind</th><th>Humidity</th></tr>${w.days.map((d) => `
         <tr><td>${esc(d.date)}</td><td>${esc(d.temp_min)} – ${esc(d.temp_max)}</td><td>${esc(d.rain_chance)}% · ${esc(d.rain_mm)} mm</td>
         <td>${esc(d.wind_max)} km/h</td><td>${d.humidity == null ? '-' : esc(d.humidity) + '%'}</td></tr>`).join('')}</table></div>
-      <p class="sm-t" style="margin-top:6px">${esc(w.source)} (${esc(w.model)}) at the farm GPS, fetched ${esc(when(w.fetched_at))}.
-      ${w.weather_station ? 'Farm weather station: ' + esc(w.weather_station.name) + ' (not connected in the mock).' : 'No farm weather station.'}</p>`
+`
       : `<p class="muted">Weather not available (${esc(w.error)}).</p>`;
   } catch (e) { if ($('#weather')) $('#weather').innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
 }
@@ -843,7 +895,7 @@ async function completeVisit() {
     if (drafts[current]) drafts[current].obs = undefined;
     const said = noObs
       ? 'Visit recorded without observations: Connect makes no call (nothing new to tell the farmer).'
-      : 'Visit sent to Agrythm Connect. It calls the farmer in about 4 hours, unless the advisory is approved first.';
+      : `Visit sent to Agrythm Connect. ${waitText()} Not if the advisory is approved first.`;
     $('#visitmsg').textContent = said;
     toast(said);
     setTimeout(refresh, 1200);
@@ -934,48 +986,39 @@ const toggleBox = (id) => {
   if (el) el.hidden = !el.hidden;
 };
 
+// only what needs someone's action shows here; the call list above says the rest (user, 17 Dec 2026)
 async function loadCases(id) {
   const el = $('#casesCard');
   if (!el) return;
   try {
     const res = await api(`/api/farmers/${encodeURIComponent(id)}/cases`);
     if (id !== current || !$('#casesCard')) return;
-    if (!res.available) {
-      el.innerHTML = `<p class="muted">Agrythm Connect's case service is not reachable (${esc(res.error || 'not connected')}).</p>`;
-      return;
-    }
+    if (!res.available) { el.innerHTML = ''; return; }
     const cases = res.cases || [];
+    // a planned call: when Connect will ring
+    cases.forEach((c) => {
+      const at = c.pending_callback_at || c.pending_retry_at;
+      const spot = document.querySelector(`[data-plan="${CSS.escape(c.case_id || '')}"]`);
+      if (spot && at) spot.textContent = `Calls at ${when(at)}.`;
+    });
     const owners = res.owners || [];
-    if (!cases.length) {
-      el.innerHTML = '<p class="muted">No Connect cases for this farmer yet.</p>';
-      return;
-    }
-    const openCases = cases.filter((c) => !['S04', 'S14'].includes(c.call_state || ''));
-    const closedCases = cases.filter((c) => ['S04', 'S14'].includes(c.call_state || ''));
-    const assignableCases = cases.filter((c) => (c.call_state || '') !== 'S14');
-    const defaultOwner = res.default_owner || '';
-    const curOwner = (assignableCases.find((c) => c.assigned_owner) || cases[0] || {}).assigned_owner || defaultOwner;
-    const ownerOpts = owners.map((o) =>
-      `<option value="${esc(o.owner)}" ${o.owner === curOwner ? 'selected' : ''}>${esc(o.owner)} (${esc(o.role || 'owner')})</option>`
-    ).join('');
-
+    const active = cases.filter((c) => !['S04', 'S14'].includes(c.call_state || '')).filter(needsAction);
+    const stopCase = cases.find((c) => c.stop_request) || null;
+    if (!active.length && !stopCase) { el.innerHTML = ''; return; }
     const isAdminView = !window.Panels || window.Panels.getState().role === 'admin';
-    const canAssign = isAdminView && assignableCases.length && owners.length;
-    const ownerHeader = canAssign ? `<button type="button" class="lnk" onclick="toggleBox('farmer-assign-panel')">Change owner</button>` : '';
-
+    const curOwner = (active.find((c) => c.assigned_owner) || {}).assigned_owner || res.default_owner || '';
+    const canAssign = isAdminView && active.length && owners.length;
     const ownerPanel = canAssign ? `<div class="subpanel" id="farmer-assign-panel" hidden>
-      <label class="lb">New owner, for the open cases<select id="farmer-owner-sel">${ownerOpts}</select></label>
+      <label class="lb">New owner, for these cases<select id="farmer-owner-sel">${owners.map((o) =>
+        `<option value="${esc(o.owner)}" ${o.owner === curOwner ? 'selected' : ''}>${esc(o.owner)}</option>`).join('')}</select></label>
       <label class="lb mt">Reason<input id="farmer-owner-reason" value="Changed by Admin in Trust AI"></label>
       <div id="farmer-assign-msg" class="msg"></div>
       <div class="actionrow"><button type="button" onclick="assignFarmerOwner('${esc(id)}')">Save owner</button>
         <button type="button" class="ghost" onclick="toggleBox('farmer-assign-panel')">Cancel</button></div>
     </div>` : '';
-
-    // the farmer asked not to be called: once for the farmer, above the cases
-    const stopCase = cases.find((c) => c.stop_request) || null;
     const stopApp = Boolean(stopCase && stopCase.stop_request && stopCase.stop_request.status === 'approved');
     const stopBanner = stopCase ? (stopApp ? `<div class="govbox paused">
-      <p><b>Calls paused.</b> This farmer asked not to be called. Calls stay off, even for future imports.</p>
+      <p><b>Calls paused.</b> This farmer asked not to be called.</p>
       <div id="farmer-stop-msg" class="msg"></div>
       <div class="row"><button type="button" class="ghost" onclick="toggleBox('farmer-resume-panel')">Resume calls</button></div>
       <div id="farmer-resume-panel" hidden>
@@ -989,32 +1032,26 @@ async function loadCases(id) {
       <label class="lb">Approval note<input id="farmer-stop-note" placeholder="Note for stopping calls for good"></label>
       <div class="actionrow"><button type="button" class="danger" onclick="approveStopFarmer('${esc(stopCase.case_id)}')">Approve stop</button></div>
     </div>`) : '';
-
-    const activeHtml = openCases.length
-      ? openCases.map((c) => renderCaseCard(c, false)).join('')
-      : '<p class="sm-t mt">No open cases needing action.</p>';
-
-    const historyHtml = closedCases.length
-      ? `<details class="chistory"><summary>Completed and closed (${closedCases.length})</summary>${closedCases.map((c) => renderCaseCard(c, true)).join('')}</details>`
-      : '';
-
-    el.innerHTML = `<div class="row"><span class="pill ${openCases.length ? 'warn' : 'ok'}">${openCases.length ? `${openCases.length} needing action` : 'All caught up'}</span>${ownerHeader}</div>
-      ${ownerPanel}
-      ${stopBanner}
-      ${activeHtml}
-      ${historyHtml}`;
+    el.innerHTML = `<div class="row" style="margin-top:14px"><h3 style="margin:0">To do</h3>${canAssign ? `<button type="button" class="lnk" onclick="toggleBox('farmer-assign-panel')">Change owner</button>` : ''}</div>
+      ${ownerPanel}${stopBanner}${active.map((c) => renderCaseCard(c)).join('')}`;
   } catch (e) {
-    el.innerHTML = `<p class="muted">${esc(e.message)}</p>`;
+    el.innerHTML = '';
   }
 }
+// a case shows only when there is something to do on it
+function needsAction(c) {
+  const st = c.call_state || '';
+  const linked = Array.isArray(c.linked_callbacks) ? c.linked_callbacks : [];
+  return ['S09', 'S12', 'S13'].includes(st) || (st === 'S01' && (c.parent_case_id || String(c.case_id || '').startsWith('CB-')))
+    || linked.some((x) => x.call_state === 'S01');
+}
 
-function renderCaseCard(c, compact) {
+function renderCaseCard(c) {
   const st = c.call_state || '';
   const stLabel = STATE_TEXT[st] || c.call_state_label || 'Active';
   const linked = Array.isArray(c.linked_callbacks) ? c.linked_callbacks : [];
   const cbS01 = linked.find((x) => x.call_state === 'S01');
   const cancelCbId = (st === 'S01' && (c.parent_case_id || String(c.case_id || '').startsWith('CB-'))) ? c.case_id : (cbS01 ? cbS01.case_id : '');
-  const hist = Array.isArray(c.history) ? c.history : [];
   const escDet = c.escalation_detail || null;
   const cid = esc(c.case_id);
 
@@ -1054,33 +1091,12 @@ function renderCaseCard(c, compact) {
       <button type="button" class="danger sm" onclick="caseAct('${esc(cancelCbId)}','cancel-callback',{reason:$('#cb-reason-${cid}').value},'${cid}')">Confirm cancel</button>
   </div>` : '';
 
-  const escBlock = escDet ? `<div class="esc-summary">
+  const escBlock = escDet && (escDet.farmer_question || escDet.reason) ? `<div class="esc-summary">
       ${escDet.farmer_question ? `<div><b>Question:</b> ${esc(escDet.farmer_question)}</div>` : ''}
       ${escDet.reason ? `<div><b>Reason:</b> ${esc(escDet.reason)}</div>` : ''}
     </div>` : (c.escalation_reason ? `<div class="esc-summary"><div><b>Reason:</b> ${esc(c.escalation_reason)}</div></div>` : '');
 
-  const metaBits = [
-    `Case ${c.case_id}`,
-    `State ${c.call_state_display || st}`,
-    c.assigned_owner ? `Owner: ${c.assigned_owner}` : null,
-    escDet && escDet.field_id ? `Field: ${escDet.field_id}` : null,
-    escDet && (escDet.rule_ids || []).length ? `Rules: ${escDet.rule_ids.join(', ')}` : null,
-    c.fallback_status ? `Fallback: ${c.fallback_status}${c.fallback_error ? ' (' + c.fallback_error + ')' : ''}` : null,
-    (c.parent_case_id || cbS01) ? `Linked: ${c.parent_case_id || cbS01.case_id}` : null,
-  ].filter(Boolean).map(esc).join(' · ');
-
-  const auditDrawer = `<details class="cmeta">
-    <summary>Details and history${hist.length ? ` (${hist.length})` : ''}</summary>
-    <div>${metaBits}</div>
-    ${hist.length ? `<div class="audit-list">${hist.map((h) => `<div class="audit-item">
-      <div><b>${h.previous_state ? `${esc(h.previous_state)} → ${esc(h.new_state || h.requested_state || '')}` : esc(h.new_state || h.requested_state || '')}</b>
-        <span class="muted">(${esc(h.actor_id)} · ${esc(h.actor_role)})</span>
-        <div>${esc(h.reason || '')}</div></div>
-      <span class="muted" style="font-size:11px;white-space:nowrap">${esc(when(h.transition_at))}</span>
-    </div>`).join('')}</div>` : ''}
-  </details>`;
-
-  return `<div class="casebox" id="case-${cid}" ${compact ? 'style="background:#fff"' : ''}>
+  return `<div class="casebox" id="case-${cid}">
     <div class="casehead">
       <div class="row">
         <span class="pill ${STATE_CLASS[st] || 'info'}">${esc(stLabel)}</span>
@@ -1091,7 +1107,6 @@ function renderCaseCard(c, compact) {
     ${escBlock}
     ${primaryBar}
     ${cancelCbPanel}
-    ${auditDrawer}
   </div>`;
 }
 
@@ -1346,6 +1361,8 @@ $('#addform').onsubmit = addFarmer;
 $('#addFpoChk').onchange = syncAddFpo;
 $('#addFpoSel').onchange = () => { syncAddFpo(); if ($('#addFpoSel').value === '__custom__') $('#addFpoNew').focus(); };
 window.matchMedia('(max-width:720px)').addEventListener('change', renderNav);
+loadInfo();
+loadMode();
 window.addEventListener('load', () => window.goHome());
 </script>
 <script src="/field_notes.js"></script>

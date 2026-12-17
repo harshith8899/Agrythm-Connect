@@ -46,7 +46,10 @@ import server as mock_server                                              # noqa
 from weathercall.preonboarding import PreOnboarding                       # noqa: E402
 from mock_trust_ai import MockTrustAI                                     # noqa: E402
 from weathercall import db                                                # noqa: E402
-from weathercall.adapters.dialers import make_visit_dialler               # noqa: E402
+from weathercall.adapters.dialers import MockVisitDialler, make_dialler, make_visit_dialler   # noqa: E402
+from weathercall.adapters.mailer import NullMailer, make_mailer           # noqa: E402
+from weathercall.adapters.msg91_whatsapp import NullWhatsApp, make_whatsapp   # noqa: E402
+from weathercall.preonboarding import make_sender                         # noqa: E402
 from weathercall.adapters.trust_ai_http import TrustAIHttp                # noqa: E402
 from weathercall.cli import load_env_file                                 # noqa: E402
 from weathercall.server import DEFAULT_ORIGINS, make_handler              # noqa: E402
@@ -61,8 +64,8 @@ def mask(phone: str) -> str:
 
 def main(argv: list[str] | None = None) -> None:
     a = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    a.add_argument("--whatsapp", action="store_true", help="soil test messages (Pre-onboarding) go out for real on WhatsApp")
-    a.add_argument("--simulate", action="store_true", help="no phone calls: simulated results")
+    a.add_argument("--whatsapp", action="store_true", help="no longer needed: use the Real / Simulated switch on the page")
+    a.add_argument("--simulate", action="store_true", help="no calling-hours limit (the demo always starts Simulated; switch on the page)")
     a.add_argument("--port", type=int, default=8000, help="Connect's port (default 8000)")
     a.add_argument("--mock-port", type=int, default=8090, help="the mock dashboard's port (default 8090)")
     a.add_argument("--dashboard", action="store_true", help="also start the Agrythm Connect dashboard on this demo")
@@ -83,6 +86,7 @@ def main(argv: list[str] | None = None) -> None:
     env.setdefault("FPO_DELIVERY_RETRY_MIN", "3")
     env.setdefault("GATE0_TEST_RETRY_3M", "on")
     env.setdefault("GATE0_CALL_WINDOW", "00:00-23:59")
+    real_env = dict(env)                                 # what Real uses on the page's switch
     if args.simulate:
         env["GATE0_TELEPHONY"] = "mock"
         env["GATE0_VISIT_CALL_HOURS"] = "off"
@@ -130,6 +134,9 @@ def main(argv: list[str] | None = None) -> None:
     mock.pre = PreOnboarding(service.db_path, env={**env, "PREONBOARDING_WHATSAPP": "on"} if args.whatsapp else {})
     service.app_settings.bind_pre(mock.pre)
     service.app_settings.bind_bills(mock.bills)
+    mock.visit_wait = lambda: visits.call_delay            # the page says Connect's real wait before a visit call
+    mock.demo_mode = DemoMode(service, visits, mock, real_env)
+    mock.demo_mode.set(False)                            # always starts Simulated: Real is chosen on the page
     connect = ThreadingHTTPServer(("127.0.0.1", args.port),
                                   make_handler(service, origins, token=env.get("GATE0_API_TOKEN", ""), admin_user=demo_user,
                                                admin_password=demo_password, require_auth=True, visits=visits,
@@ -154,9 +161,9 @@ def main(argv: list[str] | None = None) -> None:
                                else "the same local file"))
     print(f"Trust AI mock dashboard: http://127.0.0.1:{args.mock_port}  -"
           " demo farmers (TA-F001..TA-F003): simulated calls; farmers you add: real calls")
-    print("Soil test messages: " + ("REAL WhatsApp messages" if mock.pre.sender else "simulated" + (
-        " (META_WA_TOKEN and META_WA_PHONE_NUMBER_ID are not set)" if args.whatsapp else "")))
-    print(mode + (f"  [{note}]" if note else ""))
+    ready = mock.demo_mode.status()["ready"]
+    print("Calls, emails and WhatsApp: SIMULATED. Switch to Real at the top of the Mock Trust AI page. Ready for real: "
+          + ", ".join(f"{k} {'yes' if v else 'no (not set up in gate0/.env)'}" for k, v in ready.items()))
     web = start_dashboard(args.port, args.dashboard_port) if args.dashboard else None
     if web:
         print(f"Agrythm Connect dashboard (this demo, not production): http://127.0.0.1:{args.dashboard_port}")
@@ -173,6 +180,48 @@ def main(argv: list[str] | None = None) -> None:
             srv.server_close()
         if web:
             stop_dashboard(web)
+
+
+class DemoMode:
+    """The page's Real / Simulated switch (user, 17 Dec 2026). Simulated: no phone rings, no email, no WhatsApp. Real:
+    every call, email and WhatsApp message goes out, using what gate0/.env sets up; a part that is not set up stays
+    simulated and the page says so. Demo (test) farmers are always simulated."""
+
+    def __init__(self, service, visits, mock, env: dict):
+        sim = {**env, "GATE0_TELEPHONY": "mock"}
+        mask_to = (env.get("GATE0_VISIT_TEST_PHONE") or "").strip()
+        self.test_phone = mask(mask_to) if mask_to else ""
+        # (what it is, the object, its attribute, the real one, the simulated one)
+        self._parts = [
+            ("calls", visits, "dialler", make_visit_dialler(env)[0], MockVisitDialler()),
+            ("calls", service, "dialler", make_dialler(env)[0], make_dialler(sim)[0]),
+            ("email", service, "mailer", make_mailer(env), NullMailer()),
+            ("whatsapp", service, "whatsapp", make_whatsapp(env), NullWhatsApp()),
+            ("whatsapp", mock.pre, "sender", make_sender({**env, "PREONBOARDING_WHATSAPP": "on"}), None),
+        ]
+        self.real = False
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _ready(x) -> bool:
+        return x is not None and bool(getattr(x, "live", True))
+
+    def set(self, real: bool) -> dict:
+        with self._lock:
+            for _, obj, attr, live, sim in self._parts:
+                setattr(obj, attr, live if real else sim)
+            self.real = bool(real)
+        print(f"Mode: {'REAL calls, emails and WhatsApp' if real else 'simulated: no calls, emails or WhatsApp'}", flush=True)
+        return self.status()
+
+    def status(self) -> dict:
+        parts = {}
+        for name, _, _, live, _ in self._parts:
+            ok = parts.get(name, True) and self._ready(live)
+            parts[name] = ok
+        return {"real": self.real, "test_phone": self.test_phone,
+                "parts": {k: ("real" if self.real and ok else "not set up" if self.real else "simulated") for k, ok in parts.items()},
+                "ready": {k: ok for k, ok in parts.items()}}
 
 
 def stop_dashboard(proc) -> None:

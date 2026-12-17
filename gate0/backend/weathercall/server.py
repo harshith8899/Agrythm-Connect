@@ -947,6 +947,8 @@ def run(port: int | None = None) -> None:
     service = DashboardService(db)
     visits = VisitCalls(service)
     mock = start_mock(db, os.environ, port, visits.dialler) if mock_on else None
+    if mock:
+        mock.visit_wait = lambda: visits.call_delay      # the page says the real wait, as set in Settings
     pre = PreOnboarding(db)                              # soil test messages on WhatsApp; its page is in the mock Trust AI
     service.tick_jobs.append(pre.start_tick)
     service.app_settings.bind_pre(pre)
