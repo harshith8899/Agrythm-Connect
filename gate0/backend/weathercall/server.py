@@ -455,7 +455,7 @@ def make_handler(
                 code, answer = route_get(mock, sub, auth, hdrs, query)
                 return self._send_file(answer) if isinstance(answer, File) else self._send(code, answer)
             try:                                         # a report photo (base64) or FPO bill is bigger than anything else sent here
-                is_big = sub.startswith("/api/pre-onboarding") or sub.endswith("/bills")
+                is_big = sub.startswith(("/api/pre-onboarding", "/api/import")) or sub.endswith("/bills")
                 body = json.loads(self._body(MAX_UPLOAD if is_big else MAX_BODY) or "{}")
             except ValueError:
                 return self._send(400, {"error": "bad request"})

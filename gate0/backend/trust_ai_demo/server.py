@@ -25,6 +25,8 @@ under /api/mock-trust-ai and only to someone signed in to the dashboard, because
 """
 from __future__ import annotations
 
+import re
+
 import json
 import os
 import sys
@@ -152,6 +154,20 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
                 fpo_available=True if body.get("fpo_available") is None else bool(body.get("fpo_available")),
                 fpo_operator=str(body.get("fpo_operator") or ""),
             ))
+        if path in ("/api/import/preview", "/api/import"):      # farmers and plots from the agronomist's workbook
+            if role != "admin":
+                raise PermissionError("Only Admin can import farmers")
+            import base64
+            from sheet_import import preview_rows, read_workbook
+            try:
+                data = base64.b64decode(str(body.get("file") or ""), validate=False)
+            except ValueError:
+                return (400, {"error": "the file could not be read"})
+            rows = [int(x) for x in re.findall(r"\d+", str(body.get("rows") or ""))] or None
+            plots = read_workbook(data, rows)
+            if path == "/api/import/preview":
+                return (200, {"plots": preview_rows(plots)})
+            return (201, app.import_plots(plots, str(body.get("agronomist") or ""), str(body.get("fpo_operator") or "")))
         if path == "/api/reminders/check":
             return (200, {"queued": app.bills.check_six_hour_reminders()})
         if path == "/api/followups/check":

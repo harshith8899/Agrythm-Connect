@@ -1,0 +1,191 @@
+"""Farmers and plots from an agronomist's Excel workbook (user, 17 Dec 2026), until the real Trust AI gives them.
+
+The workbook has an INDEX sheet (Sl No., Farmer Name, Survey No, Hissa No, Village, In Acre, Phone No., Language, Age) and one
+sheet per plot, linked from the farmer's name in INDEX. Each plot sheet starts with the soil test (row 1 the nutrients, row 2
+the values), then the crop (Watermelon), its variety, the planting date, and the field work (basal dose, drenching, drip,
+fertigation, sprays) with dates.
+
+Rows are chosen by their highlight (pink by default) or by Sl No. A farmer with two plots is two rows with the same name and
+phone, told apart by survey and hissa number: each plot becomes its own record, and Connect calls the farmer once for all of
+them. Every farmer held has agreed to be called (user, 17 Dec 2026): there is no consent column. Nothing here is ever logged
+or written anywhere but the farmer tables; the phone number leaves this module only as a masked value in the preview.
+"""
+from __future__ import annotations
+
+import io
+import re
+from datetime import date, datetime
+
+PINK = "FFF4CCCC"                                # Google Sheets' light red 3: the rows to test (INDEX, 17 Dec 2026)
+LANG = {"kannada": "kn", "telugu": "te", "hindi": "hi", "english": "en", "kn": "kn", "te": "te", "hi": "hi", "en": "en"}
+HEADERS = {"sl": ("sl no", "sl", "s no", "sno"), "name": ("farmer name", "name"), "survey": ("survey no", "survey"),
+           "hissa": ("hissa no", "hissa"), "village": ("village",), "acres": ("in acre", "acres", "acre", "area"),
+           "phone": ("phone no", "phone", "mobile", "phone number", "mobile number"), "language": ("language",)}
+STEPS = re.compile(r"(spray|drench|drip|basal|fertig)", re.I)
+SOIL = ("Ph", "EC", "O.C", "N", "P", "K", "S", "Zn", "B", "Fe", "Mn", "Cu")
+
+
+def mask(phone: str) -> str:
+    return ("******" + phone[-4:]) if phone else ""
+
+
+def _txt(v) -> str:
+    if v is None:
+        return ""
+    if isinstance(v, float) and v.is_integer():
+        v = int(v)
+    return " ".join(str(v).split())
+
+
+def _phone(v) -> str:
+    """A 10-digit Indian mobile, or "" (Excel keeps numbers as floats: 9876543210.0)."""
+    d = re.sub(r"\D", "", _txt(v))
+    if len(d) == 12 and d.startswith("91"):
+        d = d[2:]
+    if len(d) == 11 and d.startswith("0"):
+        d = d[1:]
+    return d if len(d) == 10 and d[0] in "6789" else ""
+
+
+def _fill(cell) -> str:
+    f = cell.fill
+    return f.fgColor.rgb if f is not None and f.fill_type == "solid" and f.fgColor is not None and f.fgColor.type == "rgb" else ""
+
+
+def _columns(ws) -> dict[str, int]:
+    found = {}
+    for c in ws[1]:
+        h = _txt(c.value).lower().rstrip(".").strip()
+        for key, names in HEADERS.items():
+            if key not in found and h in names:
+                found[key] = c.column
+    missing = [k for k in ("name", "village", "phone") if k not in found]
+    if missing:
+        raise ValueError(f"the INDEX sheet has no {', '.join(missing)} column")
+    return found
+
+
+def _sheet_for(wb, ws_index, row: int, name: str, used: set[str]):
+    """The plot's sheet: the one the name links to; else the best match of the name's words among the unused sheets."""
+    cell = ws_index.cell(row, 2)
+    link = (cell.hyperlink.location if cell.hyperlink else "") or ""
+    title = link.split("!")[0].strip("'") if link else ""
+    if title in wb.sheetnames and title != "INDEX":
+        return wb[title]
+    words = {w.lower() for w in re.findall(r"[A-Za-z]{3,}", name)}
+    best, score = None, 0
+    for t in wb.sheetnames:
+        if t == "INDEX" or t in used:
+            continue
+        s = len(words & {w.lower() for w in re.findall(r"[A-Za-z]{3,}", t)})
+        if s > score:
+            best, score = t, s
+    return wb[best] if best else None
+
+
+def _plot_details(ws, today: date) -> dict:
+    """What a plot sheet says: crop, variety, planting date, soil test and the field work done since planting."""
+    rows = [[c.value for c in r] for r in ws.iter_rows(min_row=1, max_row=min(ws.max_row, 400))]
+    label = lambda r: _txt(r[0]) if r else ""
+    out = {"crop": "", "variety": "", "planted": "", "soil": "", "spacing": "", "steps": []}
+    head = [_txt(v) for v in (rows[0] if rows else [])]
+    vals = rows[1] if len(rows) > 1 else []
+    soil = [f"{h} {_txt(vals[i])}" for i, h in enumerate(head) if h in SOIL and i < len(vals) and isinstance(vals[i], (int, float))]
+    out["soil"] = ("Soil test: " + ", ".join(soil)) if soil else ""
+    for i, r in enumerate(rows):
+        lab = label(r)
+        low = lab.lower()
+        if not out["crop"] and low in ("watermelon", "water melon", "muskmelon", "chilli", "tomato", "ginger", "paddy", "rice"):
+            out["crop"] = lab.title()
+        if low.startswith("variety"):
+            out["variety"] = _txt(r[1]) if len(r) > 1 else ""
+            for nxt in rows[i + 1:i + 3]:                       # the planting date sits on the row after the variety
+                d = next((v for v in nxt if isinstance(v, datetime)), None)
+                if d:
+                    out["planted"] = d.date().isoformat()
+                    break
+        if low.startswith("spacing"):
+            out["spacing"] = _txt(r[1]) if len(r) > 1 else ""
+    planted = date.fromisoformat(out["planted"]) if out["planted"] else None
+    for r in rows:
+        lab = label(r)
+        if not STEPS.search(lab) or len(lab) > 30:
+            continue
+        d = next((v for v in r[1:4] if isinstance(v, datetime)), None)
+        if not d or (planted and d.date() < planted) or d.date() > today:
+            continue                                            # template rows copied from another season, or still to come
+        out["steps"].append({"date": d.date().isoformat(), "what": lab.strip()})
+    out["steps"].sort(key=lambda s: s["date"])
+    return out
+
+
+def read_workbook(data: bytes, rows: list[int] | None = None, today: date | None = None) -> list[dict]:
+    """The chosen plots: by Sl No. when given, else the pink rows of INDEX. Each with its problems (no phone, no sheet)."""
+    import openpyxl
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
+    except Exception as exc:
+        raise ValueError("this is not an Excel workbook (.xlsx)") from exc
+    if "INDEX" not in wb.sheetnames:
+        raise ValueError("the workbook has no INDEX sheet")
+    ix = wb["INDEX"]
+    col = _columns(ix)
+    today = today or date.today()
+    wanted = {int(r) for r in rows} if rows else None
+    plots, used = [], set()
+    for r in range(2, ix.max_row + 1):
+        cells = ix[r]
+        name = _txt(ix.cell(r, col["name"]).value)
+        if not name:
+            continue
+        sl = _txt(ix.cell(r, col["sl"]).value) if "sl" in col else str(r - 1)
+        try:
+            sl_no = int(float(sl))
+        except ValueError:
+            sl_no = r - 1
+        if wanted is not None:
+            if sl_no not in wanted:
+                continue
+        elif not any(_fill(c) == PINK for c in cells):
+            continue
+        sheet = _sheet_for(wb, ix, r, name, used)
+        if sheet is not None:
+            used.add(sheet.title)
+        lang_raw = _txt(ix.cell(r, col["language"]).value) if "language" in col else ""
+        survey = re.sub(r"(?i)^survey\s*(no\.?)?\s*", "", _txt(ix.cell(r, col["survey"]).value)) if "survey" in col else ""
+        acres = ix.cell(r, col["acres"]).value if "acres" in col else None
+        p = {"sl_no": sl_no, "name": name, "village": _txt(ix.cell(r, col["village"]).value),
+             "phone": _phone(ix.cell(r, col["phone"]).value), "language": LANG.get(lang_raw.lower(), ""),
+             "survey": survey, "hissa": _txt(ix.cell(r, col["hissa"]).value) if "hissa" in col else "",
+             "acres": float(acres) if isinstance(acres, (int, float)) else None, "sheet": sheet.title if sheet else "",
+             **(_plot_details(sheet, today) if sheet is not None else {"crop": "", "variety": "", "planted": "", "soil": "",
+                                                                      "spacing": "", "steps": []})}
+        problems = []
+        if not p["phone"]:
+            problems.append("no valid mobile number: imported, but not called")
+        if not p["language"]:
+            problems.append(f"language {lang_raw!r} not known: Kannada used" if lang_raw else "no language: Kannada used")
+            p["language"] = "kn"
+        if not p["village"]:
+            problems.append("no village")
+        if sheet is None:
+            problems.append("no plot sheet found")
+        p["problems"] = problems
+        plots.append(p)
+    # a farmer with more than one plot: the plot is told by survey and hissa (Chetan, MoM 15 Dec 2026)
+    by_farmer: dict[tuple, int] = {}
+    for p in plots:
+        k = (p["phone"] or p["name"].lower(),)
+        by_farmer[k] = by_farmer.get(k, 0) + 1
+    for p in plots:
+        p["plots_of_farmer"] = by_farmer[(p["phone"] or p["name"].lower(),)]
+        p["plot"] = "/".join(x for x in (p["survey"], p["hissa"]) if x)
+    return plots
+
+
+def preview_rows(plots: list[dict]) -> list[dict]:
+    """What the page shows before importing: no full phone number."""
+    return [{"sl_no": p["sl_no"], "name": p["name"], "village": p["village"], "plot": p["plot"], "language": p["language"],
+             "phone": mask(p["phone"]), "crop": p["crop"] or "Watermelon", "variety": p["variety"], "planted": p["planted"],
+             "acres": p["acres"], "steps": len(p["steps"]), "soil": bool(p["soil"]), "problems": p["problems"],
+             "plots_of_farmer": p["plots_of_farmer"]} for p in plots]

@@ -427,7 +427,7 @@
       const offline = Object.values(casesByFarmer).some((v) => v === null);
       const agros = state.rolesMeta.agronomists || [];
       slot.innerHTML = `<div class="head"><h1>All farmers, cases and FPO bills</h1><span class="sp"></span>
-          <button type="button" id="adminAddBtn">+ Add farmer</button></div>
+          <button type="button" class="ghost" id="adminImportBtn">Import from Excel</button><button type="button" id="adminAddBtn">+ Add farmer</button></div>
         <div class="tiles">
           <div class="tile"><b>${farmers.length}</b><span>Farmers</span></div>
           <div class="tile"><b>${callsToday}</b><span>Calls today</span></div>
@@ -468,6 +468,7 @@
             <button type="button" class="ghost" id="adminPreBtn">Pre-onboarding · Soil tests</button><span id="adminReassignMsg" class="msg"></span></div>
         </section>`;
       document.getElementById('adminPreBtn').onclick = () => { if (typeof window.showPre === 'function') window.showPre(); };
+      document.getElementById('adminImportBtn').onclick = () => { if (typeof window.openImport === 'function') window.openImport(true); };
       document.getElementById('adminAddBtn').onclick = () => { if (typeof window.openAdd === 'function') window.openAdd(true); };
       slot.querySelectorAll('.overview-open').forEach((btn) => {
         btn.onclick = () => { if (typeof window.openFarmer === 'function') window.openFarmer(btn.dataset.fid); };

@@ -473,6 +473,57 @@ class MockTrustAI:
                 self._upsert("farmers", {"farmer_id": fid, "fpo_operator": str(fpo_operator).strip()[:60]})
         return {"farmer_id": fid, "name": name}
 
+    def import_plots(self, plots: list[dict], agronomist: str = "", fpo_operator: str = "") -> dict:
+        """The plots read from the agronomist's workbook (sheet_import.read_workbook): one record each, real farmers. A plot
+        imported before (same phone or name, same survey/hissa) is updated, and its advisory, visits and calls stay."""
+        added = updated = 0
+        ids = []
+        with self.lock:
+            used = set(self.farmers) | {r["farmer_id"] for r in self._rows("SELECT DISTINCT farmer_id FROM visits")} \
+                | {r["farmer_id"] for r in self._rows("SELECT DISTINCT farmer_id FROM mock_trust_ai_events")}
+            for p in plots:
+                key = f"xl:{p['phone'] or p['name'].lower()}:{p['plot'] or p['sl_no']}"
+                old = self._one("SELECT farmer_id FROM farmers WHERE source_id=?", (key,))
+                if old:
+                    fid = old["farmer_id"]
+                    farm = self._one("SELECT farm_id FROM farms WHERE farmer_id=? ORDER BY created_at, farm_id", (fid,)) or {}
+                    cyc = self._one("SELECT cycle_id FROM crop_cycles WHERE farmer_id=? AND status='active'", (fid,)) or {}
+                    n = int(re.sub(r"\D", "", fid) or 0)
+                    pid, cid = farm.get("farm_id") or f"TA-P{n:03d}", cyc.get("cycle_id") or f"TA-C{n:03d}"
+                    self._exec("DELETE FROM crop_inputs WHERE cycle_id=?", (cid,))
+                    updated += 1
+                else:
+                    n = len(self.demo) + 1
+                    while f"TA-F{n:03d}" in used:
+                        n += 1
+                    fid, pid, cid = f"TA-F{n:03d}", f"TA-P{n:03d}", f"TA-C{n:03d}"
+                    used.add(fid)
+                    added += 1
+                planted = p.get("planted") or ""
+                f = {"farmer_id": fid, "name": p["name"][:60], "language": p["language"], "consent": True, "active": True,
+                     "location": {"state": "", "district": "", "taluk": "", "village": p["village"][:60], "survey_no": p["survey"]},
+                     "land_record": {"source": "Agronomist's workbook", "owner_name": p["name"][:60], "survey_no": p["survey"],
+                                     "hissa_no": p["hissa"], "recorded_area_acres": p["acres"]},
+                     "farm": {"plot_id": pid, "area_acres": p["acres"], "cultivated_acres": p["acres"], "land_type": "",
+                              "soil_type": p.get("soil") or "", "lat": None, "lon": None},
+                     "crop_cycle": {"cycle_id": cid, "season": "", "crop": p.get("crop") or "Watermelon", "variety": p.get("variety") or "",
+                                    "establishment_method": f"Spacing {p['spacing']}" if p.get("spacing") else "",
+                                    "planned_planting_date": planted, "actual_planting_date": planted, "stage": ""},
+                     "basal_inputs": [], "seed_treatment": {"done": False},
+                     "sprays": [{"date": st["date"], "target": "", "product": st["what"], "note": ""} for st in p.get("steps") or []],
+                     "irrigation": {"source": "", "method": "Drip" if any("drip" in st["what"].lower() for st in p.get("steps") or []) else "",
+                                    "notes": ""},
+                     "team": {"agronomist": agronomist or "", "fpo_operator": fpo_operator or ""}}
+                if not old:                                      # a new plot starts with an empty draft advisory
+                    f["prescription"] = {"items": [], "notes": "", "status": "draft"}
+                rx_id = None if old else "RX-" + fid.split("-")[-1][1:]
+                self._seed(f, farmer_id=fid, ids=(pid, cid, rx_id),
+                           phone=p["phone"], is_demo=False, gps=self._geocode(p["village"], "") or (None, None))
+                self._upsert("farmers", {"farmer_id": fid, "source_id": key})
+                ids.append(fid)
+        self._weather_cache.clear()
+        return {"added": added, "updated": updated, "farmer_ids": ids}
+
     def update_farmer(self, fid: str, values: dict) -> dict:
         rec = self._record(fid)
         if not rec:
@@ -625,8 +676,10 @@ class MockTrustAI:
                 "SELECT farmer_id, name, village, phone, is_demo, agronomist, fpo_operator FROM farmers ORDER BY farmer_id"
             )
             surveys: dict[str, str] = {}
-            for fr in self._rows("SELECT farmer_id, survey_no FROM farms ORDER BY created_at, farm_id"):
+            plots: dict[str, str] = {}
+            for fr in self._rows("SELECT farmer_id, survey_no, hissa_no FROM farms ORDER BY created_at, farm_id"):
                 surveys.setdefault(fr["farmer_id"], fr["survey_no"] or "")
+                plots.setdefault(fr["farmer_id"], "/".join(str(x) for x in (fr["survey_no"], fr["hissa_no"]) if x))
             cycles: dict[str, dict] = {}
             for cy in self._rows("SELECT farmer_id, cycle_id, crop FROM crop_cycles WHERE status='active' ORDER BY updated_at"):
                 cycles[cy["farmer_id"]] = cy
@@ -661,7 +714,8 @@ class MockTrustAI:
                 "has_phone": bool(phone),
                 "added": fid not in self.demo,
                 "last_visit": last_visits.get(fid, ""),
-                "advisory": rx_status.get((fid, cid), ""),          # the list's status dot (redesign, 17 Dec 2026)
+                "advisory": rx_status.get((fid, cid), ""),
+                "plot": plots.get(fid, "") if fid not in self.demo else "",   # survey/hissa: tells a farmer's plots apart          # the list's status dot (redesign, 17 Dec 2026)
                 "agronomist": agro,
                 "fpo_operator": fpo,
             })

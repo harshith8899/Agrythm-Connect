@@ -335,6 +335,19 @@
   </form>
 </section>
 
+<section class="addcard" id="importcard" aria-label="Import farmers from Excel" hidden>
+  <div class="row" style="justify-content:space-between;margin-bottom:12px"><h2>Import farmers from Excel</h2><button type="button" class="ghost" id="importclose">Close</button></div>
+  <p class="sm-t" style="margin-bottom:10px">The agronomist's workbook: the INDEX sheet and one sheet per plot. The pink rows of INDEX are imported, or the Sl No. you type. A farmer with two plots gets one record per plot (survey/hissa) and one call for both.</p>
+  <div class="two">
+    <label class="lb">Workbook (.xlsx)<input type="file" id="importfile" accept=".xlsx,.xlsm"></label>
+    <label class="lb">Only these Sl No. (optional)<input id="importrows" placeholder="e.g. 3, 8, 9 (empty: the pink rows)"></label>
+    <label class="lb">Agronomist<select id="importagro"></select></label>
+    <label class="lb">FPO operator<select id="importfpo"></select></label>
+  </div>
+  <div class="row mt"><span class="msg" id="importmsg"></span><span class="sp"></span><button type="button" id="importcheck">Check the sheet</button></div>
+  <div id="importpreview"></div>
+</section>
+
 <div class="shell" id="shell">
   <aside class="side" aria-label="Farmers">
     <h2><span id="sideTitle">All farmers</span><button type="button" class="ghost" id="addtoggle">+ Add farmer</button></h2>
@@ -491,7 +504,7 @@ async function loadList() {
     return `<li><button type="button" class="fi ${f.farmer_id === current ? 'cur' : ''}" data-id="${esc(f.farmer_id)}" ${f.farmer_id === current ? 'aria-current="true"' : ''}
       data-q="${esc((f.name + ' ' + f.village + ' ' + f.crop + ' ' + f.farmer_id).toLowerCase())}">
       <b>${esc(f.name)}</b><span class="dt ${dot}" title="${esc(why)}"></span>
-      <small>${esc(f.village)}${f.crop ? ' · ' + esc(f.crop) : ''}${f.added ? ' · added' : ''}</small></button></li>`;
+      <small>${esc(f.village)}${f.crop ? ' · ' + esc(f.crop) : ''}${f.plot ? ' · Sy ' + esc(f.plot) : ''}</small></button></li>`;
   }).join('') : `<li class="empty-l">${role === 'fpo' ? 'No farmers with an approved advisory for this FPO yet.' : 'No farmers assigned in this panel yet.'}</li>`;
   document.querySelectorAll('.fi').forEach((el) => el.onclick = () => openFarmer(el.dataset.id));
   filterList();
@@ -941,7 +954,54 @@ window.fillAddFpo = (ops) => {
   if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
   syncAddFpo();
 };
-function openAdd(open = true) { $('#addcard').hidden = !open; if (open) { window.scrollTo(0, 0); $('#addform').name.focus(); } }
+// ---- import farmers and plots from the agronomist's workbook (user, 17 Dec 2026) ----
+let importBody = null;
+function openImport(open = true) {
+  $('#importcard').hidden = !open;
+  if (!open) return;
+  openAdd(false);
+  const meta = window.Panels ? window.Panels.getState().rolesMeta : {};
+  const opts = (list) => (list || []).map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+  $('#importagro').innerHTML = opts(meta.agronomists);
+  $('#importfpo').innerHTML = '<option value="">No FPO</option>' + opts(meta.fpo_operators);
+  if ((meta.fpo_operators || []).length) $('#importfpo').value = meta.fpo_operators[0];
+  $('#importpreview').innerHTML = ''; $('#importmsg').textContent = ''; importBody = null;
+  window.scrollTo(0, 0);
+}
+window.openImport = openImport;
+$('#importclose').onclick = () => openImport(false);
+$('#importfile').onchange = $('#importrows').oninput = () => { $('#importpreview').innerHTML = ''; importBody = null; };
+$('#importcheck').onclick = async () => {
+  const file = $('#importfile').files[0];
+  if (!file) { $('#importmsg').textContent = 'Choose the workbook first.'; return; }
+  $('#importmsg').textContent = 'Reading the workbook…';
+  try {
+    importBody = { file: await base64(file), rows: $('#importrows').value };
+    const r = await api('/api/import/preview', importBody);
+    const ok = r.plots.filter((p) => !p.problems.some((x) => x.startsWith('no plot sheet')));
+    $('#importmsg').textContent = '';
+    $('#importpreview').innerHTML = r.plots.length ? `<div class="tw mt"><table class="at"><thead><tr><th>Sl No.</th><th>Farmer</th><th>Plot</th><th>Village</th><th>Language</th><th>Phone</th><th>Crop</th><th>Planted</th><th>Notes</th></tr></thead><tbody>
+      ${r.plots.map((p) => `<tr><td data-l="Sl No.">${esc(p.sl_no)}</td><td data-l="Farmer"><b>${esc(p.name)}</b>${p.plots_of_farmer > 1 ? ` <span class="pill info">${p.plots_of_farmer} plots, one call</span>` : ''}</td>
+        <td data-l="Plot">${esc(p.plot ? 'Sy ' + p.plot : '-')}</td><td data-l="Village">${esc(p.village)}</td><td data-l="Language">${esc(LANG[p.language] || p.language)}</td>
+        <td data-l="Phone">${p.phone ? esc(p.phone) : '<span class="pill bad">none</span>'}</td><td data-l="Crop">${esc(p.crop)}${p.variety ? ' · ' + esc(p.variety) : ''}</td>
+        <td data-l="Planted">${esc(p.planted || '-')}</td><td data-l="Notes">${p.problems.length ? `<span class="msg" style="color:var(--amber-d)">${p.problems.map(esc).join('; ')}</span>` : '<span class="pill ok">Ready</span>'}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="row mt"><span class="msg" id="importdone"></span><span class="sp"></span><button type="button" id="importgo" ${ok.length ? '' : 'disabled'}>Import ${ok.length} plot${ok.length === 1 ? '' : 's'}</button></div>`
+      : '<p class="alert">No rows found: no pink rows in INDEX, or none of the Sl No. typed.</p>';
+    if ($('#importgo')) $('#importgo').onclick = async () => {
+      $('#importgo').disabled = true; $('#importdone').textContent = 'Importing…';
+      try {
+        const out = await api('/api/import', { ...importBody, agronomist: $('#importagro').value, fpo_operator: $('#importfpo').value });
+        if (window.Panels) { await window.Panels.loadRolesMeta(true); window.Panels.invalidateOverview(); }
+        openImport(false);
+        toast(`Imported: ${out.added} new, ${out.updated} updated.`);
+        await loadList(); showAdmin();
+      } catch (e) { $('#importdone').textContent = e.message; $('#importgo').disabled = false; }
+    };
+  } catch (e) { $('#importmsg').textContent = e.message; }
+};
+
+function openAdd(open = true) { $('#addcard').hidden = !open; if (open) { $('#importcard').hidden = true; window.scrollTo(0, 0); $('#addform').name.focus(); } }
 window.openAdd = openAdd;
 
 async function addFarmer(ev) {
