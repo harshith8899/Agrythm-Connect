@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS mock_trust_ai_outcomes(event_id TEXT PRIMARY KEY, far
 CREATE TABLE IF NOT EXISTS mock_advisory_meta(farmer_id TEXT PRIMARY KEY, diagnosis TEXT DEFAULT '', draft_observation TEXT DEFAULT '', updated_at TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS mock_fpo_orders(prescription_id TEXT PRIMARY KEY, farmer_id TEXT, at TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS mock_fpo_contacts(operator TEXT PRIMARY KEY, email TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS mock_settings(k TEXT PRIMARY KEY, v TEXT);
 """
 _PHONE_IN_TEXT = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)")
 
@@ -209,9 +210,12 @@ class MockTrustAI:
             fd.ensure_schema(conn)
             conn.executescript(_MOCK_SCHEMA)
             conn.commit()
-            for fid in self.demo:
-                if not self._one("SELECT farmer_id FROM farmers WHERE farmer_id=?", (fid,)):
-                    self._seed(self.demo[fid])
+            # the demo farmers are added once: once cleared they stay cleared (user, 17 Dec 2026)
+            if not self._one("SELECT v FROM mock_settings WHERE k='demo_seeded'"):
+                for fid in self.demo:
+                    if not self._one("SELECT farmer_id FROM farmers WHERE farmer_id=?", (fid,)):
+                        self._seed(self.demo[fid])
+                self._exec("INSERT INTO mock_settings(k, v) VALUES('demo_seeded', '1')")
             # the demo farmers (demo_data.json) are simulated test farmers and never get a phone; a farmer added in the
             # form is a real farmer (4 Dec 2026): real calls, any valid mobile number, only with consent
             for r in self._rows("SELECT farmer_id, is_demo, phone FROM farmers"):

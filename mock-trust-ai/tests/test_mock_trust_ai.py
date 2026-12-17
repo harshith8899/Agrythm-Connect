@@ -56,6 +56,21 @@ def app(tmp_path, env=ENV, opener=None, **kw):
 
 
 # ---- the demo farmers live in Agrythm Connect's tables ----------------------------------------------------------------
+def test_demo_farmers_are_added_once_and_stay_cleared(tmp_path):
+    """Cleared demo farmers are not added back when the demo starts again (user, 17 Dec 2026)."""
+    import sqlite3
+    a = app(tmp_path)
+    assert {"TA-F001", "TA-F002", "TA-F003"} <= set(a.farmers)
+    a.close()
+    con = sqlite3.connect(tmp_path / "connect.db")
+    con.execute("DELETE FROM farmers")
+    con.commit()
+    con.close()
+    b = app(tmp_path)
+    assert b.farmers == []
+    b.close()
+
+
 def test_demo_data_file_has_no_phone_numbers_and_every_record_group():
     raw = (HERE / "demo_data.json").read_text(encoding="utf-8")
     assert '"phone"' not in raw
