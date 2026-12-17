@@ -162,7 +162,7 @@ def main(argv: list[str] | None = None) -> None:
     print(f"Trust AI mock dashboard: http://127.0.0.1:{args.mock_port}  -"
           " demo farmers (TA-F001..TA-F003): simulated calls; farmers you add: real calls")
     ready = mock.demo_mode.status()["ready"]
-    print("Calls, emails and WhatsApp: SIMULATED. Switch to Real at the top of the Mock Trust AI page. Ready for real: "
+    print("Calls: SIMULATED (switch to Real at the top of the Mock Trust AI page). Emails and WhatsApp go out when set up. Set up: "
           + ", ".join(f"{k} {'yes' if v else 'no (not set up in gate0/.env)'}" for k, v in ready.items()))
     web = start_dashboard(args.port, args.dashboard_port) if args.dashboard else None
     if web:
@@ -183,9 +183,9 @@ def main(argv: list[str] | None = None) -> None:
 
 
 class DemoMode:
-    """The page's Real / Simulated switch (user, 17 Dec 2026). Simulated: no phone rings, no email, no WhatsApp. Real:
-    every call, email and WhatsApp message goes out, using what gate0/.env sets up; a part that is not set up stays
-    simulated and the page says so. Demo (test) farmers are always simulated."""
+    """The page's Real / Simulated switch (user, 17 Dec 2026). It is about the calls only: Simulated, no phone rings;
+    Real, the calls are placed. Emails and WhatsApp messages always go out when gate0/.env sets them up, in both modes.
+    A part that is not set up stays off and the page says so. Demo (test) farmers' calls are always simulated."""
 
     def __init__(self, service, visits, mock, env: dict):
         sim = {**env, "GATE0_TELEPHONY": "mock"}
@@ -208,10 +208,10 @@ class DemoMode:
 
     def set(self, real: bool) -> dict:
         with self._lock:
-            for _, obj, attr, live, sim in self._parts:
-                setattr(obj, attr, live if real else sim)
+            for name, obj, attr, live, sim in self._parts:
+                setattr(obj, attr, live if real or name != "calls" else sim)   # messages go out in both modes
             self.real = bool(real)
-        print(f"Mode: {'REAL calls, emails and WhatsApp' if real else 'simulated: no calls, emails or WhatsApp'}", flush=True)
+        print(f"Calls: {'REAL' if real else 'simulated (no phone rings)'}", flush=True)
         return self.status()
 
     def status(self) -> dict:
@@ -220,7 +220,8 @@ class DemoMode:
             ok = parts.get(name, True) and self._ready(live)
             parts[name] = ok
         return {"real": self.real, "test_phone": self.test_phone,
-                "parts": {k: ("real" if self.real and ok else "not set up" if self.real else "simulated") for k, ok in parts.items()},
+                "parts": {k: ("simulated" if k == "calls" and not self.real else "real" if ok else "not set up")
+                          for k, ok in parts.items()},
                 "ready": {k: ok for k, ok in parts.items()}}
 
 

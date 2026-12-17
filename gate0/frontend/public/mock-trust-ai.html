@@ -299,7 +299,7 @@
     <button type="button" class="rtab" data-role="agronomist" aria-pressed="false">Agronomist</button>
     <button type="button" class="rtab" data-role="fpo" aria-pressed="false">FPO</button>
   </div>
-  <div class="modesw" id="modeSwitch" role="group" aria-label="Calls, emails and WhatsApp" hidden>
+  <div class="modesw" id="modeSwitch" role="group" aria-label="Calls" hidden>
     <button type="button" data-real="0" class="on" aria-pressed="true">Simulated</button>
     <button type="button" data-real="1" aria-pressed="false">Real</button>
   </div>
@@ -447,8 +447,9 @@ function drawMode(m) {
     b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
   });
   const off = Object.entries(m.parts || {}).filter(([, v]) => v === 'not set up').map(([k]) => k);
-  sw.title = m.real ? `Real: calls, emails and WhatsApp go out${off.length ? ` (not set up, so still simulated: ${off.join(', ')})` : ''}`
-    + (m.test_phone ? `. All calls go to the test number ${m.test_phone}` : '') : 'Simulated: no phone rings, no email or WhatsApp is sent';
+  sw.title = (m.real ? 'Real calls: the phone rings' : 'Simulated calls: no phone rings')
+    + '. Emails and WhatsApp messages go out in both modes' + (off.length ? ` (not set up: ${off.join(', ')})` : '')
+    + (m.real && m.test_phone ? `. All calls go to the test number ${m.test_phone}` : '');
 }
 async function loadMode() {
   try { drawMode(await api('/api/demo-mode')); } catch (e) { $('#modeSwitch').hidden = true; }   // the live server has no switch
@@ -462,12 +463,12 @@ $('#modeSwitch').onclick = async (e) => {
   if (Boolean(m.real) === real) return;
   if (real) {
     const off = Object.entries(m.ready || {}).filter(([, ok]) => !ok).map(([k]) => k);
-    const say = 'Switch to Real? Farmers you added get real phone calls, emails and WhatsApp messages. Demo farmers stay simulated.'
-      + (off.length ? `\n\nNot set up in gate0/.env, so still simulated: ${off.join(', ')}.` : '')
+    const say = 'Switch to real calls? Farmers you added get real phone calls. Demo farmers stay simulated.'
+      + (off.includes('calls') ? '\n\nCalls are not set up in gate0/.env (GATE0_TELEPHONY=sarvam_agent and the Sarvam keys), so they stay simulated.' : '')
       + (m.test_phone ? `\n\nAll calls go to the test number ${m.test_phone} (GATE0_VISIT_TEST_PHONE).` : '');
     if (!confirm(say)) return;
   }
-  try { drawMode(await api('/api/demo-mode', { real })); toast(real ? 'Real: calls, emails and WhatsApp now go out.' : 'Simulated: nothing is sent and no phone rings.'); }
+  try { drawMode(await api('/api/demo-mode', { real })); toast(real ? 'Real calls: the phone rings.' : 'Simulated calls: no phone rings. Emails and WhatsApp still go out.'); }
   catch (err) { toast(err.message); }
 };
 
