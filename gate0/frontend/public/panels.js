@@ -436,7 +436,7 @@
         </div>
         <section class="sec"><h2>Overview</h2>
           <div class="tw"><table class="at"><thead><tr><th>Farmer</th><th>Agronomist</th><th>FPO</th><th>Cases</th><th>FPO bill</th><th></th></tr></thead>
-          <tbody>${farmers.map((f) => {
+          <tbody>${farmers.length ? '' : '<tr><td colspan="6" class="muted">No farmers yet. Use + Add farmer to add one.</td></tr>'}${farmers.map((f) => {
             const fb = byFarmer[f.farmer_id] || [];
             const fc = casesByFarmer[f.farmer_id];
             const openCnt = Array.isArray(fc) ? fc.filter((c) => !['S04', 'S14'].includes(c.call_state || '')).length : 0;
