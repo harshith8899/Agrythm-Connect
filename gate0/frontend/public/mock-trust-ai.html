@@ -59,17 +59,15 @@
 
   /* header */
   .bar { position:sticky; top:0; z-index:30; display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:8px 24px; background:var(--ink); color:#fff; }
-  .back { color:#fff; text-decoration:none; font-weight:600; font-size:13px; opacity:.85; white-space:nowrap; }
+  .back { color:#fff; font-weight:500; font-size:13px; white-space:nowrap; text-decoration:underline; text-underline-offset:3px; }
+  .back:hover { opacity:.85; }
   .brand { font-size:18px; font-weight:700; white-space:nowrap; }
   .brand small { font:500 12px 'IBM Plex Sans', sans-serif; opacity:.75; margin-left:6px; }
-  .tag { background:var(--amber); color:#2a1c00; border-radius:999px; padding:2px 10px; font-size:12px; font-weight:600; }
   .roles { display:flex; background:rgba(255,255,255,.12); border-radius:999px; padding:3px; }
   .roles button { border:0; background:none; color:#fff; padding:4px 14px; border-radius:999px; min-height:30px; font-size:13px; font-weight:500; }
   .roles button.on { background:#fff; color:var(--ink); font-weight:600; }
   .who { font-size:13px; display:flex; gap:8px; align-items:center; }
   .who select { border:0; min-height:30px; padding:4px 8px; max-width:200px; }
-  .mode { background:rgba(255,255,255,.12); border-radius:999px; padding:2px 10px; font-size:12px; font-weight:600; white-space:nowrap; }
-  .mode.real { background:var(--amber); color:#2a1c00; }
   .bar button.ghost { background:rgba(255,255,255,.1); border-color:rgba(255,255,255,.35); color:#fff; }
   .notif-wrap { position:relative; }
   .bell { position:relative; width:34px; height:34px; min-height:34px; border-radius:50%; border:1px solid rgba(255,255,255,.35); background:rgba(255,255,255,.1); color:#fff; padding:0; }
@@ -171,8 +169,13 @@
   summary { cursor:pointer; padding:6px 0; font-weight:500; min-height:34px; display:flex; align-items:center; font-size:13px; }
   details > :not(summary) { margin-bottom:10px; }
   .tl { list-style:none; margin:0; padding:0; }
-  .tl li { padding:8px 0 10px 16px; border-left:2px solid var(--line); position:relative; }
-  .tl li::before { content:""; position:absolute; left:-6px; top:14px; width:10px; height:10px; border-radius:50%; background:var(--blue); }
+  .tl li { padding:2px 0 2px 16px; border-left:2px solid var(--line); position:relative; }
+  .tl li::before { content:""; position:absolute; left:-6px; top:13px; width:10px; height:10px; border-radius:50%; background:var(--blue); }
+  .tl details { border:0; }
+  .tl summary, .tl .callrow { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; min-height:34px; padding:2px 0; font-weight:400; }
+  .tl .callrow { padding-left:0; }
+  .tl summary time, .tl .callrow time { margin-left:auto; }
+  .tl details[open] { padding-bottom:6px; }
   .tl li.bad::before { background:var(--red); } .tl li.ok::before { background:var(--green); }
   .tl time { font-size:12.5px; color:var(--muted); }
   .tl .ti { font-weight:600; }
@@ -286,8 +289,7 @@
 <body>
 <div class="app" id="app" data-page="farmer" data-ptab="list" data-role="admin">
 <header class="bar">
-  <a id="back" class="back hp" href="/" hidden>&larr; Agrythm Connect</a>
-  <span class="brand">Trust AI<small>field console</small></span><span class="tag">MOCK</span>
+  <span class="brand">Trust AI<small>field console</small></span>
   <div id="roleBar" class="roles" role="group" aria-label="Role">
     <button type="button" class="rtab on" data-role="admin" aria-pressed="true">Admin</button>
     <button type="button" class="rtab" data-role="agronomist" aria-pressed="false">Agronomist</button>
@@ -295,7 +297,7 @@
   </div>
   <label class="who" id="whoWrap" hidden>Acting as <select id="actorSelect" aria-label="Acting as"></select></label>
   <span class="sp"></span>
-  <span id="mode" class="mode"></span>
+  <a id="back" class="back" href="/">Agrythm Connect dashboard</a>
   <button type="button" class="ghost hp" id="pretoggle">Pre-onboarding</button>
   <div class="notif-wrap" id="notifWrap" hidden>
     <button type="button" class="bell" id="notifBellBtn" aria-label="Notifications" title="Bills to review and other notices">
@@ -337,9 +339,6 @@
 <div class="toast" id="toast" role="status" hidden><span id="toastText"></span><button type="button" id="toastClose">Dismiss</button></div>
 </div>
 <script>
-// what a demo farmer's simulated call gives (demo_data.json call_scenario): one of the 4 standard outcomes each
-const SCENARIO_LABEL = {completed: 'Completed (farmer understood)', no_answer: 'Unresolved (no answer)',
-                        farmer_issue: 'Human Escalation (farmer reports a problem)', callback: 'Follow-up Required (asks for a callback)'};
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // On the live dashboard (/mock-trust-ai) the Agrythm Connect server answers, for someone signed in there; run by itself
@@ -372,7 +371,8 @@ const roleNow = () => (window.Panels ? window.Panels.getState().role : 'admin');
 const actorNow = () => (window.Panels ? window.Panels.getState().actor : '');
 const isPhone = () => window.matchMedia('(max-width:720px)').matches;
 
-if (HOSTED) $('#back').hidden = false;
+// the Agrythm Connect dashboard: the same site when hosted, the demo's dashboard (run_demo.py --dashboard) when local
+if (!HOSTED) $('#back').href = `${location.protocol}//${location.hostname}:5174/`;
 
 // ---- small helpers: the toast, the page and the phone's bottom bar ----
 let toastTimer = null;
@@ -552,9 +552,8 @@ function farmerView(f, obsInitial) {
   const sub = [[loc.village, loc.taluk].filter(Boolean).join(', '), c.crop, LANG[f.language] || f.language, f.farmer_id].filter(Boolean).join(' · ');
   return `
     <div class="head">
-      ${role === 'admin' ? '<button type="button" class="ghost hp" id="toAdmin">&larr; All farmers</button>' : ''}
+      ${role === 'admin' ? '<button type="button" class="ghost hp" id="toAdmin">&lt; All farmers</button>' : ''}
       <h1>${esc(f.name)}</h1><p class="sub">${esc(sub)}</p>
-      ${f.is_demo ? '<span class="pill warn">Demo farmer · calls simulated</span>' : `<span class="pill info">Real farmer · phone ${esc(f.phone_masked || 'not set')}</span>`}
       <span class="sp"></span>
       <button type="button" class="ghost" id="edittoggle">Edit farmer</button>
       ${f.added ? '<button type="button" class="danger" id="remove">Remove farmer</button>' : ''}
@@ -573,9 +572,8 @@ function farmerView(f, obsInitial) {
         <section class="sec" id="visitCard" data-tab="visit"><h2>Visit</h2>
           <div class="two" style="margin-bottom:12px">
             <label class="lb">Agronomist<input id="agro" value="${esc(f.team.agronomist)}" placeholder="Agronomist"></label>
-            ${f.is_demo
-              ? `<p class="sm-t" style="align-self:end">Demo farmer: calls are simulated, no phone rings. Test result: <b>${esc(SCENARIO_LABEL[f.call_scenario] || f.call_scenario || 'Completed')}</b></p>`
-              : `<label class="lb">Mobile number<span class="row" style="flex-wrap:nowrap"><input id="phone" inputmode="tel" placeholder="${esc(f.phone_masked || '10 digits')}" style="flex:1;min-width:0"><button type="button" class="ghost" id="savephone">Save</button></span><span id="phonemask" class="msg">Saved: ${esc(f.phone_masked || 'not set')}</span></label>`}
+            ${f.is_demo ? ''
+              : `<label class="lb">Mobile number<span class="row" style="flex-wrap:nowrap"><input id="phone" inputmode="tel" placeholder="${esc(f.phone_masked || '10 digits')}" style="flex:1;min-width:0"><button type="button" class="ghost" id="savephone">Save</button></span><span id="phonemask" class="msg"></span></label>`}
           </div>
           <div class="composer" id="obsComposer"><textarea id="obs" aria-label="Observations" placeholder="Observations: say or type what you saw">${esc(obsInitial)}</textarea></div>
           <div id="visitNotesSlot"></div>
@@ -785,32 +783,28 @@ async function approveAdvisory() {
 }
 
 const EVENT_LABEL = { visit_completed: 'Visit call', prescription_approved: 'Advisory call', fpo_bill_ready: 'Products ready call', fpo_delivery_advisory: 'Delivery and advisory call' };
-function outcomeHtml(o) {
-  return `<p class="ln">Call: <span class="pill ${OUTCOME_CLASS[o.outcome] || 'info'}">${esc(o.outcome || o.status)}</span>
-      <span class="msg">${o.acknowledged ? 'acknowledged: ' + esc(o.acknowledged) : ''}${o.callback_time ? ' · callback ' + esc(o.callback_time) : ''}</span></p>
-    ${o.summary ? `<p class="sm-t">${esc(o.summary)}</p>` : ''}
-    ${o.farmer_issue ? `<p class="sm-t"><b>Farmer said:</b> ${esc(o.farmer_issue)}</p>` : ''}
-    ${o.next_action ? `<p class="sm-t">Next: ${esc(o.next_action)}</p>` : ''}`;
+// each call is one line (what, result, when); its summary opens on a click (user, 17 Dec 2026)
+function callItem(at, title, o, ev) {
+  const failed = ev && ev.delivery !== 'delivered' && ev.delivery !== 'pending';
+  const pill = o ? `<span class="pill ${OUTCOME_CLASS[o.outcome] || 'info'}">${esc(o.outcome || o.status)}</span>`
+    : failed ? '<span class="pill bad">Not sent</span>' : '<span class="pill n">Planned</span>';
+  const body = [
+    o && o.summary ? `<p class="sm-t">${esc(o.summary)}</p>` : '',
+    o && o.farmer_issue ? `<p class="sm-t"><b>Farmer said:</b> ${esc(o.farmer_issue)}</p>` : '',
+    o && o.callback_time ? `<p class="sm-t">Callback: ${esc(o.callback_time)}</p>` : '',
+    failed ? `<p class="sm-t">Not sent to Agrythm Connect. <button type="button" class="lnk" onclick="resend('${esc(ev.event_id)}')">Send again</button></p>` : '',
+  ].join('');
+  const head = `<span class="ti">${esc(title)}</span>${pill}<time>${esc(when(at))}</time>`;
+  const cls = o ? OUTCOME_CLASS[o.outcome] || '' : failed ? 'bad' : '';
+  return { at, html: body ? `<li class="${cls}"><details><summary>${head}</summary>${body}</details></li>` : `<li class="${cls}"><div class="callrow">${head}</div></li>` };
 }
 function timeline(f) {
   const evIds = new Set((f.events || []).map((e) => e.event_id));
   const standalone = (f.outcomes || []).filter((o) => !evIds.has(o.event_id));
-  if (!f.events.length && !standalone.length) return '<p class="muted">Nothing yet. Mark the visit done or approve the advisory, and the calls show here.</p>';
+  if (!f.events.length && !standalone.length) return '<p class="muted">No calls yet.</p>';
   const items = [
-    ...(f.events || []).map((ev) => {
-      const o = f.outcomes.find((x) => x.event_id === ev.event_id);
-      const v = f.visits.find((x) => x.visit_id && x.visit_id === ev.visit_id);
-      return { at: ev.occurred_at, html: `<li class="${o ? OUTCOME_CLASS[o.outcome] || '' : ev.delivery === 'failed' ? 'bad' : ''}">
-        <time>${esc(when(ev.occurred_at))}</time><p class="ti">${esc(EVENT_LABEL[ev.type] || ev.type)} <span class="msg">by ${esc(ev.agronomist_name)}</span></p>
-        ${v && v.observations ? `<p class="sm-t">${esc(v.observations)}</p>` : ''}
-        <p class="ln">Sent to Connect: <span class="pill ${DELIVERY_CLASS[ev.delivery] || 'info'}">${esc(DELIVERY_TEXT[ev.delivery] || ev.delivery)}</span>
-          <span class="msg">${esc(ev.delivery_note || '')}</span>
-          ${ev.delivery !== 'delivered' && ev.delivery !== 'pending' ? `<button type="button" class="lnk" onclick="resend('${esc(ev.event_id)}')">Send again</button>` : ''}</p>
-        ${o ? outcomeHtml(o) : ev.delivery === 'delivered' ? '<p class="sm-t">Connect has it: the call is planned or in progress.</p>' : ''}
-      </li>` };
-    }),
-    ...standalone.map((o) => ({ at: o.at, html: `<li class="${OUTCOME_CLASS[o.outcome] || ''}">
-      <time>${esc(when(o.at))}</time><p class="ti">${esc(EVENT_LABEL[o.call_type] || o.call_type || 'FPO bill call')}</p>${outcomeHtml(o)}</li>` })),
+    ...(f.events || []).map((ev) => callItem(ev.occurred_at, EVENT_LABEL[ev.type] || ev.type, f.outcomes.find((x) => x.event_id === ev.event_id), ev)),
+    ...standalone.map((o) => callItem(o.at, EVENT_LABEL[o.call_type] || o.call_type || 'FPO bill call', o, null)),
   ].sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
   return `<ul class="tl">${items.map((x) => x.html).join('')}</ul>`;
 }
@@ -832,7 +826,8 @@ async function loadWeather(id) {
 async function savePhone() {
   try {
     const r = await api(`/api/farmers/${encodeURIComponent(current)}/phone`, { phone: $('#phone').value });
-    $('#phonemask').textContent = `Saved: ${r.phone_masked || 'not set'}`;
+    $('#phonemask').textContent = 'Saved.';
+    $('#phone').placeholder = r.phone_masked || '10 digits';
     $('#phone').value = '';
     loadList();
   } catch (e) { $('#phonemask').textContent = e.message; }
@@ -911,15 +906,6 @@ async function addFarmer(ev) {
   } catch (e) { $('#addmsg').textContent = e.message; }
 }
 
-async function loadInfo() {
-  try {
-    const i = await api('/api/info');
-    const m = $('#mode');
-    m.textContent = i.call_mode || 'Calls: depends on how Agrythm Connect was started';
-    m.classList.toggle('real', /real/i.test(i.call_mode || ''));
-  } catch (e) { /* header stays empty */ }
-}
-
 async function resend(eventId) { await api(`/api/events/${encodeURIComponent(eventId)}/resend`, {}); toast('Sent again to Agrythm Connect.'); setTimeout(refresh, 1200); }
 
 // ---- Connect's case for this farmer: state, owner and the actions it allows ----
@@ -975,8 +961,7 @@ async function loadCases(id) {
 
     const isAdminView = !window.Panels || window.Panels.getState().role === 'admin';
     const canAssign = isAdminView && assignableCases.length && owners.length;
-    const ownerHeader = `<div class="ownerbar"><span>Owner: <b style="color:var(--ink)">${esc(curOwner || 'Unassigned')}</b>${curOwner === defaultOwner && defaultOwner ? ' (agronomist)' : ''}</span>
-      ${canAssign ? `<button type="button" class="lnk" onclick="toggleBox('farmer-assign-panel')">Change</button>` : ''}</div>`;
+    const ownerHeader = canAssign ? `<button type="button" class="lnk" onclick="toggleBox('farmer-assign-panel')">Change owner</button>` : '';
 
     const ownerPanel = canAssign ? `<div class="subpanel" id="farmer-assign-panel" hidden>
       <label class="lb">New owner, for the open cases<select id="farmer-owner-sel">${ownerOpts}</select></label>
@@ -1099,7 +1084,6 @@ function renderCaseCard(c, compact) {
     <div class="casehead">
       <div class="row">
         <span class="pill ${STATE_CLASS[st] || 'info'}">${esc(stLabel)}</span>
-        ${c.outcome && c.outcome !== stLabel ? `<span class="pill ${OUTCOME_CLASS[c.outcome] || 'info'}">${esc(c.outcome)}</span>` : ''}
       </div>
       <span class="msg">${esc(when(c.updated_at || c.created_at || ''))}</span>
     </div>
@@ -1220,7 +1204,7 @@ async function showPre(batchId) {
   const pick = batchId || openBatchId || (o.batches[0] && o.batches[0].batch_id) || '';
   openBatchId = o.batches.some((b) => b.batch_id === pick) ? pick : '';
   $('#detail').innerHTML = `
-    <div class="head"><h1>Pre-onboarding · soil tests</h1>${preBanner(o.live)}<span class="sp"></span><button type="button" class="ghost hp" id="preback">&larr; Back</button></div>
+    <div class="head"><h1>Pre-onboarding · soil tests</h1>${preBanner(o.live)}<span class="sp"></span><button type="button" class="ghost hp" id="preback">&lt; Back</button></div>
     ${o.live && !o.receiving ? '<p class="alert">Replies cannot be received yet: META_WA_APP_SECRET is not set.</p>' : ''}
     <div class="two-col mt">
       <div class="col">
@@ -1362,7 +1346,6 @@ $('#addform').onsubmit = addFarmer;
 $('#addFpoChk').onchange = syncAddFpo;
 $('#addFpoSel').onchange = () => { syncAddFpo(); if ($('#addFpoSel').value === '__custom__') $('#addFpoNew').focus(); };
 window.matchMedia('(max-width:720px)').addEventListener('change', renderNav);
-loadInfo();
 window.addEventListener('load', () => window.goHome());
 </script>
 <script src="/field_notes.js"></script>
