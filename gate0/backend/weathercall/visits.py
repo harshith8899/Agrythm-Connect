@@ -74,7 +74,8 @@ from .call_packet import (RECENT_CALLS, SPRAY_CHECK, CallPacket, RecentCall, can
 from .call_states import CallStateStore, migrate_call_states
 from .contracts import AttemptStatus, CallOutcome, CallState, Language
 from .db import migrate_call_outcomes, table_columns, validate_outcome
-from .messages import KIND_ADVISORY, KIND_FPO_READY, KIND_VISIT, build_trust_ai_email, trust_ai_whatsapp_values
+from .messages import (KIND_ADVISORY, KIND_FPO_READY, KIND_VISIT, KIND_VISIT_SUMMARY, build_trust_ai_email,
+                       trust_ai_whatsapp_values)
 
 CALL_TYPE = "visit_acknowledgement"
 PRESCRIPTION = "prescription"
@@ -825,12 +826,19 @@ class VisitCalls:
             return "not sent: messages are off in Settings"
         try:
             kind = {PRESCRIPTION: KIND_ADVISORY, FPO_READY: KIND_FPO_READY}.get(call_type, KIND_VISIT)
+            observations = packet.observations.strip()
+            if kind == KIND_VISIT and not observations:
+                return "not sent: no observations"          # the visit message tells what was seen, or nothing
+            if (kind == KIND_ADVISORY and observations and packet.prescription_text.strip()
+                    and self._waited_how(ev["event_id"]) == "evening"):
+                kind = KIND_VISIT_SUMMARY                   # the one evening call: one message, seen and what to do
             try:
                 visit_day = datetime.fromisoformat(packet.visit_date or "").strftime("%d %b %Y")
             except ValueError:
                 visit_day = self._now().strftime("%d %b %Y")        # an advisory has no visit date of its own
             facts = dict(visit_date=visit_day,
-                         advisory_text=packet.prescription_text if kind == KIND_ADVISORY else "",
+                         advisory_text=packet.prescription_text if kind in (KIND_ADVISORY, KIND_VISIT_SUMMARY) else "",
+                         observations=observations if kind in (KIND_VISIT, KIND_VISIT_SUMMARY) else "",
                          bill_amount=packet.bill_amount if kind == KIND_FPO_READY else "",
                          fulfilment_text=packet.fulfilment_text if kind == KIND_FPO_READY else "")
             values = trust_ai_whatsapp_values(kind, packet.name, packet.crop, packet.agronomist_spoken, **facts)

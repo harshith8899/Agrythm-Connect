@@ -122,3 +122,21 @@ def test_a_demo_farmer_gets_no_email(tmp_path):
     s, v, mail = setup(tmp_path, ctx=dict(phone="", is_demo=True, call_scenario="completed"))
     v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1")
     assert mail.sent == []
+
+
+def test_visit_message_says_what_was_seen_and_needs_it():
+    import pytest
+    from weathercall.messages import KIND_VISIT_SUMMARY, filled_text
+    values = trust_ai_whatsapp_values(KIND_VISIT, "Ravi", "Watermelon", "Chetan", visit_date="19 Dec 2026",
+                                      observations="Leaf spots\non a few plants")
+    assert values[4] == "Leaf spots on a few plants"
+    assert "What we saw: Leaf spots on a few plants" in filled_text(KIND_VISIT, values)
+    with pytest.raises(ValueError):
+        trust_ai_whatsapp_values(KIND_VISIT, "Ravi", "Watermelon", "Chetan", visit_date="19 Dec 2026")
+    both = trust_ai_whatsapp_values(KIND_VISIT_SUMMARY, "Ravi", "Watermelon", "Chetan", visit_date="19 Dec 2026",
+                                    observations="Leaf spots", advisory_text=RX)
+    text = filled_text(KIND_VISIT_SUMMARY, both)
+    assert "What we saw: Leaf spots" in text and "What to do: " in text
+    s, plain, _ = build_trust_ai_email(KIND_VISIT_SUMMARY, "Ravi", "Watermelon", "Chetan", visit_date="19 Dec 2026",
+                                       observations="Leaf spots", advisory_text=RX)
+    assert "What we saw: Leaf spots" in plain and "What to do:" in plain

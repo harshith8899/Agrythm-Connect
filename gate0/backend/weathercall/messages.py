@@ -134,11 +134,16 @@ def whatsapp_values(name: str, place: str, weather: dict, kind: str, callback_ti
 KIND_VISIT = "visit_acknowledgement"
 KIND_ADVISORY = "advisory"
 KIND_FPO_READY = "fpo_ready"                  # ACK-118: after the products-ready call
+KIND_VISIT_SUMMARY = "visit_summary"          # after the one evening call: what was seen and what to do (CEO, 17 Dec 2026)
 TRUST_AI_TEMPLATE_TEXT = {
     # {{1}} name, {{2}} crop, {{3}} bill in rupees, {{4}} pickup or delivery in plain words
     KIND_FPO_READY: "Namaste {{1}}, the products for your {{2}} advisory are ready. Bill: Rs {{3}}. {{4}}. Team Agrythm",
-    # {{1}} name, {{2}} agronomist, {{3}} crop, {{4}} visit date
-    KIND_VISIT: "Namaste {{1}}, {{2}} visited your {{3}} field on {{4}}. Your advisory is being prepared. Team Agrythm",
+    # {{1}} name, {{2}} agronomist, {{3}} crop, {{4}} visit date, {{5}} what was seen (a visit call goes only with some)
+    KIND_VISIT: "Namaste {{1}}, {{2}} visited your {{3}} field on {{4}}. What we saw: {{5}} Your advisory is being "
+                "prepared. Team Agrythm",
+    # {{1}} name, {{2}} agronomist, {{3}} crop, {{4}} visit date, {{5}} what was seen, {{6}} the approved advice
+    KIND_VISIT_SUMMARY: "Namaste {{1}}, {{2}} visited your {{3}} field on {{4}}. What we saw: {{5}} What to do: {{6}} "
+                        "Team Agrythm",
     # {{1}} name, {{2}} crop, {{3}} agronomist, {{4}} the approved advisory (products and doses, or the advice)
     KIND_ADVISORY: "Namaste {{1}}, the advisory for your {{2}} crop from {{3}}: {{4}} Team Agrythm",
 }
@@ -147,15 +152,19 @@ TRUST_AI_TEMPLATE_TEXT = {
 FARMER_TEMPLATES = {
     KIND_WEATHER: "agrythm_weather_update", KIND_MISSED: "agrythm_weather_missed_call",
     KIND_CALLBACK_WEATHER: "agrythm_weather_callback", KIND_CALLBACK_MISSED: "agrythm_weather_callback_missed",
-    KIND_WEATHER_ONLY: "agrythm_weather_today", KIND_VISIT: "agrythm_visit_acknowledgement",
+    KIND_WEATHER_ONLY: "agrythm_weather_today", KIND_VISIT: "agrythm_visit_observations",
     KIND_ADVISORY: "agrythm_crop_advisory", KIND_FPO_READY: "agrythm_products_ready",
+    KIND_VISIT_SUMMARY: "agrythm_visit_summary",
 }
 FARMER_TEMPLATE_TEXT = {**WHATSAPP_TEMPLATE_TEXT, **TRUST_AI_TEMPLATE_TEXT}
 _W = ["Ravi", "Halbarga", "21", "33", "12", "20", "55"]
 FARMER_SAMPLES = {     # example values Meta asks for when a template is submitted
     KIND_WEATHER: _W, KIND_MISSED: _W, KIND_WEATHER_ONLY: _W,
     KIND_CALLBACK_WEATHER: _W + ["5:00 PM"], KIND_CALLBACK_MISSED: _W + ["5:00 PM"],
-    KIND_VISIT: ["Ravi", "Chetan Dabke", "Ginger", "02 Dec 2026"],
+    KIND_VISIT: ["Ravi", "Chetan Dabke", "Watermelon", "19 Dec 2026", "Leaf spots on a few plants; fruit setting well."],
+    KIND_VISIT_SUMMARY: ["Ravi", "Chetan Dabke", "Watermelon", "19 Dec 2026",
+                         "Plot 190/8: Leaf spots on a few plants. Plot 190/7: Fruit setting well.",
+                         "Plot 190/8: Mancozeb 75% WP, 2.5 g per litre, spray on the leaves."],
     KIND_ADVISORY: ["Ravi", "Ginger", "Chetan Dabke", "1. Mancozeb 75% WP; 2.5 g per litre; spray on the leaves."],
     KIND_FPO_READY: ["Ravi", "Ginger", "1250", "Ready to pick up at the FPO"],
 }
@@ -176,7 +185,8 @@ def _one_line(text: str, limit: int) -> str:
 
 
 def trust_ai_whatsapp_values(kind: str, name: str, crop: str, agronomist: str, visit_date: str = "",
-                             advisory_text: str = "", bill_amount: str = "", fulfilment_text: str = "") -> list[str]:
+                             advisory_text: str = "", bill_amount: str = "", fulfilment_text: str = "",
+                             observations: str = "") -> list[str]:
     """The template's variables in order, for TRUST_AI_TEMPLATE_TEXT[kind]. The advisory text is the approved one only."""
     crop, agronomist = crop or "crop", agronomist or "your agronomist"
     if kind == KIND_FPO_READY:
@@ -184,8 +194,15 @@ def trust_ai_whatsapp_values(kind: str, name: str, crop: str, agronomist: str, v
             raise ValueError("no bill to send")
         return [_one_line(name, 60), _one_line(crop, 40), _one_line(bill_amount, 12),
                 _one_line(str(fulfilment_text or "").rstrip("."), 120)]
-    if kind == KIND_VISIT:
-        return [_one_line(name, 60), _one_line(agronomist, 60), _one_line(crop, 40), _one_line(visit_date, 20)]
+    if kind in (KIND_VISIT, KIND_VISIT_SUMMARY):
+        if not str(observations or "").strip():
+            raise ValueError("no observations to send")
+        head = [_one_line(name, 60), _one_line(agronomist, 60), _one_line(crop, 40), _one_line(visit_date, 20)]
+        if kind == KIND_VISIT:
+            return head + [_one_line(observations, 600)]
+        if not str(advisory_text or "").strip():
+            raise ValueError("no approved advisory to send")
+        return head + [_one_line(observations, 400), _one_line(advisory_text, 600)]
     if kind == KIND_ADVISORY:
         if not str(advisory_text or "").strip():
             raise ValueError("no approved advisory to send")
@@ -227,7 +244,8 @@ def _page(greeting: str, paragraphs: list[str], rows: list[tuple[str, str]], lin
 
 
 def build_trust_ai_email(kind: str, name: str, crop: str, agronomist: str, visit_date: str = "", advisory_text: str = "",
-                         bill_amount: str = "", fulfilment_text: str = "", no_call: bool = False) -> tuple[str, str, str]:
+                         bill_amount: str = "", fulfilment_text: str = "", no_call: bool = False,
+                         observations: str = "") -> tuple[str, str, str]:
     """(subject, plain text, html) of the message after a visit, advisory or products-ready call. The same facts as the
     WhatsApp template: no advice beyond the approved advisory, nothing the farmer said on the call."""
     crop, agronomist = (crop or "crop").strip(), (agronomist or "your agronomist").strip()
@@ -237,8 +255,20 @@ def build_trust_ai_email(kind: str, name: str, crop: str, agronomist: str, visit
     after: list[str] = []
     if kind == KIND_VISIT:
         subject = f"Field visit to your {crop} crop"
-        paras = [f"{agronomist} from Agrythm visited your {crop} field on {visit_date or 'today'}.",
-                 "Your crop advisory is being prepared and we will send it to you soon."]
+        paras = [f"{agronomist} from Agrythm visited your {crop} field on {visit_date or 'today'}."]
+        if str(observations or "").strip():
+            paras.append("What we saw:")
+            lines = [" ".join(x.split()) for x in str(observations).splitlines() if x.strip()]
+        after = ["Your crop advisory is being prepared and we will send it to you soon."]
+    elif kind == KIND_VISIT_SUMMARY:
+        if not str(advisory_text or "").strip():
+            raise ValueError("no approved advisory to send")
+        subject = f"Field visit and advisory for your {crop} crop"
+        paras = [f"{agronomist} from Agrythm visited your {crop} field on {visit_date or 'today'}."]
+        steps = [" ".join(x.split()) for x in str(advisory_text).splitlines() if x.strip()]
+        seen = " ".join(str(observations or "").split())
+        lines = ([f"What we saw: {seen}"] if seen else []) + [f"What to do: {steps[0]}", *steps[1:]]
+        after = ["Please follow it as advised. For any doubt, please contact your agronomist."]
     elif kind == KIND_ADVISORY:
         if not str(advisory_text or "").strip():
             raise ValueError("no approved advisory to send")

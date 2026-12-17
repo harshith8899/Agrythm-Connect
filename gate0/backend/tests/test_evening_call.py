@@ -103,3 +103,22 @@ def test_off_by_default(tmp_path):
     v = make(tmp_path, dial, Plots(), now=Clock(MORNING))
     send(v, "EV-V20", "visit_completed", "TA-F020", "C20")
     assert len(dial.placed) == 1
+
+
+def test_one_message_per_farmer_after_the_evening_call(tmp_path):
+    v, dial, clock = setup(tmp_path)
+    sent = []
+    v._service.send_whatsapp_once = lambda fid, day, record_kind, kind, values, phone, **kw: sent.append((kind, values)) or "whatsapp"
+    send(v, "EV-V10", "visit_completed", "TA-F010", "C10")
+    send(v, "EV-A10", "prescription_approved", "TA-F010", "C10")
+    send(v, "EV-V11", "visit_completed", "TA-F011", "C11")
+    send(v, "EV-V20", "visit_completed", "TA-F020", "C20")
+    clock.at = SEVEN
+    v.run_due_retries(SEVEN)
+    kinds = sorted(k for k, _ in sent)
+    assert kinds == ["visit_acknowledgement", "visit_summary"]     # one message per farmer, as one call per farmer
+    summary = next(vals for k, vals in sent if k == "visit_summary")
+    assert "Plot 190/8: Leaf spots" in summary[4] and "Plot 190/7: Fruit set is good" in summary[4]
+    assert "Mancozeb" in summary[5]
+    visit = next(vals for k, vals in sent if k == "visit_acknowledgement")
+    assert "Over-irrigated" in visit[4]                             # the visit message says what was seen

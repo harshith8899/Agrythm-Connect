@@ -33,7 +33,8 @@ DEFAULT_TEMPLATES = {
     "callback_weather": "agrythm_weather_callback",
     "callback_missed": "agrythm_weather_callback_missed",
     "weather_only": "agrythm_weather_today",                    # no call: weather calls are off in Settings
-    "visit_acknowledgement": "agrythm_visit_acknowledgement",   # after a visit acknowledgement call
+    "visit_acknowledgement": "agrythm_visit_observations",      # after a visit call: the visit and what was seen
+    "visit_summary": "agrythm_visit_summary",                   # after the one evening call: seen and what to do
     "advisory": "agrythm_crop_advisory",                        # after an advisory call: the approved steps in writing
     "fpo_ready": "agrythm_products_ready",                      # after the products-ready call (ACK-118): bill, pickup or delivery
 }
