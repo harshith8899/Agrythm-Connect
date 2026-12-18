@@ -9,6 +9,7 @@ We rang our own team's phones on 18 Dec. These things were wrong and are fixed.
 - The call tells what was seen and what to do, for every plot. Before, some advice was skipped.
 - A call-back time like "tomorrow 3 PM" is kept. Before, it became 8 AM.
 - A retry after a restart still covers all the farmer's plots.
+- A short internet drop no longer loses a call. If the call never went out, it is tried again after 5 minutes and does not use up a try. If it is not clear whether it went out, the farmer is not rung again at once.
 
 ## Agrythm Connect dashboard
 - One call is one line in Call Logs.

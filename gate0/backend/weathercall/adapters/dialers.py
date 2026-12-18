@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from ..call_openings import call_opening
 from ..contracts import AttemptStatus, ProviderCallResult
 from .mock import MockTelephony
-from .sarvam_agent import BASE, SarvamAgentTelephony, _result_from, is_test_call, to_e164
+from .sarvam_agent import BASE, OFFLINE, SarvamAgentTelephony, _result_from, is_test_call, to_e164
 from .sarvam_campaign import scrub
 
 def _strip_quoted(text: str) -> str:
@@ -226,7 +226,13 @@ class SarvamDialler(SarvamAgentTelephony):
                 "start_datetime": (self._now() - timedelta(hours=24 if incoming else 1)).isoformat(timespec="seconds"),
                 "end_datetime": (self._now() + timedelta(minutes=5)).isoformat(timespec="seconds"),
                 "filter_conditions": filters, "limit": 5})
-            items = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{app}/attempts?{q}").get("items", [])
+            try:
+                items = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{app}/attempts?{q}").get("items", [])
+            except urllib.error.HTTPError:
+                raise
+            except OFFLINE:                                 # no internet for a moment: what was said is still at Sarvam
+                self._sleep(self.poll_every(3))
+                continue
             item = next((i for i in items if i.get(key) == attempt_id), {})
             seen = item or seen
             got = {k: scrub((item.get("agent_variables") or {}).get(k)) for k in names}

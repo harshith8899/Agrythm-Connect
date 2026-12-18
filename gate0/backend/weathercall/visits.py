@@ -710,10 +710,12 @@ class VisitCalls:
             try:
                 res = dialler.place(phone, _LANG_NAMES[language], variables)
             except Exception as exc:
-                due = self._plan_retry(ev, attempt_no, AttemptStatus.FAILED, {}, "")   # Gate 0: a failure is retried once
+                offline = bool(getattr(exc, "not_sent", False))      # the call never left: again in 5 minutes, not counted
+                due = self._plan_retry(ev, attempt_no, AttemptStatus.FAILED, {}, NETWORK_DROP if offline else "")   # else once
                 self.state_store.transition(event_id, CallState.PROCESSING_FAILED, reason=f"provider_call_failed: {type(exc).__name__}", actor_id="system", actor_role="telephony")
                 if due:
-                    return self._retry_later(ev, attempt_no, due, UNRESOLVED, f"The call could not be placed ({type(exc).__name__})")
+                    return self._retry_later(ev, attempt_no, due, UNRESOLVED, f"The call could not be placed ({type(exc).__name__})",
+                                             why="no internet, the call did not go out" if offline else "the call could not be placed")
                 self.state_store.route_to_awaiting_human(
                     event_id, escalation_kind="ops",
                     agronomist_hint=ev.get("agronomist") or packet.agronomist or "",

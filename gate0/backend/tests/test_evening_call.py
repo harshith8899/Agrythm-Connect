@@ -362,3 +362,23 @@ def test_the_last_failed_try_still_says_why(tmp_path):
     clock.at = SEVEN
     v.run_due_retries(SEVEN)
     assert "not reached (line busy)" in {r["event_id"]: r for r in v.calls()}["EV-V20"]["next_action"]
+
+
+def test_no_internet_does_not_use_up_a_try(tmp_path):
+    import urllib.error
+    v, dial, clock = setup(tmp_path)
+    ring, v.max_attempts = dial.place, 1                           # even on the last try
+    def down(*a):
+        exc = urllib.error.URLError("getaddrinfo failed")
+        exc.not_sent = True
+        raise exc
+    dial.place = down
+    send(v, "EV-V20", "visit_completed", "TA-F020", "C20")
+    clock.at = SEVEN
+    v.run_due_retries(SEVEN)
+    row = {r["event_id"]: r for r in v.calls()}["EV-V20"]
+    assert "no internet, the call did not go out" in row["next_action"] and "19:05" in row["next_action"]
+    dial.place = ring
+    clock.at = datetime(2026, 12, 19, 19, 5, tzinfo=IST)
+    v.run_due_retries(clock.at)
+    assert {r["event_id"]: r for r in v.calls()}["EV-V20"]["status"] == "completed"

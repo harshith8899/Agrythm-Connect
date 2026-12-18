@@ -111,3 +111,52 @@ def test_e164(raw, out):
 def test_bad_number_rejected():
     with pytest.raises(ValueError):
         to_e164("12345")
+
+
+# -- no internet for a moment (field test, 18 Dec 2026: a farmer's last try was lost to it) ------------------------------
+def offline(http, posts=0, gets=0, exc=None):
+    """The first `posts` create calls and `gets` result looks fail, then everything works again."""
+    import socket
+    import urllib.error
+    left, inner, tried = {"POST": posts, "GET": gets}, http, []
+
+    def opener(req, timeout):
+        m = req.get_method()
+        tried.append(m)
+        if left[m] > 0:
+            left[m] -= 1
+            raise exc or urllib.error.URLError(socket.gaierror(11001, "getaddrinfo failed"))
+        return inner(req, timeout)
+    return opener, tried
+
+
+def test_a_call_that_never_left_is_placed_again_when_the_internet_is_back():
+    t, http = make(["connected"])
+    t._open, tried = offline(http, posts=2)
+    assert t.place_call("9876543210", ref()).status is AttemptStatus.ANSWERED
+    assert tried.count("POST") == 3 and len([r for r in http.requests if r.get_method() == "POST"]) == 1     # rung once
+
+
+def test_a_call_already_placed_is_not_lost_when_the_internet_drops():
+    t, http = make(["connected"])
+    t._open, tried = offline(http, gets=1)
+    assert t.place_call("9876543210", ref()).status is AttemptStatus.ANSWERED and tried.count("POST") == 1
+
+
+def test_a_timeout_never_rings_the_farmer_twice():
+    """After a timeout the call may be ringing already: it is not placed again at once, and it is not called 'not sent'."""
+    import urllib.error
+    t, http = make(["connected"])
+    t._open, tried = offline(http, posts=1, exc=urllib.error.URLError(TimeoutError("timed out")))
+    with pytest.raises(urllib.error.URLError) as e:
+        t.place_call("9876543210", ref())
+    assert tried == ["POST"] and not getattr(e.value, "not_sent", False)
+
+
+def test_still_no_internet_says_the_call_was_not_sent():
+    import urllib.error
+    t, http = make(["connected"])
+    t._open, _ = offline(http, posts=9)
+    with pytest.raises(urllib.error.URLError) as e:
+        t.place_call("9876543210", ref())
+    assert e.value.not_sent is True and http.requests == []

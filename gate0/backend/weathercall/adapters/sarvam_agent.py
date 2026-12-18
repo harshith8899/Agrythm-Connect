@@ -15,8 +15,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import socket
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -45,6 +47,21 @@ def _result_from(item: dict, attempt_id: str):
         return ProviderCallResult(AttemptStatus.FAILED, provider_call_id=attempt_id, duration_s=duration, error="network_drop")
     return ProviderCallResult(status=status, provider_call_id=attempt_id, duration_s=duration,
                               error="" if reason in ("", "NO_FAILURE_REASON") else reason[:80])
+
+
+# no internet here for a moment (field test, 18 Dec 2026: one farmer's last try was lost to it)
+OFFLINE = (urllib.error.URLError, ConnectionError, TimeoutError)
+NOT_SENT_WAITS = (5, 15, 30)            # seconds between tries to place a call that never left this computer
+
+
+def never_sent(exc: Exception) -> bool:
+    """The request certainly did not reach Sarvam: the name was not found, or no connection was made. A timeout or a cut
+    connection is not certain, so that call is never placed again at once: the farmer could be rung twice."""
+    if isinstance(exc, urllib.error.HTTPError) or not isinstance(exc, urllib.error.URLError):
+        return False
+    why = exc.reason
+    return isinstance(why, (socket.gaierror, ConnectionRefusedError)) or (
+        isinstance(why, OSError) and getattr(why, "errno", None) in (101, 113, 10051, 10065))      # network, host unreachable
 
 
 class SarvamAgentVoice:
@@ -98,8 +115,17 @@ class SarvamAgentTelephony:
         req = urllib.request.Request(url, data=json.dumps(body).encode() if body is not None else None,
                                      method="POST" if body is not None else "GET",
                                      headers={"X-API-Key": self._key, "Content-Type": "application/json"})
-        with self._open(req, timeout=30) as resp:
-            return json.load(resp)
+        for wait in (*NOT_SENT_WAITS, None) if body is not None else (None,):
+            try:
+                with self._open(req, timeout=30) as resp:
+                    return json.load(resp)
+            except urllib.error.URLError as exc:
+                if not never_sent(exc):
+                    raise
+                if wait is None:
+                    exc.not_sent = True                  # for the caller: no call went out, this try does not count
+                    raise
+                self._sleep(wait)
 
     def place_call(self, phone: str, audio_ref: str) -> ProviderCallResult:
         msg = json.loads(audio_ref)
@@ -145,7 +171,12 @@ class SarvamAgentTelephony:
                 "end_datetime": (self._now() + timedelta(minutes=5)).isoformat(timespec="seconds"),
                 "filter_conditions": filters, "limit": 5,
             })
-            items = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.app}/attempts?{q}").get("items", [])
+            try:
+                items = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.app}/attempts?{q}").get("items", [])
+            except urllib.error.HTTPError:
+                raise
+            except OFFLINE:
+                continue                                 # the call goes on at Sarvam: look again, never give it up
             item = next((i for i in items if i.get("attempt_id") == attempt_id), None)
             result = _result_from(item or {}, attempt_id)
             if result is None:
