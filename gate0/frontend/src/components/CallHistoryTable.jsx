@@ -95,7 +95,10 @@ function getSecondaryReason(call, isToday, isPastMissedCb, hasCallback) {
     return { kind: 'callback', text: clampShort(cb, 24), full: cb };
   }
   if (call.next_attempt_at && isToday) {
-    return { kind: 'retry', text: `Retry: ${call.next_attempt_at}`, full: `Next retry: ${call.next_attempt_at}` };
+    // why the last try failed comes first (no answer, line busy...), then when the next one is (field test, 18 Dec 2026)
+    const why = (String(call.disposition || '').match(/^Not (?:reached|finished) \((.+?)\):/) || [])[1] || '';
+    const said = why ? `${clampShort(why[0].toUpperCase() + why.slice(1), 24)}. ` : '';
+    return { kind: 'retry', text: `${said}Retry: ${call.next_attempt_at}`, full: why ? call.disposition : `Next retry: ${call.next_attempt_at}` };
   }
   if (call.fallback_error) {
     return { kind: 'error', text: shortenDisposition(call.fallback_error), full: call.fallback_error };

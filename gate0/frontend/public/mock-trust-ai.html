@@ -1432,7 +1432,14 @@ $('#addFpoSel').onchange = () => { syncAddFpo(); if ($('#addFpoSel').value === '
 window.matchMedia('(max-width:720px)').addEventListener('change', renderNav);
 loadInfo();
 loadMode();
-window.addEventListener('load', () => window.goHome());
+window.addEventListener('load', async () => {
+  await window.goHome();
+  const m = location.hash.match(/^#edit=([\w-]+)$/);               // Edit on Agrythm Connect's Farmer Directory comes here
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  await show(m[1]);
+  if ($('#editpanel')) $('#editpanel').hidden = false;
+});
 </script>
 <script src="/field_notes.js"></script>
 <script src="/panels.js"></script>

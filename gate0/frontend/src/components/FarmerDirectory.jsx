@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Search, MapPin, Phone, PhoneCall, Upload, Users, Plus, Pencil, Trash2, X, Phone as PhoneIcon, Loader2, ChevronDown, Check, UserCheck } from 'lucide-react';
 import { isCallToday, didFarmerPickUpAndTalk, getCallTimestamp, showPhoneNumber, normalizeLanguage, importFarmersCsv, addFarmer, updateFarmer, deleteFarmer, batchDeleteFarmers, callFarmer, getCallOptions, callTrustAI, confirmDialog, INDIAN_STATES, getDistrictsForState, ALL_INDIAN_DISTRICTS, getStateForDistrict, getHeadPincodeForDistrict, fetchPincodeForLocation } from '../utils';
+import { MOCK_TRUST_AI_URL } from '../utils/constants';
 
 // Upload a farmers CSV; the backend saves it (same Farmer ID updates the farmer) and the list reloads.
 const ImportCsvButton = ({ onImported }) => {
@@ -1391,9 +1392,9 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setEditing(farmer)}
-                  disabled={fromTrustAI(farmer)}
-                  title={fromTrustAI(farmer) ? 'Change this farmer in Trust AI' : `Edit ${farmer.farmer_name}`}
+                  onClick={() => (fromTrustAI(farmer)      // kept in Trust AI: open their Edit form there
+                    ? window.location.assign(`${MOCK_TRUST_AI_URL}#edit=${encodeURIComponent(farmer.farmer_id)}`) : setEditing(farmer))}
+                  title={fromTrustAI(farmer) ? 'Edit this farmer in Trust AI' : `Edit ${farmer.farmer_name}`}
                   className="h-9 px-3 rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Pencil className="w-3 h-3" />

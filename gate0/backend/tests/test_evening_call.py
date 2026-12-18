@@ -352,3 +352,13 @@ def test_the_agent_is_not_told_calls_made_to_an_earlier_farmer_with_the_same_id(
                                                  "TA-F010", name, "completed", "Completed"))
     v.db.commit()
     assert len(v._recent_calls("TA-F010", "X", "ravi kumar patil")) == 1
+
+
+def test_the_last_failed_try_still_says_why(tmp_path):
+    v, dial, clock = setup(tmp_path)
+    v.max_attempts = 1
+    dial.place = lambda phone, lang, var: ProviderCallResult(AttemptStatus.BUSY, provider_call_id="ATT-B")
+    send(v, "EV-V20", "visit_completed", "TA-F020", "C20")
+    clock.at = SEVEN
+    v.run_due_retries(SEVEN)
+    assert "not reached (line busy)" in {r["event_id"]: r for r in v.calls()}["EV-V20"]["next_action"]

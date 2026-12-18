@@ -863,6 +863,8 @@ class VisitCalls:
                 check_at = self._plan_spray_check(ev)
                 if check_at:
                     next_action = f"{next_action}; after-spray check call at {check_at:%d %b %H:%M}"
+            if res.status is not AttemptStatus.ANSWERED and next_action.startswith("Farmer not reached:"):
+                next_action = next_action.replace("not reached:", f"not reached ({_not_reached_why(res)}):", 1)   # the last try too
             return self._finish(ev, status, outcome, next_action, error=res.error)
         except Exception as exc:                            # a bug must not leave the row stuck at 'calling'
             try:

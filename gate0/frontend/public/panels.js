@@ -419,10 +419,11 @@
         byFarmer[b.farmer_id] = byFarmer[b.farmer_id] || [];
         byFarmer[b.farmer_id].push(b);
       });
-      const today = new Date().toLocaleDateString('en-CA');
       const allCases = Object.values(casesByFarmer).filter(Array.isArray).flat();
-      const openCases = allCases.filter((c) => !['S04', 'S14'].includes(c.call_state || '')).length;
-      const callsToday = allCases.filter((c) => String(c.created_at || c.updated_at || '').slice(0, 10) === today).length;
+      // a call that is queued, ringing or waiting for its retry needs nobody: only these do (user, 18 Dec 2026)
+      const needsPerson = (c) => ['S09', 'S12', 'S13'].includes(c.call_state || '');
+      const openCases = allCases.filter(needsPerson).length;
+      const callsToday = state.overviewCache.calls_today ?? '–';
       const pendingCount = bills.filter((b) => b.status === 'Needs Agronomist Review').length;
       const offline = Object.values(casesByFarmer).some((v) => v === null);
       const agros = state.rolesMeta.agronomists || [];
@@ -431,7 +432,7 @@
         <div class="tiles">
           <div class="tile"><b>${farmers.length}</b><span>Farmers</span></div>
           <div class="tile"><b>${callsToday}</b><span>Calls today</span></div>
-          <div class="tile"><b>${offline ? '–' : openCases}</b><span>Open cases${offline ? ' (Connect offline)' : ''}</span></div>
+          <div class="tile"><b>${offline ? '–' : openCases}</b><span>Need follow-up${offline ? ' (Connect offline)' : ''}</span></div>
           <div class="tile"><b>${pendingCount}</b><span>Bill${pendingCount === 1 ? '' : 's'} to review</span></div>
         </div>
         <section class="sec"><h2>Overview</h2>
@@ -439,11 +440,11 @@
           <tbody>${farmers.length ? '' : '<tr><td colspan="6" class="muted">No farmers yet. Use + Add farmer to add one.</td></tr>'}${farmers.map((f) => {
             const fb = byFarmer[f.farmer_id] || [];
             const fc = casesByFarmer[f.farmer_id];
-            const openCnt = Array.isArray(fc) ? fc.filter((c) => !['S04', 'S14'].includes(c.call_state || '')).length : 0;
+            const openCnt = Array.isArray(fc) ? fc.filter(needsPerson).length : 0;
             const totalCnt = Array.isArray(fc) ? fc.length : 0;
             const caseSummary = fc === null
               ? '<span class="muted">Offline</span>'
-              : (totalCnt ? `<span class="pill ${openCnt ? 'warn' : 'ok'}">${openCnt} open / ${totalCnt}</span>` : '<span class="pill n">None</span>');
+              : (totalCnt ? `<span class="pill ${openCnt ? 'warn' : 'ok'}">${openCnt ? `${openCnt} to do` : 'Nothing to do'}</span>` : '<span class="pill n">None</span>');
             const billSummary = fb.length
               ? fb.map((b) => `<span class="pill ${BILL_PILL[b.status] || 'info'}">${esc(b.status)}</span>`).join(' ')
               : '<span class="pill n">None</span>';

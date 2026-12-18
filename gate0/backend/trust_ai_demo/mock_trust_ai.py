@@ -1329,7 +1329,16 @@ class MockTrustAI:
         cases_by_farmer: dict[str, list[dict] | None] = {
             f["farmer_id"]: ([] if self.connect_base else None) for f in farmers
         }
+        calls_today = None                                   # calls really placed today, one per call (not per visit or advisory)
         if self.connect_base:
+            try:
+                today, mine = self._now().date().isoformat(), {f["farmer_id"] for f in farmers}
+                logs = self._connect_req("GET", "/api/calls?limit=500")
+                calls_today = sum(1 for c in (logs if isinstance(logs, list) else [])
+                                  if c.get("call_date") == today and c.get("status") not in ("In Queue", "Cancelled", "Skipped")
+                                  and mine & set(c.get("farmer_ids") or [c.get("farmer_id")]))
+            except (ConnectApiError, AttributeError, TypeError):
+                pass
             try:
                 all_cases = self._connect_req("GET", "/api/cases")
                 for c in (all_cases if isinstance(all_cases, list) else []):
@@ -1339,7 +1348,7 @@ class MockTrustAI:
                 cases_by_farmer = {i: self._own_cases(i, cs or []) for i, cs in cases_by_farmer.items()}
             except ConnectApiError:
                 cases_by_farmer = {f["farmer_id"]: None for f in farmers}
-        return {"farmers": farmers, "bills": bills, "cases_by_farmer": cases_by_farmer}
+        return {"farmers": farmers, "bills": bills, "cases_by_farmer": cases_by_farmer, "calls_today": calls_today}
 
     def list_fpo_bills(self, *, farmer_id: str = "", role: str = "", actor: str = "") -> list[dict]:
         r = str(role or "").strip().lower()

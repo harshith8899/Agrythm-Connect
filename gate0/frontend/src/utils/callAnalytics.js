@@ -469,6 +469,8 @@ export const shortenDisposition = (text) => {
 
   // Strip repeated ACK-75 outcome prefix and parenthetical prose
   str = str.replace(/^(?:Completed|Follow-up Required|Human Escalation|Unresolved)\s*:\s*/i, '').trim();
+  const why = (str.match(/not reached \(([^)]+)\)/i) || [])[1];
+  if (why) return clampShort(`Not reached: ${why}`, 34);          // the reason is the point: never cut it out
   str = str.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
 
   if (/callback requested/i.test(str)) {
