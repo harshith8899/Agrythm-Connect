@@ -37,7 +37,8 @@ LABELS = {**{k: v[0] for k, v in HOURS.items()}, "weather_time": "Daily weather 
           "visit_calls": "Observation calls", "visit_messages": "Visit messages", "advisory_calls": "Advisory calls",
           "advisory_messages": "Advisory messages",
           "message_channel": "Messages to farmers", "notify_on": "Escalation emails", "notify_level": "Escalations to email",
-          "contacts": "People told about escalations", "evening_call": "All the day's calls at one time"}
+          "contacts": "People told about escalations", "evening_call": "All the day's calls at one time",
+          "calls_real": "Calls (Real or Simulated, in Mock Trust AI)"}
 CHANNELS = ("whatsapp_email", "whatsapp", "email")
 CALL_MODES = ("testing", "immediate", "production")
 MODE_PRESETS = {
@@ -83,9 +84,9 @@ def _who(name: str) -> str:
 
 
 class AppSettings:
-    # Testing and Immediate modes skip the calling hours: only the local demo turns them on (run_demo.py). The live server
-    # calls real farmers, so there it is always Production, with the hours and waits saved here (user, 13 Dec 2026).
-    allow_test_modes = False
+    # Testing and Immediate (short waits) can be chosen everywhere (user, 18 Dec 2026). Only the local demo also skips the
+    # calling hours (run_demo.py sets this): the live server rings real farmers, never outside the hours saved here.
+    modes_skip_hours = False
 
     def __init__(self, service, background: bool = True):
         self.service, self.background = service, background
@@ -129,7 +130,7 @@ class AppSettings:
             mode = "immediate"
         else:
             mode = "production"
-        if not self.allow_test_modes:
+        if not self.modes_skip_hours:                        # the live server starts in Production until a person chooses
             mode, fast_3m = "production", False
         self.defaults.update(
             call_mode=mode,
@@ -220,14 +221,10 @@ class AppSettings:
         if name in (*SWITCHES, "notify_on", "fast_retries_3m"):
             if not isinstance(v, bool):
                 raise ValueError(f"{label}: on or off")
-            if name == "fast_retries_3m" and v and not self.allow_test_modes:
-                raise ValueError(f"{label}: only in the local demo")
             return v
         if name == "call_mode":
             if v not in CALL_MODES:
                 raise ValueError(f"{label}: choose testing, immediate, or production")
-            if v != "production" and not self.allow_test_modes:
-                raise ValueError(f"{label}: Testing and Immediate are only for the local demo; the live server uses Production")
             return v
         if name in ("message_channel", "notify_level"):
             if v not in (CHANNELS if name == "message_channel" else LEVELS):
@@ -288,6 +285,14 @@ class AppSettings:
             self._after(changed, new)
             return new
 
+    def log(self, name: str, old: str, new: str, by: str = "") -> None:
+        """A change made outside this page that belongs in its history (the Real / Simulated switch)."""
+        now = self._stamp()
+        with self.service.lock:
+            self.service.db.execute("INSERT INTO settings_log(id, at, who, name, old, new) VALUES(?,?,?,?,?,?)",
+                                    (f"{now}-{uuid.uuid4().hex[:8]}", now, by[:80], name, old, new))
+            self.service.db.commit()
+
     def _stamp(self) -> str:
         return self.service._now().isoformat(timespec="seconds")
 
@@ -328,14 +333,14 @@ class AppSettings:
         s.daily_time = _clock(v["weather_time"])
         if s._get_setting("cfg:attempts"):                  # else whatever GATE0_MAX_ATTEMPTS says
             s.settings = replace(s.settings, max_attempts=v["attempts"])
-        fast = bool(v.get("fast_retries_3m")) and self.allow_test_modes
+        fast = bool(v.get("fast_retries_3m"))
         s.retry_gaps = (3, 3) if fast else tuple(v["retry_gaps"])
         s.message_channel = v["message_channel"]
         s.weather_calls, s.weather_messages = v["weather_calls"], v["weather_messages"]
         if self.visits is not None:
             c = self.visits
             c.plan_from, c.plan_to = (_clock(x) for x in v["visit_hours"])
-            c.bypass_window = self.allow_test_modes and v.get("call_mode") in ("testing", "immediate")
+            c.bypass_window = self.modes_skip_hours and v.get("call_mode") in ("testing", "immediate")
             if s._get_setting("cfg:visit_delay_min") is not None:
                 c.call_delay = timedelta(minutes=v["visit_delay_min"])
             if s._get_setting("cfg:advisory_delay_min") is not None:
@@ -396,7 +401,7 @@ class AppSettings:
                 "limits": {**{k: list(h[1:]) for k, h in HOURS.items()}, "gap": [MIN_GAP, MAX_GAP], "delay": [MIN_DELAY_MIN, MAX_DELAY_MIN], "spray_delay": [MIN_SPRAY_MIN, MAX_DELAY_MIN]},
                 "email_ready": bool(getattr(s.mailer, "live", False)), "email_test_mode": bool(s.mail_test_to),
                 "whatsapp_ready": bool(getattr(s.whatsapp, "live", False)), "soil_ready": bool(self.pre and self.pre.sender),
-                "notices": self._notices(), "test_modes": self.allow_test_modes}
+                "notices": self._notices(), "modes_skip_hours": self.modes_skip_hours}
 
     def _notices(self) -> dict:
         with self.service.lock:

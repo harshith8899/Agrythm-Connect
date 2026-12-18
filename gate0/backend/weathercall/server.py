@@ -43,6 +43,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .call_log_delete import DeletedCalls
+from .call_switch import CallSwitch
 from .cli import ENV_FILE, load_env_file
 from .db import is_postgres
 from .preonboarding import File, PreOnboarding
@@ -539,6 +540,15 @@ def make_handler(
                 body = json.loads(self._body(MAX_UPLOAD if is_big else MAX_BODY) or "{}")
             except ValueError:
                 return self._send(400, {"error": "bad request"})
+            if sub == "/api/demo-mode" and isinstance(mock.demo_mode, CallSwitch):     # it decides whether farmers are rung
+                user = self._settings_user()
+                if not user:
+                    return None
+                if not user[1]:
+                    return self._send(403, {"error": "Only an administrator can switch between real and simulated calls"})
+                if not isinstance(body, dict) or not isinstance(body.get("real"), bool):
+                    return self._send(400, {"error": "real must be true or false"})
+                return self._send(200, mock.demo_mode.set(body["real"], user[0]))
             return self._send(*route_post(mock, sub, body if isinstance(body, dict) else {}, auth, hdrs))
 
         def do_GET(self):
@@ -1057,7 +1067,9 @@ def run(port: int | None = None) -> None:
     service = DashboardService(db)
     visits = VisitCalls(service)
     mock = start_mock(db, os.environ, port, visits.dialler) if mock_on else None
+    switch = CallSwitch(service, visits)                 # Real or Simulated, as last chosen; also when the page is off
     if mock:
+        mock.demo_mode = switch
         mock.visit_wait = lambda: visits.call_delay      # the page says the real wait, as set in Settings
     pre = PreOnboarding(db)                              # soil test messages on WhatsApp; its page is in the mock Trust AI
     service.tick_jobs.append(pre.start_tick)

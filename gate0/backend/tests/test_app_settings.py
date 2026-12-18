@@ -475,7 +475,7 @@ def test_call_delays_defaults_validation_persistence_and_reschedule(tmp_path):
 def test_test_mode_3min_covers_spray_check_retries_and_fpo_followups(tmp_path):
     from trust_ai_demo.fpo_bills import FpoBillStore
     w = World(tmp_path)
-    w.cfg.allow_test_modes = True                       # the local demo (run_demo.py); the live server never allows it
+    w.cfg.modes_skip_hours = True                       # the local demo (run_demo.py); never on the live server
     bills = FpoBillStore(w.svc.db, w.svc.lock, lambda: w.now, lambda *_: None, env={})
     w.cfg.bind_bills(bills)
 
@@ -524,17 +524,18 @@ def test_test_mode_3min_covers_spray_check_retries_and_fpo_followups(tmp_path):
         w.cfg.save({"call_mode": "invalid"})
 
 
-def test_the_live_server_only_uses_production_so_real_farmers_are_called_in_the_hours_set(tmp_path):
-    """Testing and Immediate run 24/7: only the local demo may use them (user, 13 Dec 2026)."""
+def test_the_live_server_has_the_short_modes_but_never_rings_outside_the_hours(tmp_path):
+    """Testing, Immediate and the 3-minute retries can be chosen live too, inside the calling hours (user, 18 Dec 2026)."""
     w = World(tmp_path)
-    assert w.cfg.page(True)["test_modes"] is False and w.cfg.values()["call_mode"] == "production"
-    for bad in ({"call_mode": "testing"}, {"call_mode": "immediate"}, {"fast_retries_3m": True}):
-        with pytest.raises(ValueError, match="local demo"):
-            w.cfg.save(bad)
-    assert w.visits.bypass_window is False
-    w.svc.db.execute("INSERT INTO dash_settings(key, value) VALUES('cfg:call_mode', '\"testing\"')")  # saved by an older build
-    w.svc.db.commit()
-    w.cfg._apply()
-    assert w.cfg.values()["call_mode"] == "production" and w.visits.bypass_window is False
+    assert w.cfg.page(True)["modes_skip_hours"] is False and w.cfg.values()["call_mode"] == "production"
+    for mode, gaps in (("testing", (3, 3)), ("immediate", (30, 60))):
+        w.cfg.save({"call_mode": mode})
+        assert w.cfg.values()["call_mode"] == mode and w.visits.retry_gaps == gaps
+        assert w.visits.bypass_window is False
+        night = w.now.replace(hour=23, minute=0)
+        assert w.visits._in_plan_window(night) is False
+        assert w.visits._window_fit(night) == (night + timedelta(days=1)).replace(hour=8)
+    w.cfg.save({"call_mode": "production"})
     w.cfg.save({"visit_hours": ["09:00", "18:00"], "retry_gaps": [20, 40]})      # the hours set in Settings are used
     assert (w.visits.plan_from.hour, w.visits.plan_to.hour, w.visits.retry_gaps) == (9, 18, (20, 40))
+
