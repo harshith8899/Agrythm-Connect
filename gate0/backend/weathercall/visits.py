@@ -50,6 +50,7 @@ import re
 import threading
 import uuid
 from dataclasses import replace
+from types import SimpleNamespace
 from .script import format_now
 from datetime import date, datetime, time as dtime, timedelta
 
@@ -66,6 +67,23 @@ def _farmer_time(out: dict) -> str:
     said = [str(out.get(k) or "").strip() for k in ("procure_date", "callback_time")]
     timed = [t for t in said if re.search(r"\d{1,2}:\d{2}|\bin\s+\d+\s*(?:min|hour|hr)", t, re.I)]
     return (timed or [t for t in said if t] or [""])[0]
+
+
+_AMOUNT = re.compile(r"(\d+(?:\.\d+)?)\s*(?:kg|g|gm|grams?|ml|litres?|liters?|l|ಗ್ರಾಂ|ಮಿಲಿ|ಲೀಟರ್|ಕೆಜಿ|ग्राम|मिली|लीटर|किलो|గ్రాము|మిల్లీ|లీటర)",
+                     re.I)
+
+
+def _amount_not_approved(transcript: list, approved: str) -> str:
+    """An amount the agent said ('5 g') whose number is nowhere in the approved advice; '' when there is none. Advice in
+    plain words has no product steps, and checking it as a prescription called every good call 'no approved prescription'
+    (field test, 18 Dec 2026)."""
+    known = {"1", *re.findall(r"\d+(?:\.\d+)?", approved or "")}       # '2.5 g per litre' may be said '1 litre: 2.5 g'
+    for turn in transcript or []:
+        if isinstance(turn, dict) and str(turn.get("speaker") or "").strip().lower() in ("agent", "bot", "assistant", "sarvam"):
+            for m in _AMOUNT.finditer(str(turn.get("text") or "")):
+                if m.group(1) not in known:
+                    return m.group(0)
+    return ""
 
 
 def _spoken_advice(text: str) -> str:
@@ -829,7 +847,8 @@ class VisitCalls:
                 self._audit_completed_transcript(
                     event_id,
                     ev,
-                    self._audit_ctx(ev, packet),
+                    {**self._audit_ctx(ev, packet),
+                     **({"plain_advice": packet.prescription_text} if packet.advisory_kind == "custom" else {})},
                     res.provider_call_id or "",
                     transcript,
                 )
@@ -898,7 +917,7 @@ class VisitCalls:
         """The farmer, crop cycle and visit, read once. None: the farmer is not found. Raises when the source cannot be
         read (Trust AI down, database unreachable): that is a failure, not a missing farmer."""
         call_type = EVENT_CALLS.get(ev["event_type"], CALL_TYPE)
-        recent = self._recent_calls(ev["farmer_id"], ev["event_id"])
+        recent = lambda name: self._recent_calls(ev["farmer_id"], ev["event_id"], name)
         if self.trust_ai is not None:
             try:
                 ctx = self.trust_ai.context(ev["farmer_id"])
@@ -908,7 +927,7 @@ class VisitCalls:
                 raise
             if not ctx or not (ctx.get("farmer_id") or ctx.get("name")):
                 return None
-            packet = from_trust_ai(ctx, call_type, recent)
+            packet = from_trust_ai(ctx, call_type, recent(ctx.get("name") or ""))
         else:
             profile = self.farmers.get_profile(ev["farmer_id"])
             if profile is None:
@@ -916,7 +935,7 @@ class VisitCalls:
                     raise RuntimeError(self.farmers.last_error)
                 return None
             rx = profile.advisory
-            packet = from_profile(profile, call_type, recent, prescription_text(list(rx.items), rx.notes) if rx else "")
+            packet = from_profile(profile, call_type, recent(profile.name), prescription_text(list(rx.items), rx.notes) if rx else "")
         if not packet.farmer_id:
             packet = replace(packet, farmer_id=ev["farmer_id"])
         if call_type == CALL_TYPE and ev.get("visit_id"):
@@ -938,14 +957,18 @@ class VisitCalls:
             packet = replace(packet, bill_amount=str(d.get("bill_amount") or ""), fulfilment_text=how)
         return with_event(packet, ev.get("agronomist") or "")
 
-    def _recent_calls(self, farmer_id: str, exclude_event: str) -> tuple:
-        """The farmer's last RECENT_CALLS finished calls of any kind (weather, visit, advisory), newest first."""
+    def _recent_calls(self, farmer_id: str, exclude_event: str, name: str = "") -> tuple:
+        """The farmer's last RECENT_CALLS finished calls of any kind (weather, visit, advisory), newest first. Calls made to
+        somebody else who had this id before (a removed test farmer) are left out (field test, 18 Dec 2026)."""
         found = []
+        mine = " ".join(str(name or "").lower().split())
         with self.lock:
             try:
-                for etype, when, outcome, status in self.db.execute(
-                        "SELECT event_type, updated_at, outcome, status FROM visit_calls WHERE farmer_id=? AND event_id<>? "
+                for etype, when, outcome, status, who in self.db.execute(
+                        "SELECT event_type, updated_at, outcome, status, farmer_name FROM visit_calls WHERE farmer_id=? AND event_id<>? "
                         "AND status NOT IN ('received','calling','waiting','retrying')", (farmer_id, exclude_event)).fetchall():
+                    if mine and who and " ".join(who.lower().split()) != mine:
+                        continue
                     kind = "advisory" if EVENT_CALLS.get(etype) == PRESCRIPTION else "visit acknowledgement"
                     found.append(RecentCall((when or "")[:16], kind, outcome or status or ""))
             except Exception:
@@ -2238,6 +2261,10 @@ class VisitCalls:
 
     def _audit_completed_transcript(self, event_id: str, ev: dict, ctx: dict, call_id: str, transcript: list) -> None:
         """Post-call audit fallback when telephony (Sarvam) spoke autonomously without pre-speech hooks."""
+        if ctx.get("plain_advice"):                      # a custom advisory, or the one evening call: no product steps to
+            wrong = _amount_not_approved(transcript, ctx["plain_advice"])       # check against, only the amounts said
+            if not wrong:
+                return
         rx = {
             "prescription_id": ctx.get("prescription_id") or "",
             "status": ctx.get("prescription_status") or "",
@@ -2260,14 +2287,20 @@ class VisitCalls:
                 last_farmer = text
                 continue
             if speaker in ("agent", "bot", "assistant", "sarvam"):
-                res = evaluate_advisory_reply(
-                    text,
-                    rx,
-                    farmer_utterance=last_farmer,
-                    expected_farmer_id=ev["farmer_id"],
-                    expected_field_id=str(rx.get("field_id") or ""),
-                    agronomist_name=ev["agronomist"] or ctx.get("agronomist") or "",
-                )
+                if ctx.get("plain_advice"):
+                    if wrong not in text:
+                        continue
+                    res = SimpleNamespace(decision="Escalate", rule_ids=["GR-02"],
+                                          reason=f"The agent said '{wrong}', which is not in the approved advice.")
+                else:
+                    res = evaluate_advisory_reply(
+                        text,
+                        rx,
+                        farmer_utterance=last_farmer,
+                        expected_farmer_id=ev["farmer_id"],
+                        expected_field_id=str(rx.get("field_id") or ""),
+                        agronomist_name=ev["agronomist"] or ctx.get("agronomist") or "",
+                    )
                 if res.decision == "Escalate":
                     self._record_ack91_escalation(
                         event_id=event_id,

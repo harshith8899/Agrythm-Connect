@@ -15,7 +15,7 @@ import {
   MessageSquare
 } from 'lucide-react';
 import { API_CONFIG, getCallStateBadgeClass, getOutcomeBadgeClass } from '../utils/constants';
-import { maskPhoneNumber, isTodayDateStr, isCallToday, callDirections, clampShort, shortenDisposition } from '../utils';
+import { showPhoneNumber, isTodayDateStr, isCallToday, callDirections, clampShort, shortenDisposition } from '../utils';
 import { SliderLoader } from './SliderLoader';
 import { CallDirectionBadge } from './CallDirectionBadge';
 import { WeatherVisualBadge } from './WeatherVisualBadge';
@@ -468,7 +468,7 @@ export const CallHistoryTable = ({
                         <CallDirectionBadge call={call} compact />
                         <div className="min-w-0">
                           <div className="font-bold text-sm text-slate-900 truncate" title={call.farmer_name}>{call.farmer_name}</div>
-                          <div className="text-[11px] text-slate-500 font-mono">{maskPhoneNumber(call.phone_number || call.phone)}</div>
+                          <div className="text-[11px] text-slate-500 font-mono">{showPhoneNumber(call.phone_number || call.phone)}</div>
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -588,7 +588,7 @@ export const CallHistoryTable = ({
                       <td className="px-2.5 py-2.5 whitespace-nowrap align-middle">
                         <div className="font-bold text-slate-900">{call.farmer_name}</div>
                         <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                          {maskPhoneNumber(call.phone_number || call.phone)}
+                          {showPhoneNumber(call.phone_number || call.phone)}
                         </div>
                       </td>
 

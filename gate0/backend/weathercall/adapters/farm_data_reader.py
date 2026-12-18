@@ -25,10 +25,6 @@ from . import farm_data
 _LANG_LABELS = {"hi": "Hindi", "kn": "Kannada", "te": "Telugu", "en": "English"}
 
 
-def _mask(phone: str) -> str:
-    return ("******" + phone[-4:]) if phone else ""
-
-
 def _safe(exc: Exception) -> str:
     """A reason fit for a log or the dashboard: never the query, the values or a farmer's details."""
     text = str(exc).lower()
@@ -142,7 +138,7 @@ class FarmDataReader:
 
     # -- the dashboard's read-only list -----------------------------------------------------------------------------------
     def summaries(self) -> list[dict]:
-        """One short row per farmer for the dashboard. Phone masked; demo farmers only when include_demo is set."""
+        """One short row per farmer for the dashboard. The whole phone number (the API hides it unless signed in); demo farmers only when include_demo is set."""
         def go():
             postgres = db.is_postgres(self.target)
             conn = db.connect(self.target, check_same_thread=False)
@@ -197,7 +193,7 @@ class FarmDataReader:
                     "is_demo": bool(f["is_demo"]),
                     "consent": bool(f["consent"]),
                     "active": bool(f["active"]),
-                    "phone": _mask(f["phone"] or ""),
+                    "phone": f["phone"] or "",
                     "crop": (cyc.get("crop") or "") if cyc else "",
                     "stage": (cyc.get("stage") or "") if cyc else "",
                     "agronomist": f["agronomist"] or "",

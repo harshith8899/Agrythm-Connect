@@ -8,7 +8,7 @@ fertigation, sprays) with dates.
 Rows are chosen by their highlight (pink by default) or by Sl No. A farmer with two plots is two rows with the same name and
 phone, told apart by survey and hissa number: each plot becomes its own record, and Connect calls the farmer once for all of
 them. Every farmer held has agreed to be called (user, 17 Dec 2026): there is no consent column. Nothing here is ever logged
-or written anywhere but the farmer tables; the phone number leaves this module only as a masked value in the preview.
+or written anywhere but the farmer tables; the phone number leaves this module only in the preview, for the Admin who checks it.
 """
 from __future__ import annotations
 
@@ -23,10 +23,6 @@ HEADERS = {"sl": ("sl no", "sl", "s no", "sno"), "name": ("farmer name", "name")
            "phone": ("phone no", "phone", "mobile", "phone number", "mobile number"), "language": ("language",)}
 STEPS = re.compile(r"(spray|drench|drip|basal|fertig)", re.I)
 SOIL = ("Ph", "EC", "O.C", "N", "P", "K", "S", "Zn", "B", "Fe", "Mn", "Cu")
-
-
-def mask(phone: str) -> str:
-    return ("******" + phone[-4:]) if phone else ""
 
 
 def _txt(v) -> str:
@@ -184,8 +180,8 @@ def read_workbook(data: bytes, rows: list[int] | None = None, today: date | None
 
 
 def preview_rows(plots: list[dict]) -> list[dict]:
-    """What the page shows before importing: no full phone number."""
+    """What the page shows before importing, with the whole phone number so a wrong one is seen (user, 18 Dec 2026)."""
     return [{"sl_no": p["sl_no"], "name": p["name"], "village": p["village"], "plot": p["plot"], "language": p["language"],
-             "phone": mask(p["phone"]), "crop": p["crop"] or "Watermelon", "variety": p["variety"], "planted": p["planted"],
+             "phone": p["phone"], "crop": p["crop"] or "Watermelon", "variety": p["variety"], "planted": p["planted"],
              "acres": p["acres"], "steps": len(p["steps"]), "soil": bool(p["soil"]), "problems": p["problems"],
              "plots_of_farmer": p["plots_of_farmer"]} for p in plots]

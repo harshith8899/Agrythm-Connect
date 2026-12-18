@@ -8,43 +8,16 @@ export * from './transcriptTranslation';
 export * from './indiaLocationData';
 
 /**
- * Masks a phone number for user privacy in UI presentation (e.g. +91 98XXX XX001).
- * Preserves the exact, correct phone number in the underlying database and telemetry.
- * 
- * @param {string|number} phone 
- * @returns {string} Masked phone number (e.g. "+91 98XXX XX001")
+ * A phone number as people read it: "+91 98450 12001". The whole number is shown, so the team can check it (user,
+ * 18 Dec 2026); the API sends it only to someone signed in, and "******2001" to anyone else.
+ * @param {string|number} phone
+ * @returns {string}
  */
-export const maskPhoneNumber = (phone) => {
-  if (!phone) return 'N/A';
-  const str = String(phone).trim();
+export const showPhoneNumber = (phone) => {
+  const str = String(phone || '').trim();
   if (!str) return 'N/A';
-
-  // Extract all digit characters
-  const digits = str.replace(/\D/g, '');
-  if (digits.length < 7) return str;
-
-  // 12-digit Indian number starting with 91 (e.g. 919845012001, +91 98450 12001)
-  if (digits.length === 12 && digits.startsWith('91')) {
-    const main = digits.slice(2);
-    return `+91 ${main.slice(0, 2)}XXX XX${main.slice(-3)}`;
-  }
-
-  // 11-digit number with leading 0 (e.g. 09845012001)
-  if (digits.length === 11 && digits.startsWith('0')) {
-    const main = digits.slice(1);
-    return `+91 ${main.slice(0, 2)}XXX XX${main.slice(-3)}`;
-  }
-
-  // Standard 10-digit mobile number (e.g. 9845012001 or formatted with spaces/dashes)
-  if (digits.length === 10) {
-    return `+91 ${digits.slice(0, 2)}XXX XX${digits.slice(-3)}`;
-  }
-
-  // Any other international or non-standard format
-  const hasPlus = str.startsWith('+');
-  const start = digits.slice(0, 2);
-  const end = digits.slice(-3);
-  return `${hasPlus ? '+' : ''}${start}XXX XX${end}`;
+  const ten = str.replace(/\D/g, '').replace(/^(?:91|0)(?=\d{10}$)/, '');
+  return !str.includes('*') && ten.length === 10 ? `+91 ${ten.slice(0, 5)} ${ten.slice(5)}` : str;
 };
 
 /**

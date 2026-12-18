@@ -134,10 +134,6 @@ def sign(secret: str, body: bytes) -> str:
     return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
 
 
-def mask_phone(phone: str) -> str:
-    return ("******" + phone[-4:]) if phone else ""
-
-
 def clean_phone(value: str) -> str:
     digits = re.sub(r"\D", "", value or "")
     if len(digits) == 12 and digits.startswith("91"):
@@ -443,6 +439,21 @@ class MockTrustAI:
             raise ValueError("phone number must be an Indian mobile (10 digits starting with 6, 7, 8 or 9)")
         return digits
 
+    def _used_ids(self) -> set:
+        """Every farmer id ever used here, also by a removed farmer: the calls and cases Agrythm Connect keeps must never
+        show up under somebody new (field test, 18 Dec 2026: cases of 7 and 13 Dec under farmers added that morning)."""
+        used = set(self.farmers)
+        for table in ("visits", "mock_trust_ai_events", "visit_calls", "call_cases"):
+            if db.table_columns(self._db(), table):
+                used |= {r["farmer_id"] for r in self._rows(f"SELECT DISTINCT farmer_id FROM {table}")}
+        return used
+
+    def _own_cases(self, fid: str, cases: list) -> list:
+        """Agrythm Connect's cases of this farmer, without those from before they were added: the id was somebody else's."""
+        row = self._one("SELECT created_at FROM farmers WHERE farmer_id=?", (fid,)) or {}
+        added = str(row.get("created_at") or "")[:10]
+        return [c for c in cases if not added or str(c.get("created_at") or c.get("call_date") or added)[:10] >= added]
+
     def add_farmer(self, name: str, village: str, district: str = "", phone: str = "", language: str = "kn",
                    consent: bool = True, fpo_available: bool = True, fpo_operator: str = "") -> dict:
         """A farmer typed in the form. Their farm, crop and advisory start as a copy of the first demo farmer's; the advisory
@@ -456,8 +467,7 @@ class MockTrustAI:
             raise ValueError("language must be one of kn, hi, te, en")
         digits = self._mobile(phone)
         with self.lock:                     # never reuse an id: a removed farmer's history must not carry over
-            used = set(self.farmers) | {r["farmer_id"] for r in self._rows("SELECT DISTINCT farmer_id FROM visits")} \
-                | {r["farmer_id"] for r in self._rows("SELECT DISTINCT farmer_id FROM mock_trust_ai_events")}
+            used = self._used_ids()
             n = len(self.demo) + 1
             while f"TA-F{n:03d}" in used:
                 n += 1
@@ -479,8 +489,7 @@ class MockTrustAI:
         added = updated = 0
         ids = []
         with self.lock:
-            used = set(self.farmers) | {r["farmer_id"] for r in self._rows("SELECT DISTINCT farmer_id FROM visits")} \
-                | {r["farmer_id"] for r in self._rows("SELECT DISTINCT farmer_id FROM mock_trust_ai_events")}
+            used = self._used_ids()
             for p in plots:
                 key = f"xl:{p['phone'] or p['name'].lower()}:{p['plot'] or p['sl_no']}"
                 old = self._one("SELECT farmer_id FROM farmers WHERE source_id=?", (key,))
@@ -571,7 +580,7 @@ class MockTrustAI:
             raise ValueError("demo farmers are only simulated and never get a phone: add a real farmer instead")
         digits = self._mobile(phone)
         self._upsert("farmers", {"farmer_id": fid, "phone": digits})
-        return {"farmer_id": fid, "phone_masked": mask_phone(digits)}
+        return {"farmer_id": fid, "phone": digits}
 
     def _geocode(self, village: str, district: str) -> tuple[float, float] | None:
         q = urllib.parse.urlencode({"name": village, "count": 10, "language": "en", "format": "json", "countryCode": "IN"})
@@ -753,7 +762,7 @@ class MockTrustAI:
             fields.append({"path": path, "label": label, "kind": kind, "value": "" if v is None else v})
         phone = self._phone_for_call(rec)
         rec.pop("_phone")
-        return {**rec, "phone_masked": mask_phone(phone), "days_after_planting": self._days_after_planting(rec),
+        return {**rec, "phone": phone, "days_after_planting": self._days_after_planting(rec),
                 "edit_fields": fields, "visits": self._visits(fid)[::-1],
                 "call_scenario": (self.demo.get(fid) or {}).get("call_scenario", "") if rec["is_demo"] else "",
                 "events": self._logged("mock_trust_ai_events", fid)[::-1],
@@ -1150,7 +1159,7 @@ class MockTrustAI:
         except ConnectApiError as exc:
             return {"available": False, "error": exc.message, "default_owner": default_agro, "cases": [], "owners": []}
         detailed: list[dict] = []
-        for c in (summary_list if isinstance(summary_list, list) else []):
+        for c in self._own_cases(fid, summary_list if isinstance(summary_list, list) else []):
             cid = str(c.get("case_id") or "")
             if not cid:
                 continue
@@ -1327,6 +1336,7 @@ class MockTrustAI:
                     cfid = str(c.get("farmer_id") or "")
                     if cfid in cases_by_farmer and isinstance(cases_by_farmer[cfid], list):
                         cases_by_farmer[cfid].append(c)
+                cases_by_farmer = {i: self._own_cases(i, cs or []) for i, cs in cases_by_farmer.items()}
             except ConnectApiError:
                 cases_by_farmer = {f["farmer_id"]: None for f in farmers}
         return {"farmers": farmers, "bills": bills, "cases_by_farmer": cases_by_farmer}

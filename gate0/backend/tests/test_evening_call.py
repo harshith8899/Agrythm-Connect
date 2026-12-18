@@ -318,3 +318,37 @@ def test_a_farmer_who_hangs_up_at_once_is_not_called_not_reached(tmp_path):
     row = {r["event_id"]: r for r in v.calls()}["EV-A10"]
     assert row["status"] == "retrying" and "picked up, but the call ended" in row["next_action"]
     assert "Not reached" not in row["next_action"]
+
+
+def test_a_good_call_with_plain_advice_is_not_sent_for_follow_up(tmp_path):
+    """Every good evening call came back as 'no approved prescription on record' (field test, 18 Dec 2026)."""
+    v, dial, clock = setup(tmp_path)
+    said = [{"speaker": "Agent", "text": "Water is standing. Use Mancozeb, 2.5 g in 1 litre of water, this evening."},
+            {"speaker": "Farmer", "text": "Yes, understood."}]
+    dial.outputs = lambda a: {"call_summary": "ok", "acknowledged": "yes", "understood": "yes", "farmer_issue": "", "callback_time": "",
+                              "transcript": said}
+    asked = []
+    v._record_ack91_escalation = lambda **kw: asked.append(kw["reason"])
+    send(v, "EV-A10", "prescription_approved", "TA-F010", "C10")
+    clock.at = SEVEN
+    v.run_due_retries(SEVEN)
+    assert asked == []
+
+
+def test_an_amount_that_was_not_approved_still_goes_to_the_agronomist():
+    from weathercall.visits import _amount_not_approved as wrong
+    ok = "Advice: Use Mancozeb 75% WP, 2.5 g per litre of water. Do not water for 2 days."
+    say = lambda t: [{"speaker": "Agent", "text": t}]
+    assert wrong(say("Use 5 g of Mancozeb per litre."), ok) == "5 g"
+    assert wrong(say("Use 2.5 g per litre, and do not water for 2 days."), ok) == ""
+    assert wrong([{"speaker": "Farmer", "text": "I used 10 g"}], ok) == ""              # only what the agent said
+
+
+def test_the_agent_is_not_told_calls_made_to_an_earlier_farmer_with_the_same_id(tmp_path):
+    v, _, _ = setup(tmp_path)
+    for eid, name in (("OLD", "Somebody Else"), ("MINE", "Ravi Kumar Patil")):
+        v.db.execute("INSERT INTO visit_calls(event_id, received_at, updated_at, event_type, farmer_id, farmer_name, status, outcome) "
+                     "VALUES(?,?,?,?,?,?,?,?)", (eid, "2026-12-13T10:00:00+05:30", "2026-12-13T10:00:00+05:30", "visit_completed",
+                                                 "TA-F010", name, "completed", "Completed"))
+    v.db.commit()
+    assert len(v._recent_calls("TA-F010", "X", "ravi kumar patil")) == 1

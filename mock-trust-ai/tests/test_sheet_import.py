@@ -66,7 +66,7 @@ def test_rows_by_sl_no_and_the_preview_masks_the_phone():
     plots = read_workbook(workbook(), rows=[4, 1], today=date(2026, 12, 17))
     assert [p["sl_no"] for p in plots] == [1, 4]
     shown = preview_rows(plots)
-    assert shown[0]["phone"] == "******0001" and "9876500001" not in str(shown)
+    assert shown[0]["phone"] == "9876500001"                       # whole, so a wrong number is seen before importing
     assert shown[1]["phone"] == "" and any("mobile" in x for x in shown[1]["problems"])
     assert any("language" in x for x in shown[1]["problems"])             # no language: Kannada, and it says so
 

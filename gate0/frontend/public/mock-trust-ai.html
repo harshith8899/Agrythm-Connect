@@ -550,7 +550,10 @@ function restoreDraft(d) {
 }
 // typing or speaking: do not redraw the farmer now
 const busyHere = () => (document.activeElement && $('#detail').contains(document.activeElement)
-  && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) || Boolean(document.querySelector('.iconbtn.listening'));
+  && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) || Boolean(document.querySelector('.iconbtn.listening'))
+  || Boolean(openEdit());
+// Edit farmer is open: what is typed in it, so the page never closes or empties it when it draws itself again (18 Dec 2026)
+const openEdit = () => { const p = $('#editpanel'); return p && !p.hidden ? Object.fromEntries([...p.querySelectorAll('[data-path]')].map((el) => [el.dataset.path, el.value])) : null; };
 
 // ---- the four steps of a crop cycle: where this farmer is (redesign, 17 Dec 2026) ----
 const DOT_TEXT = { ok: 'Call done', cb: 'Callback scheduled', bad: 'Not answered' };
@@ -640,7 +643,7 @@ function farmerView(f, obsInitial) {
           <div class="two" style="margin-bottom:12px">
             <label class="lb">Agronomist<input id="agro" value="${esc(f.team.agronomist)}" placeholder="Agronomist"></label>
             ${f.is_demo ? ''
-              : `<label class="lb">Mobile number<span class="row" style="flex-wrap:nowrap"><input id="phone" inputmode="tel" placeholder="${esc(f.phone_masked || '10 digits')}" style="flex:1;min-width:0"><button type="button" class="ghost" id="savephone">Save</button></span><span id="phonemask" class="msg"></span></label>`}
+              : `<label class="lb">Mobile number<span class="row" style="flex-wrap:nowrap"><input id="phone" inputmode="tel" value="${esc(f.phone || '')}" placeholder="10 digits" style="flex:1;min-width:0"><button type="button" class="ghost" id="savephone">Save</button></span><span id="phonemask" class="msg"></span></label>`}
           </div>
           <div class="composer" id="obsComposer"><textarea id="obs" aria-label="Observations" placeholder="Observations: say or type what you saw">${esc(obsInitial)}</textarea></div>
           <div id="visitNotesSlot"></div>
@@ -697,6 +700,7 @@ async function show(id, opts = {}) {
   const obsInitial = f.draft_observation ? f.draft_observation
     : ((f.visits && f.visits[0] && f.visits[0].observations) || (f.scenario ? f.scenario.observation : '') || '');
   const role = roleNow();
+  const typed = changed ? null : openEdit();
   $('#detail').innerHTML = role === 'fpo' ? fpoView(f) : farmerView(f, obsInitial);
   if (role === 'fpo') {
     document.querySelectorAll('.fcard[data-fid]').forEach((el) => el.onclick = () => openFarmer(el.dataset.fid, isPhone() ? 'bills' : undefined));
@@ -707,6 +711,10 @@ async function show(id, opts = {}) {
     $('#edittoggle').onclick = () => { $('#editpanel').hidden = !$('#editpanel').hidden; };
     $('#closeedit').onclick = () => { $('#editpanel').hidden = true; };
     $('#saveedit').onclick = saveEdit;
+    if (typed) {
+      $('#editpanel').hidden = false;
+      document.querySelectorAll('#editpanel [data-path]').forEach((el) => { if (el.dataset.path in typed) el.value = typed[el.dataset.path]; });
+    }
     $('#addstep').onclick = () => { $('#steps').insertAdjacentHTML('beforeend', stepRow({})); keepDraft(); };
     $('#steps').onclick = (e) => { const d = e.target.closest('.delstep'); if (d && document.querySelectorAll('#steps .step').length > 1) { d.closest('.step').remove(); keepDraft(); } };
     $('#saverx').onclick = saveAdvisory;
@@ -893,8 +901,7 @@ async function savePhone() {
   try {
     const r = await api(`/api/farmers/${encodeURIComponent(current)}/phone`, { phone: $('#phone').value });
     $('#phonemask').textContent = 'Saved.';
-    $('#phone').placeholder = r.phone_masked || '10 digits';
-    $('#phone').value = '';
+    $('#phone').value = r.phone || '';
     loadList();
   } catch (e) { $('#phonemask').textContent = e.message; }
 }
@@ -923,6 +930,7 @@ async function saveEdit() {
     await api(`/api/farmers/${encodeURIComponent(current)}/edit`, { values });
     if (window.Panels) await window.Panels.loadRolesMeta(true);
     toast('Saved.');
+    $('#editpanel').hidden = true;                    // saved: draw the new values, not the form again
     refresh();
   }
   catch (e) { $('#editmsg').textContent = e.message; }

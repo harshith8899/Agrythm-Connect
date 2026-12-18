@@ -23,7 +23,7 @@
                                              per-minute rate {"sarvam_rate": 3.5}, or the Credits Left from Sarvam's Billing page {"sarvam_balance": 500}
                                              (Sarvam has no API for the balance, so it is that figure minus the spend since)
 
-Phone numbers are masked in every response and never logged. CORS allows only the origins in GATE0_CORS_ORIGINS
+Phone numbers are shown only to someone signed in (user, 18 Dec 2026), masked for anyone else and never logged. CORS allows only the origins in GATE0_CORS_ORIGINS
 (default: the local dashboard); set it to the hosted dashboard's address in production. There is no login yet.
 """
 from __future__ import annotations
@@ -45,7 +45,7 @@ from pathlib import Path
 from .cli import ENV_FILE, load_env_file
 from .db import is_postgres
 from .preonboarding import File, PreOnboarding
-from .service import SIM_PHONE, DashboardService
+from .service import SIM_PHONE, DashboardService, hide_phones
 from .state_machine import ConcurrencyConflictError, InvalidTransitionError, UnauthorizedTransitionError
 from .system import SystemChecks
 from .adapters.farm_data_reader import FarmDataReader
@@ -458,7 +458,15 @@ def make_handler(
             except Exception:
                 code = 500                               # Meta sends it again later
             return self._send(code, {"ok": code == 200})
-        def _send(self, code: int, body) -> None:
+        def _signed_in(self) -> bool:
+            """A person signed in on the dashboard. The API token alone is not one: the Cloudflare Worker adds it to every
+            request, also a stranger's, so it never shows phone numbers."""
+            auth = self.headers.get("Authorization", "").strip()
+            return bool(auth.lower().startswith("bearer ") and verify_session_claims(auth[7:]))
+
+        def _send(self, code: int, body, phones: bool = False) -> None:
+            if not phones and not self._signed_in():
+                body = hide_phones(body)
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -507,7 +515,8 @@ def make_handler(
             hdrs = dict(self.headers)
             if not post:
                 code, answer = route_get(mock, sub, auth, hdrs, query)
-                return self._send_file(answer) if isinstance(answer, File) else self._send(code, answer)
+                return self._send_file(answer) if isinstance(answer, File) else \
+                    self._send(code, answer, phones=sub.startswith("/api/v1/"))      # Connect's own read: it dials
             try:                                         # a report photo (base64) or FPO bill is bigger than anything else sent here
                 is_big = sub.startswith(("/api/pre-onboarding", "/api/import")) or sub.endswith("/bills")
                 body = json.loads(self._body(MAX_UPLOAD if is_big else MAX_BODY) or "{}")

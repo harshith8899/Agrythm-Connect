@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Search, MapPin, Phone, PhoneCall, Upload, Users, Plus, Pencil, Trash2, X, Phone as PhoneIcon, Loader2, ChevronDown, Check, UserCheck } from 'lucide-react';
-import { isCallToday, didFarmerPickUpAndTalk, getCallTimestamp, maskPhoneNumber, normalizeLanguage, importFarmersCsv, addFarmer, updateFarmer, deleteFarmer, batchDeleteFarmers, callFarmer, getCallOptions, callTrustAI, confirmDialog, INDIAN_STATES, getDistrictsForState, ALL_INDIAN_DISTRICTS, getStateForDistrict, getHeadPincodeForDistrict, fetchPincodeForLocation } from '../utils';
+import { isCallToday, didFarmerPickUpAndTalk, getCallTimestamp, showPhoneNumber, normalizeLanguage, importFarmersCsv, addFarmer, updateFarmer, deleteFarmer, batchDeleteFarmers, callFarmer, getCallOptions, callTrustAI, confirmDialog, INDIAN_STATES, getDistrictsForState, ALL_INDIAN_DISTRICTS, getStateForDistrict, getHeadPincodeForDistrict, fetchPincodeForLocation } from '../utils';
 
 // Upload a farmers CSV; the backend saves it (same Farmer ID updates the farmer) and the list reloads.
 const ImportCsvButton = ({ onImported }) => {
@@ -858,7 +858,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
     const phone = f.phone_number || f.phone || '';
     return plain([
       f.farmer_name, f.farmer_id, f.village, f.district, f.state, f.primary_language, f.preferred_language,
-      normalizeLanguage(f.primary_language || f.preferred_language), phone, maskPhoneNumber(phone),
+      normalizeLanguage(f.primary_language || f.preferred_language), phone, showPhoneNumber(phone),
       f.active === 'No' ? 'inactive' : 'active', f.call_consent === 'No' ? 'no consent' : 'consent',
       f.talkedToday ? 'talked today' : '',
     ].join(' '));
@@ -1051,7 +1051,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
             No Farmer Profiles in Database Yet
           </h3>
           <p className="text-xs text-slate-500 max-w-md mx-auto mt-1 leading-relaxed">
-            Import a CSV with Farmer ID, Farmer Name, Mobile Number, Village, District, State, Preferred Calling Language and Call Consent. Phone numbers are stored on the server and shown masked.
+            Import a CSV with Farmer ID, Farmer Name, Mobile Number, Village, District, State, Preferred Calling Language and Call Consent. Phone numbers are stored on the server and shown only to people who are signed in.
           </p>
         </div>
         <div className="pt-2 flex items-center justify-center gap-3">
@@ -1366,7 +1366,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
             <div className="space-y-1.5 text-xs text-slate-600">
               <div className="flex items-center gap-2">
                 <Phone className="w-3.5 h-3.5 text-slate-400" />
-                <span className="font-mono text-slate-800">{maskPhoneNumber(farmer.phone_number || farmer.phone)}</span>
+                <span className="font-mono text-slate-800">{showPhoneNumber(farmer.phone_number || farmer.phone)}</span>
               </div>
               <div className="flex items-center gap-2">
                 <MapPin className="w-3.5 h-3.5 text-slate-400" />

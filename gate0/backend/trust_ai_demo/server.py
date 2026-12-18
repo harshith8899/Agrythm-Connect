@@ -2,7 +2,7 @@
 
   GET  /                                   the dashboard (gate0/frontend/public/mock-trust-ai.html)
   GET  /api/farmers                        demo farmers, short
-  GET  /api/farmers/{id}                   one farmer: all records, visits, events, Connect outcomes (phone masked)
+  GET  /api/farmers/{id}                   one farmer: all records, visits, events, Connect outcomes, the whole phone number
   GET  /api/farmers/{id}/weather           today + 2 days at the farm (Open-Meteo)
   GET  /api/info                           what happens on a visit (real or simulated call), for the dashboard header
   POST /api/farmers                        {"name", "village", "district", "phone", "language", "consent"}  adds a farmer

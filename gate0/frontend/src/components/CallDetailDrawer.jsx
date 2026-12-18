@@ -22,7 +22,7 @@ import CallPacketPanel from './CallPacketPanel';
 import CancelQueuedCall from './CancelQueuedCall';
 
 import {
-  maskPhoneNumber,
+  showPhoneNumber,
   getCallTranslation,
   getCallRecording,
   hasIndicScript,
@@ -971,7 +971,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
                   <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5">
                     <span className="flex items-center gap-1">
                       <Phone className="w-3 h-3 text-slate-400" />
-                      <span className="font-mono">{maskPhoneNumber(call?.phone_number || call?.phone)}</span>
+                      <span className="font-mono">{showPhoneNumber(call?.phone_number || call?.phone)}</span>
                     </span>
                     <span>•</span>
                     <span className="flex items-center gap-1">

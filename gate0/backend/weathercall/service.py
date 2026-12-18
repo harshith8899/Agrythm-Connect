@@ -160,6 +160,25 @@ def mask_phone(phone: str) -> str:
     return "******" + (phone or "")[-4:]
 
 
+def show_phone(phone: str) -> str:
+    """The whole number, for the dashboard: the team checks it there (user, 18 Dec 2026). The API hides it again for a
+    request that is not from someone signed in (hide_phones)."""
+    return str(phone or "")
+
+
+_PHONE_KEYS = ("phone_number", "phone", "phone_masked")
+
+
+def hide_phones(body):
+    """The same answer with every phone number masked, for a request without a signed-in person behind it."""
+    if isinstance(body, dict):
+        return {k: (mask_phone(v) if k in _PHONE_KEYS and isinstance(v, str) and len(re.sub(r"\D", "", v)) >= 10
+                    else hide_phones(v)) for k, v in body.items()}
+    if isinstance(body, (list, tuple)):
+        return [hide_phones(v) for v in body]
+    return body
+
+
 _EMAIL = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
 
 
@@ -503,7 +522,7 @@ class DashboardService:
 
     @staticmethod
     def _farmer_dict(r) -> dict:
-        return {"farmer_id": r[0], "farmer_name": r[1], "phone_number": mask_phone(r[2]),
+        return {"farmer_id": r[0], "farmer_name": r[1], "phone_number": show_phone(r[2]),
                 "preferred_language": _LANG_LABELS[Language(r[3])], "village": r[4], "district": r[5], "state": r[6],
                 "located": bool(r[7] or r[8]), "call_consent": "Yes" if r[9] else "No", "active": "Yes" if r[10] else "No",
                 "email": mask_email(r[11] or "")}
@@ -762,7 +781,7 @@ class DashboardService:
         test = kind == "test"
         return {
             "call_id": f"TEST-LIVE-{fid}" if test else f"{fid}-{day}", "is_test": test, "live": True, "farmer_id": fid,
-            "farmer_name": name or f"Farmer {fid}", "phone_number": mask_phone(phone or ""),
+            "farmer_name": name or f"Farmer {fid}", "phone_number": show_phone(phone or ""),
             "location": ", ".join(x for x in (village, district) if x), "village": village or "", "district": district or "",
             "call_date": day, "created_at": since, "language": _LANG_LABELS[Language(lang)] if lang else "",
             "weather_temp": None, "weather_windspeed": None, "weather_rainfall": None, "weather_humidity": None,
@@ -1714,7 +1733,7 @@ class DashboardService:
             w = json.loads(weather) if weather else {}
             out.append({
                 "call_id": f"TEST{tid}-{fid}", "is_test": True, "farmer_id": fid, "farmer_name": name or f"Farmer {fid}",
-                "phone_number": mask_phone(phone or ""), "location": ", ".join(x for x in (village, district) if x),
+                "phone_number": show_phone(phone or ""), "location": ", ".join(x for x in (village, district) if x),
                 "village": village or "", "district": district or "", "call_date": at[:10], "created_at": at,
                 "language": _LANG_LABELS[Language(lang)] if lang else "",
                 "weather_temp": f"{w['temp_min']}-{w['temp_max']}" if w else None,
@@ -3241,7 +3260,7 @@ class DashboardService:
             cb_due = datetime.fromisoformat(cb[0]) if cb else None
             out.append({
                 "call_id": f"{fid}-{day}", "farmer_id": fid, "farmer_name": name or f"Farmer {fid}",
-                "phone_number": mask_phone(phone or ""), "location": ", ".join(x for x in (village, district) if x),
+                "phone_number": show_phone(phone or ""), "location": ", ".join(x for x in (village, district) if x),
                 "village": village or "", "district": district or "", "call_date": day, "created_at": updated,
                 "language": _LANG_LABELS[Language(lang)] if lang else "",
                 "weather_temp": f"{w['temp_min']}-{w['temp_max']}" if w else None,
