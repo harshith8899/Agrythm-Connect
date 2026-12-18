@@ -1,6 +1,6 @@
 # Delete farmers and call logs, and simpler call details
 
-**Sprint 2 · 18 Dec 2026 · Harshith · Status: built and tested on the branch `feat/weather-call-details-simpler`, not merged yet**
+**Sprint 2 · 18 Dec 2026 · Harshith · Status: merged into `main` on 18 Dec 2026**
 
 ## Delete farmers (Mock Trust AI)
 - Admin, Overview: tick one or more farmers (or all) and press **Delete farmers**. It asks first.
