@@ -109,6 +109,7 @@ def test_handshake_and_tool_list():
     f = M.Field(opener=lambda *a, **k: None)
     init = M.handle(f, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
     assert init["result"]["capabilities"] == {"tools": {}}
+    assert init["result"]["serverInfo"]["title"] == "Agrythm connect MCP"
     assert M.handle(f, {"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     names = [t["name"] for t in M.handle(f, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})["result"]["tools"]]
     assert names[:8] == ["list_farmers", "get_farmer", "list_calls", "get_call", "get_recording", "list_escalations",

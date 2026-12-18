@@ -60,7 +60,7 @@ class Auth:
     @staticmethod
     def resource(base: str) -> dict:
         return {"resource": f"{base}/mcp", "authorization_servers": [base], "bearer_methods_supported": ["header"],
-                "scopes_supported": [SCOPE], "resource_name": "Agrythm field notes"}
+                "scopes_supported": [SCOPE], "resource_name": "Agrythm connect MCP"}
 
     @staticmethod
     def metadata(base: str) -> dict:
@@ -112,14 +112,14 @@ class Auth:
         where = "an app on this computer" if host in LOCAL else host
         hidden = "".join(f'<input type="hidden" name="{k}" value="{html.escape(v, quote=True)}">' for k, v in req.items())
         return f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sign in to Agrythm field notes</title><style>
+<title>Sign in to Agrythm connect MCP</title><style>
 body{{font:16px/1.5 system-ui,sans-serif;background:#eef3ee;color:#16241b;display:grid;place-items:center;min-height:100vh;margin:0;padding:16px;box-sizing:border-box}}
 form{{background:#fff;border:1px solid #cfdcd1;border-radius:12px;padding:28px;width:100%;max-width:380px;box-sizing:border-box}}
 h1{{font-size:20px;margin:0 0 8px}}p{{margin:0 0 16px}}label{{display:block;font-weight:600;margin-bottom:14px}}
 input{{display:block;width:100%;box-sizing:border-box;font:inherit;padding:10px;margin-top:4px;border:1px solid #9db3a2;border-radius:8px}}
 button{{width:100%;font:inherit;font-weight:600;padding:11px;border:0;border-radius:8px;background:#1f6b3b;color:#fff;cursor:pointer}}
 .err{{color:#a32020;font-weight:600}}small{{display:block;margin-top:14px;color:#4b5d50}}</style></head><body>
-<form method="post" action="/authorize" autocomplete="on"><h1>Agrythm field notes</h1>
+<form method="post" action="/authorize" autocomplete="on"><h1>Agrythm connect MCP</h1>
 <p>Sign in with your Agrythm Connect login to let <b>{html.escape(where)}</b> read and change farmers, visits, advisories, calls and settings for you.</p>
 {f'<p class="err" role="alert">{html.escape(error)}</p>' if error else ''}{hidden}
 <label>Username<input name="username" autocomplete="username" required autofocus></label>

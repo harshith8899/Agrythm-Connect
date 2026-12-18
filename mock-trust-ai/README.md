@@ -110,7 +110,7 @@ Notes & external dependencies:
 - **OCR fallback:** If neither `GEMINI_API_KEY` nor local `tesseract` is available, or if a bill is handwritten/unreadable/missing fields/mismatched, the bill routes cleanly to `Needs Agronomist Review`, notifies the assigned agronomist to rewrite and trigger the call, and places no farmer call until approved.
 - **6h WhatsApp Reminders:** A background check queues at most one stable reminder (`WhatsApp reminder queued · awaiting sender setup`) 6 hours after entering `Needs Agronomist Review`, and skips or cancels it on approval. Live delivery waits for external WhatsApp sender configuration.
 
-## Hosted Agrythm Field connector
+## Hosted Agrythm connect MCP
 
 Deploy the MCP separately from the dashboard API. Push the server and
 `render-mcp.yaml` together. In Render choose New → Blueprint, select this

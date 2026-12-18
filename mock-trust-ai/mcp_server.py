@@ -1,4 +1,4 @@
-"""Agrythm field notes MCP server (MoM 13 Dec 2026: "MCP workflow for field notes").
+"""Agrythm connect MCP server (MoM 13 Dec 2026: "MCP workflow for field notes").
 
 Lets an assistant (Claude Desktop, Claude Code) read and write the field data of the local demo:
   read:  list_farmers, get_farmer, list_calls, get_call (transcript, in English too), get_recording (saved as a file),
@@ -723,7 +723,7 @@ TOOLS = [
 ]
 
 
-INSTRUCTIONS = ("Agrythm field notes. Never guess a farmer, plot or value. When a tool answers needs_answer, ask the "
+INSTRUCTIONS = ("Agrythm connect MCP. Never guess a farmer, plot or value. When a tool answers needs_answer, ask the "
                 "person exactly that question (show the options) and call again with their answer. When it answers "
                 "needs_confirmation, read it back and call again with confirmed=true only after a clear yes. "
                 "Say plainly when a call is REAL (it rings a farmer and costs credits).")
@@ -736,7 +736,7 @@ def handle(field: Field, msg: dict) -> dict | None:
         return None                                   # notifications/initialized and the like
     if method == "initialize":
         result = {"protocolVersion": params.get("protocolVersion") or PROTOCOL, "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "agrythm-field", "version": "0.1.0"},
+                  "serverInfo": {"name": "agrythm-field", "title": "Agrythm connect MCP", "version": "0.1.0"},
                   "instructions": INSTRUCTIONS}
     elif method == "ping":
         result = {}
@@ -911,7 +911,7 @@ def serve_http(port: int, secret: str, *, cloud=False) -> None:
         connect = os.environ.get("CONNECT_API_URL", "http://127.0.0.1:8000").rstrip("/")
         host = "127.0.0.1"
     auth = Auth(secret, connect_login(connect))
-    print(f"agrythm-field MCP listening on {host}:{port}/mcp", file=sys.stderr)
+    print(f"Agrythm connect MCP listening on {host}:{port}/mcp", file=sys.stderr)
     ThreadingHTTPServer((host, port), web_handler(auth, public)).serve_forever()
 
 
