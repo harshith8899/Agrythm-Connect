@@ -1,9 +1,12 @@
 """Agrythm field notes MCP server (MoM 13 Dec 2026: "MCP workflow for field notes").
 
 Lets an assistant (Claude Desktop, Claude Code) read and write the field data of the local demo:
-  read:  list_farmers, get_farmer, list_calls
+  read:  list_farmers, get_farmer, list_calls, get_call (transcript, in English too), get_recording (saved as a file),
+         list_escalations, list_messages, list_alerts, get_settings, get_status, list_fpo_orders
   write: record_visit (visit done + observations), save_advisory (product or custom), approve_advisory,
-         add_farmer (a new farmer and plot), edit_farmer (change a farmer's or plot's details, or the phone)
+         add_farmer (a new farmer and plot), edit_farmer (change a farmer's or plot's details, or the phone),
+         change_settings, set_calls_real, call_now, cancel_calls, stop_calls, update_escalation, mark_products_ready,
+         remove_farmer, import_farmers
 A recorded visit or an approved advisory starts Agrythm Connect's calls exactly as the Mock Trust AI page does.
 
 It talks over HTTP to the running demo (mock-trust-ai/run_demo.py): Mock Trust AI on MOCK_TRUST_AI_URL (default
@@ -31,7 +34,11 @@ PHONE = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?([6-9]\d{3})[\s-]?(\d{2})[\s-]?(\d{4
 
 
 def load_env() -> None:
-    p = ROOT / "gate0" / ".env"
+    for p in (ROOT / "gate0" / ".env", ROOT / "mock-trust-ai" / ".env"):   # the second holds the demo's sign-in
+        _load(p)
+
+
+def _load(p: Path) -> None:
     if p.is_file():
         for line in p.read_text(encoding="utf-8").splitlines():
             line = line.strip()
@@ -84,6 +91,10 @@ class Field:
         self.token = os.environ.get("GATE0_API_TOKEN", "")
         self.actor = os.environ.get("FIELD_MCP_ACTOR", "Field assistant")
         self.open = opener
+        self.user = os.environ.get("CONNECT_USER") or os.environ.get("DEMO_ADMIN_USER") or ""
+        self.password = os.environ.get("CONNECT_PASSWORD") or os.environ.get("DEMO_ADMIN_PASSWORD") or ""
+        self.session = ""                     # Agrythm Connect sign-in, made on first use and again when it runs out
+        self.recordings = Path(os.environ.get("FIELD_MCP_RECORDINGS") or ROOT / "mock-trust-ai" / "data" / "recordings")
 
     def _m(self, method, path, body=None, role="admin"):
         return http(method, self.mock + path, body, {"X-Mock-Role": role, "X-Mock-Actor": self.actor}, self.open)
@@ -100,17 +111,114 @@ class Field:
     def get_farmer(self, farmer_id: str) -> dict:
         return self._m("GET", "/api/farmers/" + urllib.parse.quote(farmer_id))
 
-    def list_calls(self, farmer_id: str = "", limit: int = 20, with_transcript: bool = False) -> dict:
-        auth = {"Authorization": f"Bearer {self.token}"} if self.token else {}
-        rows = http("GET", self.connect + "/api/visit-calls", None, auth, self.open)
+    # -- Agrythm Connect: signed in as the dashboard's admin (CONNECT_USER / CONNECT_PASSWORD, or the demo's own
+    # DEMO_ADMIN_USER / DEMO_ADMIN_PASSWORD from mock-trust-ai/.env); GATE0_API_TOKEN alone gives the reads only
+    def _login(self) -> str:
+        if self.user and self.password:
+            self.session = http("POST", self.connect + "/api/auth/login",
+                                {"username": self.user, "password": self.password}, None, self.open).get("token") or ""
+        return self.session or self.token
+
+    def _c(self, method: str, path: str, body=None):
+        """One Agrythm Connect request, signed in; a sign-in that ran out is made again once."""
+        for again in (False, True):
+            tok = self.session or self._login() if not again else self._login()
+            try:
+                return http(method, self.connect + path, body, {"Authorization": f"Bearer {tok}"} if tok else {}, self.open)
+            except ApiError as exc:
+                if again or not str(exc).startswith("401"):
+                    raise
+                self.session = ""
+
+    def list_calls(self, farmer_id: str = "", limit: int = 20, with_transcript: bool = False, call_type: str = "",
+                   date: str = "") -> dict:
+        """Every call on the dashboard, newest first: weather, visit, advisory, after-spray, products-ready."""
+        rows = self._c("GET", "/api/calls")
         rows = rows.get("calls", rows) if isinstance(rows, dict) else rows
-        if farmer_id:
-            rows = [r for r in rows if r.get("farmer_id") == farmer_id]
-        keep = ("event_id", "farmer_id", "farmer_name", "event_type", "status", "outcome", "next_action", "next_try_at",
-                "summary", "understood", "farmer_issue", "callback_time", "occurred_at", "duration_s")
+        rows = [{**r, "call_type": r.get("call_type") or "Weather call"} for r in rows]   # weather rows carry no type
+        ct = _plain(call_type)
+        rows = [r for r in rows if (not farmer_id or r.get("farmer_id") == farmer_id)
+                and (not ct or ct in _plain(r.get("call_type"))) and (not date or str(r.get("call_date")) == date)]
+        keep = ("call_id", "call_type", "farmer_id", "farmer_name", "village", "language", "call_date", "created_at",
+                "status", "outcome", "disposition", "summary", "duration_seconds", "attempts_used", "max_attempts",
+                "next_attempt_at", "callback_requested_text", "note")
         out = [{k: r.get(k) for k in keep + (("transcript",) if with_transcript else ()) if k in r}
                for r in rows[: max(1, min(int(limit or 20), 200))]]
         return {"calls": out, "count": len(out)}
+
+    def get_call(self, call_id: str = "", in_english: bool = False) -> dict:
+        """One call with its transcript (in English when asked: the dashboard's translation)."""
+        if not call_id:
+            return ask("Which call? Give its call_id (list_calls shows them).")
+        q = urllib.parse.quote(call_id, safe="")
+        call = self._c("GET", f"/api/calls/{q}")
+        call.pop("call_packet", None)
+        if in_english:
+            call["transcript_english"] = self._c("GET", f"/api/calls/{q}/translation")
+        return call
+
+    def get_recording(self, call_id: str = "") -> dict:
+        """The call's audio, saved as a .wav file on this computer (a chat cannot play audio). It plays in the
+        dashboard too: Call Logs, open the call."""
+        if not call_id:
+            return ask("Which call's recording? Give its call_id (list_calls shows them).")
+        q = urllib.parse.quote(call_id, safe="")
+        tok = self.session or self._login()
+        req = urllib.request.Request(self.connect + f"/api/calls/{q}/recording",
+                                     headers={"Authorization": f"Bearer {tok}"} if tok else {})
+        try:
+            with self.open(req, timeout=60) as r:
+                kind, data = (r.headers.get("Content-Type") if getattr(r, "headers", None) else "") or "", r.read()
+        except urllib.error.HTTPError as exc:
+            return {"available": False, "reason": f"{exc.code}: the dashboard could not give the recording"}
+        if not kind.startswith("audio/"):
+            info = json.loads(data or b"{}")
+            return {"available": False, "reason": info.get("reason") or info.get("error") or "no recording"}
+        self.recordings.mkdir(parents=True, exist_ok=True)
+        path = self.recordings / (re.sub(r"[^A-Za-z0-9_.-]+", "_", call_id) + ".wav")
+        path.write_bytes(data)
+        return {"available": True, "saved_to": str(path), "size_kb": round(len(data) / 1024),
+                "play": "open the file on this computer, or the call in the dashboard (Call Logs)"}
+
+    def list_escalations(self, farmer_id: str = "", owner: str = "", include_closed: bool = False) -> dict:
+        """Cases waiting for a person (escalated, clarification, awaiting the team), with who owns them."""
+        rows = self._c("GET", "/api/cases" + (f"?farmer_id={urllib.parse.quote(farmer_id)}" if farmer_id else ""))
+        open_states = ("S09", "S10", "S11", "S12")
+        rows = [r for r in rows if (include_closed and r.get("escalation_reason")) or r.get("call_state") in open_states]
+        if owner:
+            rows = [r for r in rows if _plain(owner) in _plain(r.get("assigned_owner"))]
+        keep = ("case_id", "farmer_id", "call_date", "record_kind", "call_state", "call_state_label", "assigned_owner",
+                "assigned_role", "escalation_reason", "resolution_note", "version")
+        return {"escalations": [{k: r.get(k) for k in keep} for r in rows], "count": len(rows)}
+
+    def list_messages(self, farmer_id: str = "") -> dict:
+        """WhatsApp and email messages to farmers: kind, channel, sent or not, and why not."""
+        rows = [r for r in self._c("GET", "/api/messages") if not farmer_id or r.get("farmer_id") == farmer_id]
+        return {"messages": rows, "count": len(rows)}
+
+    def list_alerts(self) -> dict:
+        return {"alerts": self._c("GET", "/api/alerts")}
+
+    def get_settings(self) -> dict:
+        """The dashboard's Settings: every value, what it means, and the latest changes."""
+        page = self._c("GET", "/api/settings")
+        return {"values": page.get("values"), "history": (page.get("history") or [])[:10],
+                "whatsapp_ready": page.get("whatsapp_ready"), "email_ready": page.get("email_ready")}
+
+    def get_status(self) -> dict:
+        """Real or Simulated calls, what is set up, credits left, and Trust AI's link."""
+        out = {"mode": self._m("GET", "/api/demo-mode")}
+        for k, path in (("usage", "/api/usage"), ("trust_ai_link", "/api/visit-calls/status")):
+            try:
+                out[k] = self._c("GET", path)
+            except ApiError as exc:
+                out[k] = {"error": str(exc)}
+        return out
+
+    def list_fpo_orders(self) -> dict:
+        """The FPO's orders: each approved advisory's products and whether they are ready."""
+        rows = self._m("GET", "/api/fpo/orders")
+        return {"orders": rows.get("orders", rows) if isinstance(rows, dict) else rows}
 
     # -- write: never on a guess --------------------------------------------------------------------------------
     # Every write names the farmer and plot and is read back to the person first. Missing or unclear: the tool
@@ -262,6 +370,163 @@ class Field:
             self._m("POST", f"/api/farmers/{fid}/phone", {"phone": phone})
         return {"farmer_id": rec["farmer_id"], "changed": sorted(changes)}
 
+    # -- the dashboard's own actions (user, 18 Dec 2026): each read back first, done only after the person's yes ----
+    def change_settings(self, changes: dict | None = None, confirmed: bool = False) -> dict:
+        """Settings changes, e.g. {"evening_call": "19:00"} or {"call_mode": "production"}."""
+        values = self._c("GET", "/api/settings").get("values") or {}
+        changes = dict(changes or {})
+        if not changes:
+            return ask("Which setting should change, and to what?", sorted(values))
+        unknown = [k for k in changes if k not in values]
+        if unknown:
+            return ask(f"{', '.join(unknown)} is not a setting. Which one did you mean?", sorted(values))
+        if not confirmed:
+            what = "; ".join(f"{k}: {json.dumps(values.get(k))} to {json.dumps(v)}" for k, v in changes.items())
+            return confirm(f"Change the settings: {what}? This applies to every farmer's calls.")
+        after = self._c("POST", "/api/settings", {"changes": changes}).get("values") or {}
+        return {"saved": {k: after.get(k) for k in changes}}
+
+    def set_calls_real(self, real: bool | None = None, confirmed: bool = False) -> dict:
+        """The Real / Simulated switch of the local demo: Real rings the farmers' phones."""
+        now = self._m("GET", "/api/demo-mode")
+        if real is None:
+            return ask(f"Calls are now {'REAL' if now.get('real') else 'Simulated'}. Real or Simulated?",
+                       ["Real", "Simulated"])
+        if bool(now.get("real")) == bool(real):
+            return {"unchanged": True, "mode": now}
+        if not confirmed:
+            return confirm("Switch calls to REAL? Farmers' phones will ring and every call uses Sarvam credits."
+                           if real else "Switch calls to Simulated? No phone will ring.")
+        return {"mode": self._m("POST", "/api/demo-mode", {"real": bool(real)})}
+
+    def call_now(self, farmer: str = "", call_type: str = "", test: bool = False, confirmed: bool = False) -> dict:
+        """Places a call now: weather, visit (acknowledgement) or advisory."""
+        rec, question = self._find(farmer)
+        if question:
+            return question
+        kind = {"weather": "weather", "visit": "visit_acknowledgement", "visit_acknowledgement": "visit_acknowledgement",
+                "advisory": "prescription", "prescription": "prescription"}.get(_plain(call_type))
+        if not kind:
+            return ask(f"Which call for {label(rec)}: weather, visit or advisory?", ["weather", "visit", "advisory"])
+        fid = urllib.parse.quote(rec["farmer_id"])
+        live = self._m("GET", "/api/demo-mode").get("real")
+        if kind != "weather":
+            why = (self._c("GET", f"/api/farmers/{fid}/call-options").get(kind) or {}).get("why")
+            if why:
+                return {"not_placed": why}
+        if not confirmed:
+            return confirm(f"Call {label(rec)} now: the {call_type} call"
+                           + (" (a test call, kept apart from the day's result)" if test and kind == "weather" else "")
+                           + (". This is a REAL call and uses credits." if live else ". Calls are Simulated: no phone rings."))
+        if kind == "weather":
+            return self._c("POST", f"/api/farmers/{fid}/call", {"mode": "test" if test else "retry"})
+        return self._c("POST", f"/api/farmers/{fid}/trust-ai-call", {"call_type": kind})
+
+    def cancel_calls(self, call_id: str = "", all_waiting: bool = False, reason: str = "", confirmed: bool = False) -> dict:
+        """Cancels one waiting call (its call_id) or every waiting call."""
+        if not call_id and not all_waiting:
+            return ask("Cancel which waiting call (its call_id), or all waiting calls?")
+        if not confirmed:
+            return confirm(f"Cancel {'EVERY waiting call' if all_waiting else 'the waiting call ' + call_id}"
+                           + (f" ({reason})" if reason else "") + "? Those farmers will not be called for it.")
+        if all_waiting:
+            return self._c("POST", "/api/queue/cancel-all", {"reason": reason})
+        return self._c("POST", f"/api/calls/{urllib.parse.quote(call_id, safe='')}/cancel", {"reason": reason})
+
+    def stop_calls(self, farmer: str = "", resume: bool = False, reason: str = "", confirmed: bool = False) -> dict:
+        """Stops every call to a farmer (marks them inactive), or starts them again (resume=true)."""
+        rec, question = self._find(farmer)
+        if question:
+            return question
+        if not resume and not reason.strip():
+            return ask(f"Why should calls to {label(rec)} stop?")
+        if not confirmed:
+            return confirm(f"{'Start calls again for' if resume else 'Stop all calls to'} {label(rec)}"
+                           + (f" ({reason.strip()})" if reason.strip() else "") + "?")
+        fid = urllib.parse.quote(rec["farmer_id"])
+        self._m("POST", f"/api/farmers/{fid}/edit", {"values": {"farmers.active": bool(resume)}})
+        if resume:
+            try:
+                self._c("POST", f"/api/farmers/{fid}/resume", {"reason": reason or "resumed by the field assistant"})
+            except ApiError:
+                pass                                        # nothing was held back in Agrythm Connect
+        return {"farmer_id": rec["farmer_id"], "calls": "on" if resume else "stopped"}
+
+    def update_escalation(self, case_id: str = "", action: str = "", owner: str = "", note: str = "",
+                          confirmed: bool = False) -> dict:
+        """An escalation: assign it to someone, mark it resolved, close it, or reopen it."""
+        if not case_id:
+            return ask("Which escalation? Give its case_id (list_escalations shows them).")
+        action = _plain(action)
+        if action not in ("assign", "resolve", "close", "reopen"):
+            return ask("Assign it, resolve it, close it or reopen it?", ["assign", "resolve", "close", "reopen"])
+        if action == "assign" and not owner.strip():
+            owners = self._c("GET", "/api/cases/owners")
+            return ask("Assign it to whom?", [o.get("owner") if isinstance(o, dict) else o for o in owners])
+        if action in ("resolve", "close", "reopen") and not note.strip():
+            return ask({"resolve": "What was done for the farmer?", "close": "How was it checked?",
+                        "reopen": "Why reopen it?"}[action])
+        if not confirmed:
+            return confirm(f"{action.capitalize()} escalation {case_id}" + (f" to {owner}" if owner else "")
+                           + (f": \"{note.strip()}\"" if note.strip() else "") + "?")
+        q = urllib.parse.quote(case_id, safe="")
+        body = {"assign": {"owner": owner.strip(), "reason": note.strip()},
+                "resolve": {"resolution_note": note.strip()},
+                "close": {"verified": True, "verification_note": note.strip()},
+                "reopen": {"reason": note.strip()}}[action]
+        return self._c("POST", f"/api/cases/{q}/{action}", body)
+
+    def mark_products_ready(self, farmer: str = "", bill_amount: str = "", fulfilment: str = "", ready_on: str = "",
+                            confirmed: bool = False) -> dict:
+        """The FPO has the farmer's products: the bill, pickup or delivery. Agrythm Connect then tells the farmer."""
+        rec, question = self._find(farmer)
+        if question:
+            return question
+        orders = [o for o in self.list_fpo_orders()["orders"] if o.get("farmer_id") == rec["farmer_id"]]
+        if not orders:
+            return {"not_done": f"{label(rec)} has no FPO order: the advisory must be approved first"}
+        if not str(bill_amount).strip():
+            return ask(f"What is the bill amount (Rs) for {label(rec)}?")
+        how = _plain(fulfilment)
+        if how not in ("pickup", "delivery"):
+            return ask("Will the farmer pick the products up, or are they delivered?", ["pickup", "delivery"])
+        if not confirmed:
+            return confirm(f"Products ready for {label(rec)}: bill Rs {bill_amount}, {how}"
+                           + (f", ready on {ready_on}" if ready_on else "") + "? Agrythm Connect will tell the farmer.")
+        rx = urllib.parse.quote(orders[0]["prescription_id"])
+        return self._m("POST", f"/api/fpo/orders/{rx}/ready",
+                       {"bill_amount": bill_amount, "fulfilment": how, "ready_on": ready_on})
+
+    def remove_farmer(self, farmer: str = "", confirmed: bool = False) -> dict:
+        """Removes a farmer's plot record (their visits and calls stay in the history)."""
+        rec, question = self._find(farmer)
+        if question:
+            return question
+        if not confirmed:
+            return confirm(f"Remove {label(rec)} ({rec['farmer_id']})? Their visits and calls stay in the history.")
+        return self._m("POST", f"/api/farmers/{urllib.parse.quote(rec['farmer_id'])}/remove", {})
+
+    def import_farmers(self, file_path: str = "", rows: str = "", agronomist: str = "", fpo_operator: str = "",
+                       confirmed: bool = False) -> dict:
+        """Imports farmers and plots from the agronomist's Excel workbook on this computer (pink rows, or the Sl No.
+        given in rows). It is checked first and saved only after the person's yes."""
+        import base64
+        path = Path(str(file_path or "").strip().strip('"'))
+        if not str(file_path or "").strip():
+            return ask("Which Excel file on this computer (its full path)?")
+        if path.suffix.lower() not in (".xlsx", ".xlsm") or not path.is_file():
+            return ask(f"No Excel workbook at {path}. What is the full path of the .xlsx file?")
+        if not agronomist.strip():
+            return ask("Which agronomist looks after these plots?", self._agronomists())
+        body = {"file": base64.b64encode(path.read_bytes()).decode(), "rows": rows, "agronomist": agronomist.strip(),
+                "fpo_operator": fpo_operator.strip()}
+        if not confirmed:
+            plots = self._m("POST", "/api/import/preview", body).get("plots") or []
+            return {**confirm(f"Import {len(plots)} plot(s) from {path.name} for {agronomist.strip()}"
+                              + (f" and FPO {fpo_operator.strip()}" if fpo_operator.strip() else "") + "?"),
+                    "plots": plots}
+        return self._m("POST", "/api/import", body)
+
 def label(rec: dict) -> str:
     return f"{rec.get('name')} ({rec.get('village')}" + (f", plot {rec['plot']}" if rec.get("plot") else "") + ")"
 
@@ -316,10 +581,43 @@ TOOLS = [
      "description": "One farmer/plot: crop, variety, planting date, soil test, field work, last visit, advisory.",
      "inputSchema": _schema({"farmer_id": S}, ["farmer_id"]), "annotations": {"readOnlyHint": True}},
     {"name": "list_calls", "title": "Agrythm Connect calls",
-     "description": "Visit and advisory calls from Agrythm Connect, newest first: status, outcome, summary, next try.",
-     "inputSchema": _schema({"farmer_id": S, "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+     "description": "Every call on the dashboard, newest first (weather, visit, advisory, after-spray, products-ready): "
+                    "status, outcome, summary, attempts, next try, call-back asked. Filters: farmer_id, call_type, date "
+                    "(YYYY-MM-DD); with_transcript adds the conversation.",
+     "inputSchema": _schema({"farmer_id": S, "call_type": S, "date": S,
+                             "limit": {"type": "integer", "minimum": 1, "maximum": 200},
                              "with_transcript": {"type": "boolean"}}, []),
      "annotations": {"readOnlyHint": True}},
+    {"name": "get_call", "title": "One call and its transcript",
+     "description": "One call by call_id: the result and the whole transcript; in_english=true adds the English "
+                    "translation of a Kannada or Hindi call.",
+     "inputSchema": _schema({"call_id": S, "in_english": B}, ["call_id"]), "annotations": {"readOnlyHint": True}},
+    {"name": "get_recording", "title": "Call recording",
+     "description": "Saves a call's audio as a .wav file on this computer and says where (a chat cannot play audio); "
+                    "it also plays in the dashboard, Call Logs. Simulated calls have no audio.",
+     "inputSchema": _schema({"call_id": S}, ["call_id"]), "annotations": {"readOnlyHint": True}},
+    {"name": "list_escalations", "title": "Escalations",
+     "description": "Cases waiting for a person (escalated, clarification needed, awaiting the team): the reason and "
+                    "owner. Filters: farmer_id, owner; include_closed for older ones.",
+     "inputSchema": _schema({"farmer_id": S, "owner": S, "include_closed": B}, []),
+     "annotations": {"readOnlyHint": True}},
+    {"name": "list_messages", "title": "Messages to farmers",
+     "description": "WhatsApp and email messages: which message, the channel, sent or not and why not.",
+     "inputSchema": _schema({"farmer_id": S}, []), "annotations": {"readOnlyHint": True}},
+    {"name": "list_alerts", "title": "Dashboard alerts",
+     "description": "The dashboard's alerts (escalations, advisory not understood, problems).",
+     "inputSchema": _schema({}, []), "annotations": {"readOnlyHint": True}},
+    {"name": "get_settings", "title": "Settings",
+     "description": "Every setting of the dashboard (call times, all the day's calls at one time, call mode, retries, "
+                    "messages, contacts) and the latest changes.",
+     "inputSchema": _schema({}, []), "annotations": {"readOnlyHint": True}},
+    {"name": "get_status", "title": "Status",
+     "description": "Whether calls are Real or Simulated, what is set up (email, WhatsApp), Sarvam credits used and "
+                    "left, and the link to Trust AI.",
+     "inputSchema": _schema({}, []), "annotations": {"readOnlyHint": True}},
+    {"name": "list_fpo_orders", "title": "FPO orders",
+     "description": "The FPO's orders: each approved advisory's products and whether they are ready, with the bill.",
+     "inputSchema": _schema({}, []), "annotations": {"readOnlyHint": True}},
     {"name": "record_visit", "title": "Record a field visit",
      "description": "Marks a farm visit done with what was seen; Agrythm Connect then calls the farmer. 'farmer' is the "
                     "farmer's name, id or plot (survey/hissa). Never guess: if the tool answers needs_answer, ask the "
@@ -355,12 +653,58 @@ TOOLS = [
      "inputSchema": _schema({"farmer": S, "changes": {"type": "object", "additionalProperties": True}, "confirmed": B},
                             []),
      "annotations": {"readOnlyHint": False, "destructiveHint": False}},
+    {"name": "change_settings", "title": "Change settings",
+     "description": "Changes dashboard settings, e.g. {\"evening_call\": \"19:00\"} (all the day's calls at one time), "
+                    "{\"call_mode\": \"production\"}. get_settings lists them. Read back first; confirmed=true only "
+                    "after the person's yes.",
+     "inputSchema": _schema({"changes": {"type": "object", "additionalProperties": True}, "confirmed": B}, []),
+     "annotations": {"readOnlyHint": False, "destructiveHint": False}},
+    {"name": "set_calls_real", "title": "Real or Simulated calls",
+     "description": "Switches the demo's calls to Real (farmers' phones ring, credits are used) or Simulated. Always "
+                    "read back; confirmed=true only after a clear yes.",
+     "inputSchema": _schema({"real": B, "confirmed": B}, []),
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True}},
+    {"name": "call_now", "title": "Call a farmer now",
+     "description": "Places a call now: call_type weather, visit or advisory (test=true: a weather test call kept apart "
+                    "from the day's result). Says first whether it is real; confirmed=true only after the person's yes.",
+     "inputSchema": _schema({"farmer": S, "call_type": S, "test": B, "confirmed": B}, []),
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True}},
+    {"name": "cancel_calls", "title": "Cancel waiting calls",
+     "description": "Cancels one waiting call (call_id) or every waiting call (all_waiting=true).",
+     "inputSchema": _schema({"call_id": S, "all_waiting": B, "reason": S, "confirmed": B}, []),
+     "annotations": {"readOnlyHint": False, "destructiveHint": True}},
+    {"name": "stop_calls", "title": "Stop or resume a farmer's calls",
+     "description": "Stops every call to a farmer (with the reason), or starts them again with resume=true.",
+     "inputSchema": _schema({"farmer": S, "resume": B, "reason": S, "confirmed": B}, []),
+     "annotations": {"readOnlyHint": False, "destructiveHint": False}},
+    {"name": "update_escalation", "title": "Handle an escalation",
+     "description": "action assign (to owner), resolve (note: what was done), close (note: how it was checked) or "
+                    "reopen (note: why).",
+     "inputSchema": _schema({"case_id": S, "action": {"type": "string", "enum": ["assign", "resolve", "close", "reopen"]},
+                             "owner": S, "note": S, "confirmed": B}, []),
+     "annotations": {"readOnlyHint": False, "destructiveHint": False}},
+    {"name": "mark_products_ready", "title": "FPO: products ready",
+     "description": "The FPO has the farmer's products: bill amount, pickup or delivery, ready_on. Agrythm Connect then "
+                    "tells the farmer (or at the set evening time).",
+     "inputSchema": _schema({"farmer": S, "bill_amount": S, "fulfilment": {"type": "string", "enum": ["pickup", "delivery"]},
+                             "ready_on": S, "confirmed": B}, []),
+     "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True}},
+    {"name": "remove_farmer", "title": "Remove a farmer",
+     "description": "Removes a farmer's plot record (visits and calls stay in the history).",
+     "inputSchema": _schema({"farmer": S, "confirmed": B}, []),
+     "annotations": {"readOnlyHint": False, "destructiveHint": True}},
+    {"name": "import_farmers", "title": "Import from the Excel workbook",
+     "description": "Imports farmers and plots from the agronomist's .xlsx on this computer (file_path; the pink rows, "
+                    "or the Sl No. in rows, e.g. \"6, 10-11\"). Shows the plots first; confirmed=true after the yes.",
+     "inputSchema": _schema({"file_path": S, "rows": S, "agronomist": S, "fpo_operator": S, "confirmed": B}, []),
+     "annotations": {"readOnlyHint": False, "destructiveHint": False}},
 ]
 
 
 INSTRUCTIONS = ("Agrythm field notes. Never guess a farmer, plot or value. When a tool answers needs_answer, ask the "
                 "person exactly that question (show the options) and call again with their answer. When it answers "
-                "needs_confirmation, read it back and call again with confirmed=true only after a clear yes.")
+                "needs_confirmation, read it back and call again with confirmed=true only after a clear yes. "
+                "Say plainly when a call is REAL (it rings a farmer and costs credits).")
 
 
 def handle(field: Field, msg: dict) -> dict | None:
