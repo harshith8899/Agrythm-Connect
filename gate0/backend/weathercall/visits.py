@@ -175,6 +175,7 @@ _IN_TIME = re.compile(r"\b(?:in|after)?\s*(\d{1,3})\s*(min|minute|minutes|mins|h
 # After an advisory the farmer understood, Agrythm Connect calls him the next morning at the start of the call window to
 # ask whether he sprayed and how the crop looks (user, 10 Dec 2026; guardrail GR-11: never a fixed 2 or 3 hours later).
 EVENING = "evening_call_planned"         # visit_retries.error: held for the one call at the set time (17 Dec 2026)
+BUY_AT_FPO = "If you do not have these products yet, you can buy them from your FPO."   # product advice, evening call
 EVENING_WORKERS = 10                     # farmers rung at the same time at that moment
 SPRAY_WAIT = "spray_check_planned"     # visit_retries.error of the planned after-spray check call
 SPRAYED = {"yes": (COMPLETED, "Farmer sprayed as advised and reported no problem"),
@@ -1019,7 +1020,9 @@ class VisitCalls:
     def _evening_packet(self, event_id: str, packet: CallPacket) -> CallPacket:
         """The lead call's packet with what every plot in its group says: the observations, then the advice, each named by
         its survey/hissa when the farmer has more than one. An advisory is read out in this call (as a custom one: no
-        products check), so the farmer hears everything in one call (CEO, 17 Dec 2026)."""
+        products check), so the farmer hears everything in one call (CEO, 17 Dec 2026). Product advice is read whether or
+        not the farmer has the products, and ends with where to buy them: the FPO (user, 18 Dec 2026), unless the FPO's
+        bill already came that day."""
         group = [(event_id, packet)] + [x for x in self._merged.get(event_id, []) if x[0] != event_id]
         plots: dict[str, dict] = {}
         for _, p in group:
@@ -1029,13 +1032,16 @@ class VisitCalls:
             if (p.call_type in (PRESCRIPTION, FPO_READY) and p.prescription_status == "approved"
                     and p.prescription_text.strip()):
                 cur["rx"] = p.prescription_text.strip()
+                if p.advisory_kind != "custom":       # the advice is read anyway; the products can be bought (user, 18 Dec)
+                    cur["buy"] = BUY_AT_FPO
             if p.call_type == FPO_READY and str(p.bill_amount or "").strip():     # the FPO's bill came in the day
                 where = " ".join(str(p.fulfilment_text or "").split()).rstrip(".")
                 cur["bill"] = f"The products are ready at the FPO, bill Rs {p.bill_amount}" + (f": {where}." if where else ".")
         many = len(plots) > 1
         tag = lambda x: (f"Plot {x['plot']}: " if many and x["plot"] else "")
         obs = " ".join(f"{tag(x)}{x['obs'].rstrip('.')}." for x in plots.values() if x["obs"])
-        rx = " ".join(f"{tag(x)}{x['rx']}" + (f" {x['bill']}" if x["bill"] else "") for x in plots.values() if x["rx"])
+        rx = " ".join(f"{tag(x)}{x['rx']}" + (f" {x['bill']}" if x["bill"] else f" {x['buy']}" if x.get("buy") else "")
+                      for x in plots.values() if x["rx"])
         if rx:
             return replace(packet, call_type=PRESCRIPTION, advisory_kind="custom", observations=obs or packet.observations,
                            prescription_text=rx, prescription_status="approved")

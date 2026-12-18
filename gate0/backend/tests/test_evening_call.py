@@ -93,6 +93,7 @@ def test_one_call_per_farmer_with_every_plot_and_farmers_rung_together(tmp_path)
     assert "Plot 190/8: Leaf spots" in two_plots["observations_text"]
     assert "Plot 190/7: Fruit set is good" in two_plots["observations_text"]
     assert "Plot 190/8: 1. Mancozeb" in two_plots["prescription_text"]
+    assert "buy them from your FPO" in two_plots["prescription_text"]          # product advice: read anyway, buy at FPO
     rows = {r["event_id"]: r for r in v.calls()}
     assert all(rows[e]["status"] == "completed" for e in ("EV-V10", "EV-A10", "EV-V11", "EV-V20"))
     assert rows["EV-V11"]["call_id"] == rows["EV-A10"]["call_id"]  # the other plot carries the same call
@@ -138,6 +139,7 @@ def test_products_ready_waits_for_the_set_time_and_goes_in_the_same_call(tmp_pat
     clock.at = SEVEN
     v.run_due_retries(SEVEN)
     assert len(dial.placed) == 1                                   # visit, advisory and products: one call
+    assert "buy them from your FPO" not in dial.placed[0][1]["prescription_text"]   # the bill came: ready, not 'buy'
     said = dial.placed[0][1]
     assert "Neem oil" in said["prescription_text"] and "Rs 1250" in said["prescription_text"]
     assert "Over-irrigated" in said["observations_text"]
@@ -173,3 +175,21 @@ def test_each_simulated_call_has_its_own_id_and_says_what_call_it_was():
     b = d.place("9876543210", "Kannada", {"call_type": "prescription"}).provider_call_id
     assert a != b
     assert "visit call" in d.outputs(a)["call_summary"] and "advisory call" in d.outputs(b)["call_summary"]
+
+
+
+def test_product_advice_is_read_anyway_and_says_where_to_buy_custom_advice_does_not(tmp_path):
+    """Whether or not the farmer has the products, the advice is read; product advice ends with 'buy them from your
+    FPO' (user, 18 Dec 2026). Custom advice has no products, so no FPO line."""
+    v, dial, clock = setup(tmp_path)
+    v.trust_ai.ctx["TA-F020"].update(prescription_status="approved", prescription_id="RX-1", advisory_kind="custom",
+                                     prescription_text="Drain the standing water today.")
+    send(v, "EV-A10", "prescription_approved", "TA-F010", "C10")
+    send(v, "EV-A20", "prescription_approved", "TA-F020", "C20")
+    clock.at = SEVEN
+    v.run_due_retries(SEVEN)
+    by_phone = {p: var for p, var in dial.placed}
+    product, custom = by_phone["9876543210"], by_phone["9876500020"]
+    assert "Mancozeb" in product["prescription_text"] and "buy them from your FPO" in product["prescription_text"]
+    assert "Drain the standing water" in custom["prescription_text"] and "FPO" not in custom["prescription_text"]
+    assert product["call_type"] == "custom_advisory"                  # read as advice: no products check first

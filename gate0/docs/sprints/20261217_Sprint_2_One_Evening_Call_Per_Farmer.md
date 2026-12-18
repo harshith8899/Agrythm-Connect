@@ -9,6 +9,7 @@ A setting in the dashboard, Settings, Calls: **All the day's calls at one time**
   ("Plot 190/8: ..., Plot 190/7: ...").
 - The advice is read in that call. It does not wait for the FPO and does not ask about products. If the FPO's bill came
   in the day, the call also says the products are ready and the bill.
+- Product advice is read whether or not the farmer has the products. It ends with "If you do not have these products yet, you can buy them from your FPO." (18 Dec 2026). Not said when the FPO's bill already came that day.
 - Not included: the weather calls, which have their own time.
 - No after-spray check call while this time is set (field test, 18 Dec 2026): the farmer hears the advice once, in the evening call.
 - **All farmers are called at the same time** (up to 10 at once).
