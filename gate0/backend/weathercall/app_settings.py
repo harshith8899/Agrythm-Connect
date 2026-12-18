@@ -37,7 +37,7 @@ LABELS = {**{k: v[0] for k, v in HOURS.items()}, "weather_time": "Daily weather 
           "visit_calls": "Visit calls", "visit_messages": "Visit messages", "advisory_calls": "Advisory calls",
           "advisory_messages": "Advisory messages",
           "message_channel": "Messages to farmers", "notify_on": "Escalation emails", "notify_level": "Escalations to email",
-          "contacts": "People told about escalations", "evening_call": "All visit and advisory calls at one time"}
+          "contacts": "People told about escalations", "evening_call": "All the day's calls at one time"}
 CHANNELS = ("whatsapp_email", "whatsapp", "email")
 CALL_MODES = ("testing", "immediate", "production")
 MODE_PRESETS = {

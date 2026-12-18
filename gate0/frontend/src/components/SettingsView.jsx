@@ -312,14 +312,14 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
         )}
         {'evening_call' in draft && (
           <Row
-            label="All visit and advisory calls at one time"
+            label="All the day's calls at one time"
             hint={draft.evening_call
-              ? `Every farmer gets one call at ${draft.evening_call}: the day's visit observations and advisory, for all their plots. Farmers are called at the same time. Leave empty to call as each visit or advisory comes in.`
+              ? `Every farmer gets one call at ${draft.evening_call}: the day's visit observations, advisory and products ready at the FPO, for all their plots, and one message after it. Farmers are called at the same time, without waiting for the FPO. Leave empty to call as each one comes in.`
               : 'Off: each visit and advisory is called on its own, after the waits below. Set a time (e.g. 19:00) for one call per farmer at that time.'}
           >
             <div className="flex items-center gap-2">
               <input type="time" className={`${field} w-32`} value={draft.evening_call || ''} disabled={locked}
-                aria-label="All visit and advisory calls at one time" onChange={(e) => set('evening_call', e.target.value)} />
+                aria-label="All the day's calls at one time" onChange={(e) => set('evening_call', e.target.value)} />
               {draft.evening_call && (
                 <button type="button" disabled={locked} onClick={() => set('evening_call', '')}
                   className="h-10 px-3 rounded-xl border border-slate-200 text-sm text-slate-600 hover:bg-slate-50 cursor-pointer disabled:opacity-50">Off</button>

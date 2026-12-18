@@ -1,13 +1,15 @@
-# All visit and advisory calls at one time: one call and one message per farmer
+# All the day's calls at one time: one call and one message per farmer
 
 **Sprint 2 · 17 to 18 Dec 2026 · Harshith · Asked by the CEO on 17 Dec · Status: branch `feat/saturday-field-test`, not merged**
 
 ## What it is
-A setting in the dashboard, Settings, Calls: **All visit and advisory calls at one time**, e.g. 19:00. Off by default.
-- Every visit and advisory of the day waits until that time.
+A setting in the dashboard, Settings, Calls: **All the day's calls at one time**, e.g. 19:00. Off by default.
+- Every visit, advisory and products-ready (FPO bill) call of the day waits until that time (added 18 Dec).
 - At that time **each farmer gets one call**, with every plot: first what was seen, then what to do
   ("Plot 190/8: ..., Plot 190/7: ...").
-- The advice is read in that call. It does not wait for the FPO and does not ask about products.
+- The advice is read in that call. It does not wait for the FPO and does not ask about products. If the FPO's bill came
+  in the day, the call also says the products are ready and the bill.
+- Not included: the after-spray check (next morning) and the weather calls, which have their own time.
 - **All farmers are called at the same time** (up to 10 at once).
 - After the call, **one WhatsApp message** with what was seen and what to do (`agrythm_visit_summary`).
 - The farmer's other plots get the same call's result in Call Logs.

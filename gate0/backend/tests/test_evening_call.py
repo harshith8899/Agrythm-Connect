@@ -122,3 +122,24 @@ def test_one_message_per_farmer_after_the_evening_call(tmp_path):
     assert "Mancozeb" in summary[5]
     visit = next(vals for k, vals in sent if k == "visit_acknowledgement")
     assert "Over-irrigated" in visit[4]                             # the visit message says what was seen
+
+
+def test_products_ready_waits_for_the_set_time_and_goes_in_the_same_call(tmp_path):
+    v, dial, clock = setup(tmp_path)
+    v.trust_ai.ctx["TA-F020"].update(prescription_status="approved", prescription_id="RX-1",
+                                     prescription_text="1. Neem oil 3 ml per litre; spray.")
+    send(v, "EV-V20", "visit_completed", "TA-F020", "C20")
+    send(v, "EV-A20", "prescription_approved", "TA-F020", "C20")
+    body = json.dumps({"event_id": "EV-B20", "type": "bill_ready", "occurred_at": "2026-12-19T15:00:00+05:30",
+                       "farmer_id": "TA-F020", "cycle_id": "C20", "prescription_id": "RX-1", "bill_amount": "1250",
+                       "fulfilment": "pickup"}).encode()
+    v.handle_event(body, sign(SECRET, body))
+    assert dial.placed == []                                       # the FPO's bill waits for the set time too
+    clock.at = SEVEN
+    v.run_due_retries(SEVEN)
+    assert len(dial.placed) == 1                                   # visit, advisory and products: one call
+    said = dial.placed[0][1]
+    assert "Neem oil" in said["prescription_text"] and "Rs 1250" in said["prescription_text"]
+    assert "Over-irrigated" in said["observations_text"]
+    rows = {r["event_id"]: r for r in v.calls()}
+    assert rows["EV-B20"]["status"] == "completed" and rows["EV-B20"]["call_id"] == rows["EV-A20"]["call_id"]

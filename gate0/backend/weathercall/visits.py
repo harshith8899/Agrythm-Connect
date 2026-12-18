@@ -579,12 +579,12 @@ class VisitCalls:
             demo = packet.is_demo                           # a demo (test) farmer is never really called: simulated result
             by_hand = ev["event_id"].startswith("AC-") and attempt_no == 1   # the Call button: any time (team, 15 Nov)
             if (self.evening_at and attempt_no == 1 and not by_hand and not self._waited(event_id)
-                    and EVENT_CALLS.get(ev["event_type"]) in (CALL_TYPE, PRESCRIPTION)):
+                    and EVENT_CALLS.get(ev["event_type"]) in (CALL_TYPE, PRESCRIPTION, FPO_READY)):
                 at = self._evening_time(self._now())                  # held: one call per farmer at the set time
                 self._queue(event_id, 1, at, EVENING)
                 self._update(event_id, status=WAITING, outcome=UNRESOLVED, next_try_at=at.isoformat(timespec="seconds"),
-                             waited="evening", next_action=f"Calling at {at:%d %b %H:%M}: the day's visit and advisory, "
-                                                           "every plot of the farmer, in one call")
+                             waited="evening", next_action=f"Calling at {at:%d %b %H:%M}: the day's visit, advisory and "
+                                                           "products, every plot of the farmer, in one call")
                 return WAITING
             evening = self._waited_how(event_id) == "evening"
             if EVENT_CALLS.get(ev["event_type"]) == CALL_TYPE and attempt_no == 1 and not by_hand and self.call_delay and not evening:
@@ -1023,15 +1023,19 @@ class VisitCalls:
         group = [(event_id, packet)] + [x for x in self._merged.get(event_id, []) if x[0] != event_id]
         plots: dict[str, dict] = {}
         for _, p in group:
-            cur = plots.setdefault(p.farmer_id, {"plot": p.plot or p.village, "obs": "", "rx": ""})
+            cur = plots.setdefault(p.farmer_id, {"plot": p.plot or p.village, "obs": "", "rx": "", "bill": ""})
             if p.observations:
                 cur["obs"] = p.observations.strip()
-            if p.call_type == PRESCRIPTION and p.prescription_status == "approved" and p.prescription_text.strip():
+            if (p.call_type in (PRESCRIPTION, FPO_READY) and p.prescription_status == "approved"
+                    and p.prescription_text.strip()):
                 cur["rx"] = p.prescription_text.strip()
+            if p.call_type == FPO_READY and str(p.bill_amount or "").strip():     # the FPO's bill came in the day
+                where = " ".join(str(p.fulfilment_text or "").split()).rstrip(".")
+                cur["bill"] = f"The products are ready at the FPO, bill Rs {p.bill_amount}" + (f": {where}." if where else ".")
         many = len(plots) > 1
         tag = lambda x: (f"Plot {x['plot']}: " if many and x["plot"] else "")
         obs = " ".join(f"{tag(x)}{x['obs'].rstrip('.')}." for x in plots.values() if x["obs"])
-        rx = " ".join(f"{tag(x)}{x['rx']}" for x in plots.values() if x["rx"])
+        rx = " ".join(f"{tag(x)}{x['rx']}" + (f" {x['bill']}" if x["bill"] else "") for x in plots.values() if x["rx"])
         if rx:
             return replace(packet, call_type=PRESCRIPTION, advisory_kind="custom", observations=obs or packet.observations,
                            prescription_text=rx, prescription_status="approved")
@@ -1767,7 +1771,8 @@ class VisitCalls:
             groups.setdefault(key, []).append((event_id, attempt_no, ev, packet))
 
         def lead_of(items):
-            rank = lambda it: (it[3] is not None and it[3].call_type == PRESCRIPTION and it[3].prescription_status == "approved",
+            rank = lambda it: (it[3] is not None and it[3].call_type in (PRESCRIPTION, FPO_READY)
+                               and it[3].prescription_status == "approved",
                                it[2].get("occurred_at") or "")
             return max(items, key=rank)
 
