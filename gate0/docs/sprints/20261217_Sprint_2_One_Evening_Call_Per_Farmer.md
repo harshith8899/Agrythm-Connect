@@ -9,7 +9,8 @@ A setting in the dashboard, Settings, Calls: **All the day's calls at one time**
   ("Plot 190/8: ..., Plot 190/7: ...").
 - The advice is read in that call. It does not wait for the FPO and does not ask about products. If the FPO's bill came
   in the day, the call also says the products are ready and the bill.
-- Not included: the after-spray check (next morning) and the weather calls, which have their own time.
+- Not included: the weather calls, which have their own time.
+- No after-spray check call while this time is set (field test, 18 Dec 2026): the farmer hears the advice once, in the evening call.
 - **All farmers are called at the same time** (up to 10 at once).
 - After the call, **one WhatsApp message** with what was seen and what to do (`agrythm_visit_summary`).
 - The farmer's other plots get the same call's result in Call Logs.
