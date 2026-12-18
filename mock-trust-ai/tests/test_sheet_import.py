@@ -131,3 +131,9 @@ def test_importing_saves_the_district_and_keeps_one_set_by_hand(tmp_path):
     a.update_farmer(fid, {"farmers.district": "Kalaburagi"})
     a.import_plots([dict(plot)])                                                    # imported again, directory down
     assert a._record(fid)["location"]["district"] == "Kalaburagi"
+
+
+def test_zaheerabad_is_in_sangareddy(tmp_path):
+    """India Post's directory still says Medak (Harshith, 18 Dec 2026)."""
+    from test_mock_trust_ai import app
+    assert app(tmp_path, opener=IndiaPost())._district_of(" zaheerabad ") == ("Sangareddy", "Telangana")

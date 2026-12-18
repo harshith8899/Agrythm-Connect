@@ -62,6 +62,8 @@ OPEN_METEO = "https://api.open-meteo.com/v1/forecast"
 GEOCODE = "https://geocoding-api.open-meteo.com/v1/search"
 POST_OFFICES = "https://api.postalpincode.in/postoffice/"       # India Post: a village name -> its district and state
 LANGUAGES = ("kn", "hi", "te", "en")
+# places the directories have wrong or spell differently: India Post still puts Zaheerabad in Medak (Harshith, 18 Dec 2026)
+KNOWN_PLACES = {"zaheerabad": ("Sangareddy", "Telangana")}
 DEFAULT_DB = HERE / "data" / "connect-demo.db"
 
 # What the Edit farmer form can change: (table.column, label, kind). The call uses language, village, crop and agronomist.
@@ -488,6 +490,8 @@ class MockTrustAI:
         """(district, state) of a village, from India Post's directory. ('', '') when it is in more than one district (never
         a guess), None when it is not known there. 'Hokrana B' is also looked up as 'Hokrana'."""
         name = " ".join(str(village or "").split())
+        if name.lower() in KNOWN_PLACES:
+            return KNOWN_PLACES[name.lower()]
         for asked in dict.fromkeys((name, re.sub(r"\s*\(?\b[A-Za-z]\)?$", "", name))):
             if len(asked) < 3:
                 continue
@@ -625,6 +629,8 @@ class MockTrustAI:
         return {"farmer_id": fid, "phone": digits}
 
     def _geocode(self, village: str, district: str) -> tuple[float, float] | None:
+        from weathercall.adapters.open_meteo import name_variants
+        village = name_variants(village)[-1]                  # the spelling the map knows: Zaheerabad is Zahirabad there
         q = urllib.parse.urlencode({"name": village, "count": 10, "language": "en", "format": "json", "countryCode": "IN"})
         try:
             with self._open(urllib.request.Request(f"{GEOCODE}?{q}", headers={"User-Agent": "mock-trust-ai/1.0"}), timeout=10) as r:
