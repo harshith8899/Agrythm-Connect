@@ -886,20 +886,44 @@ def web_handler(auth: Auth, public_url: str = "", opener=urllib.request.urlopen)
     return H
 
 
-def serve_http(port: int, secret: str) -> None:
+def cloud_settings():
+    def origin(value, name):
+        value = value.strip().rstrip("/")
+        if not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]+)?", value):
+            raise SystemExit(f"{name} must be an HTTPS origin without a path")
+        return value
+
+    public = origin(os.getenv("FIELD_MCP_PUBLIC_URL") or os.getenv("RENDER_EXTERNAL_URL", ""), "FIELD_MCP_PUBLIC_URL")
+    connect = origin(os.getenv("CONNECT_API_URL", ""), "CONNECT_API_URL")
+    if public.lower() == connect.lower():
+        raise SystemExit("CONNECT_API_URL must point to the separate Agrythm API")
+    return public, connect
+
+
+def serve_http(port: int, secret: str, *, cloud=False) -> None:
     from http.server import ThreadingHTTPServer
-    connect = os.environ.get("CONNECT_API_URL", "http://127.0.0.1:8000").rstrip("/")
+    if cloud:
+        public, connect = cloud_settings()
+        os.environ["CONNECT_API_URL"] = connect
+        host = "0.0.0.0"
+    else:
+        public = os.environ.get("FIELD_MCP_PUBLIC_URL", "")
+        connect = os.environ.get("CONNECT_API_URL", "http://127.0.0.1:8000").rstrip("/")
+        host = "127.0.0.1"
     auth = Auth(secret, connect_login(connect))
-    print(f"agrythm-field MCP on http://127.0.0.1:{port}/mcp: people sign in with their Agrythm Connect login", file=sys.stderr)
-    ThreadingHTTPServer(("127.0.0.1", port), web_handler(auth, os.environ.get("FIELD_MCP_PUBLIC_URL", ""))).serve_forever()
+    print(f"agrythm-field MCP listening on {host}:{port}/mcp", file=sys.stderr)
+    ThreadingHTTPServer((host, port), web_handler(auth, public)).serve_forever()
 
 
 def main() -> None:
     load_env()
-    if "--http" in sys.argv:
+    if "--http" in sys.argv or "--cloud" in sys.argv:
         secret = os.environ.get("FIELD_MCP_SECRET", "")
         if len(secret) < 24:
             raise SystemExit("Set FIELD_MCP_SECRET in gate0/.env (at least 24 random characters) before --http.")
+        if "--cloud" in sys.argv:
+            serve_http(int(os.environ.get("PORT", "10000")), secret, cloud=True)
+            return
         i = sys.argv.index("--http")
         serve_http(int(sys.argv[i + 1]) if len(sys.argv) > i + 1 else 8095, secret)
         return
