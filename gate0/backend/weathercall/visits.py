@@ -90,12 +90,17 @@ def _spoken_advice(text: str) -> str:
     return t
 
 
+HUNG_UP = "picked up, but the call ended before the message was heard"
+
+
 def _not_reached_why(res) -> str:
     """The provider's reason a call was not reached, in plain words, for the dashboard (field test, 18 Dec 2026)."""
     if str(res.error or "") == NETWORK_DROP:
         return "call dropped"
     if str(res.error or "") == "outcome_not_reported_in_time":
         return "no result from the provider in time"
+    if res.status is AttemptStatus.ANSWERED:                 # picked up, then cut before the message was heard
+        return HUNG_UP
     return {AttemptStatus.NO_ANSWER: "no answer", AttemptStatus.BUSY: "line busy",
             AttemptStatus.FAILED: "call failed" + (f" ({res.error})" if res.error else "")}.get(res.status, "not reached")
 
@@ -1545,7 +1550,7 @@ class VisitCalls:
         reason = why or "not reached"
         self._update(ev["event_id"], status=RETRYING, outcome=validate_outcome(outcome) or UNRESOLVED,
                      next_try_at=due.isoformat(timespec="seconds"),
-                     next_action=f"Not reached ({reason}): trying again at {due:%d %b %H:%M} (attempt {attempt_no} done)",
+                     next_action=f"{'Not finished' if reason == HUNG_UP else 'Not reached'} ({reason}): trying again at {due:%d %b %H:%M} (attempt {attempt_no} done)",
                      note=(f"{reason}" + (f": {error}" if error and error not in reason else ""))[:120])
         self._safe_state(ev["event_id"], CallState.RETRY_SCHEDULED, f"visit_retry_scheduled: due {due:%H:%M}",
                          pending_retry_at=due.isoformat(timespec="seconds"))

@@ -305,3 +305,16 @@ def test_cancel_in_call_logs_cancels_everything_in_that_call(tmp_path):
         assert dial.placed == []
     finally:
         srv.shutdown()
+
+
+def test_a_farmer_who_hangs_up_at_once_is_not_called_not_reached(tmp_path):
+    v, dial, clock = setup(tmp_path)
+    dial.outputs = lambda a: {"call_summary": "", "acknowledged": "", "understood": "", "farmer_issue": "", "callback_time": "",
+                              "transcript": [{"speaker": "Agent", "text": "Namaste"}]}
+    dial.place = lambda phone, lang, var: ProviderCallResult(AttemptStatus.ANSWERED, provider_call_id="ATT-H", duration_s=6)
+    send(v, "EV-A10", "prescription_approved", "TA-F010", "C10")
+    clock.at = SEVEN
+    v.run_due_retries(SEVEN)
+    row = {r["event_id"]: r for r in v.calls()}["EV-A10"]
+    assert row["status"] == "retrying" and "picked up, but the call ended" in row["next_action"]
+    assert "Not reached" not in row["next_action"]
