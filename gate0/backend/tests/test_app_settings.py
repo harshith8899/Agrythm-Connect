@@ -381,7 +381,7 @@ def test_weather_calls_switched_off_drop_planned_retries_and_turn_callbacks_into
 class Packet:
     name, crop, agronomist_spoken, visit_date, prescription_text, bill_amount, fulfilment_text = (
         "Ravi", "chilli", "Asha", "2026-12-14", "Spray neem oil 5 ml per litre", "1200", "")
-    phone, is_demo, observations = "9000000001", False, ""
+    phone, is_demo, observations, advice_only = "9000000001", False, "", ""
 
 
 @pytest.mark.parametrize("calls,messages,called,messaged", [(True, True, 1, 1), (True, False, 1, 0), (False, True, 0, 1), (False, False, 0, 0)])

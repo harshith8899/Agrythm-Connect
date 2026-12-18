@@ -139,8 +139,19 @@ def scrub(text: str | None) -> str | None:
     and provider error texts can quote it, so every stored free text goes through here."""
     if text is None:
         return None
-    return _PHONE_LIKE.sub(lambda m: "[number removed]" if sum(c.isdigit() for c in m.group()) >= 10 else m.group(),
-                           text)
+    return _PHONE_LIKE.sub(_mask_if_phone, text)
+
+
+_DATE_TIME = re.compile(r"\d{4}-\d{2}-\d{2}(?:[ T]\d{1,2}(?::\d{2}){0,2})?")
+
+
+def _mask_if_phone(m: re.Match) -> str:
+    """A date or a date and time ('2026-12-19 15:00', a call-back time) is not a phone number: masking it lost the time
+    the farmer gave, and the call went at 8 the next morning instead of 3 PM (field test, 18 Dec 2026)."""
+    found = m.group()
+    if _DATE_TIME.fullmatch(found.strip()):
+        return found
+    return "[number removed]" if sum(c.isdigit() for c in found) >= 10 else found
 
 
 def outcome(item: dict):

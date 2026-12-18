@@ -68,6 +68,38 @@ def _farmer_time(out: dict) -> str:
     return (timed or [t for t in said if t] or [""])[0]
 
 
+def _spoken_advice(text: str) -> str:
+    """An approved advice as plain sentences: 'Advice: drain the water' -> 'drain the water'; product steps
+    '1. Mancozeb 75% WP; 2.5 g per litre; spray; today evening.' -> 'Use Mancozeb 75% WP, 2.5 g per litre, spray, today
+    evening.' (field test, 18 Dec 2026: numbered steps were skipped)."""
+    t = re.sub(r"^\s*Advice:\s*", "", str(text or "").strip())
+    steps = [m.strip() for m in re.split(r"(?:^|\s)\d+\.\s+", t) if m.strip()]
+    if len(steps) > 1 or re.match(r"^\s*1\.\s", t):
+        out = []
+        for st in steps:
+            also = ""
+            if "Also:" in st:
+                st, also = (x.strip() for x in st.split("Also:", 1))
+            st = st.rstrip(".").replace("; ", ", ")
+            if st:
+                out.append(f"Use {st}.")
+            if also:
+                also = also[:1].upper() + also[1:]
+                out.append(also if also.endswith(".") else also + ".")
+        return " ".join(out)
+    return t
+
+
+def _not_reached_why(res) -> str:
+    """The provider's reason a call was not reached, in plain words, for the dashboard (field test, 18 Dec 2026)."""
+    if str(res.error or "") == NETWORK_DROP:
+        return "call dropped"
+    if str(res.error or "") == "outcome_not_reported_in_time":
+        return "no result from the provider in time"
+    return {AttemptStatus.NO_ANSWER: "no answer", AttemptStatus.BUSY: "line busy",
+            AttemptStatus.FAILED: "call failed" + (f" ({res.error})" if res.error else "")}.get(res.status, "not reached")
+
+
 NEXT_MORNING = dtime(8, 0)      # "tomorrow morning" for a time already past, whatever the call hours (13 Dec 2026)
 from .call_packet import (RECENT_CALLS, SPRAY_CHECK, CallPacket, RecentCall, can_wait, check as check_packet,
                           from_profile, from_trust_ai, visit_max_age_days, with_event)
@@ -176,7 +208,8 @@ _IN_TIME = re.compile(r"\b(?:in|after)?\s*(\d{1,3})\s*(min|minute|minutes|mins|h
 # ask whether he sprayed and how the crop looks (user, 10 Dec 2026; guardrail GR-11: never a fixed 2 or 3 hours later).
 EVENING = "evening_call_planned"         # visit_retries.error: held for the one call at the set time (17 Dec 2026)
 BUY_AT_FPO = "If you do not have these products yet, you can buy them from your FPO."   # product advice, evening call
-EVENING_WORKERS = 10                     # farmers rung at the same time at that moment
+EVENING_WORKERS = 2                      # calls ringing at the same time: our line took 2 (field test, 18 Dec 2026);
+                                         # GATE0_CALL_LINES changes it once the provider confirms more
 SPRAY_WAIT = "spray_check_planned"     # visit_retries.error of the planned after-spray check call
 SPRAYED = {"yes": (COMPLETED, "Farmer sprayed as advised and reported no problem"),
            "no": (FOLLOW_UP, "Farmer has not sprayed yet: check with him when he will")}
@@ -268,8 +301,8 @@ def verify_signature(secret: str, body: bytes, header: str) -> bool:
 # ACK-83 (user, 9 Dec 2026): after the steps the agent asks whether the farmer understood; if not, it explains once more
 # in simpler words and asks again. No repeat-back of the plan. The agent's output variable understood says which.
 UNDERSTOOD = {
-    "yes": (COMPLETED, "Advisory understood: next, follow up on the spray"),
-    "after_repeat": (COMPLETED, "Advisory understood after one more explanation: next, follow up on the spray"),
+    "yes": (COMPLETED, "Advisory understood"),               # the after-spray call is added only when planned
+    "after_repeat": (COMPLETED, "Advisory understood after one more explanation"),
     "no": (FOLLOW_UP, "Farmer did not understand the advisory: the agronomist to explain it"),
 }
 UNDERSTOOD_LABEL = {"yes": "Understood", "after_repeat": "Understood after one repeat", "no": "Not understood"}
@@ -383,6 +416,10 @@ class VisitCalls:
                 if (e.get("GATE0_EVENING_CALL_AT") or "").strip() else None
         except ValueError:
             self.evening_at = None
+        try:
+            self.call_lines = max(1, int(str(e.get("GATE0_CALL_LINES") or EVENING_WORKERS).strip()))
+        except ValueError:
+            self.call_lines = EVENING_WORKERS
         self._merged: dict[str, list] = {}     # the lead call's event -> [(event_id, packet)] told in the same call
         raw_spray = str(e.get("GATE0_SPRAY_DELAY_MIN") or "").strip().lower()
         if raw_spray in ("", "morning", "next_day", "-1"):
@@ -792,7 +829,7 @@ class VisitCalls:
                     transcript,
                 )
             if due:
-                return self._retry_later(ev, attempt_no, due, outcome, res.error)
+                return self._retry_later(ev, attempt_no, due, outcome, res.error, why=_not_reached_why(res))
             if call_type == FPO_READY and res.status is AttemptStatus.ANSWERED:
                 moved = self._move_advisory(ev, _farmer_time(out))
                 if moved:
@@ -838,7 +875,8 @@ class VisitCalls:
             except ValueError:
                 visit_day = self._now().strftime("%d %b %Y")        # an advisory has no visit date of its own
             facts = dict(visit_date=visit_day,
-                         advisory_text=packet.prescription_text if kind in (KIND_ADVISORY, KIND_VISIT_SUMMARY) else "",
+                         advisory_text=(packet.advice_only or packet.prescription_text)
+                         if kind in (KIND_ADVISORY, KIND_VISIT_SUMMARY) else "",
                          observations=observations if kind in (KIND_VISIT, KIND_VISIT_SUMMARY) else "",
                          bill_amount=packet.bill_amount if kind == KIND_FPO_READY else "",
                          fulfilment_text=packet.fulfilment_text if kind == KIND_FPO_READY else "")
@@ -1023,7 +1061,7 @@ class VisitCalls:
         products check), so the farmer hears everything in one call (CEO, 17 Dec 2026). Product advice is read whether or
         not the farmer has the products, and ends with where to buy them: the FPO (user, 18 Dec 2026), unless the FPO's
         bill already came that day."""
-        group = [(event_id, packet)] + [x for x in self._merged.get(event_id, []) if x[0] != event_id]
+        group = [(event_id, packet)] + [x for x in self._group_of(event_id) if x[0] != event_id]
         plots: dict[str, dict] = {}
         for _, p in group:
             cur = plots.setdefault(p.farmer_id, {"plot": p.plot or p.village, "obs": "", "rx": "", "bill": ""})
@@ -1040,11 +1078,18 @@ class VisitCalls:
         many = len(plots) > 1
         tag = lambda x: (f"Plot {x['plot']}: " if many and x["plot"] else "")
         obs = " ".join(f"{tag(x)}{x['obs'].rstrip('.')}." for x in plots.values() if x["obs"])
-        rx = " ".join(f"{tag(x)}{x['rx']}" + (f" {x['bill']}" if x["bill"] else f" {x['buy']}" if x.get("buy") else "")
-                      for x in plots.values() if x["rx"])
+        do = lambda x: _spoken_advice(x["rx"]) + (f" {x['bill']}" if x["bill"] else f" {x['buy']}" if x.get("buy") else "")
+        rx = " ".join(f"{tag(x)}{do(x)}" for x in plots.values() if x["rx"])
         if rx:
+            # One plain 'Advice:' text, plot by plot: what was seen, then what to do. The agent reads an 'Advice:' text
+            # out whole; given numbered product steps and a second plot's advice it read only the advice line, and
+            # never what was seen (field test, 18 Dec 2026).
+            spoken = "Advice: " + " ".join(
+                f"{tag(x)}" + (f"What was seen: {x['obs'].rstrip('.')}. " if x["obs"] else "")
+                + (f"What to do: {do(x)}" if x["rx"] else "The advice for this plot is being prepared.")
+                for x in plots.values() if x["obs"] or x["rx"])
             return replace(packet, call_type=PRESCRIPTION, advisory_kind="custom", observations=obs or packet.observations,
-                           prescription_text=rx, prescription_status="approved")
+                           prescription_text=spoken[:1500], advice_only=rx, prescription_status="approved")
         return replace(packet, observations=obs or packet.observations)
 
     def _waited(self, event_id: str) -> bool:
@@ -1494,12 +1539,14 @@ class VisitCalls:
         self._queue(ev["event_id"], attempt_no + 1, due, error)
         return due
 
-    def _retry_later(self, ev: dict, attempt_no: int, due: datetime, outcome: str, error: str = "") -> str:
-        """This attempt is saved; the next one waits in visit_retries. Trust AI hears the result after the last one."""
+    def _retry_later(self, ev: dict, attempt_no: int, due: datetime, outcome: str, error: str = "", why: str = "") -> str:
+        """This attempt is saved; the next one waits in visit_retries. Trust AI hears the result after the last one.
+        The dashboard says why it was not reached (no answer, line busy...), as the provider reported it."""
+        reason = why or "not reached"
         self._update(ev["event_id"], status=RETRYING, outcome=validate_outcome(outcome) or UNRESOLVED,
                      next_try_at=due.isoformat(timespec="seconds"),
-                     next_action=f"Not reached yet: trying again at {due:%d %b %H:%M} (attempt {attempt_no} done)",
-                     **({"note": error[:120]} if error else {}))
+                     next_action=f"Not reached ({reason}): trying again at {due:%d %b %H:%M} (attempt {attempt_no} done)",
+                     note=(f"{reason}" + (f": {error}" if error and error not in reason else ""))[:120])
         self._safe_state(ev["event_id"], CallState.RETRY_SCHEDULED, f"visit_retry_scheduled: due {due:%H:%M}",
                          pending_retry_at=due.isoformat(timespec="seconds"))
         self._tell_line(ev)
@@ -1804,15 +1851,37 @@ class VisitCalls:
 
         if not jobs:
             return 0
-        with ThreadPoolExecutor(max_workers=min(EVENING_WORKERS, len(jobs))) as pool:
+        with ThreadPoolExecutor(max_workers=min(self.call_lines, len(jobs))) as pool:
             return sum(pool.map(ring, jobs))
+
+    def _group_of(self, lead_id: str) -> list:
+        """The plots told in this lead call: kept in memory, and found again from the records after a restart, so a
+        retry still carries every plot and settles them all (field test, 18 Dec 2026)."""
+        if lead_id in self._merged:
+            return self._merged[lead_id]
+        with self.lock:
+            rows = self.db.execute("SELECT event_id FROM visit_calls WHERE status=? AND next_action LIKE ?",
+                                   (WAITING, f"In the evening call with the farmer's other plots ({lead_id})%")).fetchall()
+        group = []
+        for (eid,) in rows:
+            ev = self._row(eid)
+            try:
+                pk = self._packet(ev) if ev else None
+            except Exception:
+                pk = None
+            if pk is not None:
+                group.append((eid, pk))
+        if group:
+            self._merged[lead_id] = group
+        return group
 
     def _settle_merged(self, lead_id: str) -> None:
         """Once the lead call has its result, the other plots' records get the same one (they were in that call)."""
-        group = self._merged.get(lead_id)
+        group = self._group_of(lead_id)
         if not group:
             return
-        cols = ("status", "outcome", "call_id", "acknowledged", "understood", "summary", "farmer_issue", "duration_s")
+        cols = ("status", "outcome", "call_id", "acknowledged", "understood", "summary", "farmer_issue", "duration_s",
+                "transcript")
         with self.lock:
             r = self.db.execute(f"SELECT {', '.join(cols)} FROM visit_calls WHERE event_id=?", (lead_id,)).fetchone()
         lead = dict(zip(cols, r)) if r else {}
@@ -1827,7 +1896,8 @@ class VisitCalls:
                 continue
             self._update(eid, call_id=lead.get("call_id") or "", acknowledged=lead.get("acknowledged") or "",
                          understood=lead.get("understood") or "", summary=lead.get("summary") or "",
-                         farmer_issue=lead.get("farmer_issue") or "", duration_s=lead.get("duration_s") or 0)
+                         farmer_issue=lead.get("farmer_issue") or "", duration_s=lead.get("duration_s") or 0,
+                         transcript=lead.get("transcript") or "", next_try_at="")   # the same call: its words too
             self._safe_state(eid, CallState.CLOSED, f"told_in_evening_call: {lead_id}")
             self._finish(ev, lead.get("status") or "completed", lead.get("outcome") or UNRESOLVED,
                          f"Told in the evening call with the farmer's other plots ({lead_id})")

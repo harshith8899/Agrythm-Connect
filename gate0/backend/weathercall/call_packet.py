@@ -91,6 +91,7 @@ class CallPacket:
     prescription_status: str = ""
     prescription_text: str = ""
     advisory_kind: str = "product"  # custom: advice only, no products: no FPO, no products check, no spray check
+    advice_only: str = ""           # the evening call: the advice without what was seen, for the message (not spoken)
     # FPO products-ready call only (ACK-118): from the FPO's bill_ready event
     bill_amount: str = ""           # rupees, digits only
     fulfilment_text: str = ""       # pickup or delivery, in plain words

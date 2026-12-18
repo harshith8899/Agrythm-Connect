@@ -92,7 +92,10 @@ def test_one_call_per_farmer_with_every_plot_and_farmers_rung_together(tmp_path)
     assert two_plots["call_type"] == "custom_advisory"            # the advice is read out, no products check
     assert "Plot 190/8: Leaf spots" in two_plots["observations_text"]
     assert "Plot 190/7: Fruit set is good" in two_plots["observations_text"]
-    assert "Plot 190/8: 1. Mancozeb" in two_plots["prescription_text"]
+    said = two_plots["prescription_text"]                         # one plain 'Advice:' text, plot by plot
+    assert said.startswith("Advice: ") and "1. " not in said
+    assert "Plot 190/8: What was seen: Leaf spots on lower leaves. What to do: Use Mancozeb 75% WP" in said
+    assert "Plot 190/7: What was seen: Fruit set is good." in said
     assert "buy them from your FPO" in two_plots["prescription_text"]          # product advice: read anyway, buy at FPO
     rows = {r["event_id"]: r for r in v.calls()}
     assert all(rows[e]["status"] == "completed" for e in ("EV-V10", "EV-A10", "EV-V11", "EV-V20"))
@@ -193,3 +196,61 @@ def test_product_advice_is_read_anyway_and_says_where_to_buy_custom_advice_does_
     assert "Mancozeb" in product["prescription_text"] and "buy them from your FPO" in product["prescription_text"]
     assert "Drain the standing water" in custom["prescription_text"] and "FPO" not in custom["prescription_text"]
     assert product["call_type"] == "custom_advisory"                  # read as advice: no products check first
+
+
+
+def test_at_most_two_calls_ring_at_once(tmp_path):
+    """Six calls at the same moment: the line took two, the other four came back busy or no answer without ringing
+    (field test, 18 Dec 2026). Calls go two at a time; GATE0_CALL_LINES changes it."""
+    v, dial, clock = setup(tmp_path)
+    for n in range(21, 26):
+        fid = f"TA-F0{n}"
+        v.trust_ai.ctx[fid] = context(farmer_id=fid, cycle_id=f"C{n}", phone=f"98765000{n}", observations="Water standing")
+        send(v, f"EV-V{n}", "visit_completed", fid, f"C{n}")
+    send(v, "EV-V20", "visit_completed", "TA-F020", "C20")
+    clock.at = SEVEN
+    v.run_due_retries(SEVEN)
+    assert len(dial.placed) == 6 and dial.most == 2
+
+
+def test_not_reached_says_why_on_the_dashboard(tmp_path):
+    v, dial, clock = setup(tmp_path)
+    dial.place = lambda phone, lang, var: ProviderCallResult(AttemptStatus.BUSY, provider_call_id="ATT-B")
+    send(v, "EV-V20", "visit_completed", "TA-F020", "C20")
+    clock.at = SEVEN
+    v.run_due_retries(SEVEN)
+    row = {r["event_id"]: r for r in v.calls()}["EV-V20"]
+    assert "line busy" in row["next_action"] and "line busy" in (row["note"] or "")
+
+
+def test_other_plots_get_the_transcript_and_a_retry_after_a_restart_keeps_every_plot(tmp_path):
+    v, dial, clock = setup(tmp_path)
+    calls = []
+    def ring(phone, lang, var):
+        calls.append(var)
+        if len(calls) == 1:                                       # the first try is not answered
+            return ProviderCallResult(AttemptStatus.NO_ANSWER, provider_call_id="ATT-1")
+        return ProviderCallResult(AttemptStatus.ANSWERED, provider_call_id="ATT-2", duration_s=60)
+    dial.place = ring
+    dial.outputs = lambda a: {"call_summary": "Farmer understood.", "acknowledged": "yes", "understood": "yes",
+                              "farmer_issue": "", "callback_time": "", "transcript": [{"speaker": "Agent", "text": "Hi"}]}
+    send(v, "EV-A10", "prescription_approved", "TA-F010", "C10")
+    send(v, "EV-V11", "visit_completed", "TA-F011", "C11")
+    clock.at = SEVEN
+    v.run_due_retries(SEVEN)
+    v._merged.clear()                                             # the server restarted before the retry
+    later = datetime(2026, 12, 19, 19, 35, tzinfo=IST)
+    clock.at = later
+    v.run_due_retries(later)
+    assert len(calls) == 2 and "Plot 190/7" in calls[1]["prescription_text"]   # the retry still has both plots
+    rows = {r["event_id"]: r for r in v.calls()}
+    assert rows["EV-V11"]["status"] == "completed" and rows["EV-V11"]["call_id"] == "ATT-2"
+    assert "Hi" in (v.db.execute("SELECT transcript FROM visit_calls WHERE event_id='EV-V11'").fetchone()[0] or "")
+    assert not rows["EV-V11"].get("next_try_at")
+
+
+def test_a_call_back_time_with_a_date_is_kept():
+    """'2026-12-19 15:00' looked like a phone number and was masked: the call went at 8 AM, not 3 PM."""
+    from weathercall.adapters.sarvam_campaign import scrub
+    assert scrub("2026-12-19 15:00") == "2026-12-19 15:00"
+    assert scrub("my number is 98765 43210") == "my number is [number removed]"
