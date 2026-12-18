@@ -20,7 +20,8 @@ PINK = "FFF4CCCC"                                # Google Sheets' light red 3: t
 LANG = {"kannada": "kn", "telugu": "te", "hindi": "hi", "english": "en", "kn": "kn", "te": "te", "hi": "hi", "en": "en"}
 HEADERS = {"sl": ("sl no", "sl", "s no", "sno"), "name": ("farmer name", "name"), "survey": ("survey no", "survey"),
            "hissa": ("hissa no", "hissa"), "village": ("village",), "acres": ("in acre", "acres", "acre", "area"),
-           "phone": ("phone no", "phone", "mobile", "phone number", "mobile number"), "language": ("language",)}
+           "phone": ("phone no", "phone", "mobile", "phone number", "mobile number"), "language": ("language",),
+           "district": ("district", "dist"), "state": ("state",)}
 STEPS = re.compile(r"(spray|drench|drip|basal|fertig)", re.I)
 SOIL = ("Ph", "EC", "O.C", "N", "P", "K", "S", "Zn", "B", "Fe", "Mn", "Cu")
 
@@ -152,6 +153,8 @@ def read_workbook(data: bytes, rows: list[int] | None = None, today: date | None
         acres = ix.cell(r, col["acres"]).value if "acres" in col else None
         p = {"sl_no": sl_no, "name": name, "village": _txt(ix.cell(r, col["village"]).value),
              "phone": _phone(ix.cell(r, col["phone"]).value), "language": LANG.get(lang_raw.lower(), ""),
+             "district": _txt(ix.cell(r, col["district"]).value) if "district" in col else "",
+             "state": _txt(ix.cell(r, col["state"]).value) if "state" in col else "",
              "survey": survey, "hissa": _txt(ix.cell(r, col["hissa"]).value) if "hissa" in col else "",
              "acres": float(acres) if isinstance(acres, (int, float)) else None, "sheet": sheet.title if sheet else "",
              **(_plot_details(sheet, today) if sheet is not None else {"crop": "", "variety": "", "planted": "", "soil": "",
@@ -181,7 +184,8 @@ def read_workbook(data: bytes, rows: list[int] | None = None, today: date | None
 
 def preview_rows(plots: list[dict]) -> list[dict]:
     """What the page shows before importing, with the whole phone number so a wrong one is seen (user, 18 Dec 2026)."""
-    return [{"sl_no": p["sl_no"], "name": p["name"], "village": p["village"], "plot": p["plot"], "language": p["language"],
+    return [{"sl_no": p["sl_no"], "name": p["name"], "village": p["village"], "district": p.get("district") or "",
+             "state": p.get("state") or "", "plot": p["plot"], "language": p["language"],
              "phone": p["phone"], "crop": p["crop"] or "Watermelon", "variety": p["variety"], "planted": p["planted"],
              "acres": p["acres"], "steps": len(p["steps"]), "soil": bool(p["soil"]), "problems": p["problems"],
              "plots_of_farmer": p["plots_of_farmer"]} for p in plots]

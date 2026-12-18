@@ -164,7 +164,7 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
             except ValueError:
                 return (400, {"error": "the file could not be read"})
             rows = [int(x) for x in re.findall(r"\d+", str(body.get("rows") or ""))] or None
-            plots = read_workbook(data, rows)
+            plots = app.fill_districts(read_workbook(data, rows))
             if path == "/api/import/preview":
                 return (200, {"plots": preview_rows(plots)})
             return (201, app.import_plots(plots, str(body.get("agronomist") or ""), str(body.get("fpo_operator") or "")))

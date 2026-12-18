@@ -85,3 +85,49 @@ def test_import_makes_one_record_per_plot_and_updates_on_reimport(tmp_path):
     again = a.import_plots(plots, agronomist="Chetan Dabke")
     assert again["added"] == 0 and again["updated"] == 3 and again["farmer_ids"] == out["farmer_ids"]
     a.close()
+
+
+class IndiaPost:
+    """India Post's directory: which districts have a post office of that name."""
+    WHERE = {"Hokrana": [("Bidar", "Karnataka")], "Rampur": [("Bidar", "Karnataka"), ("Raichur", "Karnataka")]}
+
+    def __init__(self):
+        self.asked = []
+
+    def __call__(self, req, timeout=None):
+        import io
+        import json
+        import urllib.parse
+        if "postalpincode" not in req.full_url:
+            return io.BytesIO(b"{}")
+        name = urllib.parse.unquote(req.full_url.rsplit("/", 1)[-1])
+        self.asked.append(name)
+        offices = [{"Name": name, "District": d, "State": st} for d, st in self.WHERE.get(name, [])]
+        return io.BytesIO(json.dumps([{"Status": "Success" if offices else "Error", "PostOffice": offices or None}]).encode())
+
+
+def test_the_district_is_found_from_the_village_and_never_guessed(tmp_path):
+    """The sheet has villages only (user, 18 Dec 2026)."""
+    from test_mock_trust_ai import app
+    post = IndiaPost()
+    a = app(tmp_path, opener=post)
+    plots = [{"village": "Hokrana B", "problems": []}, {"village": "Hokrana B", "problems": []}, {"village": "Rampur", "problems": []},
+             {"village": "Nowhere", "problems": []}, {"village": "Rampur", "district": "Raichur", "problems": []}]
+    a.fill_districts(plots)
+    assert [(p.get("district"), p.get("state")) for p in plots[:2]] == [("Bidar", "Karnataka")] * 2
+    assert not plots[2].get("district") and "more than one district" in plots[2]["problems"][0]
+    assert not plots[3].get("district") and "not found" in plots[3]["problems"][0]
+    assert plots[4]["district"] == "Raichur" and plots[4]["problems"] == []        # what the sheet says wins
+    assert post.asked.count("Hokrana") == 1                                         # one lookup per village
+
+
+def test_importing_saves_the_district_and_keeps_one_set_by_hand(tmp_path):
+    from test_mock_trust_ai import app
+    a = app(tmp_path, opener=IndiaPost())
+    plot = {"sl_no": 1, "name": "Roopa", "village": "Hokrana B", "phone": "9876500001", "language": "kn", "survey": "1", "hissa": "",
+            "plot": "1", "acres": 2.0, "steps": [], "problems": []}
+    [fid] = a.import_plots(a.fill_districts([dict(plot)]))["farmer_ids"]
+    assert (a._record(fid)["location"]["district"], a._record(fid)["location"]["state"]) == ("Bidar", "Karnataka")
+    a.update_farmer(fid, {"farmers.district": "Kalaburagi"})
+    a.import_plots([dict(plot)])                                                    # imported again, directory down
+    assert a._record(fid)["location"]["district"] == "Kalaburagi"

@@ -60,6 +60,7 @@ from field_notes_ai import polish_notes_with_gemini, validate_structured_notes  
 IST = timezone(timedelta(hours=5, minutes=30))
 OPEN_METEO = "https://api.open-meteo.com/v1/forecast"
 GEOCODE = "https://geocoding-api.open-meteo.com/v1/search"
+POST_OFFICES = "https://api.postalpincode.in/postoffice/"       # India Post: a village name -> its district and state
 LANGUAGES = ("kn", "hi", "te", "en")
 DEFAULT_DB = HERE / "data" / "connect-demo.db"
 
@@ -483,6 +484,43 @@ class MockTrustAI:
                 self._upsert("farmers", {"farmer_id": fid, "fpo_operator": str(fpo_operator).strip()[:60]})
         return {"farmer_id": fid, "name": name}
 
+    def _district_of(self, village: str) -> tuple[str, str] | None:
+        """(district, state) of a village, from India Post's directory. ('', '') when it is in more than one district (never
+        a guess), None when it is not known there. 'Hokrana B' is also looked up as 'Hokrana'."""
+        name = " ".join(str(village or "").split())
+        for asked in dict.fromkeys((name, re.sub(r"\s*\(?\b[A-Za-z]\)?$", "", name))):
+            if len(asked) < 3:
+                continue
+            try:
+                req = urllib.request.Request(POST_OFFICES + urllib.parse.quote(asked), headers={"User-Agent": "Mozilla/5.0"})
+                with self._open(req, timeout=10) as r:
+                    data = json.load(r)
+                offices = (data[0].get("PostOffice") or []) if isinstance(data, list) and data else []
+            except Exception:
+                return None                             # the directory is down: the import goes on without it
+            places = {(str(o.get("District") or "").strip(), str(o.get("State") or "").strip()) for o in offices} - {("", "")}
+            if places:
+                return next(iter(places)) if len(places) == 1 else ("", "")
+        return None
+
+    def fill_districts(self, plots: list[dict]) -> list[dict]:
+        """The sheet has villages only: each plot's district and state are looked up from the village (user, 18 Dec 2026).
+        What the sheet says always wins; one that is not certain stays empty and the preview says so."""
+        seen: dict[str, tuple | None] = {}
+        for p in plots:
+            if p.get("district") or not p.get("village"):
+                continue
+            key = p["village"].lower()
+            if key not in seen:
+                seen[key] = self._district_of(p["village"])
+            found = seen[key]
+            if found and found[0]:
+                p["district"], p["state"] = found[0], p.get("state") or found[1]
+            else:
+                p.setdefault("problems", []).append("this village name is in more than one district: set it in Edit farmer"
+                                                    if found else "district not found: set it in Edit farmer")
+        return plots
+
     def import_plots(self, plots: list[dict], agronomist: str = "", fpo_operator: str = "") -> dict:
         """The plots read from the agronomist's workbook (sheet_import.read_workbook): one record each, real farmers. A plot
         imported before (same phone or name, same survey/hissa) is updated, and its advisory, visits and calls stay."""
@@ -508,9 +546,12 @@ class MockTrustAI:
                     fid, pid, cid = f"TA-F{n:03d}", f"TA-P{n:03d}", f"TA-C{n:03d}"
                     used.add(fid)
                     added += 1
+                was = self._one("SELECT district, state FROM farmers WHERE farmer_id=?", (fid,)) or {} if old else {}
+                district = p.get("district") or was.get("district") or ""       # one set by hand is never emptied
+                state = p.get("state") or was.get("state") or ""
                 planted = p.get("planted") or ""
                 f = {"farmer_id": fid, "name": p["name"][:60], "language": p["language"], "consent": True, "active": True,
-                     "location": {"state": "", "district": "", "taluk": "", "village": p["village"][:60], "survey_no": p["survey"]},
+                     "location": {"state": state, "district": district, "taluk": "", "village": p["village"][:60], "survey_no": p["survey"]},
                      "land_record": {"source": "Agronomist's workbook", "owner_name": p["name"][:60], "survey_no": p["survey"],
                                      "hissa_no": p["hissa"], "recorded_area_acres": p["acres"]},
                      "farm": {"plot_id": pid, "area_acres": p["acres"], "cultivated_acres": p["acres"], "land_type": "",
@@ -527,7 +568,8 @@ class MockTrustAI:
                     f["prescription"] = {"items": [], "notes": "", "status": "draft"}
                 rx_id = None if old else "RX-" + fid.split("-")[-1][1:]
                 self._seed(f, farmer_id=fid, ids=(pid, cid, rx_id),
-                           phone=p["phone"], is_demo=False, gps=self._geocode(p["village"], "") or (None, None))
+                           phone=p["phone"], is_demo=False, gps=self._geocode(p["village"], district)
+                           or (self._geocode(district, district) if district else None) or (None, None))
                 self._upsert("farmers", {"farmer_id": fid, "source_id": key})
                 ids.append(fid)
         self._weather_cache.clear()
