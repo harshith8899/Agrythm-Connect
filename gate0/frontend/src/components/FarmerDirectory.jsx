@@ -836,7 +836,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
 
   // Calculate call counts and today's engagement status purely per actual farmer in Sheet 1
   const farmerStats = farmers.map(f => {
-    const farmerCalls = callLogs.filter(c => !c.is_test && String(c.farmer_id).trim() === String(f.farmer_id).trim());
+    const farmerCalls = callLogs.filter(c => !c.is_test && (c.farmer_ids || [c.farmer_id]).some((id) => String(id).trim() === String(f.farmer_id).trim()));
     const talkedToday = farmerCalls.some(c => isCallToday(getCallTimestamp(c)) && didFarmerPickUpAndTalk(c));
     const todayCall = farmerCalls.find(c => c.call_date === todayStr());
     return {

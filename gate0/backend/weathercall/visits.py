@@ -1669,7 +1669,9 @@ class VisitCalls:
             raise ValueError("this call is not waiting in the queue")
         self._safe_state(event_id, CallState.NO_ANSWER, f"cancelled: {note}"[:200], pending_retry_at="")
         self._update(event_id, next_try_at="")
-        return self._finish(ev, "cancelled", UNRESOLVED, note)
+        done = self._finish(ev, "cancelled", UNRESOLVED, note)
+        self._settle_merged(event_id)                    # the other plots of that call are cancelled with it
+        return done
 
     def cancel_all(self, by: str = "", reason: str = "") -> int:
         with self.lock:
@@ -2465,7 +2467,7 @@ class VisitCalls:
     def calls(self, limit: int = 100) -> list[dict]:
         cols = ("event_id", "received_at", "event_type", "farmer_id", "farmer_name", "cycle_id", "visit_id", "agronomist", "status", "outcome",
                 "call_state", "acknowledged", "farmer_issue", "callback_time", "summary", "next_action", "call_id", "duration_s", "note",
-                "written_back", "updated_at", "source", "packet", "attempts", "next_try_at", "transcript", "understood", "spray")
+                "written_back", "updated_at", "source", "packet", "attempts", "next_try_at", "transcript", "understood", "spray", "waited")
         with self.lock:
             rows = self.db.execute(f"SELECT {', '.join(cols)} FROM visit_calls ORDER BY received_at DESC LIMIT ?", (limit,)).fetchall()
             dec_rows = self.db.execute(

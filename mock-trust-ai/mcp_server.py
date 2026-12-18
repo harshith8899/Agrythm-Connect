@@ -137,7 +137,7 @@ class Field:
         rows = rows.get("calls", rows) if isinstance(rows, dict) else rows
         rows = [{**r, "call_type": r.get("call_type") or "Weather call"} for r in rows]   # weather rows carry no type
         ct = _plain(call_type)
-        rows = [r for r in rows if (not farmer_id or r.get("farmer_id") == farmer_id)
+        rows = [r for r in rows if (not farmer_id or farmer_id in (r.get("farmer_ids") or [r.get("farmer_id")]))
                 and (not ct or ct in _plain(r.get("call_type"))) and (not date or str(r.get("call_date")) == date)]
         keep = ("call_id", "call_type", "farmer_id", "farmer_name", "village", "language", "call_date", "created_at",
                 "status", "outcome", "disposition", "summary", "duration_seconds", "attempts_used", "max_attempts",

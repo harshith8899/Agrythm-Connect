@@ -12,7 +12,9 @@ A setting in the dashboard, Settings, Calls: **All the day's calls at one time**
 - Product advice is read whether or not the farmer has the products. It ends with "If you do not have these products yet, you can buy them from your FPO." (18 Dec 2026). Not said when the FPO's bill already came that day.
 - Not included: the weather calls, which have their own time.
 - No after-spray check call while this time is set (field test, 18 Dec 2026): the farmer hears the advice once, in the evening call.
-- **All farmers are called at the same time** (up to 10 at once).
+- **Two calls ring at a time**, the next one as each call ends (field test, 18 Dec 2026: six at once, the line took two). `GATE0_CALL_LINES` in `gate0/.env` changes it once the provider confirms more.
+- **One call is one line in Call Logs.** Only the name changes: "Visit acknowledgement call", "Advisory call" or "Visit + Advisory call". A farmer with two plots also has one line. Cancelling it cancels everything in that call.
+- A call that was not reached says why (no answer, line busy) and when the next try is.
 - After the call, **one WhatsApp message** with what was seen and what to do (`agrythm_visit_summary`).
 - The farmer's other plots get the same call's result in Call Logs.
 

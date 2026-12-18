@@ -254,3 +254,54 @@ def test_a_call_back_time_with_a_date_is_kept():
     from weathercall.adapters.sarvam_campaign import scrub
     assert scrub("2026-12-19 15:00") == "2026-12-19 15:00"
     assert scrub("my number is 98765 43210") == "my number is [number removed]"
+
+
+def test_call_logs_show_one_line_per_farmer_from_queue_to_result(tmp_path):
+    from weathercall.server import visit_call_rows
+    v, dial, clock = setup(tmp_path)
+    who = [{"farmer_id": f, "name": "", "phone": p} for f, p in (("TA-F010", "***3210"), ("TA-F011", "***3210"), ("TA-F020", "***0020"))]
+    for eid, kind, fid, cyc in (("EV-V10", "visit_completed", "TA-F010", "C10"), ("EV-A10", "prescription_approved", "TA-F010", "C10"),
+                                ("EV-V11", "visit_completed", "TA-F011", "C11"), ("EV-V20", "visit_completed", "TA-F020", "C20")):
+        send(v, eid, kind, fid, cyc)
+    names = lambda: sorted(r["call_type"] for r in visit_call_rows(v.calls(), who))
+    assert names() == ["Visit + Advisory call", "Visit acknowledgement call"]           # queued: two farmers, two logs
+    clock.at = SEVEN
+    v.run_due_retries(SEVEN)
+    assert names() == ["Visit + Advisory call", "Visit acknowledgement call"]           # and the same two when done
+
+
+def test_cancelling_a_retry_cancels_the_other_plots_too(tmp_path):
+    v, dial, clock = setup(tmp_path)
+    dial.place = lambda phone, lang, var: ProviderCallResult(AttemptStatus.NO_ANSWER, provider_call_id="ATT-1")
+    send(v, "EV-A10", "prescription_approved", "TA-F010", "C10")
+    send(v, "EV-V11", "visit_completed", "TA-F011", "C11")
+    clock.at = SEVEN
+    v.run_due_retries(SEVEN)
+    v.cancel("EV-A10", "demo")
+    assert {r["event_id"]: r["status"] for r in v.calls()} == {"EV-A10": "cancelled", "EV-V11": "cancelled"}
+
+
+def test_cancel_in_call_logs_cancels_everything_in_that_call(tmp_path):
+    """One log covers the visit and the advisory: cancelling it must not leave the visit call to ring by itself."""
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+    from weathercall.server import make_handler
+    v, dial, clock = setup(tmp_path)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(v._service, {"*"}, token="T", require_auth=True, visits=v))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    def api(path, body=None):
+        req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}{path}", headers={"Authorization": "Bearer T"},
+                                     data=None if body is None else json.dumps(body).encode())
+        return json.load(urllib.request.urlopen(req, timeout=10))
+    try:
+        send(v, "EV-V10", "visit_completed", "TA-F010", "C10")
+        send(v, "EV-A10", "prescription_approved", "TA-F010", "C10")
+        [log] = api("/api/calls")
+        assert log["call_type"] == "Visit + Advisory call" and log["status"] == "In Queue"
+        assert api("/api/calls/EV-V10")["call_id"] == log["call_id"]        # an older link still opens the one log
+        api(f"/api/calls/{log['call_id']}/cancel", {"reason": "test"})
+        clock.at = SEVEN
+        v.run_due_retries(SEVEN)
+        assert dial.placed == []
+    finally:
+        srv.shutdown()
