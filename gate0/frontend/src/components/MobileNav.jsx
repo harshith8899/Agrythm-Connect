@@ -24,7 +24,7 @@ export const MobileNav = ({ activeTab, setActiveTab }) => (
         <button
           key={id}
           type="button"
-          onClick={() => (href ? window.location.assign(href) : setActiveTab(id))}
+          onClick={() => (href ? window.open(href, '_blank', 'noopener') : setActiveTab(id))}
           aria-current={active ? 'page' : undefined}
           className={`flex flex-col items-center justify-center gap-0.5 min-h-[56px] text-[11px] font-semibold cursor-pointer ${
             active ? 'text-trust-navy' : 'text-slate-400'

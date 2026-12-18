@@ -33,7 +33,7 @@
   }
 
   const isHosted = () => typeof location !== 'undefined' && String(location.pathname || '').startsWith('/mock-trust-ai');
-  const sessionToken = () => { try { return sessionStorage.getItem('gate0_session_token') || ''; } catch { return ''; } };
+  const sessionToken = () => { try { return localStorage.getItem('gate0_session_token') || ''; } catch { return ''; } };
 
   function getHeaders() {
     const h = {};

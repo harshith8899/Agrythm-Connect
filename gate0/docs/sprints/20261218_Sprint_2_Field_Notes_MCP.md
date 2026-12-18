@@ -59,11 +59,20 @@ Everything the Agrythm Connect dashboard and Mock Trust AI pages do can now be d
 Start the demo (`python mock-trust-ai/run_demo.py --local-farm-data`), then:
 - **Claude Code / Claude Desktop:** the `agrythm-field` server in `.mcp.json` (runs on the computer itself).
 - **ChatGPT / claude.ai:** they only reach servers on the internet. Run `python mock-trust-ai/mcp_server.py --http 8095`
-  with a long secret `FIELD_MCP_SECRET` in `gate0/.env`, open an HTTPS tunnel to port 8095, and add the connector URL
-  `https://<tunnel>/mcp/<secret>` (ChatGPT: Settings, Apps and Connectors, developer mode; claude.ai: Settings, Connectors).
+  with a long `FIELD_MCP_SECRET` in `gate0/.env`, open an HTTPS tunnel to port 8095, and add the connector URL
+  `https://<tunnel>/mcp` (ChatGPT: Settings, Apps and Connectors, developer mode; claude.ai: Settings, Connectors).
+
+## Sign-in (18 Dec 2026)
+- On the web nobody can use it without signing in. Connecting opens a page: enter your **Agrythm Connect login**.
+- Only an administrator login works, because the tools can change settings and place calls.
+- It acts as the person who signed in, never with the laptop's own login.
+- It asks to sign in again after 12 hours, or when the server was restarted.
+- Five wrong passwords stop new tries for 5 minutes. Only claude.ai, ChatGPT and apps on your own computer can connect.
+- The old address with the secret in it no longer works. Remove the old connector and add the new one.
+- On the laptop itself (Claude Code), it uses the login in `.env`, so keep the laptop locked.
 
 ## Still open
 The live server on Render (it needs a sign-in for the assistant); Kannada observations.
 
 ## For developers
-`mock-trust-ai/mcp_server.py` (no packages needed), `.mcp.json`, tests `mock-trust-ai/tests/test_mcp_server.py`.
+`mock-trust-ai/mcp_server.py`, `mock-trust-ai/mcp_auth.py` (OAuth 2.1 with PKCE; no packages needed), `.mcp.json`, tests `mock-trust-ai/tests/test_mcp_server.py`, `test_mcp_auth.py`.

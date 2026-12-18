@@ -165,33 +165,6 @@ def test_two_plots_of_one_name_ask_which_plot():
     assert sc(call(f, "record_visit", farmer="Ravi 190/7", observations="Leaf spots"))["status"] == "needs_confirmation"
 
 
-def test_the_web_transport_needs_the_secret(monkeypatch):
-    import threading, urllib.request, urllib.error
-    from http.server import ThreadingHTTPServer
-    started = {}
-    real = ThreadingHTTPServer.__init__
-
-    def grab(self, addr, h):
-        real(self, ("127.0.0.1", 0), h)
-        started["srv"] = self
-    monkeypatch.setattr(ThreadingHTTPServer, "__init__", grab)
-    secret = "s" * 30
-    threading.Thread(target=M.serve_http, args=(M.Field(opener=lambda *a, **k: None), 0, secret), daemon=True).start()
-    while "srv" not in started:
-        pass
-    port = started["srv"].server_address[1]
-    post = lambda path, body: urllib.request.urlopen(urllib.request.Request(
-        f"http://127.0.0.1:{port}{path}", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}))
-    ok = json.loads(post(f"/mcp/{secret}", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).read())
-    assert len(ok["result"]["tools"]) == len(M.TOOLS)
-    try:
-        post("/mcp/wrong", {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-        assert False
-    except urllib.error.HTTPError as e:
-        assert e.code == 404
-    started["srv"].shutdown()
-
-
 def test_errors_come_back_as_tool_errors(tmp_path):
     f = wire(app(tmp_path))
     assert M.handle(f, {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "nope"}})["error"]

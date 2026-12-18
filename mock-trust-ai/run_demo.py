@@ -166,6 +166,7 @@ def main(argv: list[str] | None = None) -> None:
           + ", ".join(f"{k} {'yes' if v else 'no (not set up in gate0/.env)'}" for k, v in ready.items()))
     web = start_dashboard(args.port, args.dashboard_port) if args.dashboard else None
     if web:
+        mock.page_url = f"http://127.0.0.1:{args.dashboard_port}/mock-trust-ai.html"    # one sign-in for both pages
         print(f"Agrythm Connect dashboard (this demo, not production): http://127.0.0.1:{args.dashboard_port}")
         print(f"   sign in with  username: {demo_user}   password: {demo_password}")
         print("   (port 5173 is the normal dashboard, which shows production: this login does not work there)")

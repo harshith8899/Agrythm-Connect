@@ -1,6 +1,6 @@
 # Mock Trust AI: new design and the Real / Simulated switch
 
-**Sprint 2 · 17 Dec 2026 · Harshith · Status: branch `feat/mock-trust-ai-redesign`, waiting for the user's review**
+**Sprint 2 · 17 Dec 2026 · Harshith · Status: merged into `main` on 18 Dec 2026**
 
 ## What changed
 - **New design:** dark header with the role tabs (Admin, Agronomist, FPO), a farmer list with search, and the farmer's

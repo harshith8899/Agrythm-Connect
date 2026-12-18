@@ -237,7 +237,7 @@
 
   async function requestPolishNotes(rawText, mode = '') {
     const hosted = typeof location !== 'undefined' && String(location.pathname || '').startsWith('/mock-trust-ai');
-    const token = (() => { try { return sessionStorage.getItem('gate0_session_token') || ''; } catch { return ''; } })();
+    const token = (() => { try { return localStorage.getItem('gate0_session_token') || ''; } catch { return ''; } })();
     const headers = window.Panels ? window.Panels.getHeaders() : {};
     if (hosted && token) headers.Authorization = `Bearer ${token}`;
     headers['Content-Type'] = 'application/json';

@@ -1393,7 +1393,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
                 <button
                   type="button"
                   onClick={() => (fromTrustAI(farmer)      // kept in Trust AI: open their Edit form there
-                    ? window.location.assign(`${MOCK_TRUST_AI_URL}#edit=${encodeURIComponent(farmer.farmer_id)}`) : setEditing(farmer))}
+                    ? window.open(`${MOCK_TRUST_AI_URL}#edit=${encodeURIComponent(farmer.farmer_id)}`, '_blank', 'noopener') : setEditing(farmer))}
                   title={fromTrustAI(farmer) ? 'Edit this farmer in Trust AI' : `Edit ${farmer.farmer_name}`}
                   className="h-9 px-3 rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >

@@ -15,7 +15,9 @@ from gate0/.env). It never opens a database. Phone numbers are masked in everyth
 
 Run for Claude Code / Claude Desktop (stdio):  python mock-trust-ai/mcp_server.py
 Run for ChatGPT / claude.ai (web):  python mock-trust-ai/mcp_server.py --http 8095, then a public HTTPS tunnel to it;
-the connector URL is https://<tunnel>/mcp/<FIELD_MCP_SECRET>. No packages needed beyond Python 3.10.
+the connector URL is https://<tunnel>/mcp. The app opens a page where you sign in with your Agrythm Connect login
+(mcp_auth.py). FIELD_MCP_SECRET in gate0/.env (24 characters or more) signs the registered apps; it is never in the URL.
+No packages needed beyond Python 3.10.
 """
 from __future__ import annotations
 
@@ -27,6 +29,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mcp_auth import Auth, AuthError  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 PROTOCOL = "2025-06-18"
@@ -85,7 +90,7 @@ def http(method: str, url: str, body: dict | None = None, headers: dict | None =
 class Field:
     """The tools, over the demo's own HTTP API."""
 
-    def __init__(self, opener=urllib.request.urlopen):
+    def __init__(self, opener=urllib.request.urlopen, session: str = "", user: str = ""):
         self.mock = os.environ.get("MOCK_TRUST_AI_URL", "http://127.0.0.1:8090").rstrip("/")
         self.connect = os.environ.get("CONNECT_API_URL", "http://127.0.0.1:8000").rstrip("/")
         self.token = os.environ.get("GATE0_API_TOKEN", "")
@@ -93,11 +98,24 @@ class Field:
         self.open = opener
         self.user = os.environ.get("CONNECT_USER") or os.environ.get("DEMO_ADMIN_USER") or ""
         self.password = os.environ.get("CONNECT_PASSWORD") or os.environ.get("DEMO_ADMIN_PASSWORD") or ""
-        self.session = ""                     # Agrythm Connect sign-in, made on first use and again when it runs out
+        self.signed_out = False
+        self.person = bool(session)           # on the web: only the session of the person who signed in, never a login from .env
+        if session:
+            self.user = self.password = self.token = ""
+            self.actor = user or self.actor
+            self.mock = self.connect + "/api/mock-trust-ai"          # through Agrythm Connect, behind the same sign-in
+        self.session = session                # Agrythm Connect sign-in, made on first use and again when it runs out
         self.recordings = Path(os.environ.get("FIELD_MCP_RECORDINGS") or ROOT / "mock-trust-ai" / "data" / "recordings")
 
     def _m(self, method, path, body=None, role="admin"):
-        return http(method, self.mock + path, body, {"X-Mock-Role": role, "X-Mock-Actor": self.actor}, self.open)
+        headers = {"X-Mock-Role": role, "X-Mock-Actor": self.actor}
+        if self.person:
+            headers["Authorization"] = f"Bearer {self.session}"
+        try:
+            return http(method, self.mock + path, body, headers, self.open)
+        except ApiError as exc:
+            self.signed_out = self.signed_out or (self.person and str(exc).startswith("401"))
+            raise
 
     # -- read ------------------------------------------------------------------------------------------------------
     def list_farmers(self, search: str = "") -> dict:
@@ -126,6 +144,9 @@ class Field:
             try:
                 return http(method, self.connect + path, body, {"Authorization": f"Bearer {tok}"} if tok else {}, self.open)
             except ApiError as exc:
+                if self.person and str(exc).startswith("401"):
+                    self.signed_out = True
+                    raise
                 if again or not str(exc).startswith("401"):
                     raise
                 self.session = ""
@@ -737,61 +758,152 @@ def handle(field: Field, msg: dict) -> dict | None:
     return {"jsonrpc": "2.0", "id": mid, "result": result}
 
 
-def serve_http(field: Field, port: int, secret: str) -> None:
-    """Streamable HTTP for ChatGPT and claude.ai (remote connectors): POST /mcp/<secret>, one JSON answer each.
-    The secret in the path is the only key (ChatGPT connectors allow 'no authentication' plus a private URL)."""
-    import hmac
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+def connect_login(connect: str, opener=urllib.request.urlopen):
+    """Checks a username and password with Agrythm Connect: (its session, the role), or None when they are wrong."""
+    def login(username: str, password: str):
+        try:
+            got = http("POST", connect + "/api/auth/login", {"username": username, "password": password}, None, opener)
+        except ApiError as exc:
+            if str(exc).startswith("401"):
+                return None
+            raise
+        return (got["token"], str(got.get("role") or "")) if got.get("token") else None
+    return login
+
+
+def web_handler(auth: Auth, public_url: str = "", opener=urllib.request.urlopen):
+    """Streamable HTTP for ChatGPT and claude.ai: POST /mcp, one JSON answer each, for a person who signed in (mcp_auth.py).
+    Every request runs with that person's own Agrythm Connect session, never with this computer's login."""
+    from http.server import BaseHTTPRequestHandler
 
     class H(BaseHTTPRequestHandler):
-        def _ok_path(self) -> bool:
-            given = self.path.split("?")[0].rstrip("/").rsplit("/", 1)[-1]
-            return self.path.startswith("/mcp/") and hmac.compare_digest(given, secret)
+        def _base(self) -> str:
+            if public_url:
+                return public_url.rstrip("/")
+            host = re.sub(r"[^A-Za-z0-9.:\[\]-]", "", self.headers.get("Host") or "127.0.0.1")
+            near = host.rsplit(":", 1)[0] in ("127.0.0.1", "localhost", "[::1]")
+            return f"{'http' if near else 'https'}://{host}"
 
-        def _send(self, code: int, body: dict | None = None):
-            raw = b"" if body is None else json.dumps(body, ensure_ascii=False).encode()
+        def _answer(self, code: int, raw: bytes = b"", kind: str = "application/json", **headers):
             self.send_response(code)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", kind)
             self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            for k, v in headers.items():
+                self.send_header(k.replace("_", "-"), v)
             self.end_headers()
             self.wfile.write(raw)
 
+        def _send(self, code: int, body=None, **headers):
+            self._answer(code, b"" if body is None else json.dumps(body, ensure_ascii=False).encode(), **headers)
+
+        def _page(self, code: int, text: str):
+            self._answer(code, text.encode(), "text/html; charset=utf-8", X_Frame_Options="DENY", Referrer_Policy="no-referrer",
+                         Content_Security_Policy="default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+
+        def _sign_in_first(self):
+            self._send(401, {"error": "sign in first"}, WWW_Authenticate=
+                       f'Bearer resource_metadata="{self._base()}/.well-known/oauth-protected-resource/mcp", scope="field"')
+
+        def _raw(self, limit: int = 1_000_000) -> bytes:
+            n = int(self.headers.get("Content-Length") or 0)
+            if not 0 <= n <= limit:
+                raise ValueError("too large")
+            return self.rfile.read(n)
+
+        def do_GET(self):
+            u = urllib.parse.urlsplit(self.path)
+            path = u.path.rstrip("/")
+            if path in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"):
+                return self._send(200, auth.resource(self._base()))
+            if path in ("/.well-known/oauth-authorization-server", "/.well-known/oauth-authorization-server/mcp"):
+                return self._send(200, auth.metadata(self._base()))
+            if path == "/authorize":
+                try:
+                    return self._page(200, auth.page(auth.check(dict(urllib.parse.parse_qsl(u.query)), self._base())))
+                except AuthError as exc:
+                    return self._send(400, {"error": exc.code, "error_description": exc.text})
+            if path == "/mcp":                              # no server-to-client stream: answers come with each POST
+                return self._send(405, {"error": "use POST"}) if auth.who(self.headers.get("Authorization")) else self._sign_in_first()
+            self._send(404, {"error": "not found"})
+
         def do_POST(self):
-            if not self._ok_path():
-                return self._send(404, {"error": "not found"})
+            path = urllib.parse.urlsplit(self.path).path.rstrip("/")
             try:
-                msg = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                raw = self._raw()
+                if path == "/mcp":
+                    return self._mcp(raw)
+                if path == "/register":
+                    body = json.loads(raw or b"{}")
+                    return self._send(201, auth.register(body if isinstance(body, dict) else {}))
+                form = dict(urllib.parse.parse_qsl(raw.decode("utf-8"), keep_blank_values=True))
+                if path == "/token":
+                    return self._send(200, auth.token(form))
+                if path == "/authorize":
+                    return self._authorize(form)
+            except AuthError as exc:
+                return self._send(exc.status, {"error": exc.code, "error_description": exc.text})
+            except (ValueError, UnicodeDecodeError):
+                return self._send(400, {"error": "invalid_request"})
+            self._send(404, {"error": "not found"})
+
+        def _authorize(self, form: dict):
+            try:
+                back = auth.sign_in(form, self._base())
+            except AuthError as exc:
+                if exc.code != "login":
+                    raise
+                return self._page(exc.status, auth.page(auth.check(form, self._base()), exc.text))
+            except ApiError:
+                return self._page(502, auth.page(auth.check(form, self._base()), "Agrythm Connect did not answer. Is it running?"))
+            self._answer(302, Location=back)
+
+        def _mcp(self, raw: bytes):
+            header = self.headers.get("Authorization")
+            me = auth.who(header)
+            if not me:
+                return self._sign_in_first()
+            try:
+                msg = json.loads(raw or b"{}")
             except json.JSONDecodeError:
                 return self._send(400, {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
+            field = Field(opener, session=me["session"], user=me["user"])
             batch = msg if isinstance(msg, list) else [msg]
-            out = [r for r in (handle(field, m) for m in batch) if r is not None]
+            out = [r for r in (handle(field, m) for m in batch if isinstance(m, dict)) if r is not None]
+            if field.signed_out:                            # Agrythm Connect ended that session: sign in again
+                auth.forget(header)
+                return self._sign_in_first()
             if not out:
                 return self._send(202)
             self._send(200, out if isinstance(msg, list) else out[0])
 
-        def do_GET(self):                                # no server-to-client stream: answers come with each POST
-            self._send(405 if self._ok_path() else 404, {"error": "use POST"})
-
         def do_DELETE(self):
-            self._send(200 if self._ok_path() else 404, {})
+            self._send(405, {"error": "no session to end"})
 
-        def log_message(self, *a):                       # no request lines (they hold the secret path)
+        def log_message(self, *a):                           # no request lines (they hold codes)
             pass
+    return H
 
-    print(f"agrythm-field MCP on http://127.0.0.1:{port}/mcp/<FIELD_MCP_SECRET>", file=sys.stderr)
-    ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+
+def serve_http(port: int, secret: str) -> None:
+    from http.server import ThreadingHTTPServer
+    connect = os.environ.get("CONNECT_API_URL", "http://127.0.0.1:8000").rstrip("/")
+    auth = Auth(secret, connect_login(connect))
+    print(f"agrythm-field MCP on http://127.0.0.1:{port}/mcp: people sign in with their Agrythm Connect login", file=sys.stderr)
+    ThreadingHTTPServer(("127.0.0.1", port), web_handler(auth, os.environ.get("FIELD_MCP_PUBLIC_URL", ""))).serve_forever()
 
 
 def main() -> None:
     load_env()
-    field = Field()
     if "--http" in sys.argv:
         secret = os.environ.get("FIELD_MCP_SECRET", "")
         if len(secret) < 24:
             raise SystemExit("Set FIELD_MCP_SECRET in gate0/.env (at least 24 random characters) before --http.")
         i = sys.argv.index("--http")
-        serve_http(field, int(sys.argv[i + 1]) if len(sys.argv) > i + 1 else 8095, secret)
+        serve_http(int(sys.argv[i + 1]) if len(sys.argv) > i + 1 else 8095, secret)
         return
+    field = Field()
     for line in sys.stdin:
         line = line.strip()
         if not line:

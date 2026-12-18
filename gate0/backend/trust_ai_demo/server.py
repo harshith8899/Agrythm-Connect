@@ -313,6 +313,12 @@ def make_handler(app: MockTrustAI):
             u = urllib.parse.urlparse(self.path)
             path = u.path.rstrip("/") or "/"
             if path in ("/", "/index.html"):
+                if getattr(app, "page_url", ""):        # the demo's dashboard is up: the same page there, behind its sign-in
+                    self.send_response(302)
+                    self.send_header("Location", app.page_url)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return None
                 return self._send(200, index, "text/html")
             res = route_get(app, path, self.headers.get("Authorization", ""), dict(self.headers), urllib.parse.parse_qs(u.query))
             self._send(*res)

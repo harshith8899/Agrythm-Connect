@@ -1,6 +1,6 @@
 # All the day's calls at one time: one call and one message per farmer
 
-**Sprint 2 · 17 to 18 Dec 2026 · Harshith · Asked by the CEO on 17 Dec · Status: branch `feat/saturday-field-test`, not merged**
+**Sprint 2 · 17 to 18 Dec 2026 · Harshith · Asked by the CEO on 17 Dec · Status: merged into `main` on 18 Dec 2026**
 
 ## What it is
 A setting in the dashboard, Settings, Calls: **All the day's calls at one time**, e.g. 19:00. Off by default.

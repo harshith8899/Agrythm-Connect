@@ -1,6 +1,6 @@
 # Import farmers and plots from the agronomist's Excel sheet
 
-**Sprint 2 · 17 Dec 2026 · Harshith · For the field test on 19 Dec · Status: branch `feat/saturday-field-test`, not merged**
+**Sprint 2 · 17 Dec 2026 · Harshith · For the field test on 19 Dec · Status: merged into `main` on 18 Dec 2026**
 
 ## What it is
 Until the real Trust AI is ready, farmers come from the agronomist's Excel workbook (an INDEX sheet and one sheet per plot).

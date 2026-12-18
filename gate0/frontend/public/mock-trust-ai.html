@@ -365,7 +365,16 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 // On the live dashboard (/mock-trust-ai) the Agrythm Connect server answers, for someone signed in there; run by itself
 // (run_demo.py) this page's own server does.
 const HOSTED = location.pathname.startsWith('/mock-trust-ai');
-const session = () => { try { return sessionStorage.getItem('gate0_session_token') || ''; } catch { return ''; } };
+const session = () => { try { return localStorage.getItem('gate0_session_token') || ''; } catch { return ''; } };
+// not signed in: the Agrythm Connect sign-in, and back here after it. Signed out in another tab: the same.
+const signIn = () => {
+  try { localStorage.removeItem('gate0_session_token'); } catch { /* storage off */ }      // an ended sign-in must not bounce back here
+  location.href = `/?next=${encodeURIComponent(location.pathname + location.hash)}`;
+};
+if (HOSTED) {
+  if (!session()) signIn();
+  window.addEventListener('storage', (e) => { if ((e.key === 'gate0_session_token' || e.key === null) && !session()) signIn(); });
+}
 const api = async (path, body) => {
   const baseHeaders = window.Panels ? window.Panels.getHeaders() : {};
   const headers = { ...baseHeaders, ...(body ? { 'Content-Type': 'application/json' } : {}), ...(HOSTED ? { Authorization: `Bearer ${session()}` } : {}) };
@@ -376,7 +385,7 @@ const api = async (path, body) => {
 };
 const call = async (path, headers, body) => {
   const r = await fetch((HOSTED ? '/api/mock-trust-ai' : '') + path, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers });
-  if (HOSTED && r.status === 401) { location.href = '/'; throw new Error('Please sign in to Agrythm Connect'); }
+  if (HOSTED && r.status === 401) { signIn(); throw new Error('Please sign in to Agrythm Connect'); }
   return r;
 };
 const LANG = { hi: 'Hindi', kn: 'Kannada', te: 'Telugu', en: 'English' };

@@ -323,3 +323,14 @@ opening; without it a farmer we call would hear the incoming greeting.
   amount, then "you can buy it from your FPO" when the advice says so. All in the script of the call's language.
 - Chat-tested in Kannada, no paid calls: two plots, weather in the middle, tomorrow's weather, no weather available.
 - Set `SARVAM_VISIT_APP_VERSION=31`. The weather is sent only to version 25 or later (older ones would refuse the call).
+
+## Versions 34 and 35 (18 Dec 2026): safety, never an amount without approved advice
+- Found in an incoming-call test: a caller the system did not know was given a made-up dose. The agent had taken it from
+  the examples in its instructions and from general knowledge.
+- All product and dose examples are removed. New last check before every reply: with no approved advice on the call it
+  says no amount, no spray time and no step, and confirms no number the farmer says. With approved advice, only what is
+  written there.
+- **34 is for calls we make** (greeting `{{call_opening}}`), **35 is for the incoming line** (the incoming greeting).
+- Chat-tested in Kannada: an observation call (says what was seen, nothing about spraying), "how many grams, can I use 5?"
+  (refused, noted for the agronomist), and advice for two plots (read in full).
+- Set `SARVAM_VISIT_APP_VERSION=34`. The incoming line is changed in the Sarvam deployment, not here.

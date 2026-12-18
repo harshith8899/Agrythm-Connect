@@ -1,6 +1,6 @@
 # Two kinds of advisory: Product and Custom
 
-**Sprint 2 · 14 Dec 2026 · Harshith · Decided in the meeting of 13 Dec · Status: branch `feat/advisory-types`, not merged**
+**Sprint 2 · 14 Dec 2026 · Harshith · Decided in the meeting of 13 Dec · Status: merged into `main` on 18 Dec 2026**
 
 ## What it is
 | | Product advisory | Custom advisory |

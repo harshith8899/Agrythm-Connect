@@ -1,7 +1,6 @@
 # WhatsApp for every farmer message
 
-**Sprint 2 · 15 Dec 2026 (templates updated 17 to 18 Dec) · Harshith · Status: branch `feat/fpo-t1-t2` and later
-branches, not merged; templates submitted to Meta on 18 Dec, waiting for approval**
+**Sprint 2 · 15 Dec 2026 (templates updated 17 to 18 Dec) · Harshith · Status: merged into `main` on 18 Dec 2026**
 
 ## What it is
 Every message to a farmer goes on WhatsApp, as a short English template approved by Meta.

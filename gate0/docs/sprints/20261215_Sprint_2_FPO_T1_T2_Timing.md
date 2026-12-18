@@ -1,6 +1,6 @@
 # FPO timing: the T+1 / T+2 rule
 
-**Sprint 2 · 15 Dec 2026 · Harshith · Decided in the meeting of 13 Dec · Status: branch `feat/fpo-t1-t2`, not merged**
+**Sprint 2 · 15 Dec 2026 · Harshith · Decided in the meeting of 13 Dec · Status: merged into `main` on 18 Dec 2026**
 
 ## The rule
 - **T** is the day the advisory is approved (an approval after 18:00 counts as the next day).
