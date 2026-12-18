@@ -629,7 +629,7 @@ function farmerView(f, obsInitial) {
       ${f.added ? '<button type="button" class="danger" id="remove">Remove farmer</button>' : ''}
     </div>
     <section class="sec mt" id="editpanel" hidden><h2>Edit ${esc(f.name)}</h2>
-      <div class="two">${f.edit_fields.map((x) => `<label class="lb">${esc(x.label)}${x.kind === 'language'
+      <div class="two">${f.is_demo ? '' : `<label class="lb">Mobile number<input data-path="phone" inputmode="tel" value="${esc(f.phone || '')}" data-was="${esc(f.phone || '')}" placeholder="10 digits"></label>`}${f.edit_fields.map((x) => `<label class="lb">${esc(x.label)}${x.kind === 'language'
         ? `<select data-path="${esc(x.path)}">${Object.entries(LANG).map(([k, v]) => `<option value="${k}" ${x.value === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`
         : x.kind === 'bool'
         ? `<select data-path="${esc(x.path)}"><option value="1" ${x.value ? 'selected' : ''}>Yes</option><option value="0" ${x.value ? '' : 'selected'}>No</option></select>`
@@ -926,7 +926,10 @@ async function completeVisit() {
 async function saveEdit() {
   const values = {};
   document.querySelectorAll('#editpanel [data-path]').forEach((el) => { values[el.dataset.path] = el.value; });
+  const phoneBox = $('#editpanel [data-path="phone"]');          // saved on its own: it is checked there (10 digits)
+  delete values.phone;
   try {
+    if (phoneBox && phoneBox.value.trim() !== phoneBox.dataset.was) await api(`/api/farmers/${encodeURIComponent(current)}/phone`, { phone: phoneBox.value });
     await api(`/api/farmers/${encodeURIComponent(current)}/edit`, { values });
     if (window.Panels) await window.Panels.loadRolesMeta(true);
     toast('Saved.');
