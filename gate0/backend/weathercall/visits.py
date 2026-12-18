@@ -230,6 +230,7 @@ _IN_TIME = re.compile(r"\b(?:in|after)?\s*(\d{1,3})\s*(min|minute|minutes|mins|h
 # After an advisory the farmer understood, Agrythm Connect calls him the next morning at the start of the call window to
 # ask whether he sprayed and how the crop looks (user, 10 Dec 2026; guardrail GR-11: never a fixed 2 or 3 hours later).
 EVENING = "evening_call_planned"         # visit_retries.error: held for the one call at the set time (17 Dec 2026)
+WEATHER_FROM_VERSION = 25                # the advisory agent has the weather variables from this version on
 BUY_AT_FPO = "If you do not have these products yet, you can buy them from your FPO."   # product advice, evening call
 EVENING_WORKERS = 2                      # calls ringing at the same time: our line took 2 (field test, 18 Dec 2026);
                                          # GATE0_CALL_LINES changes it once the provider confirms more
@@ -416,6 +417,10 @@ class VisitCalls:
         # weather during the call (user, 10 Dec 2026): the agent asks GET /api/agent/weather with the call's reference.
         # The reference is sent only once the Sarvam agent declares call_ref (SARVAM_VISIT_WEATHER_TOOL=on); the endpoint
         # answers only with GATE0_AGENT_TOOL_TOKEN.
+        try:                                                # agents older than 25 do not know the weather variables: Sarvam
+            self.send_weather = int(str(e.get("SARVAM_VISIT_APP_VERSION") or 0).strip()) >= WEATHER_FROM_VERSION   # would refuse the call
+        except ValueError:
+            self.send_weather = False
         self.send_call_ref = str(e.get("SARVAM_VISIT_WEATHER_TOOL") or "").strip().lower() in ("1", "on", "true", "yes")
         self.tool_token = (e.get("GATE0_AGENT_TOOL_TOKEN") or "").strip()
         # ACK-114: the incoming line is answered by the advisory agent (set once the line is moved to it)
@@ -704,6 +709,8 @@ class VisitCalls:
                 call_type, _LANG_NAMES[language], packet.name, packet.agronomist_spoken, packet.crop, bool(identity))
             if self.send_call_ref and not demo:
                 variables["call_ref"] = event_id            # for the weather tool; never a name or a number
+            if self.send_weather:                           # today's weather goes with the call: if he asks, the agent knows
+                variables.update(self._weather_variables(packet))      # at once (18 Dec 2026: asking the server mid-call failed)
             self._update(event_id, status="calling", attempts=attempt_no, next_try_at="",
                          note="simulated (demo farmer)" if demo else "test number" if self.test_phone else "")
             self.state_store.transition(event_id, CallState.CALLING, reason="dialling_begins (visit)", actor_id="system", actor_role="scheduler", event_source="visit_calls", attempt_no=1)
@@ -1268,6 +1275,27 @@ class VisitCalls:
                                  f"again at {due:%d %b %H:%M} to read the advisory")
         return WAITING
 
+    def _todays_weather(self, packet: CallPacket) -> tuple:
+        """(place, today's weather there or None). Never raises: a call is never held up or lost because of the weather."""
+        place = packet.place or packet.village or packet.district
+        try:
+            lat, lon = self._service._locate(packet.village, packet.district, "")
+            if getattr(self._service, "real_weather", False) and not (lat or lon):
+                return place, None                          # the village could not be found on the map
+            # fetched today already (by a weather call too): reused; otherwise fetched now
+            return place, StoredWeather(self._service._weather, self._service.db_path, retry_minutes=(), sleep=lambda s: None,
+                                        today=lambda: self._now().date()).get_weather(place, lat, lon, self._now().date())
+        except Exception:
+            return place, None
+
+    def _weather_variables(self, packet: CallPacket) -> dict:
+        """Today's weather as the agent's variables; {} when there is none, and then the agent never guesses a figure."""
+        place, w = self._todays_weather(packet)
+        if w is None:
+            return {}
+        return {"place_name": place, "temp_min_c": str(w.temp_min_c), "temp_max_c": str(w.temp_max_c), "wind_kmh": str(w.wind_kmh),
+                "rain_chance_pct": str(w.rain_chance_pct), "humidity_pct": "" if w.humidity_pct is None else str(w.humidity_pct)}
+
     def weather_for_call(self, call_ref: str, token: str) -> tuple[int, dict]:
         """Today's weather for the farmer of a visit or advisory call, for the agent while it is on the call (user, 10 Dec
         2026). (HTTP code, answer). Only the place and the five weather figures: never a name, phone or farmer id."""
@@ -1285,16 +1313,7 @@ class VisitCalls:
             return 200, unavailable
         if packet is None:
             return 200, unavailable
-        place = packet.place or packet.village or packet.district
-        try:
-            lat, lon = self._service._locate(packet.village, packet.district, "")
-            if getattr(self._service, "real_weather", False) and not (lat or lon):
-                return 200, unavailable                     # the village could not be found on the map
-            # fetched today already (by a weather call too): reused; otherwise fetched now
-            w = StoredWeather(self._service._weather, self._service.db_path, retry_minutes=(), sleep=lambda s: None,
-                              today=lambda: self._now().date()).get_weather(place, lat, lon, self._now().date())
-        except Exception:
-            w = None
+        place, w = self._todays_weather(packet)
         if w is None:
             return 200, unavailable
         return 200, {"available": True, "place": place, "date": self._now().date().isoformat(),

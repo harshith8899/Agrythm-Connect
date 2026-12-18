@@ -9,6 +9,7 @@ We rang our own team's phones on 18 Dec. These things were wrong and are fixed.
 - The call tells what was seen and what to do, for every plot. Before, some advice was skipped.
 - A call-back time like "tomorrow 3 PM" is kept. Before, it became 8 AM.
 - A retry after a restart still covers all the farmer's plots.
+- Today's weather goes with every call, so the agent answers a weather question at once. It knows only today's weather.
 - A short internet drop no longer loses a call. If the call never went out, it is tried again after 5 minutes and does not use up a try. If it is not clear whether it went out, the farmer is not rung again at once.
 
 ## Agrythm Connect dashboard
@@ -29,7 +30,8 @@ We rang our own team's phones on 18 Dec. These things were wrong and are fixed.
 - Only people who are signed in see it. Anyone else gets a hidden number.
 
 ## Still open
-- Product advice on a real call is not yet confirmed.
+- Product advice with the FPO line works in a chat test, but is not yet confirmed on a real call.
+- The live site must use agent version 31 (`SARVAM_VISIT_APP_VERSION` on Render) when this goes live.
 - The limit on calls at the same time.
 
 ## For developers

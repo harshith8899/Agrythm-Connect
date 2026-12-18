@@ -311,3 +311,15 @@ name, village and crop taken. Version 26 also says "already shared" when today's
 The agent's own opening is now "Namaste, thank you for calling Agrythm. How can I help you today?", for callers Agrythm
 Connect sent no details for. **So `SARVAM_VISIT_IDENTITY=on` is required:** it makes every call we place carry its own
 opening; without it a farmer we call would hear the incoming greeting.
+
+## Version 31 (18 Dec 2026): weather with the call, and all of the advice
+- Today's weather now goes with every outgoing call (`place_name`, `temp_min_c`, `temp_max_c`, `wind_kmh`,
+  `rain_chance_pct`, `humidity_pct`), as on incoming calls. Asked about the weather, the agent answers at once. It asks
+  the server (`get_today_weather`) only when the figures did not come with the call.
+- Why: in a test call from the laptop demo the tool asked the live server, which did not know that call; and the live
+  server can take half a minute to wake up.
+- Asked about tomorrow, it says it has only today's weather, and that tomorrow's comes with the morning update.
+- `custom_advisory` (also the one evening call): every plot by its number, what was seen, every step and product with its
+  amount, then "you can buy it from your FPO" when the advice says so. All in the script of the call's language.
+- Chat-tested in Kannada, no paid calls: two plots, weather in the middle, tomorrow's weather, no weather available.
+- Set `SARVAM_VISIT_APP_VERSION=31`. The weather is sent only to version 25 or later (older ones would refuse the call).

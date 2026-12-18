@@ -382,3 +382,40 @@ def test_no_internet_does_not_use_up_a_try(tmp_path):
     clock.at = datetime(2026, 12, 19, 19, 5, tzinfo=IST)
     v.run_due_retries(clock.at)
     assert {r["event_id"]: r for r in v.calls()}["EV-V20"]["status"] == "completed"
+
+
+def with_weather(tmp_path, version="31", weather="ok"):
+    from types import SimpleNamespace
+    clock, dial = Clock(MORNING), SlowDial()
+    v = make(tmp_path, dial, Plots(), env={"GATE0_EVENING_CALL_AT": "19:00", "SARVAM_VISIT_APP_VERSION": version}, now=clock)
+    v._now = clock
+    w = SimpleNamespace(temp_min_c=19, temp_max_c=31, wind_kmh=10, rain_chance_pct=5, humidity_pct=40)
+    v._todays_weather = lambda packet: (packet.village, w if weather == "ok" else None)
+    send(v, "EV-V20", "visit_completed", "TA-F020", "C20")
+    clock.at = SEVEN
+    v.run_due_retries(SEVEN)
+    return dial.placed[0][1]
+
+
+def test_todays_weather_goes_with_the_call(tmp_path):
+    """'How is the weather?' during an advisory call is answered at once, without asking the server (18 Dec 2026)."""
+    said = with_weather(tmp_path)
+    assert (said["temp_min_c"], said["temp_max_c"], said["rain_chance_pct"], said["wind_kmh"], said["humidity_pct"]) == \
+        ("19", "31", "5", "10", "40") and said["place_name"]
+
+
+def test_no_weather_never_stops_the_call(tmp_path):
+    assert "temp_min_c" not in with_weather(tmp_path, weather="none")
+
+
+def test_an_agent_too_old_for_the_weather_is_not_sent_it(tmp_path):
+    assert "temp_min_c" not in with_weather(tmp_path, version="24")
+
+
+def test_a_weather_lookup_that_breaks_is_only_no_weather(tmp_path):
+    v, _, _ = setup(tmp_path)
+    def broken(*a):
+        raise RuntimeError("down")
+    v._service._locate = broken
+    from types import SimpleNamespace
+    assert v._weather_variables(SimpleNamespace(place="", village="Halbarga", district="Bidar")) == {}
