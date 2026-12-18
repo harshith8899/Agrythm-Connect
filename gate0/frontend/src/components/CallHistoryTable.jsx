@@ -15,7 +15,7 @@ import {
   MessageSquare
 } from 'lucide-react';
 import { API_CONFIG, getCallStateBadgeClass, getOutcomeBadgeClass } from '../utils/constants';
-import { maskPhoneNumber, isTodayDateStr, isCallToday, callDirections, clampShort, shortenDisposition } from '../utils';
+import { showPhoneNumber, isTodayDateStr, isCallToday, callDirections, clampShort, shortenDisposition } from '../utils';
 import { SliderLoader } from './SliderLoader';
 import { CallDirectionBadge } from './CallDirectionBadge';
 import { WeatherVisualBadge } from './WeatherVisualBadge';
@@ -95,7 +95,10 @@ function getSecondaryReason(call, isToday, isPastMissedCb, hasCallback) {
     return { kind: 'callback', text: clampShort(cb, 24), full: cb };
   }
   if (call.next_attempt_at && isToday) {
-    return { kind: 'retry', text: `Retry: ${call.next_attempt_at}`, full: `Next retry: ${call.next_attempt_at}` };
+    // why the last try failed comes first (no answer, line busy...), then when the next one is (field test, 18 Dec 2026)
+    const why = (String(call.disposition || '').match(/^Not (?:reached|finished) \((.+?)\):/) || [])[1] || '';
+    const said = why ? `${clampShort(why[0].toUpperCase() + why.slice(1), 24)}. ` : '';
+    return { kind: 'retry', text: `${said}Retry: ${call.next_attempt_at}`, full: why ? call.disposition : `Next retry: ${call.next_attempt_at}` };
   }
   if (call.fallback_error) {
     return { kind: 'error', text: shortenDisposition(call.fallback_error), full: call.fallback_error };
@@ -468,7 +471,7 @@ export const CallHistoryTable = ({
                         <CallDirectionBadge call={call} compact />
                         <div className="min-w-0">
                           <div className="font-bold text-sm text-slate-900 truncate" title={call.farmer_name}>{call.farmer_name}</div>
-                          <div className="text-[11px] text-slate-500 font-mono">{maskPhoneNumber(call.phone_number || call.phone)}</div>
+                          <div className="text-[11px] text-slate-500 font-mono">{showPhoneNumber(call.phone_number || call.phone)}</div>
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -543,7 +546,7 @@ export const CallHistoryTable = ({
             <tr>
               <th className="px-2.5 py-3 whitespace-nowrap min-w-[115px]">Call & Time</th>
               <th className="px-2.5 py-3 whitespace-nowrap min-w-[130px]">Farmer & Contact</th>
-              <th className="px-2.5 py-3 whitespace-nowrap min-w-[95px]">District / Village</th>
+              <th className="px-2.5 py-3 whitespace-nowrap min-w-[95px]">Village / District</th>
               <th className="px-2 py-3 whitespace-nowrap text-center min-w-[68px]">Language</th>
               <th className="px-2.5 py-3 whitespace-nowrap min-w-[165px]">Weather</th>
               <th className="px-2 py-3 whitespace-nowrap text-center min-w-[78px]">Attempts</th>
@@ -588,16 +591,16 @@ export const CallHistoryTable = ({
                       <td className="px-2.5 py-2.5 whitespace-nowrap align-middle">
                         <div className="font-bold text-slate-900">{call.farmer_name}</div>
                         <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                          {maskPhoneNumber(call.phone_number || call.phone)}
+                          {showPhoneNumber(call.phone_number || call.phone)}
                         </div>
                       </td>
 
-                      {/* District & Village */}
+                      {/* Village, then its district: never a made-up one (every farmer without a district showed Mandya, 18 Dec 2026) */}
                       <td className="px-2.5 py-2.5 whitespace-nowrap align-middle">
-                        <div className="font-medium text-slate-800">{call.district || 'Mandya'}</div>
+                        <div className="font-medium text-slate-800">{call.village || 'N/A'}</div>
                         <div className="text-[10px] text-slate-500 flex items-center gap-1 mt-0.5">
                           <MapPin className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-                          <span>{call.village || 'N/A'}</span>
+                          <span>{call.district || 'District not set'}</span>
                         </div>
                       </td>
 

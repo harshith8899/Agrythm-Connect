@@ -31,6 +31,7 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from . import db
 from .adapters.meta_whatsapp import MetaWhatsApp
+from .adapters.msg91_whatsapp import WhatsAppHeld
 
 IST = timezone(timedelta(hours=5, minutes=30))
 OPEN, CLOSE = time(8, 0), time(21, 0)       # messages go out only between these (user, 11 Dec 2026)
@@ -112,8 +113,8 @@ CREATE INDEX IF NOT EXISTS idx_soil_members_phone ON soil_members(phone);
 CREATE INDEX IF NOT EXISTS idx_soil_messages_batch ON soil_messages(batch_id);
 CREATE INDEX IF NOT EXISTS idx_soil_reports_batch ON soil_reports(batch_id);
 """
-_SENT = ("sent", "delivered", "read", "simulated")
-_RANK = {"sending": 0, "sent": 1, "delivered": 2, "read": 3}
+_SENT = ("sent", "delivered", "read", "simulated", "held")
+_RANK = {"sending": 0, "held": 0, "sent": 1, "delivered": 2, "read": 3}     # held: Meta checks it first (15 Dec 2026)
 _MOBILE = re.compile(r"(?<!\d)(?:\+?91[\s-]*|0)?([6-9](?:[\s-]?\d){9})(?!\d)")
 # Soil values typed as text: "pH 6.5, N - 240 kg". (what we call it, how farmers write it)
 _VALUES = (("pH", r"p\.?\s?h|पीएच|ಪಿಎಚ್|పిహెచ్"), ("EC", r"ec|ई\.?सी"), ("Organic carbon", r"organic\s+carbon|oc|जैविक कार्बन|ಸಾವಯವ ಇಂಗಾಲ|సేంద్రియ కర్బనం"),
@@ -448,6 +449,8 @@ class PreOnboarding:
                 pid = (self.sender.send_template(to, TEMPLATES[template], m["language"], list(values)) if template
                        else self.sender.send_text(to, text))
                 status = "sent"
+            except WhatsAppHeld as held:                # Meta took it but holds it: its report tells whether it went
+                status, note, pid = "held", held.safe_text[:150], held.provider_id
             except Exception as exc:
                 status, note = "failed", str(getattr(exc, "safe_text", "") or type(exc).__name__)[:150]
         self._do("UPDATE soil_messages SET status=?, note=?, provider_id=? WHERE message_id=?", (status, note, pid, mid))

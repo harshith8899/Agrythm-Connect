@@ -194,14 +194,14 @@ def test_http_polish_rbac_plot_check_and_non_call_save_flow(tmp_path):
         )
         assert code == 403
 
-        # Admin role cannot polish notes (Agronomist Panel only)
+        # Admin may polish too: the admin writes visits and advisories (user, 14 Dec 2026)
         code, _ = _http_req(
             f"{base}/api/farmers/TA-F001/advisory/polish-notes",
             method="POST",
             body={"notes": "Yellow leaves", "plot_id": "TA-P001"},
             headers={"X-Mock-Role": "admin", "X-Mock-Actor": ""},
         )
-        assert code == 403
+        assert code != 403
 
         # Wrong agronomist cannot polish notes for another agronomist's farmer
         code, _ = _http_req(

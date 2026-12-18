@@ -547,10 +547,12 @@ def test_http_endpoints_role_panels_and_validation(tmp_path):
             assert 'id="fpoSummarySlot"' in html
             assert 'id="fpoAvailChk"' in html
             assert 'id="fpoOpSel"' in html
+            for role in ("admin", "agronomist", "fpo"):              # the role tabs are in the page's header (redesign, 17 Dec 2026)
+                assert f'data-role="{role}"' in html
         with opener(f"{base}/static/panels.js", timeout=5) as r:
             js = r.read().decode("utf-8")
             assert r.status == 200
-            for label in ("Admin Panel", "Agronomist Panel", "FPO Panel", "Take Photo", "Upload Image", "Save Bill", "Reject Bill", "Pickup", "Delivery", "Reassign Agronomist", "Approved Advisory", "Farmer &amp; Crop Summary", "renderReadOnlyBill(b, false, f, true)"):
+            for label in ("Take Photo", "Upload Image", "Save Bill", "Reject Bill", "Pickup", "Delivery", "Reassign Agronomist", "Approved Advisory", "Farmer and crop", "renderReadOnlyBill(b, false, f, true)"):
                 assert label in js
 
         st, roles = _http_json(f"{base}/api/roles")

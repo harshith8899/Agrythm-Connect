@@ -5,6 +5,7 @@ import { getSettings, saveSettings, testEscalationEmail, confirmDialog } from '.
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const fmtMin = (m) => {
   const n = Number(m);
+  if (n === -1) return 'T+1: bill by 9 PM next day, else call 8 AM the day after';
   if (!Number.isFinite(n) || n <= 0) return 'Immediate (0 min)';
   if (n >= 60 && n % 60 === 0) return `+${n / 60}h (${n} min)`;
   return `+${n} min`;
@@ -277,8 +278,8 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
                 {
                   id: 'production',
                   title: '3. Production (Original flow)',
-                  desc: 'Visit +4h, Advisory +12h, FPO Ready 0m, Delivery +12h/+6h, After-Spray next morning 08:00, retries 30m/60m, 08:00–20:00.',
-                  patch: { call_mode: 'production', visit_hours: ['08:00', '20:00'], visit_delay_min: 240, advisory_delay_min: 720, fpo_followup_min: 720, fpo_retry_min: 360, spray_delay_min: -1, attempts: 3, retry_gaps: [30, 60], fast_retries_3m: false },
+                  desc: 'Observation +4h, Advisory +12h, FPO Ready 0m, Delivery +12h/+6h, After-Spray next morning 08:00, retries 30m/60m, 08:00–20:00.',
+                  patch: { call_mode: 'production', visit_hours: ['08:00', '20:00'], visit_delay_min: 240, advisory_delay_min: -1, fpo_followup_min: 720, fpo_retry_min: 360, spray_delay_min: -1, attempts: 3, retry_gaps: [30, 60], fast_retries_3m: false },
                 },
               ].map((opt) => {
                 const active = draft.call_mode === opt.id;
@@ -309,17 +310,34 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
             </div>
           </div>
         )}
+        {'evening_call' in draft && (
+          <Row
+            label="All the day's calls at one time"
+            hint={draft.evening_call
+              ? `Every farmer gets one call at ${draft.evening_call}: the day's visit observations, advisory and products ready at the FPO, for all their plots, and one message after it. Farmers are called at the same time, without waiting for the FPO. Leave empty to call as each one comes in.`
+              : 'Off: each observation and advisory is called on its own, after the waits below. Set a time (e.g. 19:00) for one call per farmer at that time.'}
+          >
+            <div className="flex items-center gap-2">
+              <input type="time" className={`${field} w-32`} value={draft.evening_call || ''} disabled={locked}
+                aria-label="All the day's calls at one time" onChange={(e) => set('evening_call', e.target.value)} />
+              {draft.evening_call && (
+                <button type="button" disabled={locked} onClick={() => set('evening_call', '')}
+                  className="h-10 px-3 rounded-xl border border-slate-200 text-sm text-slate-600 hover:bg-slate-50 cursor-pointer disabled:opacity-50">Off</button>
+              )}
+            </div>
+          </Row>
+        )}
         {draft.visit_hours && (
           <Row
-            label="Visit and advisory calls"
+            label="Observation and advisory calls"
             hint={draft.call_mode === 'production' ? 'Calls planned outside these hours move to the next start.' : 'Bypassed in Testing and Immediate modes so calls run 24/7; used in Production.'}
           >
-            <Hours label="Visit and advisory calls" value={draft.visit_hours} limits={page.limits.visit_hours} disabled={locked} onChange={(v) => set('visit_hours', v)} />
+            <Hours label="Observation and advisory calls" value={draft.visit_hours} limits={page.limits.visit_hours} disabled={locked} onChange={(v) => set('visit_hours', v)} />
           </Row>
         )}
         {'visit_delay_min' in draft && (
           <>
-            <Row label="Visit acknowledgement delay (minutes)" hint="Wait after Visit done before placing the acknowledgement call (3 = test, 0 = immediate, 240 = 4h prod). Cancelled if Advisory is approved first.">
+            <Row label="Observation call delay (minutes)" hint="Wait after Visit done before placing the observation call (3 = test, 0 = immediate, 240 = 4h prod). Cancelled if Advisory is approved first.">
               <input
                 type="number"
                 inputMode="numeric"
@@ -328,15 +346,15 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
                 className={`${field} w-28`}
                 value={draft.visit_delay_min}
                 disabled={locked}
-                aria-label="Visit acknowledgement delay (minutes)"
+                aria-label="Observation call delay (minutes)"
                 onChange={(e) => set('visit_delay_min', e.target.value === '' ? '' : Number(e.target.value))}
               />
             </Row>
-            <Row label="Advisory wait for FPO (minutes)" hint="Wait after Advisory Approve before placing the advisory call (3 = test, 0 = immediate, 720 = 12h prod). FPO bill ready always triggers immediately.">
+            <Row label="Advisory wait for FPO (minutes)" hint="-1 = T+1 rule: the FPO has until 9 PM the next day for the bill; no bill, the farmer is called at 8 AM the day after (production). 3 = test, 0 = immediate. A bill in time calls the farmer at once.">
               <input
                 type="number"
                 inputMode="numeric"
-                min={page.limits.delay?.[0] ?? 0}
+                min={-1}
                 max={page.limits.delay?.[1] ?? 1440}
                 className={`${field} w-28`}
                 value={draft.advisory_delay_min}
@@ -406,7 +424,7 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
                     <tr>
-                      <td className="py-2 px-3 font-medium">1. Visit Acknowledgement</td>
+                      <td className="py-2 px-3 font-medium">1. Observation call</td>
                       <td className="py-2 px-3">Visit done</td>
                       <td className="py-2 px-3">{fmtMin(draft.visit_delay_min)}</td>
                       <td className="py-2 px-3">Needs observations; cancelled &amp; replaced immediately if Advisory is approved first.</td>

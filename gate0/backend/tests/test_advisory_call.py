@@ -13,25 +13,32 @@ from weathercall.server import visit_call_rows
 from weathercall.visits import COMPLETED, FOLLOW_UP, classify
 from weathercall.contracts import AttemptStatus
 
-NEXT_MORNING = datetime(2026, 12, 3, 8, 0, tzinfo=IST)       # T0 (2 Dec 11:30) + 12 hours = 23:30 -> 08:00
+# T+1 rule (MoM 13 Dec 2026): approved 2 Dec 11:30 (day T) -> FPO bill by 3 Dec 21:00 -> no bill: call 4 Dec 08:00
+NEXT_MORNING = datetime(2026, 12, 4, 8, 0, tzinfo=IST)
 
 
 # ---- the fixed wait --------------------------------------------------------------------------------------------------------
-def test_an_approved_advisory_waits_12_hours_for_the_fpo_by_default(tmp_path):
+def test_an_approved_advisory_waits_for_the_fpo_until_9_pm_next_day_then_calls_at_8_am(tmp_path):
     v, dial, clock = setup(tmp_path, out=heard(procured="yes", understood="yes"), env={"GATE0_ADVISORY_FPO_WAIT": ""})
     v.handle_event(*ev())
     r = row(v, "EV-RX")
     assert dial.placed == [] and r["status"] == "waiting" and r["next_try_at"] == NEXT_MORNING.isoformat()
+    assert deadline(v) == "2026-12-03T21:00:00+05:30" and "03 Dec 21:00" in r["next_action"]
     clock.at = NEXT_MORNING
     v.run_due_retries()
     assert [p[2]["call_type"] for p in dial.placed] == ["prescription"]     # no FPO: the farmer is called anyway
 
 
-def test_12_hours_that_end_before_the_window_wait_for_08_00(tmp_path):
-    late = datetime(2026, 12, 2, 17, 0, tzinfo=IST)                        # + 12 h = 3 Dec 05:00, before 08:00
+def test_approved_after_6_pm_counts_from_the_next_day(tmp_path):
+    late = datetime(2026, 12, 2, 19, 0, tzinfo=IST)                        # after 18:00: T is 3 Dec
     v, dial, _ = setup(tmp_path, env={"GATE0_ADVISORY_FPO_WAIT": ""}, at=late)
     v.handle_event(*ev())
-    assert row(v, "EV-RX")["next_try_at"] == "2026-12-03T08:00:00+05:30"
+    r = row(v, "EV-RX")
+    assert deadline(v) == "2026-12-04T21:00:00+05:30" and r["next_try_at"] == "2026-12-05T08:00:00+05:30"
+
+
+def deadline(v, event_id="EV-RX"):
+    return v.db.execute("SELECT fpo_deadline FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()[0]
 
 
 def test_the_wait_is_still_a_setting(tmp_path):

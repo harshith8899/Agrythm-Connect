@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from ..call_openings import call_opening
 from ..contracts import AttemptStatus, ProviderCallResult
 from .mock import MockTelephony
-from .sarvam_agent import BASE, SarvamAgentTelephony, _result_from, is_test_call, to_e164
+from .sarvam_agent import BASE, OFFLINE, SarvamAgentTelephony, _result_from, is_test_call, to_e164
 from .sarvam_campaign import scrub
 
 def _strip_quoted(text: str) -> str:
@@ -63,7 +63,12 @@ class MockDialler:
     live = False
 
     def place(self, phone, language_name, variables) -> ProviderCallResult:
-        return MockTelephony().place_call(phone, "mock")
+        import dataclasses
+        import uuid
+        res = MockTelephony().place_call(phone, "mock")
+        # its own id for every simulated call: the same phone rung again (visit, then advisory, then the spray check)
+        # must not share one, or the calls show each other's details (field test, 18 Dec 2026)
+        return dataclasses.replace(res, provider_call_id=f"mock-{uuid.uuid4().hex[:12]}")
 
     def find_call(self, phone, start, end):
         return None                                  # simulated calls leave no record anywhere else
@@ -221,7 +226,13 @@ class SarvamDialler(SarvamAgentTelephony):
                 "start_datetime": (self._now() - timedelta(hours=24 if incoming else 1)).isoformat(timespec="seconds"),
                 "end_datetime": (self._now() + timedelta(minutes=5)).isoformat(timespec="seconds"),
                 "filter_conditions": filters, "limit": 5})
-            items = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{app}/attempts?{q}").get("items", [])
+            try:
+                items = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{app}/attempts?{q}").get("items", [])
+            except urllib.error.HTTPError:
+                raise
+            except OFFLINE:                                 # no internet for a moment: what was said is still at Sarvam
+                self._sleep(self.poll_every(3))
+                continue
             item = next((i for i in items if i.get(key) == attempt_id), {})
             seen = item or seen
             got = {k: scrub((item.get("agent_variables") or {}).get(k)) for k in names}
@@ -449,7 +460,9 @@ class MockVisitDialler(MockDialler):
         return "yes" if self._vars.get(attempt_id, {}).get("call_type") == "spray_check" else ""
 
     def outputs(self, attempt_id: str) -> dict:
-        return {"call_summary": "(simulated) the farmer heard the message of this advisory call and said they understood.",
+        kind = {"prescription": "advisory", "spray_check": "after-spray check", "fpo_ready": "products-ready"}.get(
+            self._vars.get(attempt_id, {}).get("call_type"), "visit")
+        return {"call_summary": f"(simulated) the farmer heard the message of this {kind} call and said they understood.",
                 "acknowledged": "yes", "farmer_issue": "", "callback_time": "", "understood": self._understood(attempt_id),
                 "sprayed": self._sprayed(attempt_id),
                 "transcript": self._transcript(attempt_id)}

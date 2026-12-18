@@ -66,7 +66,7 @@ PLACE_ALIASES = {
     "mysore": "Mysuru", "belgaum": "Belagavi", "bellary": "Ballari", "bijapur": "Vijayapura", "gulbarga": "Kalaburagi",
     "shimoga": "Shivamogga", "tumkur": "Tumakuru", "chikmagalur": "Chikkamagaluru", "mangalore": "Mangaluru",
     "chikballapur": "Chikkaballapura", "ramanagar": "Ramanagara", "bagalkot": "Bagalkote", "coorg": "Kodagu",
-    "hubli": "Hubballi", "davangere": "Davanagere",
+    "hubli": "Hubballi", "davangere": "Davanagere", "zaheerabad": "Zahirabad", "sangareddy": "Sangareddi",
 }
 
 

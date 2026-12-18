@@ -232,6 +232,12 @@ function App() {
     };
   }, []);
 
+  // Mock Trust AI sent the person here to sign in: back to it afterwards. Only to that page of this site, never elsewhere.
+  useEffect(() => {
+    const next = new URLSearchParams(window.location.search).get('next') || '';
+    if (sessionToken && /^\/mock-trust-ai(\.html)?(#edit=[\w-]+)?$/.test(next)) window.location.replace(next);
+  }, [sessionToken]);
+
   // The one wake-up of the server: it starts when the sign-in page opens and goes on while the sign-in waits (never a second wake).
   const wake = useServerWake(!sessionToken);
   const [retrying, setRetrying] = useState(false);       // the server went back to sleep between the wake and the sign-in

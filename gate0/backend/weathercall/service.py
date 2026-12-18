@@ -27,7 +27,7 @@ from typing import Callable
 from .adapters.dialers import OUTPUT_VARS, MockDialler, make_dialler
 from .adapters.local import SQLiteLedger
 from .adapters.mailer import MailNotConfigured, make_mailer
-from .adapters.msg91_whatsapp import make_whatsapp, to_msisdn
+from .adapters.msg91_whatsapp import WhatsAppHeld, make_whatsapp, to_msisdn
 from .adapters.translate import TranslateError, make_translator, script_language
 from .adapters.mock import MockVoice, MockWeather
 from .adapters.weatherapi import geocode, make_weather
@@ -48,7 +48,7 @@ from .contracts import (
 )
 from .engine import Ports, final_result, prepare_call
 from .messages import (KIND_CALLBACK_MISSED, KIND_CALLBACK_WEATHER, KIND_MISSED, KIND_WEATHER, KIND_WEATHER_ONLY,
-                       build_email,
+                       FARMER_TEMPLATE_TEXT, build_email, filled_text,
                        has_full_weather, whatsapp_values)
 from .script import format_now, weather_variables
 
@@ -158,6 +158,25 @@ def parse_callback(text: str, now: datetime) -> datetime | None:
 
 def mask_phone(phone: str) -> str:
     return "******" + (phone or "")[-4:]
+
+
+def show_phone(phone: str) -> str:
+    """The whole number, for the dashboard: the team checks it there (user, 18 Dec 2026). The API hides it again for a
+    request that is not from someone signed in (hide_phones)."""
+    return str(phone or "")
+
+
+_PHONE_KEYS = ("phone_number", "phone", "phone_masked")
+
+
+def hide_phones(body):
+    """The same answer with every phone number masked, for a request without a signed-in person behind it."""
+    if isinstance(body, dict):
+        return {k: (mask_phone(v) if k in _PHONE_KEYS and isinstance(v, str) and len(re.sub(r"\D", "", v)) >= 10
+                    else hide_phones(v)) for k, v in body.items()}
+    if isinstance(body, (list, tuple)):
+        return [hide_phones(v) for v in body]
+    return body
 
 
 _EMAIL = re.compile(r"^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$")
@@ -298,6 +317,8 @@ class DashboardService:
             self.identity_calls = IDENTITY_CHECK_CALLS
         # ACK-71: the message goes by WhatsApp first (MSG91), email if WhatsApp is off or fails. Testing: one number for all
         self.whatsapp = whatsapp if whatsapp is not None else make_whatsapp(env)
+        from .adapters.sms import make_sms
+        self.sms = make_sms(env)                # a farmer Meta says has no WhatsApp gets an SMS (simulated for now)
         try:
             self.whatsapp_test_to = to_msisdn((env if env is not None else os.environ).get("GATE0_WHATSAPP_TEST_TO", ""))[2:]
         except ValueError:
@@ -501,7 +522,7 @@ class DashboardService:
 
     @staticmethod
     def _farmer_dict(r) -> dict:
-        return {"farmer_id": r[0], "farmer_name": r[1], "phone_number": mask_phone(r[2]),
+        return {"farmer_id": r[0], "farmer_name": r[1], "phone_number": show_phone(r[2]),
                 "preferred_language": _LANG_LABELS[Language(r[3])], "village": r[4], "district": r[5], "state": r[6],
                 "located": bool(r[7] or r[8]), "call_consent": "Yes" if r[9] else "No", "active": "Yes" if r[10] else "No",
                 "email": mask_email(r[11] or "")}
@@ -760,7 +781,7 @@ class DashboardService:
         test = kind == "test"
         return {
             "call_id": f"TEST-LIVE-{fid}" if test else f"{fid}-{day}", "is_test": test, "live": True, "farmer_id": fid,
-            "farmer_name": name or f"Farmer {fid}", "phone_number": mask_phone(phone or ""),
+            "farmer_name": name or f"Farmer {fid}", "phone_number": show_phone(phone or ""),
             "location": ", ".join(x for x in (village, district) if x), "village": village or "", "district": district or "",
             "call_date": day, "created_at": since, "language": _LANG_LABELS[Language(lang)] if lang else "",
             "weather_temp": None, "weather_windspeed": None, "weather_rainfall": None, "weather_humidity": None,
@@ -1712,7 +1733,7 @@ class DashboardService:
             w = json.loads(weather) if weather else {}
             out.append({
                 "call_id": f"TEST{tid}-{fid}", "is_test": True, "farmer_id": fid, "farmer_name": name or f"Farmer {fid}",
-                "phone_number": mask_phone(phone or ""), "location": ", ".join(x for x in (village, district) if x),
+                "phone_number": show_phone(phone or ""), "location": ", ".join(x for x in (village, district) if x),
                 "village": village or "", "district": district or "", "call_date": at[:10], "created_at": at,
                 "language": _LANG_LABELS[Language(lang)] if lang else "",
                 "weather_temp": f"{w['temp_min']}-{w['temp_max']}" if w else None,
@@ -2604,7 +2625,7 @@ class DashboardService:
             if rk.startswith("test:") and not self.mail_test_to and not (whatsapp_on and self.whatsapp_test_to):
                 return "not sent: a test call only messages the test address or number"
             name, village, district, email = r[0], r[2], r[3], r[4] or ""
-            no_wa = self._not_on_whatsapp(fid)              # not on WhatsApp: email instead (SMS later), 14 Dec 2026
+            no_wa = self._not_on_whatsapp(fid)              # not on WhatsApp: an SMS instead (user, 15 Dec 2026)
             no_email = self.message_channel == "whatsapp" and not no_wa
             if no_email and not whatsapp_on:
                 return "not sent: WhatsApp is not set up"
@@ -2618,9 +2639,12 @@ class DashboardService:
                 self.db.commit()
             if claimed != 1:
                 return "not sent: already sent"
-            status, note, channel = "sent", "not on WhatsApp: email instead" if no_wa else "", "email"
+            status, note, channel = "sent", "", "email"
             test_to = self.mail_test_to
-            keep_email, keep_test = email, test_to
+            phone_to = self.whatsapp_test_to or ("" if rk.startswith("test:") else (r[7] or ""))
+            sms_text = filled_text(kind, whatsapp_values(name, village or district, weather, kind, callback_time)) \
+                if has_full_weather(weather) else ""
+            use_sms = bool(no_wa and sms_text and phone_to and self.message_channel != "email")
             if no_email:
                 email = test_to = ""
             wa_failed = ""
@@ -2629,14 +2653,20 @@ class DashboardService:
                 try:
                     pid = str(self.whatsapp.send(wa_to, kind, whatsapp_values(name, village or district, weather, kind,
                                                                                callback_time)) or "")
+                except WhatsAppHeld as held:                # Meta took it but holds it: its report tells the end
+                    pid, status, note = held.provider_id, "held", held.safe_text
                 except Exception as exc:                    # never the number: the type, HTTP code and MSG91's error only
                     wa_failed, pid = _error_detail(exc), ""
                     if _not_on_whatsapp_error(wa_failed) and not self.whatsapp_test_to:
                         self._mark_whatsapp(fid, "no")
-                        email, test_to = keep_email, keep_test   # a farmer without WhatsApp still gets the message
+                        use_sms = bool(sms_text and phone_to)    # a farmer without WhatsApp gets an SMS
             if channel == "whatsapp" and not wa_failed:
                 fb = build_email(name, village or district, weather, kind, callback_time)   # _email_once marks a test
-                self._remember_whatsapp(fid, day.isoformat(), rk, pid, fb, rk.startswith("test:"))
+                self._remember_whatsapp(fid, day.isoformat(), rk, pid, fb, rk.startswith("test:"), sms=(phone_to, sms_text))
+            elif use_sms:
+                channel = "whatsapp, then sms" if wa_failed else "sms"
+                status, extra = self._sms_once(phone_to, sms_text)
+                note = "; ".join(x for x in ("not on WhatsApp", extra) if x)
             elif not (email or test_to):
                 status, note = ("failed", f"WhatsApp: {wa_failed}; no email address to fall back to") if wa_failed else \
                                ("skipped", "no email address for this farmer")
@@ -2671,6 +2701,14 @@ class DashboardService:
     # -- does the farmer have WhatsApp? Meta cannot be asked before sending: it says so after a send, on the webhook
     # (error 131026), or at once when it refuses. Such a farmer gets the email instead (SMS later), and from then on
     # straight away (user, 14 Dec 2026).
+    def _sms_once(self, to: str, text: str) -> tuple[str, str]:
+        """One SMS; returns (status, note). Simulated until a provider is set (user, 15 Dec 2026)."""
+        try:
+            self.sms.send(to, text)
+        except Exception as exc:
+            return "failed", f"SMS: {type(exc).__name__}"
+        return ("sent", "") if getattr(self.sms, "live", False) else ("simulated", "SMS simulated (no provider yet)")
+
     def _not_on_whatsapp(self, fid: str) -> bool:
         with self.lock:
             r = self.db.execute("SELECT whatsapp FROM dash_farmers WHERE farmer_id=?", (fid,)).fetchone()
@@ -2681,10 +2719,12 @@ class DashboardService:
             self.db.execute("UPDATE dash_farmers SET whatsapp=? WHERE farmer_id=?", (state, fid))
             self.db.commit()
 
-    def _remember_whatsapp(self, fid: str, day: str, record_kind: str, provider_id: str, fallback, test_mode: bool) -> None:
+    def _remember_whatsapp(self, fid: str, day: str, record_kind: str, provider_id: str, fallback, test_mode: bool,
+                           sms: tuple[str, str] = ("", "")) -> None:
         if not provider_id:
             return
-        saved = json.dumps({"email": list(fallback) if fallback else None, "test": bool(test_mode)}, ensure_ascii=False)
+        saved = json.dumps({"email": list(fallback) if fallback else None, "test": bool(test_mode),
+                            "sms_to": sms[0], "sms": sms[1]}, ensure_ascii=False)
         with self.lock:
             self.db.execute("UPDATE dash_messages SET provider_id=?, fallback=? WHERE farmer_id=? AND call_date=? AND kind=?",
                             (provider_id, saved, fid, day, record_kind))
@@ -2702,9 +2742,14 @@ class DashboardService:
         if not r:
             return False
         fid, day, kind, saved = r
-        if new in ("delivered", "read"):
-            if not self.whatsapp_test_to:
+        if new in ("sent", "delivered", "read"):
+            if new != "sent" and not self.whatsapp_test_to:
                 self._mark_whatsapp(fid, "yes")
+            with self.lock:                          # a held message went after all
+                self.db.execute("UPDATE dash_messages SET status=?, note='' WHERE farmer_id=? AND call_date=? AND kind=? "
+                                "AND status IN ('held','sent','delivered')", ("sent" if new == "sent" else "delivered",
+                                                                             fid, day, kind))
+                self.db.commit()
             return True
         if new != "failed":
             return True
@@ -2718,7 +2763,11 @@ class DashboardService:
                 data = json.loads(saved or "{}")
             except ValueError:
                 data = {}
-            if data.get("email"):
+            if data.get("sms") and data.get("sms_to"):    # no WhatsApp: the SMS (user, 15 Dec 2026)
+                st, extra = self._sms_once(data["sms_to"], data["sms"])
+                status, channel = st, "whatsapp, then sms"
+                note = "; ".join(x for x in ("not on WhatsApp", extra) if x)
+            elif data.get("email"):
                 st, extra = self._email_once(fid, tuple(data["email"]), bool(data.get("test")))
                 status, channel = st, "whatsapp, then email"
                 note = "; ".join(x for x in ("not on WhatsApp", extra) if x)
@@ -2739,35 +2788,43 @@ class DashboardService:
         Never raises; returns what happened."""
         try:
             whatsapp_on = self._whatsapp_on()
-            no_wa = self._not_on_whatsapp(fid)              # Meta said this number is not on WhatsApp: email (SMS later)
-            fallback = email                                # the email to send if Meta later says "not on WhatsApp"
+            no_wa = self._not_on_whatsapp(fid)              # Meta said this number is not on WhatsApp: SMS instead
+            fallback = email                                # what to send if Meta later says "not on WhatsApp"
+            sms_text = filled_text(kind, values) if kind in FARMER_TEMPLATE_TEXT else ""
+            sms_to = self.whatsapp_test_to or phone
             if self.message_channel == "whatsapp" and not no_wa:
                 email = None
-            wa_to = (self.whatsapp_test_to or phone) if whatsapp_on and not no_wa else ""
-            if not wa_to and email is None:
+            wa_to = sms_to if whatsapp_on and not no_wa else ""
+            use_sms = bool(no_wa and sms_text and sms_to and self.message_channel != "email")
+            if not wa_to and not use_sms and email is None:
                 return "not sent: WhatsApp is not set up" if not whatsapp_on else "not sent: no phone number"
             now = self._now().isoformat(timespec="seconds")
             with self.lock:
                 claimed = self.db.execute("INSERT OR IGNORE INTO dash_messages(farmer_id, call_date, kind, channel, status, note, at) "
-                                          "VALUES(?,?,?,?,?,?,?)", (fid, day, record_kind, "whatsapp" if wa_to else "email",
+                                          "VALUES(?,?,?,?,?,?,?)", (fid, day, record_kind,
+                                                                    "whatsapp" if wa_to else ("sms" if use_sms else "email"),
                                                                     "sending", "", now)).rowcount
                 self.db.commit()
             if claimed != 1:
                 return "not sent: already sent"
             status, note, channel, wa_failed = "sent", "", "whatsapp" if wa_to else "email", ""
-            if no_wa:
-                note = "not on WhatsApp: email instead"
             provider_id = ""
             if wa_to:
                 try:
                     provider_id = str(self.whatsapp.send(wa_to, kind, values) or "")
+                except WhatsAppHeld as held:                # Meta took it but holds it: its report tells the end
+                    provider_id, status, note = held.provider_id, "held", held.safe_text
                 except Exception as exc:                    # never the number: type, HTTP code and MSG91's error only
                     wa_failed = _error_detail(exc)
                     if _not_on_whatsapp_error(wa_failed) and not self.whatsapp_test_to:
                         self._mark_whatsapp(fid, "no")
-                        email = email or fallback           # a farmer without WhatsApp still gets the message
+                        use_sms = bool(sms_text and sms_to)  # a farmer without WhatsApp gets an SMS
             if wa_to and not wa_failed:
-                self._remember_whatsapp(fid, day, record_kind, provider_id, fallback, test_mode)
+                self._remember_whatsapp(fid, day, record_kind, provider_id, fallback, test_mode, sms=(sms_to, sms_text))
+            elif use_sms:
+                channel = "whatsapp, then sms" if wa_failed else "sms"
+                status, extra = self._sms_once(sms_to, sms_text)
+                note = "; ".join(x for x in ("not on WhatsApp", extra) if x)
             elif email is None:
                 status, note = "failed", wa_failed
             else:
@@ -3203,7 +3260,7 @@ class DashboardService:
             cb_due = datetime.fromisoformat(cb[0]) if cb else None
             out.append({
                 "call_id": f"{fid}-{day}", "farmer_id": fid, "farmer_name": name or f"Farmer {fid}",
-                "phone_number": mask_phone(phone or ""), "location": ", ".join(x for x in (village, district) if x),
+                "phone_number": show_phone(phone or ""), "location": ", ".join(x for x in (village, district) if x),
                 "village": village or "", "district": district or "", "call_date": day, "created_at": updated,
                 "language": _LANG_LABELS[Language(lang)] if lang else "",
                 "weather_temp": f"{w['temp_min']}-{w['temp_max']}" if w else None,

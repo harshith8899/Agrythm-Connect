@@ -45,6 +45,7 @@ VISIT_ACK = "visit_acknowledgement"
 PRESCRIPTION = "prescription"
 FPO_READY = "fpo_ready"          # ACK-118: the FPO has the products ready: a short call with the bill
 SPRAY_CHECK = "spray_check"      # the next morning after an understood advisory: did he spray, how is the crop (GR-11)
+CUSTOM_ADVISORY = "custom_advisory"   # what the agent hears for a custom advisory (advice only, no products)
 ADVISORY_TYPES = (PRESCRIPTION, FPO_READY, SPRAY_CHECK)   # calls about one approved prescription
 
 
@@ -89,9 +90,12 @@ class CallPacket:
     prescription_id: str = ""
     prescription_status: str = ""
     prescription_text: str = ""
+    advisory_kind: str = "product"  # custom: advice only, no products: no FPO, no products check, no spray check
+    advice_only: str = ""           # the evening call: the advice without what was seen, for the message (not spoken)
     # FPO products-ready call only (ACK-118): from the FPO's bill_ready event
     bill_amount: str = ""           # rupees, digits only
     fulfilment_text: str = ""       # pickup or delivery, in plain words
+    plot: str = ""                  # survey/hissa: which of the farmer's plots (one call for all of them, 17 Dec 2026)
     returned_farmer_id: str = ""    # what the source said the farmer is (a different one means a mix-up)
     phone: str = field(default="", repr=False)   # sensitive: for the dialler only
 
@@ -117,7 +121,10 @@ class CallPacket:
         if identity_check is not None:
             extra.update(identity_check="yes" if identity_check else "no", call_topic=call_topic(self.call_type, self.crop))
         return {**extra, "farmer_name": self.name, "agronomist_name": self.agronomist_spoken, "crop_name": self.crop or "crop",
-                "village_name": self.place, "call_type": self.call_type, "now_text": now_text,
+                "village_name": self.place, "now_text": now_text,
+                # the agent reads a custom advisory as advice, with no products check (MoM 13 Dec 2026)
+                "call_type": CUSTOM_ADVISORY if self.call_type == PRESCRIPTION and self.advisory_kind == "custom"
+                else self.call_type,
                 "prescription_text": self.prescription_text if self.call_type in ADVISORY_TYPES else ""}
 
     def record(self) -> dict:
@@ -167,7 +174,8 @@ def from_trust_ai(ctx: dict, call_type: str, recent: tuple = ()) -> CallPacket:
         is_demo=bool(ctx.get("is_demo")), call_scenario=str(ctx.get("call_scenario") or ""), source="trust_ai",
         recent_calls=tuple(recent), prescription_id=str(ctx.get("prescription_id") or ""),
         prescription_status=str(ctx.get("prescription_status") or ""),
-        prescription_text=str(ctx.get("prescription_text") or ""), phone=str(ctx.get("phone") or ""))
+        prescription_text=str(ctx.get("prescription_text") or ""), phone=str(ctx.get("phone") or ""),
+        advisory_kind="custom" if ctx.get("advisory_kind") == "custom" else "product", plot=str(ctx.get("plot") or ""))
 
 
 def from_profile(p: FarmerProfile, call_type: str, recent: tuple = (), prescription_text: str = "") -> CallPacket:

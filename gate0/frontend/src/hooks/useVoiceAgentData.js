@@ -12,7 +12,7 @@ import {
   callDirections,
   normalizeLanguage,
   extractWeatherFromMessage,
-  maskPhoneNumber
+  showPhoneNumber
 } from '../utils';
 
 // Today's date in the browser's own calendar (YYYY-MM-DD), the default view of the overview
@@ -78,8 +78,9 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
         getDispatcherStatus().catch(() => ({ enabled: true, scheduledTime: '09:00 AM IST' }))
       ]);
 
-      setFarmers(farmersRes.data || []);
-      setCallLogs(callLogsRes.data || []);
+      // one failed refresh keeps what is on the screen: emptying the list closed an open Edit form (18 Dec 2026)
+      setFarmers((prev) => (farmersRes.source === 'sqlite_live' ? farmersRes.data || [] : prev));
+      setCallLogs((prev) => (callLogsRes.source === 'sqlite_live' ? callLogsRes.data || [] : prev));
       setLastSynced(new Date());
 
       // Live Backend Health Detection:
@@ -224,7 +225,7 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
         farmer_name: call.farmer_name || farmer.farmer_name || (call.farmer_id ? `Farmer ${call.farmer_id}` : 'Unassigned'),
         phone_number: call.phone_number || farmer.phone_number || farmer.phone || 'N/A',
         primary_language: normalizeLanguage(call.language || farmer.preferred_language || farmer.primary_language),
-        district: farmer.district || (call.location ? call.location.split(',')[1]?.trim() : 'Mandya'),
+        district: farmer.district || (call.location ? call.location.split(',')[1]?.trim() || '' : ''),
         village: farmer.village || (call.location ? call.location.split(',')[0]?.trim() : 'N/A'),
         location: call.location || `${farmer.village || ''}, ${farmer.district || ''}`.trim(),
         
@@ -302,7 +303,7 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
         const matchesName = String(call.farmer_name || '').toLowerCase().includes(query);
         const phoneStr = String(call.phone_number || '');
         const matchesPhone = phoneStr.toLowerCase().includes(query) ||
-          maskPhoneNumber(phoneStr).toLowerCase().includes(query);
+          showPhoneNumber(phoneStr).toLowerCase().includes(query);
         const matchesCallId = String(call.call_id || '').toLowerCase().includes(query);
         const matchesVillage = String(call.village || '').toLowerCase().includes(query);
         const matchesDistrict = String(call.district || '').toLowerCase().includes(query);
@@ -405,7 +406,7 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
         const matchesName = String(c.farmer_name || '').toLowerCase().includes(query);
         const phoneStr = String(c.phone_number || '');
         const matchesPhone = phoneStr.toLowerCase().includes(query) ||
-          maskPhoneNumber(phoneStr).toLowerCase().includes(query);
+          showPhoneNumber(phoneStr).toLowerCase().includes(query);
         const matchesCallId = String(c.call_id || '').toLowerCase().includes(query);
         const matchesVillage = String(c.village || '').toLowerCase().includes(query);
         const matchesDistrict = String(c.district || '').toLowerCase().includes(query);

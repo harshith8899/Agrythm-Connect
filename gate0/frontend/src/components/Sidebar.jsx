@@ -113,7 +113,7 @@ export const Sidebar = ({
                 key={item.id}
                 onClick={() => {
                   if (item.href) {
-                    window.location.assign(item.href);
+                    window.open(item.href, '_blank', 'noopener');   // its own tab (user, 18 Dec 2026)
                     return;
                   }
                   setActiveTab(item.id);

@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Search, MapPin, Phone, PhoneCall, Upload, Users, Plus, Pencil, Trash2, X, Phone as PhoneIcon, Loader2, ChevronDown, Check, UserCheck } from 'lucide-react';
-import { isCallToday, didFarmerPickUpAndTalk, getCallTimestamp, maskPhoneNumber, normalizeLanguage, importFarmersCsv, addFarmer, updateFarmer, deleteFarmer, batchDeleteFarmers, callFarmer, getCallOptions, callTrustAI, confirmDialog, INDIAN_STATES, getDistrictsForState, ALL_INDIAN_DISTRICTS, getStateForDistrict, getHeadPincodeForDistrict, fetchPincodeForLocation } from '../utils';
+import { isCallToday, didFarmerPickUpAndTalk, getCallTimestamp, showPhoneNumber, normalizeLanguage, importFarmersCsv, addFarmer, updateFarmer, deleteFarmer, batchDeleteFarmers, callFarmer, getCallOptions, callTrustAI, confirmDialog, INDIAN_STATES, getDistrictsForState, ALL_INDIAN_DISTRICTS, getStateForDistrict, getHeadPincodeForDistrict, fetchPincodeForLocation } from '../utils';
+import { MOCK_TRUST_AI_URL } from '../utils/constants';
 
 // Upload a farmers CSV; the backend saves it (same Farmer ID updates the farmer) and the list reloads.
 const ImportCsvButton = ({ onImported }) => {
@@ -764,7 +765,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
 
   // A Trust AI farmer: choose the call (weather, visit acknowledgement or advisory). A call already done is placed again
   // only after a second yes (the weather call then as a test call, which never changes today's result).
-  const TRUST_AI_CALLS = { visit_acknowledgement: 'Visit acknowledgement call', prescription: 'Advisory call' };
+  const TRUST_AI_CALLS = { visit_acknowledgement: 'Observation call', prescription: 'Advisory call' };
   const placeTrustAICall = async (farmer, action) => {
     setCallNote((n) => ({ ...n, [farmer.farmer_id]: null }));
     let opts;
@@ -778,7 +779,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
     const weatherBlocked = action.disabled && action.why;
     const choice = await confirmDialog({
       title: `Call ${farmer.farmer_name} now?`,
-      message: `Weather call: ${isLive ? 'real' : 'simulated'}. Visit and advisory calls: ${opts.trust_ai_calls_live ? 'real' : 'simulated'}. Real calls use Sarvam credits. Which call?`,
+      message: `Weather call: ${isLive ? 'real' : 'simulated'}. Observation and advisory calls: ${opts.trust_ai_calls_live ? 'real' : 'simulated'}. Real calls use Sarvam credits. Which call?`,
       confirmLabel: 'Next',
       tone: isLive || opts.trust_ai_calls_live ? 'danger' : 'default',
       choices: [
@@ -836,7 +837,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
 
   // Calculate call counts and today's engagement status purely per actual farmer in Sheet 1
   const farmerStats = farmers.map(f => {
-    const farmerCalls = callLogs.filter(c => !c.is_test && String(c.farmer_id).trim() === String(f.farmer_id).trim());
+    const farmerCalls = callLogs.filter(c => !c.is_test && (c.farmer_ids || [c.farmer_id]).some((id) => String(id).trim() === String(f.farmer_id).trim()));
     const talkedToday = farmerCalls.some(c => isCallToday(getCallTimestamp(c)) && didFarmerPickUpAndTalk(c));
     const todayCall = farmerCalls.find(c => c.call_date === todayStr());
     return {
@@ -858,7 +859,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
     const phone = f.phone_number || f.phone || '';
     return plain([
       f.farmer_name, f.farmer_id, f.village, f.district, f.state, f.primary_language, f.preferred_language,
-      normalizeLanguage(f.primary_language || f.preferred_language), phone, maskPhoneNumber(phone),
+      normalizeLanguage(f.primary_language || f.preferred_language), phone, showPhoneNumber(phone),
       f.active === 'No' ? 'inactive' : 'active', f.call_consent === 'No' ? 'no consent' : 'consent',
       f.talkedToday ? 'talked today' : '',
     ].join(' '));
@@ -1051,7 +1052,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
             No Farmer Profiles in Database Yet
           </h3>
           <p className="text-xs text-slate-500 max-w-md mx-auto mt-1 leading-relaxed">
-            Import a CSV with Farmer ID, Farmer Name, Mobile Number, Village, District, State, Preferred Calling Language and Call Consent. Phone numbers are stored on the server and shown masked.
+            Import a CSV with Farmer ID, Farmer Name, Mobile Number, Village, District, State, Preferred Calling Language and Call Consent. Phone numbers are stored on the server and shown only to people who are signed in.
           </p>
         </div>
         <div className="pt-2 flex items-center justify-center gap-3">
@@ -1366,7 +1367,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
             <div className="space-y-1.5 text-xs text-slate-600">
               <div className="flex items-center gap-2">
                 <Phone className="w-3.5 h-3.5 text-slate-400" />
-                <span className="font-mono text-slate-800">{maskPhoneNumber(farmer.phone_number || farmer.phone)}</span>
+                <span className="font-mono text-slate-800">{showPhoneNumber(farmer.phone_number || farmer.phone)}</span>
               </div>
               <div className="flex items-center gap-2">
                 <MapPin className="w-3.5 h-3.5 text-slate-400" />
@@ -1391,9 +1392,9 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setEditing(farmer)}
-                  disabled={fromTrustAI(farmer)}
-                  title={fromTrustAI(farmer) ? 'Change this farmer in Trust AI' : `Edit ${farmer.farmer_name}`}
+                  onClick={() => (fromTrustAI(farmer)      // kept in Trust AI: open their Edit form there
+                    ? window.open(`${MOCK_TRUST_AI_URL}#edit=${encodeURIComponent(farmer.farmer_id)}`, '_blank', 'noopener') : setEditing(farmer))}
+                  title={fromTrustAI(farmer) ? 'Edit this farmer in Trust AI' : `Edit ${farmer.farmer_name}`}
                   className="h-9 px-3 rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1 bg-slate-50 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Pencil className="w-3 h-3" />
@@ -1416,14 +1417,14 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
               <button
                 onClick={() => (fromTrustAI(farmer) ? placeTrustAICall(farmer, farmer.action) : placeCall(farmer, farmer.action))}
                 disabled={(!fromTrustAI(farmer) && farmer.action.disabled) || calling[farmer.farmer_id]}
-                title={fromTrustAI(farmer) ? 'Choose: weather, visit acknowledgement or advisory call' : farmer.action.why || 'Place a call now'}
+                title={fromTrustAI(farmer) ? 'Choose: weather, observation or advisory call' : farmer.action.why || 'Place a call now'}
                 className="h-9 px-3.5 rounded-xl whitespace-nowrap w-full inline-flex items-center justify-center gap-1.5 bg-trust-navy text-white text-xs font-semibold hover:bg-slate-800 transition-colors cursor-pointer disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
               >
                 <PhoneIcon className="w-3.5 h-3.5" />
                 <span>{calling[farmer.farmer_id] ? 'Calling...' : farmer.action.label}</span>
               </button>
               {fromTrustAI(farmer)
-                ? <p className="text-[11px] text-slate-500 text-center">Weather, visit acknowledgement or advisory call</p>
+                ? <p className="text-[11px] text-slate-500 text-center">Weather, observation or advisory call</p>
                 : (farmer.action.why || farmer.action.hint) && <p className="text-[11px] text-slate-500 text-center">{farmer.action.why || farmer.action.hint}</p>}
               {callNote[farmer.farmer_id] && (
                 <p className={`text-[11px] font-semibold text-center ${callNote[farmer.farmer_id].ok ? 'text-emerald-700' : 'text-rose-700'}`}>

@@ -67,4 +67,4 @@ def test_meta_is_chosen_by_the_environment_and_off_without_its_keys():
                         "META_WA_TEMPLATES": "weather=my_weather"})
     assert isinstance(wa, MetaWhatsApp) and wa.url.endswith("/v27.0/42/messages")
     assert wa.language == "en_US" and wa.templates["weather"] == "my_weather"
-    assert wa.templates["visit_acknowledgement"] == "agrythm_visit_acknowledgement"
+    assert wa.templates["visit_acknowledgement"] == "agrythm_visit_observations"

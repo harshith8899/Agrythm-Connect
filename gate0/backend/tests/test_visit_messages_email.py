@@ -111,11 +111,32 @@ def test_the_products_ready_call_is_followed_by_an_email_with_the_bill(tmp_path)
                        "cycle_id": "TA-C001", "prescription_id": "RX-1", "visit_id": "", "agronomist_name": "Chetan Dabke",
                        "bill_amount": "1250", "fulfilment": "pickup", "ready_on": "2026-12-08"}).encode()
     assert v.handle_event(body, sign(SECRET, body))[0] == 202
-    assert len(mail.sent) == 1 and "ready" in mail.sent[0][1].lower() and "Rs 1250" in mail.sent[0][2]
-    assert rows(s)[0][0].startswith("fpo_ready:") and rows(s)[0][1:3] == ("email", "sent")
+    # the bill, then the dosage in writing with it (MoM 13 Dec 2026: products are named only once the FPO billed them)
+    assert len(mail.sent) == 2 and "ready" in mail.sent[0][1].lower() and "Rs 1250" in mail.sent[0][2]
+    assert "Mancozeb" in mail.sent[1][2] and "2.5 g per litre" in mail.sent[1][2]
+    kinds = [r[0].split(":")[0] for r in rows(s)]
+    assert sorted(kinds) == ["advisory", "fpo_ready"] and all(r[1:3] == ("email", "sent") for r in rows(s))
 
 
 def test_a_demo_farmer_gets_no_email(tmp_path):
     s, v, mail = setup(tmp_path, ctx=dict(phone="", is_demo=True, call_scenario="completed"))
     v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1")
     assert mail.sent == []
+
+
+def test_visit_message_says_what_was_seen_and_needs_it():
+    import pytest
+    from weathercall.messages import KIND_VISIT_SUMMARY, filled_text
+    values = trust_ai_whatsapp_values(KIND_VISIT, "Ravi", "Watermelon", "Chetan", visit_date="19 Dec 2026",
+                                      observations="Leaf spots\non a few plants")
+    assert values[4] == "Leaf spots on a few plants"
+    assert "What we saw: Leaf spots on a few plants" in filled_text(KIND_VISIT, values)
+    with pytest.raises(ValueError):
+        trust_ai_whatsapp_values(KIND_VISIT, "Ravi", "Watermelon", "Chetan", visit_date="19 Dec 2026")
+    both = trust_ai_whatsapp_values(KIND_VISIT_SUMMARY, "Ravi", "Watermelon", "Chetan", visit_date="19 Dec 2026",
+                                    observations="Leaf spots", advisory_text=RX)
+    text = filled_text(KIND_VISIT_SUMMARY, both)
+    assert "What we saw: Leaf spots" in text and "What to do: " in text
+    s, plain, _ = build_trust_ai_email(KIND_VISIT_SUMMARY, "Ravi", "Watermelon", "Chetan", visit_date="19 Dec 2026",
+                                       observations="Leaf spots", advisory_text=RX)
+    assert "What we saw: Leaf spots" in plain and "What to do:" in plain

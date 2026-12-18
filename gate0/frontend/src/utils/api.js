@@ -4,9 +4,17 @@ const AUTH_TOKEN_KEY = 'gate0_session_token';
 const AUTH_USER_KEY = 'gate0_admin_user';
 const AUTH_ROLE_KEY = 'gate0_admin_role';
 
+// One sign-in for Agrythm Connect and Mock Trust AI, in every tab (user, 18 Dec 2026): kept in localStorage, which tabs
+// share. Signing out in one tab signs out in all of them. The server ends a sign-in after 7 days.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === AUTH_TOKEN_KEY || e.key === null) window.dispatchEvent(new Event('gate0-auth-change'));
+  });
+}
+
 export const getSessionToken = () => {
   try {
-    return sessionStorage.getItem(AUTH_TOKEN_KEY);
+    return localStorage.getItem(AUTH_TOKEN_KEY);
   } catch {
     return null;
   }
@@ -14,7 +22,7 @@ export const getSessionToken = () => {
 
 export const getAdminUser = () => {
   try {
-    return sessionStorage.getItem(AUTH_USER_KEY) || 'Admin';
+    return localStorage.getItem(AUTH_USER_KEY) || 'Admin';
   } catch {
     return 'Admin';
   }
@@ -22,7 +30,7 @@ export const getAdminUser = () => {
 
 export const getAdminRole = () => {
   try {
-    return sessionStorage.getItem(AUTH_ROLE_KEY) || 'ops_manager';
+    return localStorage.getItem(AUTH_ROLE_KEY) || 'ops_manager';
   } catch {
     return 'ops_manager';
   }
@@ -30,9 +38,9 @@ export const getAdminRole = () => {
 
 export const setSessionAuth = (token, username, role = 'ops_manager') => {
   try {
-    if (token) sessionStorage.setItem(AUTH_TOKEN_KEY, token);
-    if (username) sessionStorage.setItem(AUTH_USER_KEY, username);
-    if (role) sessionStorage.setItem(AUTH_ROLE_KEY, role);
+    if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
+    if (username) localStorage.setItem(AUTH_USER_KEY, username);
+    if (role) localStorage.setItem(AUTH_ROLE_KEY, role);
     window.dispatchEvent(new Event('gate0-auth-change'));
   } catch {
     // Storage unavailable
@@ -41,9 +49,9 @@ export const setSessionAuth = (token, username, role = 'ops_manager') => {
 
 export const clearSessionAuth = () => {
   try {
-    sessionStorage.removeItem(AUTH_TOKEN_KEY);
-    sessionStorage.removeItem(AUTH_USER_KEY);
-    sessionStorage.removeItem(AUTH_ROLE_KEY);
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+    localStorage.removeItem(AUTH_USER_KEY);
+    localStorage.removeItem(AUTH_ROLE_KEY);
     window.dispatchEvent(new Event('gate0-auth-change'));
     window.dispatchEvent(new Event('gate0-unauthorized'));
   } catch {

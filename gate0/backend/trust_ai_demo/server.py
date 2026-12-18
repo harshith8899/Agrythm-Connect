@@ -2,7 +2,7 @@
 
   GET  /                                   the dashboard (gate0/frontend/public/mock-trust-ai.html)
   GET  /api/farmers                        demo farmers, short
-  GET  /api/farmers/{id}                   one farmer: all records, visits, events, Connect outcomes (phone masked)
+  GET  /api/farmers/{id}                   one farmer: all records, visits, events, Connect outcomes, the whole phone number
   GET  /api/farmers/{id}/weather           today + 2 days at the farm (Open-Meteo)
   GET  /api/info                           what happens on a visit (real or simulated call), for the dashboard header
   POST /api/farmers                        {"name", "village", "district", "phone", "language", "consent"}  adds a farmer
@@ -24,6 +24,8 @@ Run by itself it listens on 127.0.0.1 only. The live copy is served by the Agryt
 under /api/mock-trust-ai and only to someone signed in to the dashboard, because its buttons can ring real phones.
 """
 from __future__ import annotations
+
+import re
 
 import json
 import os
@@ -101,8 +103,12 @@ def route_get(app: MockTrustAI, path: str, auth: str = "", headers: dict | None 
             return app.pre.get(parts[2:])
         if path == "/api/fpo/orders":                       # the FPO page (ACK-118)
             return (200, app.fpo_orders())
+        if path == "/api/demo-mode":                         # the Real / Simulated switch: the local demo only
+            return (200, app.demo_mode.status()) if app.demo_mode else (404, {"error": "no mode switch here"})
         if path == "/api/info":
+            wait = app.visit_wait() if callable(app.visit_wait) else None
             return (200, {"call_mode": app.call_mode, "events_url_set": bool(app.events_url),
+                          "visit_wait_min": round(wait.total_seconds() / 60) if wait is not None else None,
                                     "signing": bool(app.secret), "team_phones": len(app.team),
                                     "database": "Supabase" if app.target.startswith("postgres") else "local file"})
         if len(parts) == 3 and parts[:2] == ["api", "farmers"]:
@@ -148,6 +154,20 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
                 fpo_available=True if body.get("fpo_available") is None else bool(body.get("fpo_available")),
                 fpo_operator=str(body.get("fpo_operator") or ""),
             ))
+        if path in ("/api/import/preview", "/api/import"):      # farmers and plots from the agronomist's workbook
+            if role != "admin":
+                raise PermissionError("Only Admin can import farmers")
+            import base64
+            from sheet_import import preview_rows, read_workbook
+            try:
+                data = base64.b64decode(str(body.get("file") or ""), validate=False)
+            except ValueError:
+                return (400, {"error": "the file could not be read"})
+            rows = [int(x) for x in re.findall(r"\d+", str(body.get("rows") or ""))] or None
+            plots = app.fill_districts(read_workbook(data, rows))
+            if path == "/api/import/preview":
+                return (200, {"plots": preview_rows(plots)})
+            return (201, app.import_plots(plots, str(body.get("agronomist") or ""), str(body.get("fpo_operator") or "")))
         if path == "/api/reminders/check":
             return (200, {"queued": app.bills.check_six_hour_reminders()})
         if path == "/api/followups/check":
@@ -188,11 +208,12 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
                 parts[2], items if isinstance(items, list) else [], str(body.get("notes") or ""),
                 diagnosis=(None if "diagnosis" not in body else str(body.get("diagnosis") or "")),
                 observation=(None if "observation" not in body else str(body.get("observation") or "")),
-                role=role, actor=actor,
+                role=role, actor=actor, kind=str(body.get("kind") or "product"),
             ))
         if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "polish-notes"]:
             return (200, app.polish_field_notes(
-                parts[2], notes=str(body.get("notes") or ""), plot_id=str(body.get("plot_id") or ""), role=role, actor=actor
+                parts[2], notes=str(body.get("notes") or ""), plot_id=str(body.get("plot_id") or ""), role=role, actor=actor,
+                mode=str(body.get("mode") or ""),
             ))
         if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "approve"]:
             raw_fa = body.get("fpo_available")
@@ -209,6 +230,12 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
                                               str(body.get("observations") or ""), role=role, actor=actor))
         if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "advisory":
             return (201, app.send_advisory(parts[2], role=role, actor=actor))
+        if path == "/api/demo-mode":                         # Real: real calls, emails and WhatsApp; Simulated: none
+            if not app.demo_mode:
+                return (404, {"error": "no mode switch here"})
+            return (200, app.demo_mode.set(bool(body.get("real"))))
+        if path == "/api/fpo/email":                          # an FPO's email, for its bill reminders
+            return (200, app.set_fpo_email(str(body.get("operator") or ""), str(body.get("email") or "")))
         if len(parts) == 5 and parts[:3] == ["api", "fpo", "orders"] and parts[4] == "ready":
             return (201, app.fpo_ready(parts[3], body.get("bill_amount"), str(body.get("fulfilment") or "pickup"),
                                                  str(body.get("ready_on") or "")))
@@ -286,6 +313,12 @@ def make_handler(app: MockTrustAI):
             u = urllib.parse.urlparse(self.path)
             path = u.path.rstrip("/") or "/"
             if path in ("/", "/index.html"):
+                if getattr(app, "page_url", ""):        # the demo's dashboard is up: the same page there, behind its sign-in
+                    self.send_response(302)
+                    self.send_header("Location", app.page_url)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return None
                 return self._send(200, index, "text/html")
             res = route_get(app, path, self.headers.get("Authorization", ""), dict(self.headers), urllib.parse.parse_qs(u.query))
             self._send(*res)

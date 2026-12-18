@@ -17,7 +17,7 @@ import pytest
 HERE_T = Path(__file__).resolve()
 BACKEND_T = HERE_T.parents[2] / "gate0" / "backend"
 sys.path[:0] = [str(BACKEND_T / "trust_ai_demo"), str(BACKEND_T)]
-from mock_trust_ai import HERE, IST, MockTrustAI, clean_phone, mask_phone, sign  # noqa: E402
+from mock_trust_ai import HERE, IST, MockTrustAI, clean_phone, sign  # noqa: E402
 from weathercall import db  # noqa: E402
 from weathercall.adapters import farm_data  # noqa: E402
 
@@ -56,6 +56,21 @@ def app(tmp_path, env=ENV, opener=None, **kw):
 
 
 # ---- the demo farmers live in Agrythm Connect's tables ----------------------------------------------------------------
+def test_demo_farmers_are_added_once_and_stay_cleared(tmp_path):
+    """Cleared demo farmers are not added back when the demo starts again (user, 17 Dec 2026)."""
+    import sqlite3
+    a = app(tmp_path)
+    assert {"TA-F001", "TA-F002", "TA-F003"} <= set(a.farmers)
+    a.close()
+    con = sqlite3.connect(tmp_path / "connect.db")
+    con.execute("DELETE FROM farmers")
+    con.commit()
+    con.close()
+    b = app(tmp_path)
+    assert b.farmers == []
+    b.close()
+
+
 def test_demo_data_file_has_no_phone_numbers_and_every_record_group():
     raw = (HERE / "demo_data.json").read_text(encoding="utf-8")
     assert '"phone"' not in raw
@@ -97,9 +112,9 @@ def test_an_old_state_file_is_imported_once(tmp_path):
         "outcomes": [{"event_id": "EV-OLD", "farmer_id": "TA-F001", "outcome": "Completed"}]}), encoding="utf-8")
     a = app(tmp_path)
     f = a.farmer("TA-F001")
-    assert f["phone_masked"] == "" and [v["visit_id"] for v in f["visits"]] == ["V-OLD"]   # demo farmers get no phone
+    assert f["phone"] == "" and [v["visit_id"] for v in f["visits"]] == ["V-OLD"]   # demo farmers get no phone
     assert [e["event_id"] for e in f["events"]] == ["EV-OLD"] and f["outcomes"][0]["outcome"] == "Completed"
-    assert a.farmer("TA-F002")["phone_masked"] == ""
+    assert a.farmer("TA-F002")["phone"] == ""
     assert not (tmp_path / "state.json").exists() and (tmp_path / "state.json.imported").exists()
 
 
@@ -117,15 +132,15 @@ def test_demo_farmers_never_get_a_phone_and_carry_their_test_result(tmp_path):
 def test_a_real_farmer_takes_any_indian_mobile_and_it_stays_masked(tmp_path):
     a = app(tmp_path, opener=Geo())
     fid = a.add_farmer("Real Farmer", "Bhalki", "Bidar", consent=True)["farmer_id"]
-    assert a.set_phone(fid, "+91 98765 43210")["phone_masked"] == "******3210"
-    assert "9876543210" not in json.dumps(a.farmer(fid)) and "9876543210" not in json.dumps(a.summaries())
+    assert a.set_phone(fid, "+91 98765 43210")["phone"] == "9876543210"
+    assert a.farmer(fid)["phone"] == "9876543210" and "9876543210" not in json.dumps(a.summaries())
     c = a.context(fid)["farmer"]
     assert c["phone"] == "9876543210" and c["is_demo"] is False and c["call_scenario"] == ""   # only Connect's context
     for bad in ("12345", "5876543210"):
         with pytest.raises(ValueError):
             a.set_phone(fid, bad)
-    assert a.set_phone(fid, "")["phone_masked"] == ""
-    assert clean_phone("09876543210") == "9876543210" and mask_phone("") == ""
+    assert a.set_phone(fid, "")["phone"] == ""
+    assert clean_phone("09876543210") == "9876543210"
 
 
 def test_a_farmer_added_before_this_change_becomes_a_real_farmer(tmp_path):
@@ -148,7 +163,7 @@ def test_a_farmer_added_in_the_form_is_stored_in_the_tables_with_their_own_place
     f = a.farmer("TA-F004")
     assert f["added"] and f["language"] == "hi" and f["consent"] and f["location"]["village"] == "Bhalki"
     assert (f["farm"]["lat"], f["farm"]["lon"]) == (18.0435, 77.206) and f["crop_cycle"]["cycle_id"] == "TA-C004"
-    assert f["basal_inputs"] and f["phone_masked"] == "******3210"
+    assert f["basal_inputs"] and f["phone"] == "9876543210"
     assert f["prescription"]["prescription_id"] == "RX-004" and f["prescription"]["status"] == "draft"   # must be approved first
     assert f["scenario"] is None                              # the first demo farmer's scenario is not theirs
     conn = db.connect(tmp_path / "connect.db")
@@ -483,3 +498,54 @@ def test_the_dashboard_script_parses(tmp_path):
     js.write_text(html[start:end], encoding="utf-8")
     r = subprocess.run([node, "--check", str(js)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr[:500]
+
+
+# ---- two kinds of advisory (CEO, MoM 13 Dec 2026) ------------------------------------------------------------------------
+def test_a_custom_advisory_is_advice_only_and_never_goes_to_the_fpo(tmp_path):
+    op = Opener()
+    a = app(tmp_path, opener=op)
+    with pytest.raises(ValueError):
+        a.save_advisory("TA-F001", [], "", kind="custom")                     # the advice itself is needed
+    rx = a.save_advisory("TA-F001", STEPS, "Harvest within 5 days.", kind="custom")
+    assert rx["kind"] == "custom" and rx["items"] == [] and rx["notes"] == "Harvest within 5 days."
+    out = a.approve_advisory("TA-F001", "Chetan Dabke", fpo_available=True, fpo_operator="Hanumanth")
+    assert out["event"]["type"] == "prescription_approved" and len(op.requests) == 1
+    assert a.fpo_orders() == []                                               # nothing for the FPO to prepare
+    ctx = a.context("TA-F001")
+    assert ctx["prescription"]["kind"] == "custom"
+
+
+def test_a_product_advisory_still_needs_a_product(tmp_path):
+    a = app(tmp_path)
+    with pytest.raises(ValueError):
+        a.save_advisory("TA-F001", [], "only words", kind="product")
+    assert a.save_advisory("TA-F001", STEPS, "")["kind"] == "product"
+
+
+def test_each_fpo_has_an_email_for_its_bill_reminders(tmp_path):
+    """T+1 rule (MoM 13 Dec 2026): the FPO gets reminder emails, so Trust AI gives Connect the FPO's email."""
+    a = app(tmp_path)
+    op = a.context("TA-F001")["team"]["fpo_operator"]
+    assert a.context("TA-F001")["team"]["fpo_email"] == ""
+    with pytest.raises(ValueError):
+        a.set_fpo_email(op, "not-an-email")
+    a.set_fpo_email(op, "fpo@example.com")
+    assert a.context("TA-F001")["team"]["fpo_email"] == "fpo@example.com"
+
+
+def test_cases_from_before_a_farmer_was_added_are_not_theirs(tmp_path):
+    """Needs follow-up showed cases of 7 and 13 Dec under farmers added on the 18th: the ids had been used before."""
+    a = app(tmp_path)
+    fid = a.add_farmer("Roopa", "Hokrana B")["farmer_id"]
+    added = a._one("SELECT created_at FROM farmers WHERE farmer_id=?", (fid,))["created_at"][:10]
+    old, new = {"case_id": "OLD", "created_at": "2020-01-01T10:00:00+05:30"}, {"case_id": "NEW", "created_at": f"{added}T23:00:00+05:30"}
+    assert [c["case_id"] for c in a._own_cases(fid, [old, new])] == ["NEW"]
+
+
+def test_an_id_agrythm_connect_still_knows_is_never_given_again(tmp_path):
+    a = app(tmp_path)
+    a._exec("CREATE TABLE IF NOT EXISTS visit_calls(event_id TEXT, farmer_id TEXT)")
+    nxt = a.add_farmer("First", "Hokrana B")["farmer_id"]
+    after = f"TA-F{int(nxt[-3:]) + 1:03d}"
+    a._exec("INSERT INTO visit_calls(event_id, farmer_id) VALUES('EV-OLD', ?)", (after,))
+    assert a.add_farmer("Second", "Hokrana B")["farmer_id"] != after

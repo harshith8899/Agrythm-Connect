@@ -102,12 +102,12 @@ def test_the_daily_run_calls_only_the_real_farmer(tmp_path):
     assert [r.farmer_id for r in view.rows] == ["F1"]
 
 
-def test_summaries_for_the_dashboard_mask_the_phone(tmp_path):
+def test_summaries_for_the_dashboard_have_the_whole_phone(tmp_path):
     rows = FarmDataReader(fixture_db(tmp_path), include_demo=True).summaries()
     assert [r["farmer_id"] for r in rows] == ["D1", "F1"]
     d1 = rows[0]
-    assert d1["is_demo"] and d1["phone"] == "******0002" and d1["crop"] == "Ginger" and d1["advisory_status"] == "approved"
-    assert d1["last_visit"] == "2026-12-03 11:20:00" and "9000000002" not in json.dumps(rows)
+    assert d1["is_demo"] and d1["phone"] == "9000000002" and d1["crop"] == "Ginger" and d1["advisory_status"] == "approved"
+    assert d1["last_visit"] == "2026-12-03 11:20:00"
 
 
 def test_the_registry_can_choose_the_reader(tmp_path, monkeypatch):

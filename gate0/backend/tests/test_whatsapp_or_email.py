@@ -24,12 +24,11 @@ def test_not_on_whatsapp_at_once_sends_the_email_even_with_whatsapp_only_and_rem
     s, v, mail = setup(tmp_path, whatsapp=wa)
     s.message_channel = "whatsapp"
     v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1", "Chetan Dabke")
-    assert len(mail.sent) == 1 and _flag(s) == "no" and rows(s)[0][2] == "sent"
+    assert mail.sent == [] and _flag(s) == "no" and rows(s)[0][1:3] == ("whatsapp, then sms", "simulated")
     wa.fail = None                                     # next time WhatsApp is not tried at all
-    out = s.send_whatsapp_once("TA-F001", "2026-12-05", "visit:other", "visit", ["Ravi"], "9876543210",
-                               email=("Subject", "Text", "<p>Html</p>"))
-    assert out == "sent" and wa.sent == [] and len(mail.sent) == 2
-    assert [r for r in rows(s) if r[0] == "visit:other"][0][3].startswith("not on WhatsApp")
+    out = s.send_whatsapp_once("TA-F001", "2026-12-05", "visit:other", "visit_acknowledgement",
+                               ["Ravi", "Chetan", "Ginger", "02 Dec"], "9876543210", email=("Subject", "Text", "<p>Html</p>"))
+    assert out == "simulated" and wa.sent == [] and mail.sent == [] and s.sms.sent    # straight to SMS (simulated)
 
 
 def test_not_on_whatsapp_reported_later_on_the_webhook_sends_the_email(tmp_path):
@@ -40,8 +39,8 @@ def test_not_on_whatsapp_reported_later_on_the_webhook_sends_the_email(tmp_path)
     assert mail.sent == []
     assert s.whatsapp_status({"id": "REQ-1", "status": "failed",
                               "errors": [{"code": 131026, "title": "Message undeliverable"}]})
-    assert len(mail.sent) == 1 and _flag(s) == "no"
-    assert rows(s)[0][1:3] == ("whatsapp, then email", "sent")
+    assert mail.sent == [] and _flag(s) == "no" and s.sms.sent
+    assert rows(s)[0][1:3] == ("whatsapp, then sms", "simulated")
 
 
 def test_a_delivered_report_marks_the_farmer_as_on_whatsapp_and_others_are_ignored(tmp_path):

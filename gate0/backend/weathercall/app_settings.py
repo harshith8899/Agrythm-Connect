@@ -30,14 +30,14 @@ HOURS = {"visit_hours": ("Visit and advisory call hours", "06:00", "21:00"),
          "soil_hours": ("Soil test message hours", "06:00", "22:00")}
 LABELS = {**{k: v[0] for k, v in HOURS.items()}, "weather_time": "Daily weather call time", "attempts": "Tries per call",
           "retry_gaps": "Wait between tries", "call_mode": "Call timing mode",
-          "visit_delay_min": "Visit call delay", "advisory_delay_min": "Advisory FPO wait",
+          "visit_delay_min": "Observation call delay", "advisory_delay_min": "Advisory FPO wait",
           "spray_delay_min": "After-spray check delay", "fpo_followup_min": "FPO delivery follow-up delay",
           "fpo_retry_min": "FPO delivery retry delay", "fast_retries_3m": "3-minute retry gaps (testing)",
           "weather_calls": "Weather calls", "weather_messages": "Weather messages",
-          "visit_calls": "Visit calls", "visit_messages": "Visit messages", "advisory_calls": "Advisory calls",
+          "visit_calls": "Observation calls", "visit_messages": "Visit messages", "advisory_calls": "Advisory calls",
           "advisory_messages": "Advisory messages",
           "message_channel": "Messages to farmers", "notify_on": "Escalation emails", "notify_level": "Escalations to email",
-          "contacts": "People told about escalations"}
+          "contacts": "People told about escalations", "evening_call": "All the day's calls at one time"}
 CHANNELS = ("whatsapp_email", "whatsapp", "email")
 CALL_MODES = ("testing", "immediate", "production")
 MODE_PRESETS = {
@@ -50,7 +50,7 @@ MODE_PRESETS = {
         "fpo_followup_min": 0, "fpo_retry_min": 0, "fast_retries_3m": False,
     },
     "production": {
-        "visit_hours": ["08:00", "20:00"], "visit_delay_min": 240, "advisory_delay_min": 720,
+        "visit_hours": ["08:00", "20:00"], "visit_delay_min": 240, "advisory_delay_min": -1,
         "spray_delay_min": -1, "fpo_followup_min": 720, "fpo_retry_min": 360,
         "attempts": 3, "retry_gaps": [30, 60], "fast_retries_3m": False,
     },
@@ -95,6 +95,7 @@ class AppSettings:
             "weather_hours": _hours(service.call_from, service.call_to), "weather_time": service.daily_time.strftime("%H:%M"),
             "attempts": min(3, max(1, service.settings.max_attempts)), "retry_gaps": list(service.retry_gaps),
             "call_mode": "production", "fpo_followup_min": 720, "fpo_retry_min": 360,
+            "evening_call": "",           # "" off, or "19:00": one call per farmer then, with every plot (17 Dec 2026)
             "message_channel": "whatsapp_email", "weather_calls": True, "weather_messages": True, "notify_on": False, "notify_level": "farmer", "contacts": []}
         with service.lock:
             service.db.executescript(SCHEMA)
@@ -107,8 +108,10 @@ class AppSettings:
     def bind_visits(self, visits) -> None:
         self.visits = visits
         visit_delay = max(MIN_DELAY_MIN, min(MAX_DELAY_MIN, round(visits.call_delay.total_seconds() / 60)))
-        fw = str(getattr(visits, "fpo_wait", "12") or "").strip().lower()
-        if fw in ("0", "off", "no", ""):
+        fw = str(getattr(visits, "fpo_wait", "t+1") or "").strip().lower()
+        if fw in ("t+1", "t1"):
+            adv_delay = -1                          # the T+1 rule (MoM 13 Dec 2026)
+        elif fw in ("0", "off", "no", ""):
             adv_delay = 0
         elif fw == "morning":
             adv_delay = 720
@@ -135,6 +138,7 @@ class AppSettings:
             advisory_delay_min=adv_delay,
             spray_delay_min=spray_min,
             fast_retries_3m=fast_3m,
+            evening_call=visits.evening_at.strftime("%H:%M") if getattr(visits, "evening_at", None) else "",
             **{f"{k}_{x}": True for k in ("visit", "advisory") for x in ("calls", "messages")},
         )
         self._apply()
@@ -177,6 +181,16 @@ class AppSettings:
             if (b.hour * 60 + b.minute) - (a.hour * 60 + a.minute) < 60:
                 raise ValueError(f"{label}: the end must be at least an hour after the start")
             return _hours(a, b)
+        if name == "evening_call":                  # "" off, or the time every visit and advisory call is placed
+            if v in ("", None):
+                return ""
+            try:
+                t = _clock(v)
+            except (ValueError, TypeError):
+                raise ValueError(f"{label}: give a time, or leave it empty for off") from None
+            if not _clock("06:00") <= t <= _clock("21:00"):
+                raise ValueError(f"{label}: between 06:00 and 21:00 only")
+            return t.strftime("%H:%M")
         if name == "weather_time":
             try:
                 return _clock(v).strftime("%H:%M")
@@ -194,6 +208,10 @@ class AppSettings:
         if name == "spray_delay_min":
             if isinstance(v, bool) or not isinstance(v, int) or not MIN_SPRAY_MIN <= v <= MAX_DELAY_MIN:
                 raise ValueError(f"{label}: -1 (next morning) or {MIN_DELAY_MIN} to {MAX_DELAY_MIN} minutes")
+            return v
+        if name == "advisory_delay_min":            # -1: the T+1 rule (bill by 21:00 next day, check call 08:00 after)
+            if isinstance(v, bool) or not isinstance(v, int) or not -1 <= v <= MAX_DELAY_MIN:
+                raise ValueError(f"{label}: -1 (T+1 rule) or {MIN_DELAY_MIN} to {MAX_DELAY_MIN} minutes")
             return v
         if name in ("visit_delay_min", "advisory_delay_min", *BILL_DELAYS):
             if isinstance(v, bool) or not isinstance(v, int) or not MIN_DELAY_MIN <= v <= MAX_DELAY_MIN:
@@ -284,8 +302,12 @@ class AppSettings:
             return f"{v[0]} then {v[1]} minutes"
         if name == "spray_delay_min":
             return "next morning" if v < 0 else ("immediate (0 min)" if v == 0 else f"{v} min")
+        if name == "advisory_delay_min" and v < 0:
+            return "T+1 (bill by 9 PM next day, check call 8 AM the day after)"
         if name in ("visit_delay_min", "advisory_delay_min", *BILL_DELAYS):
             return "immediate (0 min)" if v == 0 else f"{v} min"
+        if name == "evening_call":
+            return v or "off"
         if name == "call_mode":
             return {"testing": "Testing (3 min flow)", "immediate": "Immediate flow", "production": "Production (original flow)"}.get(v, str(v))
         if isinstance(v, bool):
@@ -328,6 +350,8 @@ class AppSettings:
                 c.retry_gaps = tuple(v["retry_gaps"])
                 c.failure_retry_gaps = FAILURE_RETRY_GAPS_MIN
             c.max_attempts = s.settings.max_attempts
+            if s._get_setting("cfg:evening_call") is not None:   # else what GATE0_EVENING_CALL_AT says
+                c.evening_at = _clock(v["evening_call"]) if v.get("evening_call") else None
             c.calls_off = {k for k in TRUST_AI if not v[k.rstrip("s") + "_calls"]}
             c.messages_off = {k for k in TRUST_AI if not v[k.rstrip("s") + "_messages"]}
         if self.bills is not None and (

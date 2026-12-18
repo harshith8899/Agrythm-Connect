@@ -18,6 +18,7 @@ import urllib.request
 from .adapters.meta_whatsapp import MetaWhatsApp, _meta_error
 from .adapters.msg91_whatsapp import WhatsAppHTTPError
 from .cli import ENV_FILE, load_env_file
+from .messages import FARMER_SAMPLES, FARMER_TEMPLATE_TEXT, FARMER_TEMPLATES
 from .preonboarding import LANGUAGES, TEMPLATES, TEXTS, mobile
 
 NEEDED = ("META_WA_TOKEN", "META_WA_PHONE_NUMBER_ID", "META_WA_BUSINESS_ACCOUNT_ID")
@@ -60,14 +61,16 @@ def setup(meta: Meta, languages: list[str], say=print) -> bool:
         say(f"ERROR the WhatsApp account: {exc}\n      Check META_WA_BUSINESS_ACCOUNT_ID.")
         return False
     ok = True
-    for lang in languages:
-        for kind, name in TEMPLATES.items():
+    wanted = [(lang, name, TEXTS[lang][kind], SAMPLE[kind]) for lang in languages for kind, name in TEMPLATES.items()]
+    if "en" in languages:       # every farmer message after a call, in English for now (user, 15 Dec 2026)
+        wanted += [("en", name, FARMER_TEMPLATE_TEXT[kind], FARMER_SAMPLES[kind]) for kind, name in FARMER_TEMPLATES.items()]
+    for lang, name, text, sample in wanted:
             t = have.get((name, lang))
             try:
                 if not t:
                     t = {"category": "UTILITY", **meta.ask(f"{meta.account}/message_templates", {
                         "name": name, "language": lang, "category": "UTILITY",
-                        "components": [{"type": "BODY", "text": TEXTS[lang][kind], "example": {"body_text": [SAMPLE[kind]]}}]})}
+                        "components": [{"type": "BODY", "text": text, "example": {"body_text": [sample]}}]})}
                 status = str(t.get("status") or "PENDING")
                 say(f"{'OK   ' if status == 'APPROVED' else 'WAIT '} {name} ({LANGUAGES[lang]}): {status.lower()}"
                     + (", but Meta made it Marketing, which costs more" if t.get("category") == "MARKETING" else ""))

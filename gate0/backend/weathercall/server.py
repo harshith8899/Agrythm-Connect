@@ -23,7 +23,7 @@
                                              per-minute rate {"sarvam_rate": 3.5}, or the Credits Left from Sarvam's Billing page {"sarvam_balance": 500}
                                              (Sarvam has no API for the balance, so it is that figure minus the spend since)
 
-Phone numbers are masked in every response and never logged. CORS allows only the origins in GATE0_CORS_ORIGINS
+Phone numbers are shown only to someone signed in (user, 18 Dec 2026), masked for anyone else and never logged. CORS allows only the origins in GATE0_CORS_ORIGINS
 (default: the local dashboard); set it to the hosted dashboard's address in production. There is no login yet.
 """
 from __future__ import annotations
@@ -45,7 +45,7 @@ from pathlib import Path
 from .cli import ENV_FILE, load_env_file
 from .db import is_postgres
 from .preonboarding import File, PreOnboarding
-from .service import SIM_PHONE, DashboardService
+from .service import SIM_PHONE, DashboardService, hide_phones
 from .state_machine import ConcurrencyConflictError, InvalidTransitionError, UnauthorizedTransitionError
 from .system import SystemChecks
 from .adapters.farm_data_reader import FarmDataReader
@@ -115,9 +115,61 @@ def trust_ai_directory_rows(summaries: list[dict], own_ids: set[str]) -> list[di
             for s in summaries if s["farmer_id"] not in own_ids]
 
 
-_VISIT_LABEL = {"visit_completed": "Visit acknowledgement call", "prescription_approved": "Advisory call",
+_VISIT_LABEL = {"visit_completed": "Observation call", "prescription_approved": "Advisory call",
                 "bill_ready": "FPO products-ready call", "spray_check": "After-spray check call",
                 "inbound_call": "Incoming call"}                     # ACK-114: the farmer rang about his advisory
+
+
+_PART = (("visit_completed", "Observation"), ("prescription_approved", "Advisory"), ("bill_ready", "Products-ready"))
+_LEAD = ("prescription_approved", "bill_ready", "visit_completed")      # whose record stands for the call
+_TOLD_WITH = re.compile(r"evening call with the farmer's other plots \((.+?)\)")
+
+
+def one_per_call(calls: list[dict], who: dict) -> list[tuple[dict, list[dict]]]:
+    """(the record that stands for the call, every record told in it): a visit, an advisory and an FPO bill that go in
+    one call are one line in Call Logs, not one each (user, 18 Dec 2026). Records not held for the set time stay alone."""
+    by_id = {c["event_id"]: c for c in calls}
+    lead_of: dict[str, str] = {}
+    waiting: dict[tuple, list[dict]] = {}
+    for c in calls:
+        told = _TOLD_WITH.search(c.get("next_action") or "")
+        if told and told.group(1) in by_id:                          # told, or being told, in that call
+            lead_of[c["event_id"]] = told.group(1)
+        elif c.get("waited") == "evening" and c.get("status") == "waiting" and c.get("next_try_at"):
+            f = who.get(c["farmer_id"], {})                          # still queued: same farmer, same time, one call
+            person = (f["phone"], c.get("farmer_name") or f.get("name")) if f.get("phone") else (c["farmer_id"],)
+            waiting.setdefault((*person, c["next_try_at"]), []).append(c)
+        elif c.get("status") == "skipped" and (c.get("next_action") or "").startswith(ADVISORY_FIRST):
+            day = (c.get("received_at") or "")[:10]                  # the visit was told in that day's advisory call
+            adv = [a for a in calls if a["event_type"] == "prescription_approved" and a["farmer_id"] == c["farmer_id"]
+                   and a.get("waited") == "evening" and (a.get("received_at") or "")[:10] == day
+                   and (a.get("received_at") or "") >= (c.get("received_at") or "")] if c.get("waited") == "evening" else []
+            if adv:
+                lead_of[c["event_id"]] = min(adv, key=lambda a: a["received_at"])["event_id"]
+    for group in waiting.values():
+        best = min(group, key=lambda c: _LEAD.index(c["event_type"]) if c["event_type"] in _LEAD else len(_LEAD))
+        for c in group:
+            if c is not best:
+                lead_of[c["event_id"]] = best["event_id"]
+
+    def top(eid: str) -> str:
+        seen = set()
+        while eid in lead_of and eid not in seen:
+            seen.add(eid)
+            eid = lead_of[eid]
+        return eid
+    groups: dict[str, list[dict]] = {}
+    for c in calls:
+        groups.setdefault(top(c["event_id"]), []).append(c)
+    return [(by_id[eid], sorted(g, key=lambda c: c["event_id"] != eid)) for eid, g in groups.items()]
+
+
+def _call_label(group: list[dict]) -> str:
+    """'Observation call', 'Advisory call', or both: 'Observation + Advisory call' (named so by the user, 18 Dec 2026)."""
+    kinds = {c.get("event_type") for c in group}
+    if len(kinds) == 1:
+        return _VISIT_LABEL.get(next(iter(kinds)), "Trust AI call")
+    return " + ".join(name for kind, name in _PART if kind in kinds) + " call"
 
 
 def visit_call_rows(calls: list[dict], summaries: list[dict], max_attempts: int = 3, today_date: str = "") -> list[dict]:
@@ -125,7 +177,7 @@ def visit_call_rows(calls: list[dict], summaries: list[dict], max_attempts: int 
     status is the dashboard's usual word; the disposition shows the standard outcome and the next action. Phone masked."""
     who = {f["farmer_id"]: f for f in summaries}
     out = []
-    for c in calls:
+    for c, group in one_per_call(calls, who):
         f = who.get(c["farmer_id"], {})
         st, outcome = c.get("status") or "", c.get("outcome") or ""
         if st == "skipped" and (c.get("next_action") or "").startswith(ADVISORY_FIRST):
@@ -156,7 +208,9 @@ def visit_call_rows(calls: list[dict], summaries: list[dict], max_attempts: int 
         next_at = c.get("next_try_at") or ""
         day = (c.get("received_at") or "")[:10]
         out.append({
-            "call_id": c["event_id"], "call_type": _VISIT_LABEL.get(c.get("event_type"), "Trust AI call"),
+            "call_id": c["event_id"], "call_type": _call_label(group),
+            "event_ids": [x["event_id"] for x in group],               # every record this one call covers
+            "farmer_ids": list(dict.fromkeys(x["farmer_id"] for x in group)),      # one per plot
             "outcome": outcome, "farmer_id": c["farmer_id"], "farmer_name": c.get("farmer_name") or f.get("name") or c["farmer_id"],
             "phone_number": f.get("phone", ""), "village": f.get("village", ""), "district": f.get("district", ""),
             "location": ", ".join(x for x in (f.get("village"), f.get("district")) if x), "language": f.get("language", ""),
@@ -404,7 +458,15 @@ def make_handler(
             except Exception:
                 code = 500                               # Meta sends it again later
             return self._send(code, {"ok": code == 200})
-        def _send(self, code: int, body) -> None:
+        def _signed_in(self) -> bool:
+            """A person signed in on the dashboard. The API token alone is not one: the Cloudflare Worker adds it to every
+            request, also a stranger's, so it never shows phone numbers."""
+            auth = self.headers.get("Authorization", "").strip()
+            return bool(auth.lower().startswith("bearer ") and verify_session_claims(auth[7:]))
+
+        def _send(self, code: int, body, phones: bool = False) -> None:
+            if not phones and not self._signed_in():
+                body = hide_phones(body)
             data = json.dumps(body, ensure_ascii=False).encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -453,9 +515,10 @@ def make_handler(
             hdrs = dict(self.headers)
             if not post:
                 code, answer = route_get(mock, sub, auth, hdrs, query)
-                return self._send_file(answer) if isinstance(answer, File) else self._send(code, answer)
+                return self._send_file(answer) if isinstance(answer, File) else \
+                    self._send(code, answer, phones=sub.startswith("/api/v1/"))      # Connect's own read: it dials
             try:                                         # a report photo (base64) or FPO bill is bigger than anything else sent here
-                is_big = sub.startswith("/api/pre-onboarding") or sub.endswith("/bills")
+                is_big = sub.startswith(("/api/pre-onboarding", "/api/import")) or sub.endswith("/bills")
                 body = json.loads(self._body(MAX_UPLOAD if is_big else MAX_BODY) or "{}")
             except ValueError:
                 return self._send(400, {"error": "bad request"})
@@ -527,7 +590,7 @@ def make_handler(
                     dialler = service.dialler
                     if call is None:
                         call = next((c for c in visit_call_rows(visits.calls(500), farm_reader.summaries(), visits.max_attempts)
-                                     if c["call_id"] == cid), None)
+                                     if cid in c["event_ids"]), None)
                         dialler = visits.dialler
                     if call is None:
                         return self._send(404, {"error": "Call not found", "available": False})
@@ -549,7 +612,7 @@ def make_handler(
                 if path.startswith("/api/calls/"):
                     cid = urllib.parse.unquote(path[len("/api/calls/"):])
                     call = service.call(cid) or next((c for c in visit_call_rows(visits.calls(500), farm_reader.summaries(), visits.max_attempts)
-                                                      if c["call_id"] == cid), None)
+                                                      if cid in c["event_ids"]), None)
                     return self._send(200, call) if call else self._send(404, {"error": "Call not found"})
                 if path.startswith("/api/farmers/") and path.endswith("/call-options"):
                     return self._send(200, trust_ai_options(urllib.parse.unquote(path[len("/api/farmers/"):-len("/call-options")])))
@@ -718,7 +781,17 @@ def make_handler(
                         return self._send(200, {"cancelled": n})
                     cid = urllib.parse.unquote(path[len("/api/calls/"):-len("/cancel")])
                     if visits._row(cid):
-                        visits.cancel(cid, by, reason)
+                        rows = visit_call_rows(visits.calls(500), farm_reader.summaries(), visits.max_attempts)
+                        whole = next((r["event_ids"] for r in rows if cid in r["event_ids"]), [cid])
+                        done, why = 0, None
+                        for eid in whole:                # the whole call: what it was to say must not ring by itself
+                            try:
+                                visits.cancel(eid, by, reason)
+                                done += 1
+                            except ValueError as exc:
+                                why = why or exc
+                        if not done:
+                            raise why
                         return self._send(200, {"cancelled": ["visit call"], "call_id": cid})
                     if len(cid) > 11 and cid[-11] == "-":      # a weather call: <farmer>-<YYYY-MM-DD>
                         return self._send(200, {"cancelled": service.cancel_queued(cid[:-11], cid[-10:], by, reason),
@@ -947,6 +1020,8 @@ def run(port: int | None = None) -> None:
     service = DashboardService(db)
     visits = VisitCalls(service)
     mock = start_mock(db, os.environ, port, visits.dialler) if mock_on else None
+    if mock:
+        mock.visit_wait = lambda: visits.call_delay      # the page says the real wait, as set in Settings
     pre = PreOnboarding(db)                              # soil test messages on WhatsApp; its page is in the mock Trust AI
     service.tick_jobs.append(pre.start_tick)
     service.app_settings.bind_pre(pre)

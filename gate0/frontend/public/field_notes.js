@@ -3,6 +3,11 @@
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[c]));
 
+  const MIC_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="22"/></svg>';
+  const STOP_ICON = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+
+  const POLISH_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>';
+
   const MIC_TARGETS = {
     advisory: {
       inputId: 'fieldNotesInput',
@@ -48,11 +53,15 @@
     if (!clean) return;
     const cfg = MIC_TARGETS[targetKey];
     if (!cfg) return;
-    const box = document.getElementById(cfg.inputId);
+    // one box (user, 14 Dec 2026): a custom advisory is dictated straight into "Advice for the farmer"; a product
+    // advisory into a hidden buffer that is turned into the step rows
+    // the box chosen when the mic was pressed: switching Product/Custom never moves the words (user, 14 Dec 2026)
+    const box = document.getElementById(state.micBox || (targetKey === 'advisory' && isCustom() ? 'rxadvice' : cfg.inputId));
     if (!box) return;
     const cur = box.value || '';
     const sep = cur && !/\s$/.test(cur) ? ' ' : '';
     box.value = cur + sep + clean;
+    if (typeof window.keepDraft === 'function') window.keepDraft();
     if (targetKey === 'advisory' && state.farmerId) {
       state.notesByFarmer[state.farmerId] = box.value;
     }
@@ -71,8 +80,8 @@
     const interimEl = document.getElementById(cfg.interimId);
 
     if (btn) {
-      btn.textContent = isListening ? 'Stop listening' : cfg.idleLabel;
-      btn.classList.toggle('btn-danger', isListening);
+      btn.innerHTML = isListening ? STOP_ICON : MIC_ICON;      // a mic inside the box, like a chat app
+      btn.classList.toggle('listening', isListening);
       btn.classList.toggle('ghost', !isListening);
       btn.disabled = !sr && !isListening;
       btn.title = !sr
@@ -110,6 +119,7 @@
       } catch (_) {}
     }
     state.activeMicTarget = '';
+    state.micBox = '';
     state.interimText = '';
     if (statusText !== undefined && prevTarget && state.micStatusByTarget[prevTarget]) {
       state.micStatusByTarget[prevTarget] = { msg: statusText, isError: false };
@@ -125,7 +135,7 @@
 
   function toggleMic(targetKey) {
     if (state.activeMicTarget === targetKey) {
-      stopRecognition('Dictation stopped.');
+      stopRecognition('');
       afterDictation(targetKey);
       return;
     }
@@ -159,11 +169,9 @@
 
     state.recognition = rec;
     state.activeMicTarget = targetKey;
+    state.micBox = targetKey === 'advisory' && isCustom() ? 'rxadvice' : MIC_TARGETS[targetKey].inputId;
     state.interimText = '';
-    state.micStatusByTarget[targetKey] = {
-      msg: 'Speak clearly in English. Final segments append without clearing typed text.',
-      isError: false,
-    };
+    state.micStatusByTarget[targetKey] = { msg: 'Listening… press the mic again when you are done.', isError: false };
     updateAllMicUi();
 
     rec.onresult = (event) => {
@@ -183,6 +191,7 @@
 
     rec.onerror = (event) => {
       const code = String((event && event.error) || 'error');
+      if (code === 'no-speech' || code === 'aborted') return;   // a pause: keep listening (user, 14 Dec 2026)
       const friendly = {
         'not-allowed': 'Microphone permission denied — existing notes preserved; keep typing.',
         'service-not-allowed': 'Microphone permission blocked — existing notes preserved; keep typing.',
@@ -198,13 +207,16 @@
     };
 
     rec.onend = () => {
-      if (state.activeMicTarget === targetKey) {
+      // the browser stops by itself after a few seconds of silence: listen again, so what is said next is added to
+      // what was said before; only the mic button ends the dictation (user, 14 Dec 2026)
+      if (state.activeMicTarget === targetKey && state.recognition === rec) {
+        try {
+          rec.start();
+          return;
+        } catch (_) { /* could not listen again: end the dictation below */ }
         state.recognition = null;
         state.activeMicTarget = '';
         state.interimText = '';
-        if (!state.micStatusByTarget[targetKey].isError) {
-          state.micStatusByTarget[targetKey] = { msg: 'Dictation stopped.', isError: false };
-        }
         updateAllMicUi();
         afterDictation(targetKey);
       }
@@ -223,9 +235,9 @@
     }
   }
 
-  async function requestPolishNotes(rawText) {
+  async function requestPolishNotes(rawText, mode = '') {
     const hosted = typeof location !== 'undefined' && String(location.pathname || '').startsWith('/mock-trust-ai');
-    const token = (() => { try { return sessionStorage.getItem('gate0_session_token') || ''; } catch { return ''; } })();
+    const token = (() => { try { return localStorage.getItem('gate0_session_token') || ''; } catch { return ''; } })();
     const headers = window.Panels ? window.Panels.getHeaders() : {};
     if (hosted && token) headers.Authorization = `Bearer ${token}`;
     headers['Content-Type'] = 'application/json';
@@ -233,7 +245,7 @@
     const resp = await fetch(url, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ notes: rawText, plot_id: state.plotId }),
+      body: JSON.stringify({ notes: rawText, plot_id: state.plotId, mode }),
     });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
@@ -386,13 +398,11 @@
       const polished = String((data && data.observation) || '').trim();
       if (polished && obsEl) obsEl.value = polished;               // straight into the observation, still editable
       state.lastRawObs = raw;
-      if (msg) {
-        msg.style.color = polished ? 'var(--green)' : 'var(--amber)';
-        msg.innerHTML = polished
-          ? 'Polished and put in the observation above: edit it if needed, then save. <a href="#" id="visitUndoPolish">Undo</a>'
-          : 'Nothing to polish; your observation is unchanged.';
-        const undo = document.getElementById('visitUndoPolish');
-        if (undo) undo.onclick = (e) => { e.preventDefault(); if (obsEl) obsEl.value = state.lastRawObs || ''; msg.textContent = 'Back to what you said.'; };
+      if (polished) {
+        askOkay('visitPolishMsg', 'Polished.', () => { if (obsEl) obsEl.value = raw; });
+      } else if (msg) {
+        msg.style.color = 'var(--amber)';
+        msg.textContent = 'Nothing to polish; your observation is unchanged.';
       }
     } catch (e) {
       if (msg) {
@@ -651,40 +661,68 @@
     };
   }
 
+  function isCustom() {
+    return typeof window.advKind === 'function' && window.advKind() === 'custom';
+  }
+
+  // the polish applies by itself; the only choice is to take it back (user, 14 Dec 2026)
+  function askOkay(msgId, text, onUndo) {
+    const msg = document.getElementById(msgId);
+    if (typeof window.keepDraft === 'function') window.keepDraft();
+    if (!msg) return;
+    msg.style.color = 'var(--green)';
+    msg.innerHTML = `${esc(text)} <button type="button" class="lnk" data-undo>Undo polish</button>`;
+    msg.querySelector('[data-undo]').onclick = () => { onUndo(); msg.textContent = '';
+      if (typeof window.keepDraft === 'function') window.keepDraft(); };
+  }
+
   async function polishNotes() {
-    const box = document.getElementById('fieldNotesInput');
+    const custom = isCustom();
+    const box = document.getElementById(custom ? 'rxadvice' : 'fieldNotesInput');
     const btn = document.getElementById('polishNotesBtn');
     const msg = document.getElementById('polishMsg');
     const raw = box ? String(box.value || '').trim() : '';
     if (!raw) {
       if (msg) {
         msg.style.color = 'var(--red)';
-        msg.textContent = 'Dictate or type the advisory first.';
+        msg.textContent = '';
       }
       return;
     }
     if (btn) btn.disabled = true;
     if (msg) {
       msg.style.color = 'var(--muted)';
-      msg.textContent = 'Turning what you said into advisory steps…';
+      msg.textContent = 'Polishing…';
     }
+    const diagEl = document.getElementById('rxdiagnosis');
     try {
-      const data = await requestPolishNotes(raw);
+      const data = await requestPolishNotes(raw, custom ? 'advice' : '');
+      if (custom) {
+        const before = { advice: box.value, diag: diagEl ? diagEl.value : '' };
+        box.value = String((data && (data.notes || data.observation)) || raw).trim();   // advice mode: in notes
+        if (data && data.diagnosis && diagEl) diagEl.value = data.diagnosis;
+        askOkay('polishMsg', 'Polished.', () => { box.value = before.advice; if (diagEl) diagEl.value = before.diag; });
+        return;
+      }
+      const stepsEl = document.getElementById('steps');
+      const notesEl = document.getElementById('rxnotes');
+      const before = { steps: stepsEl ? stepsEl.innerHTML : '', notes: notesEl ? notesEl.value : '', diag: diagEl ? diagEl.value : '', raw };
       const items = Array.isArray(data && data.items) ? data.items : [];
-      // straight into the advisory form (steps, diagnosis, notes), still editable; the observation is left alone
       applyReviewedToForm({ observation: '', diagnosis: String((data && data.diagnosis) || '').trim(), items,
         notes: String((data && data.notes) || '').trim() });
-      if (msg) {
-        const filled = items.length || (data && (data.diagnosis || data.notes));
-        msg.style.color = filled ? 'var(--green)' : 'var(--amber)';
-        msg.textContent = filled
-          ? `Filled ${items.length} advisory step${items.length === 1 ? '' : 's'} below: check or edit them, then Save draft or Approve.`
-          : 'No products or steps were heard; the advisory form is unchanged.';
+      if (!items.length && !(data && (data.diagnosis || data.notes))) {
+        if (msg) { msg.style.color = 'var(--amber)'; msg.textContent = 'No products or steps were heard; the advisory is unchanged.'; }
+        return;
       }
+      askOkay('polishMsg', `Filled ${items.length} step${items.length === 1 ? '' : 's'}.`, () => {
+        if (stepsEl) stepsEl.innerHTML = before.steps;
+        if (notesEl) notesEl.value = before.notes;
+        if (diagEl) diagEl.value = before.diag;
+      });
     } catch (e) {
       if (msg) {
         msg.style.color = 'var(--red)';
-        msg.textContent = e.message || 'Cleanup failed; your notes and form values are unchanged.';
+        msg.textContent = e.message || 'Polishing failed; nothing was changed.';
       }
     } finally {
       if (btn) btn.disabled = false;
@@ -697,7 +735,7 @@
     const visitSlot = document.getElementById('visitNotesSlot');
     if (!f) return;
     const role = window.Panels ? window.Panels.getState().role : 'admin';
-    if (role !== 'agronomist') {
+    if (role === 'fpo') {                          // the agronomist and the admin write visits and advisories
       if (advSlot) advSlot.innerHTML = '';
       if (visitSlot) visitSlot.innerHTML = '';
       return;
@@ -713,17 +751,19 @@
     if (visitSlot) {
       visitSlot.innerHTML = `
         <div style="margin-top:6px">
-          <div id="visitMicInterim" class="muted" style="font-size:12px;font-style:italic;display:none;margin-bottom:4px"></div>
-          <div class="row">
-            <button type="button" id="visitMicBtn" class="ghost sm">Dictate observation (English)</button>
-            <span id="visitMicListeningBadge" class="pill bad" style="display:none">● Listening (English)…</span>
-            <button type="button" id="visitPolishBtn" class="sm" style="background:var(--blue)">Polish observation</button>
-            <span id="visitMicStatus" class="muted" style="font-size:12px"></span>
+          <div class="tools" id="visitTools">
+            <button type="button" id="visitMicBtn" class="iconbtn ghost" aria-label="Speak the observation"></button>
+            <button type="button" id="visitPolishBtn" class="iconbtn polishbtn" title="Polish" aria-label="Polish the observation">${POLISH_ICON}</button>
           </div>
+          <div id="visitMicInterim" class="muted" style="font-size:12px;font-style:italic;display:none;margin-bottom:4px"></div>
+          <span id="visitMicListeningBadge" class="pill bad" style="display:none">● Listening (English)…</span>
+          <span id="visitMicStatus" class="muted" style="font-size:12px"></span>
           <div id="visitPolishMsg" class="msg" style="margin-left:0"></div>
           <div id="visitObsPreview" style="display:none"></div>
         </div>`;
       document.getElementById('visitMicBtn').onclick = () => toggleMic('visit');
+      const obsBox = document.getElementById('obs');          // typed text is polished when the box is left
+      if (obsBox) obsBox.onchange = polishVisitObservation;
       document.getElementById('visitPolishBtn').onclick = polishVisitObservation;
       renderVisitPreview(state.visitPreviewByFarmer[state.farmerId] || null);
     }
@@ -731,15 +771,17 @@
     if (advSlot) {
       const savedNotes = state.notesByFarmer[state.farmerId] || '';
       advSlot.innerHTML = `
-        <div style="margin:0 0 10px 0">
-          <textarea id="fieldNotesInput" rows="2" placeholder="Speak the advisory: click Dictate advisory, say the products, doses and timing in English, then Fill advisory steps">${esc(savedNotes)}</textarea>
-          <div id="micInterim" class="muted" style="font-size:12px;font-style:italic;display:none"></div>
-          <div class="row">
-            <button type="button" id="micBtn" class="ghost sm">Dictate advisory (English)</button>
-            <span id="micListeningBadge" class="pill bad" style="display:none">● Listening (English)…</span>
-            <button type="button" id="polishNotesBtn" class="sm" style="background:var(--blue)">Fill advisory steps</button>
-            <span id="micStatus" class="muted" style="font-size:12px"></span>
+        <div style="margin:0 0 4px 0">
+          <div class="composer" id="productComposer">
+            <textarea id="fieldNotesInput" rows="3" aria-label="Say or type the advice" placeholder="Say or type the advice: products, dose, when. Polish fills the steps below.">${esc(savedNotes)}</textarea>
           </div>
+          <div class="tools" id="advTools">
+            <button type="button" id="micBtn" class="iconbtn ghost" aria-label="Speak the advisory"></button>
+            <button type="button" id="polishNotesBtn" class="iconbtn polishbtn" title="Polish" aria-label="Polish the advisory">${POLISH_ICON}</button>
+          </div>
+          <div id="micInterim" class="muted" style="font-size:12px;font-style:italic;display:none"></div>
+          <span id="micListeningBadge" class="pill bad" style="display:none">● Listening (English)…</span>
+          <span id="micStatus" class="muted" style="font-size:12px"></span>
           <div id="polishMsg" class="msg" style="margin-left:0"></div>
           <div id="fieldNotesPreview" style="display:none"></div>
         </div>`;
@@ -749,14 +791,38 @@
         state.notesByFarmer[state.farmerId] = inputEl.value;
       };
       document.getElementById('micBtn').onclick = () => toggleMic('advisory');
+      inputEl.onchange = polishNotes;
       document.getElementById('polishNotesBtn').onclick = polishNotes;
+      const adviceBox = document.getElementById('rxadvice');
+      if (adviceBox) adviceBox.onchange = polishNotes;
       renderPreview(state.previewByFarmer[state.farmerId] || null);
     }
 
+    placeTools();
     updateAllMicUi();
   }
 
+  // the mic and the arrow sit inside the box being written: the advice (custom), the product box, the observation
+  function placeTools() {
+    const custom = isCustom();
+    const adv = document.getElementById('advTools');
+    const into = document.getElementById(custom ? 'adviceComposer' : 'productComposer');
+    if (adv && into && adv.parentElement !== into) into.appendChild(adv);
+    const pc = document.getElementById('productComposer');
+    if (pc) pc.style.display = custom ? 'none' : '';
+    const vt = document.getElementById('visitTools');
+    const oc = document.getElementById('obsComposer');
+    if (vt && oc && vt.parentElement !== oc) oc.appendChild(vt);
+  }
+
+  // switching Product/Custom ends the dictation; what was said stays in its own box, as said (Polish when wanted)
+  function stopMic() {
+    if (state.activeMicTarget) stopRecognition('');
+  }
+
   window.FieldNotes = {
+    stopMic,
+    placeTools,
     renderForFarmer,
     stopRecognition,
     readPreviewValues,
