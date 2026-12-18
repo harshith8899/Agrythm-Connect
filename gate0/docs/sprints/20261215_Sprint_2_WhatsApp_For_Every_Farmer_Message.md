@@ -1,6 +1,6 @@
 # WhatsApp for every farmer message
 
-**Sprint 2 · 15 Dec 2026 (templates updated 17 to 18 Dec) · Harshith · Status: merged into `main` on 18 Dec 2026**
+**Sprint 2 · 15 Dec 2026 (templates updated 17 to 18 Dec) · Harshith · Status: merged into `main` on 18 Dec 2026; the 9 templates wait for Meta's approval**
 
 ## What it is
 Every message to a farmer goes on WhatsApp, as a short English template approved by Meta.
