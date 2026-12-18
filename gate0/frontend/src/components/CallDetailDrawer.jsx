@@ -32,8 +32,6 @@ import {
   getAdminUser,
   getAdminRole,
   getCaseDetail,
-  getEligibleOwners,
-  assignCase,
   resolveCase,
   closeCase,
   reopenCase,
@@ -43,8 +41,8 @@ import {
   getCallStateBadgeClass,
   getOutcomeBadgeClass,
 } from '../utils';
-import { CallDirectionBadge } from './CallDirectionBadge';
 import { WeatherVisualBadge } from './WeatherVisualBadge';
+import { CallDirectionBadge } from './CallDirectionBadge';
 
 const INDIC_FONTS = "'Noto Sans Kannada', 'Noto Sans Telugu', 'Noto Sans Devanagari', 'Nirmala UI', 'Mangal', Inter, system-ui, sans-serif";
 const localTodayIso = () => {
@@ -62,10 +60,6 @@ const AttemptRowWithHover = ({ attempt, isCurrent, onSelect }) => {
     const secs = s % 60;
     return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
   })();
-
-  const weatherText = attempt.weather_temp
-    ? `${attempt.weather_temp}°C · Rain: ${attempt.weather_rainfall ?? 0}% · Wind: ${attempt.weather_windspeed ?? 0}km/h`
-    : (attempt.temperature ? `${attempt.temperature}` : 'No weather data');
 
   return (
     <div
@@ -251,9 +245,6 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
 
   // a weather call's case: state, owner, fallback message, stop requests, history (as in main, user 13 Dec 2026)
   const [caseDetail, setCaseDetail] = useState(null);
-  const [eligibleOwners, setEligibleOwners] = useState([]);
-  const [assignOpen, setAssignOpen] = useState(false);
-  const [ownerInput, setOwnerInput] = useState('');
   const [resolutionNote, setResolutionNote] = useState('');
   const [verifyChecked, setVerifyChecked] = useState(false);
   const [verificationNote, setVerificationNote] = useState('');
@@ -272,12 +263,8 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
   const loadCaseGovernance = React.useCallback(async () => {
     if (!call?.call_id) return;
     try {
-      const [detail, owners] = await Promise.all([
-        getCaseDetail(call.call_id).catch(() => null),
-        getEligibleOwners().catch(() => []),
-      ]);
+      const detail = await getCaseDetail(call.call_id).catch(() => null);
       if (detail) setCaseDetail(detail);
-      if (Array.isArray(owners)) setEligibleOwners(owners);
     } catch {
       // legacy/unmigrated row without /api/cases record
     }
@@ -286,13 +273,8 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
   React.useEffect(() => {
     let cancelled = false;
     if (!call?.call_id) return undefined;
-    Promise.all([
-      getCaseDetail(call.call_id).catch(() => null),
-      getEligibleOwners().catch(() => []),
-    ]).then(([detail, owners]) => {
-      if (cancelled) return;
-      if (detail) setCaseDetail(detail);
-      if (Array.isArray(owners)) setEligibleOwners(owners);
+    getCaseDetail(call.call_id).catch(() => null).then((detail) => {
+      if (!cancelled && detail) setCaseDetail(detail);
     });
     return () => { cancelled = true; };
   }, [call?.call_id]);
@@ -301,20 +283,6 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
   const currentStateName = caseDetail?.call_state_label || caseDetail?.call_state_name || call.call_state_name || '';
   const currentOutcome = caseDetail?.outcome ?? call.outcome ?? null;
   const assignedOwner = caseDetail?.assigned_owner ?? call.assigned_owner ?? '';
-  const ownerOptions = React.useMemo(() => {
-    const opts = [...eligibleOwners];
-    if (currentActor && !opts.some((o) => o.owner === currentActor)) {
-      opts.push({ owner: currentActor, role: currentRole });
-    }
-    return opts;
-  }, [eligibleOwners, currentActor, currentRole]);
-  const selectedNewOwner = ownerInput.trim();
-  const isEligibleNewOwner = Boolean(
-    selectedNewOwner &&
-    selectedNewOwner !== assignedOwner &&
-    ownerOptions.some((o) => o.owner === selectedNewOwner)
-  );
-  const canSaveAssign = !actionBusy && isEligibleNewOwner;
   const stateUpdatedAt = caseDetail?.updated_at || caseDetail?.state_updated_at || call.state_updated_at || '';
   const fallbackStatus = caseDetail?.fallback_status || call.fallback_status || '';
   const fallbackError = caseDetail?.fallback_error || call.fallback_error || '';
@@ -506,7 +474,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
         <div className="flex-1 overflow-y-auto p-5 md:p-6 space-y-6">
           {(call.status === 'In Call' || call.status === 'In Queue') && (
             <div className="p-4 rounded-2xl bg-blue-50 border border-blue-200 text-blue-900 text-xs font-semibold" role="status">
-              {call.status === 'In Call' ? 'This call is in progress.' : 'This call is waiting in the queue.'} The result, transcript and weather appear here when it ends.
+              {call.status === 'In Call' ? 'This call is in progress.' : 'This call is waiting in the queue.'} The result and transcript appear here when it ends.
             </div>
           )}
 
@@ -540,99 +508,15 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
               </div>
             </div>
 
-            {/* Compact Owner Row & Inline Assign / Change Form (Ops Manager only) */}
-            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
-              <div className="flex items-center justify-between gap-3 flex-wrap">
-                <div className="flex items-center gap-2 text-xs min-w-0">
-                  <span className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">Owner</span>
-                  <span className="inline-flex items-center gap-1 font-semibold text-slate-800 truncate">
-                    <UserCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                    <span>{assignedOwner || 'Unassigned'}</span>
-                  </span>
-                </div>
-                {caseDetail && isOpsManager && !assignOpen && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActionError('');
-                      setActionSuccess('');
-                      setOwnerInput('');
-                      setAssignOpen(true);
-                    }}
-                    className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-trust-navy text-xs font-semibold hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
-                  >
-                    {assignedOwner ? 'Change' : 'Assign'}
-                  </button>
-                )}
+            {/* The owner is shown only; it is changed in Mock Trust AI (user, 18 Dec 2026) */}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+              <div className="flex items-center gap-2 text-xs min-w-0">
+                <span className="text-[10px] font-bold tracking-wider text-slate-500 uppercase">Owner</span>
+                <span className="inline-flex items-center gap-1 font-semibold text-slate-800 truncate">
+                  <UserCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span>{assignedOwner || 'None'}</span>
+                </span>
               </div>
-
-              {caseDetail && isOpsManager && assignOpen && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!canSaveAssign) return;
-                    runCaseAction(
-                      () => assignCase(call.call_id, {
-                        owner: selectedNewOwner,
-                        reason: assignedOwner ? 'Owner changed' : 'Owner assigned',
-                        role: ownerOptions.find((o) => o.owner === selectedNewOwner)?.role || 'ops_manager',
-                      }).then(() => {
-                        setAssignOpen(false);
-                        setOwnerInput('');
-                      }),
-                      `Assigned case to ${selectedNewOwner}`
-                    );
-                  }}
-                  className="space-y-2.5 pt-2 border-t border-slate-200/80"
-                >
-                  <div className="space-y-1">
-                    <label htmlFor="assign-owner-select" className="block text-[10px] font-bold tracking-wider text-slate-500 uppercase">
-                      New Owner
-                    </label>
-                    <select
-                      id="assign-owner-select"
-                      value={ownerInput}
-                      onChange={(e) => setOwnerInput(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-800"
-                      aria-label="Select new case owner"
-                    >
-                      <option value="">Select owner...</option>
-                      {ownerOptions.map((o) => (
-                        <option key={o.owner} value={o.owner} disabled={o.owner === assignedOwner}>
-                          {o.owner} ({o.role}){o.owner === assignedOwner ? ' — current' : ''}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  {actionError && (
-                    <div className="p-2 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                      <span>{actionError}</span>
-                    </div>
-                  )}
-                  <div className="flex flex-wrap items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      disabled={actionBusy}
-                      onClick={() => {
-                        setAssignOpen(false);
-                        setOwnerInput('');
-                        setActionError('');
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={!canSaveAssign}
-                      className="px-3 py-1.5 rounded-lg bg-trust-navy text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 cursor-pointer"
-                    >
-                      Save
-                    </button>
-                  </div>
-                </form>
-              )}
             </div>
 
             {(fallbackStatus || fallbackError || linkedCallbackId || parentCaseId || stopRequested || stopApproved) && (
@@ -664,7 +548,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
               </div>
             )}
 
-            {actionError && !assignOpen && (
+            {actionError && (
               <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 <span>{actionError}</span>
@@ -1144,7 +1028,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
             </div>
           )}
 
-          {/* Pictorial 4-Parameter Weather Card */}
+          {/* Today's weather, only when it was told on this call */}
           <WeatherVisualBadge call={call} />
 
           {/* Conversation */}

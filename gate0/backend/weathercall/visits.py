@@ -57,6 +57,7 @@ from datetime import date, datetime, time as dtime, timedelta
 from .adapters.dialers import MockVisitDialler, ScenarioVisitDialler, make_visit_dialler
 from .adapters.sarvam_campaign import scrub
 from .adapters.weather_store import StoredWeather
+from .weather_said import weather_given
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .advisory_guardrail import evaluate_advisory_reply
 from .call_openings import call_opening
@@ -467,7 +468,8 @@ class VisitCalls:
             have = table_columns(self.db, "visit_calls")
             for col in ("source TEXT", "packet TEXT", "attempts INT", "next_try_at TEXT", "occurred_at TEXT",
                         "details TEXT", "procure_checks INT", "waited TEXT", "understood TEXT", "callbacks INT", "spray TEXT",
-                        "fpo_deadline TEXT", "fpo_reminders INT", "fpo_reminded_at TEXT"):
+                        "fpo_deadline TEXT", "fpo_reminders INT", "fpo_reminded_at TEXT",
+                        "weather TEXT"):
                 if col.split()[0] not in have:             # source: where the event came from; the rest: ACK-79
                     self.db.execute(f"ALTER TABLE visit_calls ADD COLUMN {col}")
             self.db.commit()
@@ -597,7 +599,21 @@ class VisitCalls:
         return {"started": True, "event_id": event_id, "call_type": call_type}
 
     # -- the call -----------------------------------------------------------------------------------------------------
+    def _weather_told(self, event_id: str, transcript) -> str:
+        """The weather the agent told on this call, as JSON; "" when it told none (user, 18 Dec 2026). Never raises."""
+        try:
+            turns = json.loads(transcript) if isinstance(transcript, str) and transcript else transcript
+            if not weather_given(turns):
+                return ""
+            _, w = self._todays_weather(self._packet(self._row(event_id)))      # saved today already: the same figures
+            return json.dumps({"temp_min": w.temp_min_c, "temp_max": w.temp_max_c, "wind": w.wind_kmh, "rain": w.rain_chance_pct,
+                               "humidity": w.humidity_pct, "source": w.source}) if w else ""
+        except Exception:
+            return ""
+
     def _update(self, event_id: str, **cols) -> None:
+        if "transcript" in cols:                           # what was said and the weather told always go together
+            cols["weather"] = self._weather_told(event_id, cols["transcript"])
         cols["updated_at"] = self._now().isoformat(timespec="seconds")
         names = ", ".join(f"{k}=?" for k in cols)
         with self.lock:
@@ -2528,7 +2544,8 @@ class VisitCalls:
     def calls(self, limit: int = 100) -> list[dict]:
         cols = ("event_id", "received_at", "event_type", "farmer_id", "farmer_name", "cycle_id", "visit_id", "agronomist", "status", "outcome",
                 "call_state", "acknowledged", "farmer_issue", "callback_time", "summary", "next_action", "call_id", "duration_s", "note",
-                "written_back", "updated_at", "source", "packet", "attempts", "next_try_at", "transcript", "understood", "spray", "waited")
+                "written_back", "updated_at", "source", "packet", "attempts", "next_try_at", "transcript", "understood", "spray", "waited",
+                "weather")
         with self.lock:
             rows = self.db.execute(f"SELECT {', '.join(cols)} FROM visit_calls ORDER BY received_at DESC LIMIT ?", (limit,)).fetchall()
             dec_rows = self.db.execute(
@@ -2569,6 +2586,10 @@ class VisitCalls:
                 item["spray"] = json.loads(item["spray"]) if item.get("spray") else {}
             except ValueError:
                 item["spray"] = {}
+            try:                                         # the weather told on this call, {} when none was
+                item["weather"] = json.loads(item["weather"]) if item.get("weather") else {}
+            except ValueError:
+                item["weather"] = {}
             try:                                         # what was said on the call (real or simulated), for the dashboard
                 item["transcript"] = json.loads(item["transcript"]) if item["transcript"] else []
             except ValueError:

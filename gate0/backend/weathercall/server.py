@@ -207,6 +207,7 @@ def visit_call_rows(calls: list[dict], summaries: list[dict], max_attempts: int 
             disposition = c.get("next_action") or disposition
         next_at = c.get("next_try_at") or ""
         day = (c.get("received_at") or "")[:10]
+        w = c.get("weather") or {}
         out.append({
             "call_id": c["event_id"], "call_type": _call_label(group),
             "event_ids": [x["event_id"] for x in group],               # every record this one call covers
@@ -219,7 +220,9 @@ def visit_call_rows(calls: list[dict], summaries: list[dict], max_attempts: int 
             "duration_seconds": c.get("duration_s") or 0, "attempts_used": c.get("attempts") or (0 if st in ("received", "waiting") else 1),
             "max_attempts": max_attempts, "retry_count": max(0, (c.get("attempts") or 1) - 1),
             "next_attempt_at": datetime.fromisoformat(next_at).strftime("%d %b, %I:%M %p") if next_at else None, "call_packet": c.get("packet"),
-            "weather_temp": None, "callback_requested_text": c.get("callback_time") or "", "transcript": c.get("transcript") or [],
+            "weather_given": bool(w), "weather_temp": f"{w['temp_min']}-{w['temp_max']}" if w else None,   # only when it was told
+            "weather_windspeed": w.get("wind"), "weather_rainfall": w.get("rain"), "weather_humidity": w.get("humidity"),
+            "weather_source": w.get("source", ""), "callback_requested_text": c.get("callback_time") or "", "transcript": c.get("transcript") or [],
             "attempts_log": [], "is_test": False,
             "direction": "incoming" if c.get("event_type") == "inbound_call" else "outgoing", "agronomist": c.get("agronomist") or "",
             "farmer_issue": c.get("farmer_issue") or "", "written_back": c.get("written_back") or "",
