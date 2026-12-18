@@ -63,7 +63,12 @@ class MockDialler:
     live = False
 
     def place(self, phone, language_name, variables) -> ProviderCallResult:
-        return MockTelephony().place_call(phone, "mock")
+        import dataclasses
+        import uuid
+        res = MockTelephony().place_call(phone, "mock")
+        # its own id for every simulated call: the same phone rung again (visit, then advisory, then the spray check)
+        # must not share one, or the calls show each other's details (field test, 18 Dec 2026)
+        return dataclasses.replace(res, provider_call_id=f"mock-{uuid.uuid4().hex[:12]}")
 
     def find_call(self, phone, start, end):
         return None                                  # simulated calls leave no record anywhere else
@@ -449,7 +454,9 @@ class MockVisitDialler(MockDialler):
         return "yes" if self._vars.get(attempt_id, {}).get("call_type") == "spray_check" else ""
 
     def outputs(self, attempt_id: str) -> dict:
-        return {"call_summary": "(simulated) the farmer heard the message of this advisory call and said they understood.",
+        kind = {"prescription": "advisory", "spray_check": "after-spray check", "fpo_ready": "products-ready"}.get(
+            self._vars.get(attempt_id, {}).get("call_type"), "visit")
+        return {"call_summary": f"(simulated) the farmer heard the message of this {kind} call and said they understood.",
                 "acknowledged": "yes", "farmer_issue": "", "callback_time": "", "understood": self._understood(attempt_id),
                 "sprayed": self._sprayed(attempt_id),
                 "transcript": self._transcript(attempt_id)}

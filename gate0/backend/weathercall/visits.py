@@ -1245,7 +1245,10 @@ class VisitCalls:
 
     def _plan_spray_check(self, ev: dict) -> datetime | None:
         """The after-spray check call for this advisory: the next morning at the start of the call window (GR-11).
-        Planned once per advisory (its id is SC-<advisory event>); None when it was already planned."""
+        Planned once per advisory (its id is SC-<advisory event>); None when it was already planned, or when all the
+        day's calls go at one time: no after-spray call then, from any path (field test, 18 Dec 2026)."""
+        if self.evening_at:
+            return None
         sc_id = "SC-" + ev["event_id"]
         now = self._now()
         if self.spray_delay is not None:

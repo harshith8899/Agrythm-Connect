@@ -143,3 +143,33 @@ def test_products_ready_waits_for_the_set_time_and_goes_in_the_same_call(tmp_pat
     assert "Over-irrigated" in said["observations_text"]
     rows = {r["event_id"]: r for r in v.calls()}
     assert rows["EV-B20"]["status"] == "completed" and rows["EV-B20"]["call_id"] == rows["EV-A20"]["call_id"]
+
+
+def test_no_after_spray_call_follows_the_evening_call(tmp_path):
+    """The evening call reads the advice out; no after-spray check call is planned after it (field test, 18 Dec 2026)."""
+    v, dial, clock = setup(tmp_path)
+    v.trust_ai.ctx["TA-F020"].update(prescription_status="approved", prescription_id="RX-1",
+                                     prescription_text="1. Neem oil 3 ml per litre; spray in the evening.")
+    send(v, "EV-V20", "visit_completed", "TA-F020", "C20")
+    send(v, "EV-A20", "prescription_approved", "TA-F020", "C20")
+    clock.at = SEVEN
+    v.run_due_retries(SEVEN)
+    assert len(dial.placed) == 1
+    rows = {r["event_id"]: r for r in v.calls()}
+    assert rows["EV-A20"]["status"] == "completed"
+    assert not any(e.startswith("SC-") for e in rows)
+    assert "after-spray" not in rows["EV-A20"]["next_action"]
+
+
+def test_no_after_spray_call_from_any_path_while_the_time_is_set(tmp_path):
+    v, _, _ = setup(tmp_path)
+    assert v._plan_spray_check({"event_id": "EV-X", "farmer_id": "TA-F020", "cycle_id": "C20", "visit_id": "V-1"}) is None
+
+
+def test_each_simulated_call_has_its_own_id_and_says_what_call_it_was():
+    from weathercall.adapters.dialers import MockVisitDialler
+    d = MockVisitDialler()
+    a = d.place("9876543210", "Kannada", {"call_type": "visit_acknowledgement"}).provider_call_id
+    b = d.place("9876543210", "Kannada", {"call_type": "prescription"}).provider_call_id
+    assert a != b
+    assert "visit call" in d.outputs(a)["call_summary"] and "advisory call" in d.outputs(b)["call_summary"]
