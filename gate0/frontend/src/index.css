@@ -3,19 +3,97 @@
 @tailwind utilities;
 
 @layer base {
+  html,
   body {
-    @apply bg-[#F8FAFC] text-slate-900 antialiased;
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    @apply bg-[#F5F7FA] text-slate-900 antialiased;
     font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    outline: 2px solid #0B192C;
+    outline-offset: 2px;
   }
 }
 
-/* Phones: 16px form text stops iOS from zooming the page when a field is focused; bigger tap targets */
-@media (max-width: 640px) {
-  input, select, textarea { font-size: 16px !important; }
-  button, [role="button"] { min-height: 40px; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
+.no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+/* Subtle compositor-friendly dashboard card hover elevation */
+.ui-card-hover {
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease-out,
+    background-color 180ms ease-out;
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .ui-card-hover:hover {
+    transform: translateY(-2px);
+    box-shadow:
+      0 10px 24px -8px rgb(15 23 42 / 0.08),
+      0 4px 10px -4px rgb(15 23 42 / 0.04);
+    border-color: rgb(203 213 225);
+  }
+}
+
+/* Tactile button / tile press feedback */
+.ui-press {
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease-out,
+    border-color 150ms ease-out,
+    box-shadow 150ms ease-out,
+    color 150ms ease-out;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ui-press:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+}
+
+/* Smooth view & modal entrance animations */
+@keyframes ui-view-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ui-modal-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ui-view-enter {
+    animation: ui-view-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .ui-modal-pop {
+    animation: ui-modal-pop 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
 }
 
 /* The slider loader: a bar that runs along a track while something loads */
 @keyframes agrythm-slide { 0% { left: -40%; } 100% { left: 100%; } }
 .slider-bar { position: absolute; top: 0; bottom: 0; width: 40%; border-radius: 9999px; animation: agrythm-slide 1.3s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .slider-bar { animation: none; left: 0; width: 100%; opacity: .5; } }
+@media (prefers-reduced-motion: reduce) {
+  .slider-bar { animation: none; left: 0; width: 100%; opacity: .5; }
+  .animate-orbit-slow, .animate-orbit-counter { animation: none !important; }
+}

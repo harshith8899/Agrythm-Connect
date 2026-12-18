@@ -1,27 +1,26 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Sidebar, 
-  Header, 
-  TopFilterBar, 
-  KpiMetrics, 
-  CallHistoryTable, 
-  CallDetailDrawer, 
-  FarmerDirectory, 
+import {
+  Sidebar,
+  Header,
+  TopFilterBar,
+  KpiMetrics,
+  CallHistoryTable,
+  CallDetailDrawer,
+  FarmerDirectory,
   SystemStatusView,
   SettingsView,
   CostAnalyticsView,
   ConfirmHost,
-  MobileNav,
   ServerBanner,
   LoginScreen,
-  SignInStatus
+  SignInStatus,
 } from './components';
-import { useVoiceAgentData, useServerWake } from './hooks';
-import { getSessionToken, logoutAdmin, loginAdmin, callFarmer } from './utils';
+import { MobileDashboard } from './mobile/MobileDashboard';
+import { useVoiceAgentData, useServerWake, useViewportMode } from './hooks';
+import { getSessionToken, getAdminUser, logoutAdmin, loginAdmin, callFarmer } from './utils';
 
-// signingIn: the dashboard is on screen but the sign-in is still finishing in the background (the server may be asleep): nothing is
-// requested and the buttons that need the server do nothing until it is done.
-function Dashboard({ onLogout, signingIn = false, signIn = null }) {
+/** Full Desktop Website Dashboard shell (completely separate from MobileDashboard). */
+function WebsiteDashboard({ data, onLogout, signingIn = false, signIn = null, onSwitchToMobile }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const {
@@ -30,13 +29,11 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
     filteredCallLogs,
     refreshing,
     triggeringDemo,
-    lastSynced: _lastSynced,
     syncStatus,
     loading,
     isBackendOnline,
     hasConnected,
     waitingSince,
-    errorMessage: _errorMessage,
     summaryMetrics,
     autoDispatcher,
     toggleAutoDispatcher,
@@ -61,12 +58,10 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
     setStatusFilter,
     fetchAllData,
     resetFilters,
-  } = useVoiceAgentData({ enabled: !signingIn });
+  } = data;
 
-  // Check if any filter is active
   const isFiltered = Boolean(searchQuery || dateFilter !== 'all' || districtFilter !== 'all' || languageFilter !== 'all' || statusFilter !== 'all');
 
-  // Handle clicking "View Call Logs" from Farmer Directory
   const handleSelectFarmerFromDirectory = (farmerName) => {
     setSearchQuery(farmerName);
     setActiveTab('overview');
@@ -80,35 +75,42 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
   };
 
   return (
-    <div className="min-h-screen bg-trust-canvas text-slate-900 flex font-sans antialiased">
-      {/* Left Sidebar Navigation */}
-      <Sidebar
+    <div className="min-h-screen sm:h-screen sm:overflow-hidden bg-[#F5F7FA] text-slate-900 flex flex-col font-sans antialiased">
+      {/* Top Header with ≡ Toggle + Agrythm Logo */}
+      <Header
+        onRefresh={signingIn ? () => {} : () => fetchAllData(false)}
+        refreshing={refreshing}
+        syncStatus={syncStatus}
+        isBackendOnline={isBackendOnline && hasConnected}
         activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        isOpen={sidebarOpen}
-        setIsOpen={setSidebarOpen}
+        onTriggerDemo={signingIn ? () => {} : triggerDemo}
+        triggeringDemo={triggeringDemo}
+        autoDispatcher={autoDispatcher}
+        onToggleAutoDispatcher={signingIn ? () => {} : toggleAutoDispatcher}
+        onOpenSidebar={() => setSidebarOpen((o) => !o)}
+        sidebarOpen={sidebarOpen}
         onLogout={onLogout}
+        onSwitchToMobile={onSwitchToMobile}
       />
 
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Sticky Header with Triggers */}
-        <Header
-          onRefresh={signingIn ? () => {} : () => fetchAllData(false)}
-          refreshing={refreshing}
-          syncStatus={syncStatus}
-          isBackendOnline={isBackendOnline && hasConnected}
+      {/* Body: Collapsible Left Rail + Scrollable Content */}
+      <div className="flex-1 flex min-w-0 sm:min-h-0 sm:overflow-hidden">
+        <Sidebar
           activeTab={activeTab}
-          onTriggerDemo={signingIn ? () => {} : triggerDemo}
-          triggeringDemo={triggeringDemo}
+          setActiveTab={setActiveTab}
+          isOpen={sidebarOpen}
+          setIsOpen={setSidebarOpen}
+          loggedInUser={signIn?.username || getAdminUser()}
           autoDispatcher={autoDispatcher}
           onToggleAutoDispatcher={signingIn ? () => {} : toggleAutoDispatcher}
-          onLogout={onLogout}
+          onTriggerDemo={signingIn ? () => {} : triggerDemo}
+          triggeringDemo={triggeringDemo}
+          isBackendOnline={isBackendOnline && hasConnected}
+          onSwitchToMobile={onSwitchToMobile}
         />
 
-        {/* Tab Content */}
-        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 md:py-8 pb-24 lg:pb-8 space-y-4 sm:space-y-6">
-          {/* Waking up / offline banner */}
+        <div className="flex-1 min-w-0 sm:overflow-y-auto">
+          <main className="max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-3 sm:py-6 md:py-8 space-y-3 sm:space-y-6">
           {signingIn ? (
             <SignInStatus username={signIn?.username} info={signIn?.info} onCancel={onLogout} />
           ) : (
@@ -120,9 +122,9 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
               onRetry={() => fetchAllData(false)}
             />
           )}
+
           {activeTab === 'overview' && (
-            <>
-              {/* KPI Metrics */}
+            <div key="overview" className="space-y-3 sm:space-y-6 ui-view-enter">
               <KpiMetrics
                 metrics={summaryMetrics}
                 loading={!hasConnected}
@@ -130,7 +132,6 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
                 setStatusFilter={setStatusFilter}
               />
 
-              {/* Filters, below the summary cards */}
               <TopFilterBar
                 searchQuery={searchQuery}
                 setSearchQuery={setSearchQuery}
@@ -151,7 +152,6 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
                 availableLanguages={availableLanguages}
               />
 
-              {/* Call History Table */}
               <CallHistoryTable
                 callLogs={filteredCallLogs}
                 onSelectCall={(call) => setSelectedCall(call)}
@@ -164,41 +164,62 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
                 onRefresh={() => fetchAllData(false)}
                 onCallBack={handleCallBackFarmer}
               />
-            </>
+            </div>
           )}
 
           {activeTab === 'farmers' && (
-            <FarmerDirectory
-              farmers={farmers}
-              callLogs={callLogs}
-              onSelectFarmer={handleSelectFarmerFromDirectory}
-              onImported={() => fetchAllData(false)}
-              isLive={Boolean(autoDispatcher?.live)}
-            />
+            <div key="farmers" className="ui-view-enter">
+              <FarmerDirectory
+                farmers={farmers}
+                callLogs={callLogs}
+                onSelectFarmer={handleSelectFarmerFromDirectory}
+                onImported={() => fetchAllData(false)}
+                isLive={Boolean(autoDispatcher?.live)}
+              />
+            </div>
           )}
 
           {activeTab === 'cost' && (
-            <CostAnalyticsView isBackendOnline={isBackendOnline} callLogs={callLogs} />
+            <div key="cost" className="ui-view-enter">
+              <CostAnalyticsView
+                isBackendOnline={isBackendOnline}
+                callLogs={callLogs}
+                farmers={farmers}
+                summaryMetrics={summaryMetrics}
+                autoDispatcher={autoDispatcher}
+                onSelectCall={(call) => setSelectedCall(call)}
+                onFilterDistrict={(dist) => {
+                  setDistrictFilter(dist);
+                  setActiveTab('overview');
+                }}
+              />
+            </div>
           )}
 
           {activeTab === 'system' && (
-            <SystemStatusView isBackendOnline={isBackendOnline} />
+            <div key="system" className="ui-view-enter">
+              <SystemStatusView
+                isBackendOnline={isBackendOnline}
+                onOpenSettings={() => setActiveTab('settings')}
+              />
+            </div>
           )}
 
           {activeTab === 'settings' && !signingIn && (
-            <SettingsView
-              autoDispatcher={autoDispatcher}
-              onToggleAutoDispatcher={toggleAutoDispatcher}
-              onSaved={() => fetchAllData(false)}
-            />
+            <div key="settings" className="ui-view-enter">
+              <SettingsView
+                autoDispatcher={autoDispatcher}
+                onToggleAutoDispatcher={toggleAutoDispatcher}
+                onSaved={() => fetchAllData(false)}
+              />
+            </div>
           )}
         </main>
+        </div>
       </div>
 
-      <MobileNav activeTab={activeTab} setActiveTab={setActiveTab} />
       <ConfirmHost />
 
-      {/* Slide-over Inspection Drawer for Call Details */}
       {selectedCall && (
         <CallDetailDrawer
           call={callLogs.find((c) => c.call_id === selectedCall.call_id) || selectedCall}
@@ -213,11 +234,38 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
   );
 }
 
+function AuthenticatedShell({ onLogout, signingIn = false, signIn = null }) {
+  const data = useVoiceAgentData({ enabled: !signingIn });
+  const { isMobileView, switchToMobile, switchToWebsite } = useViewportMode();
+
+  if (isMobileView) {
+    return (
+      <MobileDashboard
+        data={data}
+        onLogout={onLogout}
+        signingIn={signingIn}
+        signIn={signIn}
+        onSwitchToWebsite={switchToWebsite}
+      />
+    );
+  }
+
+  return (
+    <WebsiteDashboard
+      data={data}
+      onLogout={onLogout}
+      signingIn={signingIn}
+      signIn={signIn}
+      onSwitchToMobile={switchToMobile}
+    />
+  );
+}
+
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function App() {
   const [sessionToken, setSessionToken] = useState(() => getSessionToken());
-  const [pending, setPending] = useState(null);          // { username, password } while the sign-in finishes in the background
+  const [pending, setPending] = useState(null);
   const [loginError, setLoginError] = useState('');
 
   useEffect(() => {
@@ -232,19 +280,16 @@ function App() {
     };
   }, []);
 
-  // The one wake-up of the server: it starts when the sign-in page opens and goes on while the sign-in waits (never a second wake).
   const wake = useServerWake(!sessionToken);
-  const [retrying, setRetrying] = useState(false);       // the server went back to sleep between the wake and the sign-in
+  const [retrying, setRetrying] = useState(false);
 
-  // The sign-in itself: once the server has answered, check the details; a start-up error right after is tried again, a wrong
-  // password is not. The person is already looking at the dashboard meanwhile.
   useEffect(() => {
     if (!pending || wake.server !== 'ready') return undefined;
     let stopped = false;
     (async () => {
       for (let attempt = 0; ; attempt += 1) {
         try {
-          await loginAdmin(pending.username, pending.password);       // stores the session: the dashboard then starts loading
+          await loginAdmin(pending.username, pending.password);
           if (!stopped) setPending(null);
           return;
         } catch (err) {
@@ -264,7 +309,6 @@ function App() {
     return () => { stopped = true; };
   }, [pending, wake.server]);
 
-  // what the banner on the dashboard shows while the sign-in is finishing
   const info = {
     phase: wake.server === 'unconfigured' ? 'unconfigured' : (wake.server === 'ready' && !retrying ? 'signing' : 'waking'),
     seconds: wake.seconds,
@@ -283,7 +327,7 @@ function App() {
 
   const signingIn = !sessionToken;
   return (
-    <Dashboard
+    <AuthenticatedShell
       onLogout={signingIn ? () => setPending(null) : logoutAdmin}
       signingIn={signingIn}
       signIn={signingIn ? { username: pending?.username, info } : null}

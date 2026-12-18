@@ -20,7 +20,7 @@ import { SliderLoader } from './SliderLoader';
 import { CallDirectionBadge } from './CallDirectionBadge';
 import { WeatherVisualBadge } from './WeatherVisualBadge';
 
-const localTodayKey = () => {
+export const localTodayKey = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
@@ -35,7 +35,7 @@ function messageSentLabel(call) {
   return 'Message sent';
 }
 
-function getDateKey(call, todayKey) {
+export function getDateKey(call, todayKey) {
   if (!call) return '';
   if (call.call_date && /^\d{4}-\d{2}-\d{2}/.test(call.call_date)) return call.call_date.slice(0, 10);
   if (call.date && /^\d{4}-\d{2}-\d{2}/.test(call.date)) return call.date.slice(0, 10);
@@ -47,7 +47,7 @@ function getDateKey(call, todayKey) {
   return '';
 }
 
-function formatDateGroupHeading(dateKey, todayKey) {
+export function formatDateGroupHeading(dateKey, todayKey) {
   if (!dateKey) return 'Earlier Calls';
   if (dateKey === todayKey) return `Today — ${dateKey}`;
   const d = new Date();
@@ -391,35 +391,36 @@ export const CallHistoryTable = ({
   }
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-2xs">
+    <div className="bg-slate-50/75 sm:bg-white rounded-2xl border border-slate-200/70 overflow-hidden shadow-2xs">
       {refreshing && <SliderLoader />}
-      <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div>
-          <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
+      <div className="px-3 py-2 sm:p-5 border-b border-slate-200/60 sm:border-slate-100 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 sm:block min-w-0">
+          <span className="hidden sm:block text-[11px] font-bold tracking-wider text-slate-500 uppercase">
             Call history
           </span>
-          <h3 className="text-base font-bold text-slate-900">
-            Incoming & outgoing weather calls
+          <h3 className="text-xs sm:text-base font-bold text-trust-navy">
+            <span className="sm:hidden">Recent calls</span>
+            <span className="hidden sm:inline">Incoming &amp; outgoing weather calls</span>
           </h3>
         </div>
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex items-center gap-1.5 sm:gap-2 text-xs shrink-0">
           <span
             title={`${outgoingCount} Outgoing Call${outgoingCount === 1 ? '' : 's'}`}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px] font-semibold text-slate-700 shadow-2xs"
+            className="inline-flex items-center gap-1 px-2 py-0.5 sm:py-1 rounded-lg bg-white sm:bg-slate-50 border border-slate-200/80 text-[11px] font-semibold text-slate-700 shadow-2xs"
           >
             <CallDirectionBadge direction="outbound" compact />
-            <span>Outgoing</span>
-            <span className="ml-0.5 px-1.5 py-0.2 rounded bg-slate-200/70 text-slate-800 font-mono text-[10px] font-bold tabular-nums">
+            <span className="hidden sm:inline">Outgoing</span>
+            <span className="px-1 py-0.2 rounded bg-slate-200/70 text-slate-800 font-mono text-[10px] font-bold tabular-nums">
               {outgoingCount}
             </span>
           </span>
           <span
             title={`${incomingCount} Incoming Call${incomingCount === 1 ? '' : 's'}`}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-50/70 border border-emerald-200/80 text-[11px] font-semibold text-emerald-800 shadow-2xs"
+            className="inline-flex items-center gap-1 px-2 py-0.5 sm:py-1 rounded-lg bg-emerald-50/70 border border-emerald-200/80 text-[11px] font-semibold text-emerald-800 shadow-2xs"
           >
             <CallDirectionBadge direction="inbound" compact />
-            <span>Incoming</span>
-            <span className="ml-0.5 px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-900 font-mono text-[10px] font-bold tabular-nums">
+            <span className="hidden sm:inline">Incoming</span>
+            <span className="px-1 py-0.2 rounded bg-emerald-100 text-emerald-900 font-mono text-[10px] font-bold tabular-nums">
               {incomingCount}
             </span>
           </span>
@@ -430,7 +431,7 @@ export const CallHistoryTable = ({
               disabled={refreshing}
               title="Load the latest calls"
               aria-label="Refresh call logs"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200/80 text-[11px] font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200/80 text-[11px] font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
@@ -443,49 +444,51 @@ export const CallHistoryTable = ({
       <div className="md:hidden">
         {dateSections.map((section) => (
           <div key={`mob-${section.dateKey || 'unknown'}`}>
-            <div className={`px-4 py-2 border-y flex items-center justify-between text-[11px] font-bold ${
+            <div className={`px-3 py-1.5 border-y flex items-center justify-between text-[11px] font-semibold ${
               section.isTodayGroup
-                ? 'bg-emerald-50/70 border-emerald-200/80 text-emerald-900'
-                : 'bg-slate-50 border-slate-200/80 text-slate-600'
+                ? 'bg-emerald-50/60 border-emerald-200/70 text-emerald-900'
+                : 'bg-slate-100/70 border-slate-200/60 text-slate-600'
             }`}>
               <span className="inline-flex items-center gap-1.5">
-                <Calendar className={`w-3.5 h-3.5 ${section.isTodayGroup ? 'text-emerald-600' : 'text-slate-400'}`} />
+                <Calendar className={`w-3 h-3 ${section.isTodayGroup ? 'text-teal-600' : 'text-teal-600/50'}`} />
                 <span>{section.heading}</span>
               </span>
-              <span className="px-2 py-0.5 rounded-full bg-white/90 border border-slate-200/80 text-[10px] font-mono text-slate-700">
-                {section.calls.length} call{section.calls.length === 1 ? '' : 's'}
+              <span className="px-1.5 py-0.5 rounded-md bg-white/90 border border-slate-200/80 text-[10px] font-mono text-slate-700">
+                {section.calls.length}
               </span>
             </div>
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-slate-200/50 bg-white">
               {section.calls.map((call) => {
                 const isToday = call.is_today ?? (isTodayDateStr(call.call_date) || isCallToday(call.call_date || call.created_at || call.call_timestamp));
-                const isPendingCb = isToday && (call.status === 'Callback Scheduled' || call.callback_status === 'pending');
-                const hasCallback = isPendingCb || (isToday && Boolean(call.scheduled_callback_time));
                 const isPastMissedCb = !isToday && (call.status === 'Callback Scheduled' || call.callback_status === 'missed' || call.callback_status === 'pending');
-                const attemptNumber = call.attempts_log?.length || (call.retry_count ? call.retry_count + 1 : 1);
-                const attemptLabel = call.is_test ? 'Test call' : `Attempt ${attemptNumber}/${call.max_attempts || 3}`;
-                const distinctOutcome = getDistinctOutcome(call);
-                const secondaryReason = getSecondaryReason(call, isToday, isPastMissedCb, hasCallback);
-                const showSmsSent = Number(call.messages_sent || 0) > 0 || Boolean(call.message_sent);
-                const sentLabel = messageSentLabel(call);
                 return (
                   <button
                     key={call.call_id}
                     type="button"
                     onClick={() => onSelectCall(call)}
-                    className={`w-full text-left p-4 space-y-2.5 cursor-pointer ${selectedCallId === call.call_id ? 'bg-blue-50/70' : 'active:bg-slate-50'}`}
+                    className={`w-full text-left px-3 py-2.5 cursor-pointer transition-colors ${selectedCallId === call.call_id ? 'bg-blue-50/70' : 'active:bg-slate-50'}`}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <CallDirectionBadge call={call} compact />
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-xl bg-teal-600/15 text-trust-navy flex items-center justify-center font-bold text-xs shrink-0">
+                          {(call.farmer_name || 'F').charAt(0)}
+                        </div>
                         <div className="min-w-0">
-                          <div className="font-bold text-sm text-slate-900 truncate" title={call.farmer_name}>{call.farmer_name}</div>
-                          <div className="text-[11px] text-slate-500 font-mono">{maskPhoneNumber(call.phone_number || call.phone)}</div>
+                          <div className="flex items-center gap-1">
+                            <CallDirectionBadge call={call} compact />
+                            <span className="font-semibold text-xs sm:text-sm text-trust-navy truncate" title={call.farmer_name}>{call.farmer_name}</span>
+                            {call.is_test && (
+                              <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-violet-50 text-violet-700 border border-violet-200 shrink-0">TEST</span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                            {call.displayDateTime || call.call_timestamp || 'Just now'}
+                          </div>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-1 shrink-0">
                         {call.call_state ? (
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${getCallStateBadgeClass(call.call_state)}`}>
+                          <span className={`inline-flex items-center px-2 py-0.5 rounded-lg text-[10px] font-semibold border ${getCallStateBadgeClass(call.call_state)}`}>
                             {call.call_state_display || (call.call_state_name ? `${call.call_state} — ${call.call_state_name}` : call.call_state)}
                           </span>
                         ) : (
@@ -495,51 +498,9 @@ export const CallHistoryTable = ({
                             call.skip_reason
                           )
                         )}
-                        {showSmsSent && (
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 shrink-0">
-                            <MessageSquare className="w-2.5 h-2.5 text-sky-600 shrink-0" />
-                            <span>{sentLabel}</span>
-                          </span>
-                        )}
-                        {call.is_test && (
-                          <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-violet-50 text-violet-700 border border-violet-200">TEST</span>
-                        )}
+                        <ChevronRight className="w-3.5 h-3.5 text-teal-600/40 shrink-0" />
                       </div>
                     </div>
-
-                    <WeatherVisualBadge call={call} compact />
-
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
-                      <span className="inline-flex items-center gap-1"><Clock className="w-3 h-3" />{call.displayDateTime || call.call_timestamp || 'Just now'}</span>
-                      <span className="inline-flex items-center gap-1"><MapPin className="w-3 h-3" />{[call.village, call.district].filter(Boolean).join(', ') || 'N/A'}</span>
-                      {call.language && <span>{call.language}</span>}
-                      <span className="font-mono font-semibold text-slate-700">{attemptLabel}</span>
-                      <span className="font-mono">{formatDuration(call.duration_seconds || call.duration_sec)}</span>
-                    </div>
-
-                    {(distinctOutcome || secondaryReason) && (
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px]">
-                        {distinctOutcome && (
-                          <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${getOutcomeBadgeClass(distinctOutcome)}`}>
-                            {distinctOutcome}
-                          </span>
-                        )}
-                        {secondaryReason && (
-                          secondaryReason.kind === 'callback' ? (
-                            <span className="inline-flex items-center gap-1 text-amber-900 font-semibold max-w-[200px] truncate" title={secondaryReason.full}>
-                              <Calendar className="w-3 h-3 text-amber-600 shrink-0" />
-                              <span className="truncate">{secondaryReason.text}</span>
-                            </span>
-                          ) : secondaryReason.kind === 'retry' ? (
-                            <span className="text-amber-700 font-semibold max-w-[200px] truncate" title={secondaryReason.full}>{secondaryReason.text}</span>
-                          ) : secondaryReason.kind === 'error' ? (
-                            <span className="text-rose-700 font-semibold max-w-[200px] truncate" title={secondaryReason.full}>{secondaryReason.text}</span>
-                          ) : (
-                            <span className="text-slate-500 font-medium max-w-[200px] truncate" title={secondaryReason.full}>{secondaryReason.text}</span>
-                          )
-                        )}
-                      </div>
-                    )}
                   </button>
                 );
               })}
@@ -597,8 +558,8 @@ export const CallHistoryTable = ({
                     <tr
                       key={call.call_id}
                       onClick={() => onSelectCall(call)}
-                      className={`cursor-pointer transition-all h-[62px] ${
-                        isSelected ? 'bg-blue-50/70 hover:bg-blue-50' : 'hover:bg-slate-50/70'
+                      className={`group cursor-pointer transition-colors duration-150 h-[62px] ${
+                        isSelected ? 'bg-blue-50/75 hover:bg-blue-50' : 'hover:bg-slate-50/90'
                       }`}
                     >
                       {/* Direction Arrow Badge (Arrow Only) + Call ID & Timestamp */}
@@ -751,10 +712,10 @@ export const CallHistoryTable = ({
                               e.stopPropagation();
                               onSelectCall(call);
                             }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-trust-navy bg-slate-100 hover:bg-trust-navy hover:text-white transition-colors cursor-pointer shrink-0"
+                            className="ui-press inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold text-trust-navy bg-slate-100 hover:bg-trust-navy hover:text-white cursor-pointer shrink-0"
                           >
                             <span>Inspect</span>
-                            <ChevronRight className="w-3 h-3" />
+                            <ChevronRight className="w-3 h-3 transition-transform duration-150 group-hover:translate-x-0.5" />
                           </button>
                         </div>
                       </td>

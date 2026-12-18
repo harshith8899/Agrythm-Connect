@@ -1,5 +1,7 @@
 export * from './Header';
 export * from './OverviewCard';
+export * from './BentoOverview';
+export * from './FloatingDock';
 export * from './Sidebar';
 export * from './TopFilterBar';
 export * from './KpiMetrics';

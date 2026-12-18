@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { 
   X, 
+  ArrowLeft,
   Phone, 
   PhoneCall,
   Languages,
@@ -114,23 +115,27 @@ const AttemptRowWithHover = ({ attempt, isCurrent, onSelect }) => {
 
               {/* Hover Button for Note preview (only on other attempts with notes) */}
               {(attempt.summary || attempt.note) && (
-                <div 
+                <div
                   className="relative"
                   onMouseEnter={() => setShowTooltip(true)}
                   onMouseLeave={() => setShowTooltip(false)}
                 >
                   <button
                     type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowTooltip((prev) => !prev);
+                    }}
+                    aria-expanded={showTooltip}
                     className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-slate-600 bg-white border border-slate-200/90 hover:text-trust-navy hover:border-slate-300 hover:bg-slate-50 shadow-2xs transition-colors cursor-pointer"
-                    title="Hover to preview attempt note"
+                    title="View attempt note"
                   >
                     <Info className="w-3.5 h-3.5 text-trust-navy" />
                     <span>Note</span>
                   </button>
 
-                  {/* Hover Floating Popover with strictly the note (no redundant parameters) */}
                   {showTooltip && (
-                    <div className="absolute right-0 bottom-full mb-2 z-50 w-72 p-3 rounded-xl bg-slate-900/95 backdrop-blur-md text-white shadow-xl text-xs space-y-1.5 pointer-events-none animate-in fade-in zoom-in-95 duration-150 border border-slate-800">
+                    <div className="absolute right-0 bottom-full mb-2 z-50 w-64 sm:w-72 max-w-[calc(100vw-2.5rem)] p-3 rounded-xl bg-slate-900/95 backdrop-blur-md text-white shadow-xl text-xs space-y-1.5 border border-slate-800">
                       <div className="flex items-center justify-between text-[10px] text-slate-400 border-b border-slate-800 pb-1">
                         <span className="font-semibold uppercase tracking-wider">Attempt Note</span>
                         <span className="font-mono">{attempt.call_id}</span>
@@ -153,6 +158,7 @@ const AttemptRowWithHover = ({ attempt, isCurrent, onSelect }) => {
 const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onSelectCall }) => {
   const [callingBack, setCallingBack] = useState(false);
   const [callNote, setCallNote] = useState(null);
+  const [mobileTab, setMobileTab] = useState('summary');                // 'summary' | 'transcript' | 'history'
   const [transcriptMode, setTranscriptMode] = useState('original');       // 'original' or 'translated'
   const [translation, setTranslation] = useState({ key: '', turns: null, error: '' });   // the English of one call's turns
   const [recording, setRecording] = useState({ key: '', loading: true, available: false, blobUrl: '', reason: '', error: '' });
@@ -359,42 +365,85 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onS
         className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 transition-opacity"
       />
 
-      <aside className="fixed top-0 right-0 bottom-0 z-50 w-full max-w-2xl bg-white shadow-2xl flex flex-col border-l border-slate-200 animate-in slide-in-from-right duration-300">
-        {/* Drawer Header with Incoming / Outgoing Arrow Badge */}
-        <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <CallDirectionBadge call={call} />
-              <span className="font-mono font-bold text-sm text-slate-900">
-                {call.call_id}
-              </span>
-              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                {call.displayDateTime || call.call_timestamp || 'Active Call'}
-              </span>
+      <aside className="fixed top-0 right-0 bottom-0 h-dvh z-50 w-full max-w-2xl bg-white shadow-2xl flex flex-col border-l border-slate-200 animate-in slide-in-from-right duration-300">
+        {/* Native app-like header: Back arrow on mobile, X on desktop */}
+        <div
+          className="px-3 py-3 sm:p-5 border-b border-slate-100 flex items-center justify-between gap-2 bg-white/95 backdrop-blur shrink-0"
+          style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              onClick={onClose}
+              aria-label="Back to calls"
+              className="sm:hidden h-9 w-9 rounded-xl text-slate-700 hover:bg-slate-100 inline-flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                <CallDirectionBadge call={call} compact />
+                <span className="font-bold text-sm text-slate-900 truncate sm:hidden">
+                  {call.farmer_name || call.call_id}
+                </span>
+                <span className="hidden sm:inline font-mono font-bold text-sm text-slate-900">
+                  {call.call_id}
+                </span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                  {call.displayDateTime || call.call_timestamp || 'Active Call'}
+                </span>
+              </div>
+              <p className="hidden sm:block text-[11px] font-bold tracking-wider text-slate-500 uppercase mt-1">
+                Call Inspection
+              </p>
             </div>
-            <p className="text-[11px] font-bold tracking-wider text-slate-500 uppercase mt-1">
-              Call Inspection
-            </p>
           </div>
 
           <button
             onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+            aria-label="Close call details"
+            className="hidden sm:inline-flex p-2 rounded-xl text-slate-500 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
+        {/* Phone segmented tabs */}
+        <div className="sm:hidden px-3 py-2 border-b border-slate-100 bg-slate-50/75 grid grid-cols-3 gap-1 shrink-0" role="tablist" aria-label="Call detail sections">
+          {[
+            ['summary', 'Summary'],
+            ['transcript', 'Transcript'],
+            ['history', 'History'],
+          ].map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={mobileTab === id}
+              onClick={() => setMobileTab(id)}
+              className={`h-8 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                mobileTab === id
+                  ? 'bg-white text-trust-navy shadow-2xs border border-slate-200/70'
+                  : 'text-slate-500 hover:text-trust-navy'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
         {/* Drawer Scrollable Content */}
-        <div className="flex-1 overflow-y-auto p-5 md:p-6 space-y-6">
+        <div
+          className="flex-1 overflow-y-auto p-2.5 sm:p-5 md:p-6 space-y-2.5 sm:space-y-6"
+          style={{ paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom))' }}
+        >
           {(call.status === 'In Call' || call.status === 'In Queue') && (
-            <div className="p-4 rounded-2xl bg-blue-50 border border-blue-200 text-blue-900 text-xs font-semibold" role="status">
+            <div className="p-3.5 rounded-2xl bg-blue-50 border border-blue-200 text-blue-900 text-xs font-semibold" role="status">
               {call.status === 'In Call' ? 'This call is in progress.' : 'This call is waiting in the queue.'} The result, transcript and weather appear here when it ends.
             </div>
           )}
 
-          {/* Farmer Profile Card */}
-          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
+          {/* Farmer Profile Card (Summary & Audio tab on mobile) */}
+          <div className={`${mobileTab === 'summary' ? 'block' : 'hidden sm:block'} p-3.5 sm:p-4 rounded-2xl bg-slate-50/75 border border-slate-200/70`}>
             <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
               Farmer Profile & Contact
             </span>
@@ -421,7 +470,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onS
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="px-2.5 py-1 rounded-xl text-xs font-semibold bg-slate-100 text-slate-700 border border-slate-200">
                   {call.primary_language || 'Hindi'}
                 </span>
@@ -436,158 +485,162 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onS
             </div>
           </div>
 
-          <CancelQueuedCall call={call} />
+          <div className={mobileTab === 'history' ? 'block space-y-2.5 sm:space-y-6' : 'hidden sm:block sm:space-y-6'}>
+            <CancelQueuedCall call={call} />
 
-          <CallPacketPanel packet={call.call_packet} />
+            <CallPacketPanel packet={call.call_packet} />
 
-          {/* Same-Day Calls to This Farmer */}
-          {farmerAttempts.length > 0 && (
-            <div className="p-4 rounded-2xl bg-white border border-slate-200/80 space-y-3 shadow-2xs">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div>
-                  <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
-                    Same-Day Calls to This Farmer
+            {/* Same-Day Calls to This Farmer */}
+            {farmerAttempts.length > 0 && (
+              <div className="p-3.5 sm:p-4 rounded-2xl bg-slate-50/75 sm:bg-white border border-slate-200/70 space-y-2.5 sm:space-y-3 shadow-2xs">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                      Same-Day Calls to This Farmer
+                    </span>
+                    <h4 className="text-xs font-bold text-slate-800 mt-0.5">
+                      {call.farmer_name || `Farmer ${call.farmer_id}`} • {sameDayDateLabel}
+                    </h4>
+                  </div>
+                  <span className="text-[11px] text-slate-600 font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 font-mono">
+                    {otherSameDayCount > 0
+                      ? `${otherSameDayCount} other call${otherSameDayCount === 1 ? '' : 's'} on ${sameDayDateLabel}`
+                      : `${farmerAttempts.length} call on ${sameDayDateLabel}`}
                   </span>
-                  <h4 className="text-xs font-bold text-slate-800 mt-0.5">
-                    {call.farmer_name || `Farmer ${call.farmer_id}`} • {sameDayDateLabel}
-                  </h4>
                 </div>
-                <span className="text-[11px] text-slate-600 font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 font-mono">
-                  {otherSameDayCount > 0
-                    ? `${otherSameDayCount} other call${otherSameDayCount === 1 ? '' : 's'} on ${sameDayDateLabel}`
-                    : `${farmerAttempts.length} call on ${sameDayDateLabel}`}
-                </span>
-              </div>
 
-              <div className="space-y-2">
-                {farmerAttempts.map((att) => (
-                  <AttemptRowWithHover
-                    key={att.call_id}
-                    attempt={att}
-                    isCurrent={att.call_id === call.call_id || att.isCurrent}
-                    onSelect={() => onSelectCall && onSelectCall(att)}
-                  />
-                ))}
+                <div className="space-y-2">
+                  {farmerAttempts.map((att) => (
+                    <AttemptRowWithHover
+                      key={att.call_id}
+                      attempt={att}
+                      isCurrent={att.call_id === call.call_id || att.isCurrent}
+                      onSelect={() => onSelectCall && onSelectCall(att)}
+                    />
+                  ))}
+                </div>
+                {otherSameDayCount === 0 && (
+                  <p className="text-[11px] text-slate-500">
+                    No other calls were made to this farmer on {sameDayDateLabel}.
+                  </p>
+                )}
               </div>
-              {otherSameDayCount === 0 && (
-                <p className="text-[11px] text-slate-500">
-                  No other calls were made to this farmer on {sameDayDateLabel}.
+            )}
+          </div>
+
+          <div className={mobileTab === 'summary' ? 'block space-y-4 sm:space-y-6' : 'hidden sm:block sm:space-y-6'}>
+            {/* Callback Requested Highlight (Active for Today) */}
+            {isCallback && isToday && (
+              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-amber-900 font-bold text-xs uppercase tracking-wider">
+                    <Calendar className="w-4 h-4 text-amber-700" />
+                    <span>Specific Reschedule / Callback Requested</span>
+                  </div>
+                  {isPendingCallback && onCallBack && (
+                    <button
+                      onClick={async () => {
+                        setCallingBack(true);
+                        setCallNote(null);
+                        try {
+                          await onCallBack(call);
+                          setCallNote({ ok: true, text: 'Callback call placed. Result will update shortly.' });
+                        } catch (err) {
+                          setCallNote({ ok: false, text: err.message || 'Call failed' });
+                        } finally {
+                          setCallingBack(false);
+                        }
+                      }}
+                      disabled={callingBack}
+                      className="hidden sm:inline-flex h-9 px-3.5 rounded-xl justify-center whitespace-nowrap items-center gap-1.5 bg-trust-green text-white text-xs font-semibold hover:bg-emerald-700 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      <PhoneCall className={`w-3.5 h-3.5 ${callingBack ? 'animate-pulse' : ''}`} />
+                      <span>{callingBack ? 'Calling...' : 'Call Back Now'}</span>
+                    </button>
+                  )}
+                </div>
+                <div className="flex items-center justify-between text-xs pt-1">
+                  <span className="text-amber-800">Scheduled Callback Slot:</span>
+                  <span className="font-bold font-mono text-amber-900 bg-amber-100 px-2.5 py-0.5 rounded-lg border border-amber-300">
+                    {call.scheduled_callback_time || 'Callback Pending'}
+                  </span>
+                </div>
+                <p className="text-[11px] text-amber-700 leading-relaxed pt-0.5">
+                  Callback status: <strong>{call.callback_status || 'pending'}</strong>
+                  {call.callback_requested_text ? ` (the farmer said: ${call.callback_requested_text})` : ''}. One call is placed at that time and it is not retried.
                 </p>
-              )}
-            </div>
-          )}
-
-          {/* Callback Requested Highlight (Active for Today) */}
-          {isCallback && isToday && (
-            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-amber-900 font-bold text-xs uppercase tracking-wider">
-                  <Calendar className="w-4 h-4 text-amber-700" />
-                  <span>Specific Reschedule / Callback Requested</span>
-                </div>
-                {isPendingCallback && onCallBack && (
-                  <button
-                    onClick={async () => {
-                      setCallingBack(true);
-                      setCallNote(null);
-                      try {
-                        await onCallBack(call);
-                        setCallNote({ ok: true, text: 'Callback call placed. Result will update shortly.' });
-                      } catch (err) {
-                        setCallNote({ ok: false, text: err.message || 'Call failed' });
-                      } finally {
-                        setCallingBack(false);
-                      }
-                    }}
-                    disabled={callingBack}
-                    className="h-9 px-3.5 rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1.5 bg-trust-green text-white text-xs font-semibold hover:bg-emerald-700 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
-                  >
-                    <PhoneCall className={`w-3.5 h-3.5 ${callingBack ? 'animate-pulse' : ''}`} />
-                    <span>{callingBack ? 'Calling...' : 'Call Back Now'}</span>
-                  </button>
+                {callNote && (
+                  <div className={`p-2 rounded-lg text-xs font-semibold ${callNote.ok ? 'bg-emerald-100 text-trust-green border border-emerald-200' : 'bg-rose-100 text-rose-700 border border-rose-200'}`}>
+                    {callNote.text}
+                  </div>
                 )}
               </div>
-              <div className="flex items-center justify-between text-xs pt-1">
-                <span className="text-amber-800">Scheduled Callback Slot:</span>
-                <span className="font-bold font-mono text-amber-900 bg-amber-100 px-2.5 py-0.5 rounded-lg border border-amber-300">
-                  {call.scheduled_callback_time || 'Callback Pending'}
+            )}
+
+            {/* Missed Callback on Past Day (Does not carry over to next day) */}
+            {isPastMissedCb && (
+              <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 space-y-1.5">
+                <div className="flex items-center gap-2 text-rose-900 font-bold text-xs uppercase tracking-wider">
+                  <Clock className="w-4 h-4 text-rose-600" />
+                  <span>Callback Not Placed in Time</span>
+                </div>
+                <p className="text-xs text-rose-800 leading-relaxed">
+                  A callback was requested for {call.scheduled_callback_time || 'that day'}{call.callback_requested_text ? ` (${call.callback_requested_text})` : ''}, but could not be completed within the day. In accordance with telephony retry rules, callbacks do not continue into the next day.
+                </p>
+              </div>
+            )}
+
+            {retryNote && (
+              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-1">
+                <span className="text-[10px] font-bold tracking-wider text-amber-800 uppercase">
+                  {retryNote.title}
                 </span>
+                <p className="text-xs text-amber-900 leading-relaxed">{retryNote.text}</p>
               </div>
-              <p className="text-[11px] text-amber-700 leading-relaxed pt-0.5">
-                Callback status: <strong>{call.callback_status || 'pending'}</strong>
-                {call.callback_requested_text ? ` (the farmer said: ${call.callback_requested_text})` : ''}. One call is placed at that time and it is not retried.
-              </p>
-              {callNote && (
-                <div className={`p-2 rounded-lg text-xs font-semibold ${callNote.ok ? 'bg-emerald-100 text-trust-green border border-emerald-200' : 'bg-rose-100 text-rose-700 border border-rose-200'}`}>
-                  {callNote.text}
+            )}
+
+            {(call.summary || call.understood_weather || call.note || call.call_mode || call.spray_record?.length > 0) && (
+              <div className="p-4 rounded-2xl bg-white border border-slate-200/80 space-y-2">
+                <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
+                  Call Result
+                </span>
+                {call.summary && (
+                  <p className="text-xs text-slate-700 leading-relaxed">{call.summary}</p>
+                )}
+                <div className="flex flex-wrap gap-2 text-[11px]">
+                  {call.understood_weather && (
+                    <span className="px-2.5 py-0.5 rounded-full border bg-slate-50 border-slate-200 text-slate-700 font-semibold">
+                      Understood: {call.understood_weather}
+                    </span>
+                  )}
+                  {call.stop_calls_requested === 'yes' && (
+                    <span className="px-2.5 py-0.5 rounded-full border bg-rose-50 border-rose-200 text-rose-700 font-semibold">
+                      Asked to stop calls
+                    </span>
+                  )}
+                  {call.call_mode && (
+                    <span className="px-2.5 py-0.5 rounded-full border bg-slate-50 border-slate-200 text-slate-500 font-semibold">
+                      {call.call_mode}
+                    </span>
+                  )}
                 </div>
-              )}
-            </div>
-          )}
-
-          {/* Missed Callback on Past Day (Does not carry over to next day) */}
-          {isPastMissedCb && (
-            <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 space-y-1.5">
-              <div className="flex items-center gap-2 text-rose-900 font-bold text-xs uppercase tracking-wider">
-                <Clock className="w-4 h-4 text-rose-600" />
-                <span>Callback Not Placed in Time</span>
-              </div>
-              <p className="text-xs text-rose-800 leading-relaxed">
-                A callback was requested for {call.scheduled_callback_time || 'that day'}{call.callback_requested_text ? ` (${call.callback_requested_text})` : ''}, but could not be completed within the day. In accordance with telephony retry rules, callbacks do not continue into the next day.
-              </p>
-            </div>
-          )}
-
-          {retryNote && (
-            <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 space-y-1">
-              <span className="text-[10px] font-bold tracking-wider text-amber-800 uppercase">
-                {retryNote.title}
-              </span>
-              <p className="text-xs text-amber-900 leading-relaxed">{retryNote.text}</p>
-            </div>
-          )}
-
-          {(call.summary || call.understood_weather || call.note || call.call_mode || call.spray_record?.length > 0) && (
-            <div className="p-4 rounded-2xl bg-white border border-slate-200/80 space-y-2">
-              <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
-                Call Result
-              </span>
-              {call.summary && (
-                <p className="text-xs text-slate-700 leading-relaxed">{call.summary}</p>
-              )}
-              <div className="flex flex-wrap gap-2 text-[11px]">
-                {call.understood_weather && (
-                  <span className="px-2.5 py-0.5 rounded-full border bg-slate-50 border-slate-200 text-slate-700 font-semibold">
-                    Understood: {call.understood_weather}
-                  </span>
+                {call.spray_record?.length > 0 && (
+                  <ul className="text-[11px] text-slate-600 space-y-0.5">
+                    {call.spray_record.map((line) => <li key={line}>{line}</li>)}
+                  </ul>
                 )}
-                {call.stop_calls_requested === 'yes' && (
-                  <span className="px-2.5 py-0.5 rounded-full border bg-rose-50 border-rose-200 text-rose-700 font-semibold">
-                    Asked to stop calls
-                  </span>
-                )}
-                {call.call_mode && (
-                  <span className="px-2.5 py-0.5 rounded-full border bg-slate-50 border-slate-200 text-slate-500 font-semibold">
-                    {call.call_mode}
-                  </span>
+                {call.note && call.note.trim() !== String(call.summary || '').trim() && (
+                  <p className="text-[11px] text-slate-500 break-words">{call.note}</p>
                 )}
               </div>
-              {call.spray_record?.length > 0 && (
-                <ul className="text-[11px] text-slate-600 space-y-0.5">
-                  {call.spray_record.map((line) => <li key={line}>{line}</li>)}
-                </ul>
-              )}
-              {call.note && call.note.trim() !== String(call.summary || '').trim() && (
-                <p className="text-[11px] text-slate-500 break-words">{call.note}</p>
-              )}
-            </div>
-          )}
+            )}
 
-          {/* Pictorial 4-Parameter Weather Card */}
-          <WeatherVisualBadge call={call} />
+            {/* Pictorial 4-Parameter Weather Card */}
+            <WeatherVisualBadge call={call} />
+          </div>
 
           {/* Conversation */}
-          <div className="p-4 rounded-2xl bg-white border border-slate-200/80 space-y-3.5">
+          <div className={`${mobileTab === 'transcript' ? 'block' : 'hidden sm:block'} p-4 rounded-2xl bg-white border border-slate-200/80 space-y-3.5`}>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-100">
               <div className="flex items-center gap-2">
                 <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">Conversation</span>
@@ -704,8 +757,8 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onS
             )}
           </div>
 
-          {/* Call Recording (Always shown at the bottom after Transcription) */}
-          <div className="p-4 rounded-2xl bg-white border border-slate-200/80 space-y-3 shadow-2xs">
+          {/* Call Recording (Always shown at the bottom after Transcription on desktop; in Summary & Audio tab on phones) */}
+          <div className={`${mobileTab === 'summary' ? 'block' : 'hidden sm:block'} p-4 rounded-2xl bg-white border border-slate-200/80 space-y-3 shadow-2xs`}>
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
               <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase flex items-center gap-1.5">
                 <Volume2 className="w-3.5 h-3.5 text-trust-navy" />
@@ -750,6 +803,42 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, allCalls = [], onS
             )}
           </div>
         </div>
+
+        {/* Sticky mobile quick Call Back footer */}
+        {onCallBack && call?.farmer_id && (
+          <div
+            className="sm:hidden px-3.5 py-2.5 border-t border-slate-200 bg-white/95 backdrop-blur flex items-center justify-between gap-2 shrink-0"
+            style={{ paddingBottom: 'max(0.625rem, env(safe-area-inset-bottom))' }}
+          >
+            {callNote ? (
+              <span className={`text-xs font-semibold truncate ${callNote.ok ? 'text-emerald-700' : 'text-rose-700'}`}>
+                {callNote.text}
+              </span>
+            ) : (
+              <span className="text-xs text-slate-500 truncate">Need to reach {call.farmer_name || 'farmer'}?</span>
+            )}
+            <button
+              type="button"
+              onClick={async () => {
+                setCallingBack(true);
+                setCallNote(null);
+                try {
+                  await onCallBack(call);
+                  setCallNote({ ok: true, text: 'Call started. Updating shortly.' });
+                } catch (err) {
+                  setCallNote({ ok: false, text: err.message || 'Call failed' });
+                } finally {
+                  setCallingBack(false);
+                }
+              }}
+              disabled={callingBack}
+              className="h-10 px-4 rounded-xl bg-trust-navy text-white text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 disabled:opacity-50 cursor-pointer"
+            >
+              <PhoneCall className={`w-3.5 h-3.5 ${callingBack ? 'animate-pulse' : ''}`} />
+              <span>{callingBack ? 'Calling...' : 'Call Back'}</span>
+            </button>
+          </div>
+        )}
       </aside>
     </>
   );

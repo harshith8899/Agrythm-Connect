@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { BellRing, PhoneCall, PauseCircle, MessageSquare, History, Plus, Trash2, Send, RefreshCw } from 'lucide-react';
+import { BellRing, PhoneCall, PauseCircle, MessageSquare, History, Plus, Trash2, Send, RefreshCw, ChevronDown, ChevronUp } from 'lucide-react';
 import { getSettings, saveSettings, testEscalationEmail, confirmDialog } from '../utils';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -23,10 +23,10 @@ const CHANNELS = [
 ];
 
 const Card = ({ icon: Icon, title, text, children }) => (
-  <section className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
+  <section className="ui-card-hover bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
     <div className="px-4 sm:px-6 py-4 border-b border-slate-100 flex items-start gap-3">
       <span className="w-9 h-9 rounded-xl bg-emerald-50 text-trust-green flex items-center justify-center shrink-0"><Icon className="w-4 h-4" /></span>
-      <div>
+      <div className="min-w-0">
         <h2 className="text-sm font-bold text-slate-900">{title}</h2>
         <p className="text-xs text-slate-500 mt-0.5">{text}</p>
       </div>
@@ -82,7 +82,6 @@ const Hours = ({ value, onChange, limits, disabled, label }) => (
   </>
 );
 
-// each type of call: its call switch and its message switch are separate (user, 13 Dec 2026)
 const TYPES = [
   ['weather', 'Weather', 'The daily weather call, its retries and the callbacks farmers ask for.'],
   ['visit', 'Visit', 'After a farm visit.'],
@@ -100,12 +99,13 @@ const Note = ({ children }) => (
   <p className="my-4 text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">{children}</p>
 );
 
-/** What the team may change without a new release. Nothing is changed until Save is pressed. */
+/** Full Website Dashboard Settings View. Nothing is changed until Save is pressed. */
 export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }) => {
   const [page, setPage] = useState(null);
   const [draft, setDraft] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState(null); // { ok, text }
+  const [message, setMessage] = useState(null);
+  const [showTimingDetails, setShowTimingDetails] = useState(true);
 
   const show = (p) => {
     setPage(p);
@@ -188,13 +188,13 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
   };
 
   const choice = (k, label, options) => (
-    <select className={`${field} max-w-full`} value={draft[k]} disabled={locked} aria-label={label} onChange={(e) => set(k, e.target.value)}>
+    <select className={field} value={draft[k]} disabled={locked} aria-label={label} onChange={(e) => set(k, e.target.value)}>
       {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
     </select>
   );
 
   const bar = (dirty || message) && (
-    <div className="sticky bottom-20 lg:bottom-4 z-20 bg-white border border-slate-200 rounded-2xl shadow-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div className="sticky bottom-4 z-20 bg-white border border-slate-200 rounded-2xl shadow-lg px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
       <p role="status" className={`text-sm font-medium ${message ? (message.ok ? 'text-emerald-700' : 'text-rose-700') : 'text-slate-600'}`}>
         {message ? message.text : 'You have changes that are not saved.'}
       </p>
@@ -210,7 +210,7 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
   );
 
   return (
-    <div className="space-y-4 sm:space-y-6">
+    <div className="space-y-6">
       {!page.can_edit && <Note>You can look at the settings. Only an administrator can change them.</Note>}
 
       <Card icon={BellRing} title="Escalations" text="Who gets an email when a farmer needs a person's help.">
@@ -224,19 +224,19 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
           <div className="text-sm font-semibold text-slate-800">People</div>
           <p className="text-xs text-slate-500 mt-0.5">For &ldquo;Their own farmers&rdquo;, write the agronomist&apos;s name exactly as it appears in Trust AI.</p>
           <datalist id="settings-people">{page.people.map((p) => <option key={p} value={p} />)}</datalist>
-          <div className="mt-3 space-y-3">
+          <div className="mt-3 space-y-2.5">
             {draft.contacts.map((c, i) => (
-              <div key={i} className="flex flex-col md:flex-row gap-2 md:items-center p-3 md:p-0 rounded-xl bg-slate-50 md:bg-transparent">
-                <input className={`${field} md:flex-1 min-w-0`} list="settings-people" placeholder="Name" maxLength={80} aria-label="Name" value={c.name} disabled={locked} onChange={(e) => setContact(i, { name: e.target.value })} />
-                <input className={`${field} md:flex-1 min-w-0`} type="email" placeholder={page.can_edit ? 'Email' : 'Hidden'} maxLength={120} aria-label="Email" value={c.email} disabled={locked} onChange={(e) => setContact(i, { email: e.target.value })} />
+              <div key={i} className="flex flex-col sm:flex-row sm:flex-wrap gap-2 sm:items-center p-2.5 sm:p-0 rounded-xl bg-slate-50 sm:bg-transparent">
+                <input className={`${field} flex-1 min-w-0 sm:min-w-[160px]`} list="settings-people" placeholder="Name" maxLength={80} aria-label="Name" value={c.name} disabled={locked} onChange={(e) => setContact(i, { name: e.target.value })} />
+                <input className={`${field} flex-1 min-w-0 sm:min-w-[200px]`} type="email" placeholder={page.can_edit ? 'Email' : 'Hidden'} maxLength={120} aria-label="Email" value={c.email} disabled={locked} onChange={(e) => setContact(i, { email: e.target.value })} />
                 <select className={field} aria-label="Gets" value={c.gets} disabled={locked} onChange={(e) => setContact(i, { gets: e.target.value })}>
                   {GETS.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
                 </select>
                 {page.can_edit && (
-                  <div className="flex gap-1">
+                  <>
                     <button type="button" title="Send a test email" aria-label={`Send a test email to ${c.name}`} disabled={locked || 'contacts' in changes || !page.email_ready} onClick={() => sendTest(c)} className="h-10 w-10 rounded-xl text-slate-500 hover:bg-slate-100 inline-flex items-center justify-center cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"><Send className="w-4 h-4" /></button>
                     <button type="button" title="Remove" aria-label={`Remove ${c.name}`} disabled={locked} onClick={() => set('contacts', draft.contacts.filter((_, n) => n !== i))} className="h-10 w-10 rounded-xl text-slate-500 hover:bg-rose-50 hover:text-rose-700 inline-flex items-center justify-center cursor-pointer disabled:opacity-30"><Trash2 className="w-4 h-4" /></button>
-                  </div>
+                  </>
                 )}
               </div>
             ))}
@@ -252,7 +252,7 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
         </div>
       </Card>
 
-      <Card icon={PhoneCall} title="Calls" text="When the system calls farmers by itself. A call placed with the Call button can go at any time.">
+      <Card icon={PhoneCall} title="Calls" text="When the system is allowed to call farmers, and how often it tries again.">
         {'call_mode' in draft && (
           <div className="py-4">
             <div className="mb-3">
@@ -309,79 +309,38 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
           </div>
         )}
         {draft.visit_hours && (
-          <Row
-            label="Visit and advisory calls"
-            hint={draft.call_mode === 'production' ? 'Calls planned outside these hours move to the next start.' : 'Bypassed in Testing and Immediate modes so calls run 24/7; used in Production.'}
-          >
+          <Row label="Visit and advisory calls" hint={draft.call_mode === 'production' ? 'Calls planned outside these hours move to the next start.' : 'Bypassed in Testing and Immediate modes so calls run 24/7; used in Production.'}>
             <Hours label="Visit and advisory calls" value={draft.visit_hours} limits={page.limits.visit_hours} disabled={locked} onChange={(v) => set('visit_hours', v)} />
           </Row>
         )}
         {'visit_delay_min' in draft && (
+          <div className="py-3">
+            <button
+              type="button"
+              onClick={() => setShowTimingDetails((s) => !s)}
+              className="text-xs font-semibold text-trust-green hover:underline inline-flex items-center gap-1 cursor-pointer"
+            >
+              <span>{showTimingDetails ? 'Hide' : 'Show'} trigger delays &amp; 6-call rules table</span>
+              {showTimingDetails ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+        )}
+        {'visit_delay_min' in draft && showTimingDetails && (
           <>
             <Row label="Visit acknowledgement delay (minutes)" hint="Wait after Visit done before placing the acknowledgement call (3 = test, 0 = immediate, 240 = 4h prod). Cancelled if Advisory is approved first.">
-              <input
-                type="number"
-                inputMode="numeric"
-                min={page.limits.delay?.[0] ?? 0}
-                max={page.limits.delay?.[1] ?? 1440}
-                className={`${field} w-28`}
-                value={draft.visit_delay_min}
-                disabled={locked}
-                aria-label="Visit acknowledgement delay (minutes)"
-                onChange={(e) => set('visit_delay_min', e.target.value === '' ? '' : Number(e.target.value))}
-              />
+              <input type="number" min={page.limits.delay?.[0] ?? 0} max={page.limits.delay?.[1] ?? 1440} className={`${field} w-28`} value={draft.visit_delay_min} disabled={locked} aria-label="Visit acknowledgement delay (minutes)" onChange={(e) => set('visit_delay_min', e.target.value === '' ? '' : Number(e.target.value))} />
             </Row>
             <Row label="Advisory wait for FPO (minutes)" hint="Wait after Advisory Approve before placing the advisory call (3 = test, 0 = immediate, 720 = 12h prod). FPO bill ready always triggers immediately.">
-              <input
-                type="number"
-                inputMode="numeric"
-                min={page.limits.delay?.[0] ?? 0}
-                max={page.limits.delay?.[1] ?? 1440}
-                className={`${field} w-28`}
-                value={draft.advisory_delay_min}
-                disabled={locked}
-                aria-label="Advisory wait for FPO (minutes)"
-                onChange={(e) => set('advisory_delay_min', e.target.value === '' ? '' : Number(e.target.value))}
-              />
+              <input type="number" min={page.limits.delay?.[0] ?? 0} max={page.limits.delay?.[1] ?? 1440} className={`${field} w-28`} value={draft.advisory_delay_min} disabled={locked} aria-label="Advisory wait for FPO (minutes)" onChange={(e) => set('advisory_delay_min', e.target.value === '' ? '' : Number(e.target.value))} />
             </Row>
             <Row label="FPO delivery follow-up delay (minutes)" hint="Wait after FPO bill call before asking whether products were delivered (3 = test, 0 = immediate, 720 = 12h prod).">
-              <input
-                type="number"
-                inputMode="numeric"
-                min={page.limits.delay?.[0] ?? 0}
-                max={page.limits.delay?.[1] ?? 1440}
-                className={`${field} w-28`}
-                value={draft.fpo_followup_min}
-                disabled={locked}
-                aria-label="FPO delivery follow-up delay (minutes)"
-                onChange={(e) => set('fpo_followup_min', e.target.value === '' ? '' : Number(e.target.value))}
-              />
+              <input type="number" min={page.limits.delay?.[0] ?? 0} max={page.limits.delay?.[1] ?? 1440} className={`${field} w-28`} value={draft.fpo_followup_min} disabled={locked} aria-label="FPO delivery follow-up delay (minutes)" onChange={(e) => set('fpo_followup_min', e.target.value === '' ? '' : Number(e.target.value))} />
             </Row>
             <Row label="FPO delivery retry delay (minutes)" hint="Wait before retrying if farmer says products are not delivered yet (3 = test, 360 = 6h prod).">
-              <input
-                type="number"
-                inputMode="numeric"
-                min={page.limits.delay?.[0] ?? 0}
-                max={page.limits.delay?.[1] ?? 1440}
-                className={`${field} w-28`}
-                value={draft.fpo_retry_min}
-                disabled={locked}
-                aria-label="FPO delivery retry delay (minutes)"
-                onChange={(e) => set('fpo_retry_min', e.target.value === '' ? '' : Number(e.target.value))}
-              />
+              <input type="number" min={page.limits.delay?.[0] ?? 0} max={page.limits.delay?.[1] ?? 1440} className={`${field} w-28`} value={draft.fpo_retry_min} disabled={locked} aria-label="FPO delivery retry delay (minutes)" onChange={(e) => set('fpo_retry_min', e.target.value === '' ? '' : Number(e.target.value))} />
             </Row>
             <Row label="After-spray check delay (minutes)" hint="-1 = Next day at window start (prod GR-11), 3 = test 3-minute check, 0 = immediate.">
-              <input
-                type="number"
-                inputMode="numeric"
-                min={page.limits.spray_delay?.[0] ?? -1}
-                max={page.limits.spray_delay?.[1] ?? 1440}
-                className={`${field} w-28`}
-                value={draft.spray_delay_min}
-                disabled={locked}
-                aria-label="After-spray check delay (minutes)"
-                onChange={(e) => set('spray_delay_min', e.target.value === '' ? '' : Number(e.target.value))}
-              />
+              <input type="number" min={page.limits.spray_delay?.[0] ?? -1} max={page.limits.spray_delay?.[1] ?? 1440} className={`${field} w-28`} value={draft.spray_delay_min} disabled={locked} aria-label="After-spray check delay (minutes)" onChange={(e) => set('spray_delay_min', e.target.value === '' ? '' : Number(e.target.value))} />
             </Row>
             <Row label="3-minute retry gaps (testing)" hint="When on, no-answer/busy retries wait 3 minutes instead of the 10–240 minute production gaps.">
               <Switch label="3-minute retry gaps (testing)" on={Boolean(draft.fast_retries_3m)} disabled={locked} onChange={(v) => set('fast_retries_3m', v)} />
@@ -391,66 +350,59 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
                 <div className="text-sm font-semibold text-slate-800">Call triggers &amp; timing rules</div>
                 <div className="text-xs text-slate-500">Live summary of all 6 call flows based on the settings above (click Save to apply).</div>
               </div>
-              <div className="overflow-x-auto rounded-xl border border-slate-200">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead className="bg-slate-50 text-slate-600">
-                    <tr>
-                      <th className="py-2 px-3 font-semibold border-b border-slate-200">Call Type</th>
-                      <th className="py-2 px-3 font-semibold border-b border-slate-200">Trigger</th>
-                      <th className="py-2 px-3 font-semibold border-b border-slate-200">Active Timing</th>
-                      <th className="py-2 px-3 font-semibold border-b border-slate-200">Rules</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-slate-700">
-                    <tr>
-                      <td className="py-2 px-3 font-medium">1. Visit Acknowledgement</td>
-                      <td className="py-2 px-3">Visit done</td>
-                      <td className="py-2 px-3">{fmtMin(draft.visit_delay_min)}</td>
-                      <td className="py-2 px-3">Needs observations; cancelled &amp; replaced immediately if Advisory is approved first.</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 px-3 font-medium">2. Advisory Call</td>
-                      <td className="py-2 px-3">Approve Advisory</td>
-                      <td className="py-2 px-3">Immediate if replacing ack; else {fmtMin(draft.advisory_delay_min)}</td>
-                      <td className="py-2 px-3">Checks procurement first (max 3 &ldquo;no&rdquo; checks); enforces advisory guardrails.</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 px-3 font-medium">3. FPO Products Ready</td>
-                      <td className="py-2 px-3">Save Bill / Approve Bill</td>
-                      <td className="py-2 px-3">Immediate (0 min)</td>
-                      <td className="py-2 px-3">Always fires immediately on Products Ready; mismatched bills hold for agronomist review.</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 px-3 font-medium">4. FPO Delivery Follow-up</td>
-                      <td className="py-2 px-3">After FPO bill call</td>
-                      <td className="py-2 px-3">{fmtMin(draft.fpo_followup_min)} (retry {fmtMin(draft.fpo_retry_min)})</td>
-                      <td className="py-2 px-3">Confirms delivery &amp; explains advisory usage (manual test triggers on bill card).</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 px-3 font-medium">5. After-Spray Check</td>
-                      <td className="py-2 px-3">Advisory understood</td>
-                      <td className="py-2 px-3">{Number(draft.spray_delay_min) < 0 ? `Next day at ${draft.visit_hours?.[0] || '08:00'}` : fmtMin(draft.spray_delay_min)}</td>
-                      <td className="py-2 px-3">Planned once per advisory; asks if sprayed &amp; escalates high dose / extra mix.</td>
-                    </tr>
-                    <tr>
-                      <td className="py-2 px-3 font-medium">6. Retries &amp; Window</td>
-                      <td className="py-2 px-3">No answer / Manual Call</td>
-                      <td className="py-2 px-3">
-                        {draft.attempts === 1
-                          ? '1 try'
-                          : draft.fast_retries_3m
-                            ? `${draft.attempts} tries (${Array(draft.attempts - 1).fill('3m').join(', ')})`
-                            : `${draft.attempts} tries (${(draft.retry_gaps || []).slice(0, draft.attempts - 1).join('m, ')}m)`}
-                      </td>
-                      <td className="py-2 px-3">
-                        {draft.call_mode === 'production'
-                          ? `Window ${draft.visit_hours?.[0] || '08:00'}–${draft.visit_hours?.[1] || '20:00'}`
-                          : 'Runs 24/7 (window bypassed)'}; manual Call button bypasses delays.
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+              {(() => {
+                const retryTiming = draft.attempts === 1
+                  ? '1 try'
+                  : draft.fast_retries_3m
+                    ? `${draft.attempts} tries (${Array(draft.attempts - 1).fill('3m').join(', ')})`
+                    : `${draft.attempts} tries (${(draft.retry_gaps || []).slice(0, draft.attempts - 1).join('m, ')}m)`;
+                const timingRules = [
+                  ['1. Visit Acknowledgement', 'Visit done', fmtMin(draft.visit_delay_min), 'Needs observations; cancelled & replaced immediately if Advisory is approved first.'],
+                  ['2. Advisory Call', 'Approve Advisory', `Immediate if replacing ack; else ${fmtMin(draft.advisory_delay_min)}`, 'Checks procurement first (max 3 “no” checks); enforces advisory guardrails.'],
+                  ['3. FPO Products Ready', 'Save Bill / Approve Bill', 'Immediate (0 min)', 'Always fires immediately on Products Ready; mismatched bills hold for agronomist review.'],
+                  ['4. FPO Delivery Follow-up', 'After FPO bill call', `${fmtMin(draft.fpo_followup_min)} (retry ${fmtMin(draft.fpo_retry_min)})`, 'Confirms delivery & explains advisory usage (manual test triggers on bill card).'],
+                  ['5. After-Spray Check', 'Advisory understood', Number(draft.spray_delay_min) < 0 ? `Next day at ${draft.visit_hours?.[0] || '08:00'}` : fmtMin(draft.spray_delay_min), 'Planned once per advisory; asks if sprayed & escalates high dose / extra mix.'],
+                  ['6. Retries & Window', 'No answer / Manual Call', retryTiming, `${draft.call_mode === 'production' ? `Window ${draft.visit_hours?.[0] || '08:00'}–${draft.visit_hours?.[1] || '20:00'}` : 'Runs 24/7 (window bypassed)'}; manual Call button bypasses delays.`],
+                ];
+                return (
+                  <>
+                    <div className="md:hidden space-y-2">
+                      {timingRules.map(([type, trigger, timing, rules]) => (
+                        <div key={`m-${type}`} className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1 text-xs">
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="font-bold text-slate-900">{type}</span>
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-trust-green font-semibold text-[11px] shrink-0">{timing}</span>
+                          </div>
+                          <div className="text-[11px] text-slate-500">Trigger: {trigger}</div>
+                          <p className="text-[11px] text-slate-600">{rules}</p>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="hidden md:block overflow-x-auto rounded-xl border border-slate-200">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead className="bg-slate-50 text-slate-600">
+                          <tr>
+                            <th className="py-2 px-3 font-semibold border-b border-slate-200">Call Type</th>
+                            <th className="py-2 px-3 font-semibold border-b border-slate-200">Trigger</th>
+                            <th className="py-2 px-3 font-semibold border-b border-slate-200">Active Timing</th>
+                            <th className="py-2 px-3 font-semibold border-b border-slate-200">Rules</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 text-slate-700">
+                          {timingRules.map(([type, trigger, timing, rules]) => (
+                            <tr key={type}>
+                              <td className="py-2 px-3 font-medium">{type}</td>
+                              <td className="py-2 px-3">{trigger}</td>
+                              <td className="py-2 px-3">{timing}</td>
+                              <td className="py-2 px-3">{rules}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           </>
         )}
@@ -466,12 +418,9 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
           </select>
         </Row>
         {draft.attempts > 1 && (
-          <Row
-            label="Wait between tries, in minutes"
-            hint={draft.fast_retries_3m ? 'Overridden by 3-minute retry gaps (testing) above.' : `From ${page.limits.gap[0]} to ${page.limits.gap[1]}.`}
-          >
+          <Row label="Wait between tries, in minutes" hint={draft.fast_retries_3m ? 'Overridden by 3-minute retry gaps (testing) above.' : `From ${page.limits.gap[0]} to ${page.limits.gap[1]}.`}>
             {[0, 1].slice(0, draft.attempts - 1).map((i) => (
-              <input key={i} type="number" inputMode="numeric" min={page.limits.gap[0]} max={page.limits.gap[1]} className={`${field} w-24`} value={draft.retry_gaps[i]} disabled={locked || Boolean(draft.fast_retries_3m)} aria-label={`Minutes before try ${i + 2}`} onChange={(e) => set('retry_gaps', draft.retry_gaps.map((g, n) => (n === i ? (e.target.value === '' ? '' : Number(e.target.value)) : g)))} />
+              <input key={i} type="number" min={page.limits.gap[0]} max={page.limits.gap[1]} className={`${field} w-24`} value={draft.retry_gaps[i]} disabled={locked || Boolean(draft.fast_retries_3m)} aria-label={`Minutes before try ${i + 2}`} onChange={(e) => set('retry_gaps', draft.retry_gaps.map((g, n) => (n === i ? (e.target.value === '' ? '' : Number(e.target.value)) : g)))} />
             ))}
           </Row>
         )}
@@ -515,9 +464,9 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
       <Card icon={History} title="Recent changes" text="Who changed what, newest first.">
         {page.history.length === 0 && <p className="py-4 text-sm text-slate-500">Nobody has changed a setting yet.</p>}
         {page.history.map((h, i) => (
-          <div key={i} className="py-3 text-sm flex flex-col sm:flex-row sm:justify-between gap-1">
-            <span className="text-slate-800 min-w-0"><b className="font-semibold">{h.what}</b>: {h.old} → {h.new}</span>
-            <span className="text-xs text-slate-500 shrink-0">{h.who} · {new Date(h.at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+          <div key={i} className="py-3 text-sm flex flex-wrap justify-between gap-2">
+            <span className="text-slate-800"><b className="font-semibold">{h.what}</b>: {h.old} → {h.new}</span>
+            <span className="text-xs text-slate-500">{h.who} · {new Date(h.at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}</span>
           </div>
         ))}
       </Card>

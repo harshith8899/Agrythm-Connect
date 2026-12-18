@@ -30,20 +30,20 @@ export const OverviewCard = ({
             }
           : undefined
       }
-      className={`bg-white rounded-2xl border transition-all text-left h-full flex flex-col justify-between ${
+      className={`group bg-white rounded-2xl border ui-card-hover text-left h-full flex flex-col justify-between ${
         active
-          ? 'border-trust-navy ring-2 ring-trust-navy/80 shadow-xs bg-slate-50/60'
-          : 'border-slate-200/80 hover:border-slate-300 hover:shadow-2xs'
+          ? 'border-trust-navy ring-2 ring-trust-navy/80 shadow-xs bg-slate-50/70'
+          : 'border-slate-200/80 shadow-2xs'
       } ${
         isClickable
-          ? 'cursor-pointer active:scale-[0.99] select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-trust-navy'
+          ? 'cursor-pointer active:scale-[0.98] select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-trust-navy'
           : ''
-      } p-4 sm:p-5 ${className}`}
+      } p-3.5 sm:p-5 ${className}`}
     >
       <div>
-        <div className="flex items-center justify-between gap-1 mb-2.5">
+        <div className="flex items-start justify-between gap-1.5 mb-2.5">
           <span
-            className={`text-[11px] font-bold tracking-wider uppercase truncate ${
+            className={`text-[10px] sm:text-[11px] font-bold tracking-wider uppercase leading-tight ${
               active ? 'text-trust-navy' : 'text-slate-500'
             }`}
           >
@@ -51,10 +51,10 @@ export const OverviewCard = ({
           </span>
           {Icon && (
             <div
-              className={`w-8 h-8 rounded-xl flex items-center justify-center border shrink-0 transition-colors ${
+              className={`w-8 h-8 rounded-xl flex items-center justify-center border shrink-0 transition-all duration-200 group-hover:scale-105 ${
                 active
                   ? 'bg-trust-navy text-white border-trust-navy'
-                  : 'bg-slate-50 text-slate-600 border-slate-200/60'
+                  : 'bg-slate-50 text-slate-600 border-slate-200/60 group-hover:bg-slate-100 group-hover:text-trust-navy'
               }`}
             >
               <Icon className="w-4 h-4" />
@@ -83,7 +83,7 @@ export const OverviewCard = ({
       </div>
 
       {(subtitle || trend) && (
-        <div className="mt-3 pt-2 border-t border-slate-100 text-xs text-slate-500 flex items-start gap-1.5 min-w-0">
+        <div className="hidden sm:flex mt-3 pt-2 border-t border-slate-100 text-xs text-slate-500 items-start gap-1.5 min-w-0">
           {trend && <span className="font-semibold text-trust-green shrink-0">{trend}</span>}
           {subtitle && (
             <span

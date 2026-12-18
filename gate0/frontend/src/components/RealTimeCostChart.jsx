@@ -372,10 +372,23 @@ export const RealTimeCostChart = ({
 
       {/* Responsive SVG Intraday Real-Time Chart Area */}
       <div className="relative w-full">
+        {/* Mobile selected hour strip */}
+        {hoveredHour && (
+          <div className="sm:hidden mb-2 p-3 rounded-xl bg-slate-900 text-white text-xs space-y-1 shadow-md" role="status">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold">{hoveredHour.timeRange}</span>
+              <span className="font-mono text-emerald-400 font-bold">{rupees(hoveredHour.cumulativeSpend)}</span>
+            </div>
+            <div className="flex items-center justify-between text-[11px] text-slate-300">
+              <span>Hour: {rupees(hoveredHour.spend)} ({hoveredHour.calls} calls)</span>
+              <span>Billed: {hoveredHour.billedMinutes}m</span>
+            </div>
+          </div>
+        )}
         {/* Floating Tooltip */}
         {hoveredHour && (
           <div
-            className="absolute top-1 z-20 pointer-events-none"
+            className="hidden sm:block absolute top-1 z-20 pointer-events-none"
             style={{
               left: `${((padLeft + hoveredIdx * slotW + slotW / 2) / svgWidth) * 100}%`,
               transform:

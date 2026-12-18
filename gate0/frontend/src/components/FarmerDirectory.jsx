@@ -1,9 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Search, MapPin, Phone, PhoneCall, Upload, Users, Plus, Pencil, Trash2, X, Phone as PhoneIcon, Loader2, ChevronDown, Check, UserCheck } from 'lucide-react';
+import { Search, MapPin, Phone, PhoneCall, Upload, Users, Plus, Pencil, Trash2, X, Phone as PhoneIcon, Loader2, ChevronDown, ChevronRight, Check, UserCheck, MoreVertical, SlidersHorizontal } from 'lucide-react';
 import { isCallToday, didFarmerPickUpAndTalk, getCallTimestamp, maskPhoneNumber, normalizeLanguage, importFarmersCsv, addFarmer, updateFarmer, deleteFarmer, batchDeleteFarmers, callFarmer, getCallOptions, callTrustAI, confirmDialog, INDIAN_STATES, getDistrictsForState, ALL_INDIAN_DISTRICTS, getStateForDistrict, getHeadPincodeForDistrict, fetchPincodeForLocation } from '../utils';
 
 // Upload a farmers CSV; the backend saves it (same Farmer ID updates the farmer) and the list reloads.
-const ImportCsvButton = ({ onImported }) => {
+export const ImportCsvButton = ({ onImported }) => {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(null);
 
@@ -40,15 +40,15 @@ const ImportCsvButton = ({ onImported }) => {
   );
 };
 
-const todayStr = () => {
+export const todayStr = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
 // What the Call button does for a farmer, from today's call record: the day's first call, the next retry, or nothing (with the reason).
 const RETRYABLE = ['Retrying', 'Unanswered', 'Not Confirmed', 'Failed'];
-const fromTrustAI = (farmer) => farmer.source === 'Trust AI';
-const callAction = (farmer, todayCall) => {
+export const fromTrustAI = (farmer) => farmer.source === 'Trust AI';
+export const callAction = (farmer, todayCall) => {
   if (farmer.active === 'No') return { disabled: true, label: 'Call', why: 'Inactive farmer' };
   if (farmer.call_consent === 'No') return { disabled: true, label: 'Call', why: 'No call consent' };
   if (farmer.located === false) return { disabled: true, label: 'Call', why: 'No weather location: edit the village or district' };
@@ -79,7 +79,7 @@ const callAction = (farmer, todayCall) => {
 };
 
 const LANGUAGES = ['Hindi', 'Kannada', 'Telugu', 'English'];
-const BLANK = { farmer_name: '', phone_number: '', preferred_language: 'Kannada', village: '', district: '', state: 'Karnataka', pincode: '', call_consent: false, active: true };
+const BLANK = { farmer_name: '', phone_number: '', preferred_language: 'Kannada', village: '', district: '', state: 'Karnataka', pincode: '', call_consent: true, active: true };
 
 const Field = ({ label, children }) => (
   <label className="block text-[11px] font-semibold text-slate-600">
@@ -307,7 +307,7 @@ const matchDistrict = (list, name) => {
 // Convenience: Karnataka is the default state (any other can be picked), the PIN code fills state, district and village,
 // typing the first letters of a village lists matching places from the India Post directory (picking one fills the rest),
 // and "Save and add another" keeps the state and district for the next farmer of the same area.
-const FarmerFormModal = ({ farmer, farmers = [], onClose, onSaved }) => {
+export const FarmerFormModal = ({ farmer, farmers = [], onClose, onSaved }) => {
   const editing = Boolean(farmer);
   const [form, setForm] = useState(editing ? {
     farmer_name: farmer.farmer_name || '',
@@ -567,8 +567,13 @@ const FarmerFormModal = ({ farmer, farmers = [], onClose, onSaved }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-sm" role="dialog" aria-modal="true">
-      <form ref={formRef} onSubmit={submit} className="w-full max-w-lg bg-white rounded-2xl border border-slate-200 shadow-xl p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/40 backdrop-blur-sm" role="dialog" aria-modal="true">
+      <form
+        ref={formRef}
+        onSubmit={submit}
+        className="w-full max-w-lg bg-white rounded-t-2xl sm:rounded-2xl border border-slate-200 shadow-xl p-4 sm:p-5 space-y-4 max-h-[92dvh] overflow-y-auto"
+        style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}
+      >
         <div className="flex items-center justify-between">
           <h3 className="text-base font-bold text-slate-900">{editing ? `Edit ${farmer.farmer_name}` : 'Add farmer'}</h3>
           <button type="button" onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer" aria-label="Close">
@@ -718,6 +723,10 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
   const [districtFilter, setDistrictFilter] = useState('all');
   const [stateFilter, setStateFilter] = useState('all');
   const [languageFilter, setLanguageFilter] = useState('all');
+  const [mobileOptionsOpen, setMobileOptionsOpen] = useState(false);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [mobileSelectMode, setMobileSelectMode] = useState(false);
+  const [mobileActionFarmer, setMobileActionFarmer] = useState(null);
 
   const placeCall = async (farmer, action) => {
     const max = action.max || 3;
@@ -1063,10 +1072,12 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
     );
   }
 
+  const activeMobFilterCount = [stateFilter !== 'all', districtFilter !== 'all', languageFilter !== 'all'].filter(Boolean).length;
+
   return (
-    <div className="space-y-6">
-      {/* Header & Search */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="space-y-2 sm:space-y-6">
+      {/* Desktop/Tablet Header & Search */}
+      <div className="hidden md:flex bg-white rounded-2xl border border-slate-200/80 p-4 lg:p-5 flex-col lg:flex-row lg:items-center justify-between gap-3 lg:gap-4">
         <div>
           <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">
             Registered Directory
@@ -1079,20 +1090,139 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 lg:gap-3">
           <ImportCsvButton onImported={onImported} />
           <AddFarmerButton onClick={() => setEditing('new')} />
-        <div className="relative w-full sm:min-w-[280px]">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search name, ID, phone, village, district, state, language..."
-            className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200/80 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-hidden focus:bg-white focus:border-trust-navy transition-all"
-          />
+          <div className="relative flex-1 lg:flex-none min-w-[200px] lg:min-w-[260px]">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search name, ID, phone, village, district..."
+              className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200/80 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-hidden focus:bg-white focus:border-trust-navy transition-all"
+            />
+          </div>
         </div>
+      </div>
+
+      {/* Phone-app Contacts Top Bar */}
+      <div className="md:hidden bg-slate-50/75 rounded-2xl border border-slate-200/70 p-2 shadow-2xs space-y-1.5 relative">
+        <div className="flex items-center gap-1.5">
+          <div className="relative flex-1 min-w-0">
+            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-teal-600/50" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={`Search ${farmers.length} farmers...`}
+              className="w-full h-8 pl-8 pr-7 bg-white border border-slate-200/80 rounded-xl text-xs text-trust-navy placeholder-slate-400 focus:outline-hidden focus:border-teal-500 transition-all"
+            />
+            {search && (
+              <button type="button" onClick={() => setSearch('')} aria-label="Clear search" className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 cursor-pointer">
+                ×
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setEditing('new')}
+            aria-label="Add farmer"
+            title="Add farmer"
+            className="h-8 w-8 rounded-xl bg-trust-navy text-white inline-flex items-center justify-center shrink-0 cursor-pointer shadow-2xs"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => { setMobileFiltersOpen((v) => !v); setMobileOptionsOpen(false); }}
+            aria-label="Filter farmers"
+            className={`h-8 px-2 rounded-xl border inline-flex items-center gap-1 text-xs font-semibold shrink-0 cursor-pointer ${
+              mobileFiltersOpen || activeMobFilterCount > 0 ? 'bg-trust-navy text-white border-trust-navy' : 'bg-white border-slate-200/80 text-trust-navy'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-teal-600/70" />
+            {activeMobFilterCount > 0 && <span className="font-mono text-[11px]">{activeMobFilterCount}</span>}
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileOptionsOpen((v) => !v)}
+            aria-label="More directory actions"
+            className="h-8 w-8 rounded-xl border border-slate-200/80 bg-white text-trust-navy inline-flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <MoreVertical className="w-4 h-4 text-teal-600/70" />
+          </button>
         </div>
+
+        {mobileOptionsOpen && (
+          <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-2">
+            <ImportCsvButton onImported={() => { setMobileOptionsOpen(false); onImported?.(); }} />
+            <button
+              type="button"
+              onClick={() => {
+                setMobileSelectMode((m) => {
+                  if (m) setSelectedIds(new Set());
+                  return !m;
+                });
+                setMobileOptionsOpen(false);
+              }}
+              className="h-9 px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>{mobileSelectMode ? 'Exit Select' : 'Select Multiple'}</span>
+            </button>
+          </div>
+        )}
+
+        {(mobileFiltersOpen || activeMobFilterCount > 0) && (
+          <div className="pt-2 border-t border-slate-100 grid grid-cols-2 gap-2">
+            {availableStates.length > 0 && (
+              <select
+                value={stateFilter}
+                onChange={(e) => setStateFilter(e.target.value)}
+                className="w-full min-w-0 text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-700 font-medium"
+              >
+                <option value="all">All States</option>
+                {availableStates.map((st) => <option key={st} value={st}>{st}</option>)}
+              </select>
+            )}
+            {availableDistricts.length > 0 && (
+              <select
+                value={districtFilter}
+                onChange={(e) => setDistrictFilter(e.target.value)}
+                className="w-full min-w-0 text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-700 font-medium"
+              >
+                <option value="all">All Districts</option>
+                {availableDistricts.map((d) => <option key={d} value={d}>{d}</option>)}
+              </select>
+            )}
+            {availableLanguages.length > 0 && (
+              <select
+                value={languageFilter}
+                onChange={(e) => setLanguageFilter(e.target.value)}
+                className="col-span-2 w-full min-w-0 text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-700 font-medium"
+              >
+                <option value="all">All Languages</option>
+                {availableLanguages.map((l) => <option key={l} value={l}>{l}</option>)}
+              </select>
+            )}
+          </div>
+        )}
+
+        {mobileSelectMode && (
+          <div className="pt-1 flex items-center justify-between text-xs text-slate-700 px-1">
+            <label className="inline-flex items-center gap-2 font-semibold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isAllVisibleSelected}
+                onChange={toggleSelectAllVisible}
+                className="w-4 h-4 rounded border-slate-300"
+              />
+              <span>Select all ({filtered.length})</span>
+            </label>
+            <button type="button" onClick={() => { setMobileSelectMode(false); setSelectedIds(new Set()); }} className="text-slate-500 font-semibold cursor-pointer">Done</button>
+          </div>
+        )}
       </div>
 
       {toggleError && <p className="text-xs font-semibold text-rose-700">{toggleError}</p>}
@@ -1110,8 +1240,8 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
       )}
       {editing && <FarmerFormModal farmer={editing === 'new' ? null : editing} farmers={farmers} onClose={() => setEditing(null)} onSaved={(saved) => { if (onImported) onImported(); if (saved && saved.located === false) setSaveWarning(saved); }} />}
 
-      {/* Regional Filters & Select All Toolbar */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
+      {/* Desktop Regional Filters & Select All Toolbar */}
+      <div className="hidden md:flex flex-wrap bg-white rounded-2xl border border-slate-200/80 p-4 items-center justify-between gap-3 shadow-2xs">
         <div className="flex items-center gap-3">
           <label className="inline-flex items-center gap-2 cursor-pointer font-bold text-xs text-slate-800 select-none">
             <input
@@ -1139,12 +1269,12 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center gap-2">
           {availableStates.length > 0 && (
             <select
               value={stateFilter}
               onChange={(e) => setStateFilter(e.target.value)}
-              className="text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-700 font-medium focus:outline-hidden focus:border-trust-navy cursor-pointer"
+              className="w-full sm:w-auto min-w-0 text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-700 font-medium focus:outline-hidden focus:border-trust-navy cursor-pointer"
             >
               <option value="all">All States ({availableStates.length})</option>
               {availableStates.map((st) => (
@@ -1159,7 +1289,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
             <select
               value={districtFilter}
               onChange={(e) => setDistrictFilter(e.target.value)}
-              className="text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-700 font-medium focus:outline-hidden focus:border-trust-navy cursor-pointer"
+              className="w-full sm:w-auto min-w-0 text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-700 font-medium focus:outline-hidden focus:border-trust-navy cursor-pointer"
             >
               <option value="all">All Districts ({availableDistricts.length})</option>
               {availableDistricts.map((d) => (
@@ -1174,7 +1304,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
             <select
               value={languageFilter}
               onChange={(e) => setLanguageFilter(e.target.value)}
-              className="text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-700 font-medium focus:outline-hidden focus:border-trust-navy cursor-pointer"
+              className="w-full sm:w-auto min-w-0 text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-700 font-medium focus:outline-hidden focus:border-trust-navy cursor-pointer"
             >
               <option value="all">All Languages</option>
               {availableLanguages.map((l) => (
@@ -1295,14 +1425,177 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
         </div>
       )}
 
-      {/* Farmers Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      {/* Phone-app Contacts List */}
+      <div className="md:hidden bg-white rounded-2xl border border-slate-200/70 divide-y divide-slate-200/50 overflow-hidden shadow-2xs">
+        {filtered.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-500">No farmers match your search.</div>
+        ) : (
+          filtered.map((farmer, index) => {
+            const isSelected = selectedIds.has(farmer.farmer_id);
+            const lang = normalizeLanguage(farmer.primary_language || farmer.preferred_language);
+            return (
+              <div
+                key={`mob-${farmer.farmer_id || index}`}
+                className={`flex items-center justify-between gap-2 px-3 py-2.5 transition-colors ${
+                  isSelected ? 'bg-blue-50/70' : 'active:bg-slate-50'
+                } ${farmer.active === 'No' ? 'opacity-65' : ''}`}
+              >
+                {mobileSelectMode && (
+                  <input
+                    type="checkbox"
+                    checked={isSelected}
+                    disabled={fromTrustAI(farmer)}
+                    onChange={() => toggleSelectFarmer(farmer.farmer_id)}
+                    className="w-4 h-4 rounded border-slate-300 text-trust-navy shrink-0"
+                    aria-label={`Select ${farmer.farmer_name}`}
+                  />
+                )}
+                <button
+                  type="button"
+                  onClick={() => setMobileActionFarmer(farmer)}
+                  className="flex-1 min-w-0 flex items-center gap-2.5 text-left cursor-pointer"
+                >
+                  <div className="w-9 h-9 rounded-xl bg-teal-600/15 text-trust-navy flex items-center justify-center font-bold text-xs shrink-0">
+                    {String(farmer.farmer_name || 'F').charAt(0)}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-semibold text-xs sm:text-sm text-trust-navy truncate">{farmer.farmer_name || 'Unnamed Farmer'}</span>
+                      {farmer.talkedToday && <span className="w-2 h-2 rounded-full bg-teal-500 shrink-0" title="Talked Today" />}
+                      {farmer.active === 'No' && <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 font-semibold">Inactive</span>}
+                    </div>
+                    <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                      {[farmer.village || farmer.district, lang].filter(Boolean).join(' · ') || maskPhoneNumber(farmer.phone_number || farmer.phone)}
+                    </div>
+                  </div>
+                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => (fromTrustAI(farmer) ? placeTrustAICall(farmer, farmer.action) : placeCall(farmer, farmer.action))}
+                    disabled={(!fromTrustAI(farmer) && farmer.action.disabled) || calling[farmer.farmer_id]}
+                    aria-label={`Call ${farmer.farmer_name}`}
+                    className="h-8 w-8 rounded-xl bg-emerald-50 border border-emerald-200/80 text-trust-green hover:bg-emerald-100 inline-flex items-center justify-center disabled:opacity-40 cursor-pointer"
+                  >
+                    <PhoneIcon className={`w-3.5 h-3.5 ${calling[farmer.farmer_id] ? 'animate-pulse' : ''}`} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMobileActionFarmer(farmer)}
+                    aria-label={`Open actions for ${farmer.farmer_name}`}
+                    className="h-8 w-6 text-teal-600/40 inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Mobile Farmer Action Sheet */}
+      {mobileActionFarmer && (() => {
+        const af = farmers.find((x) => x.farmer_id === mobileActionFarmer.farmer_id) || mobileActionFarmer;
+        const isTA = fromTrustAI(af);
+        return (
+          <div className="md:hidden fixed inset-0 z-50 flex items-end justify-center bg-slate-900/40 backdrop-blur-xs" onClick={() => setMobileActionFarmer(null)}>
+            <div
+              className="w-full bg-white rounded-t-2xl border-t border-slate-200 p-4 space-y-3 shadow-2xl"
+              style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-3 pb-2 border-b border-slate-100">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-full bg-trust-navy text-white flex items-center justify-center font-bold text-base shrink-0">
+                    {String(af.farmer_name || 'F').charAt(0)}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-bold text-sm text-slate-900 truncate">{af.farmer_name}</div>
+                    <div className="text-xs text-slate-500 font-mono">{maskPhoneNumber(af.phone_number || af.phone)} · {af.farmer_id}</div>
+                    <div className="text-[11px] text-slate-500">{[af.village, af.district, normalizeLanguage(af.primary_language || af.preferred_language)].filter(Boolean).join(' · ')}</div>
+                  </div>
+                </div>
+                <button type="button" onClick={() => setMobileActionFarmer(null)} aria-label="Close" className="p-2 rounded-xl text-slate-400 hover:bg-slate-100 cursor-pointer">
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileActionFarmer(null);
+                    if (isTA) placeTrustAICall(af, af.action);
+                    else placeCall(af, af.action);
+                  }}
+                  disabled={(!isTA && af.action.disabled) || calling[af.farmer_id]}
+                  className="h-11 px-4 rounded-xl bg-trust-navy text-white text-xs font-bold inline-flex items-center justify-center gap-2 disabled:opacity-40 cursor-pointer"
+                >
+                  <PhoneIcon className="w-4 h-4" />
+                  <span>{af.action.label || 'Call Farmer Now'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileActionFarmer(null);
+                    onSelectFarmer(af.farmer_name);
+                  }}
+                  className="h-11 px-4 rounded-xl bg-slate-100 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <PhoneCall className="w-4 h-4" />
+                  <span>View Call Logs ({af.totalCalls})</span>
+                </button>
+
+                {!isTA && (
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileActionFarmer(null);
+                        setEditing(af);
+                      }}
+                      className="h-10 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" /> Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileActionFarmer(null);
+                        toggleActive(af);
+                      }}
+                      className="h-10 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <UserCheck className="w-3.5 h-3.5" /> {af.active === 'No' ? 'Activate' : 'Pause'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileActionFarmer(null);
+                        handleDeleteFarmer(af);
+                      }}
+                      className="h-10 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Delete
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Desktop Farmers Grid */}
+      <div className="hidden md:grid grid-cols-2 lg:grid-cols-3 gap-4">
         {filtered.map((farmer, index) => {
           const isSelected = selectedIds.has(farmer.farmer_id);
           return (
           <div
             key={farmer.farmer_id || index}
-            className={`bg-white rounded-2xl border p-5 transition-all space-y-4 shadow-2xs ${
+            className={`bg-white rounded-2xl border p-3.5 sm:p-5 transition-all space-y-3 sm:space-y-4 shadow-2xs ${
               isSelected ? 'border-trust-navy ring-2 ring-trust-navy/20 bg-slate-50/50' : 'border-slate-200/80 hover:border-slate-300'
             } ${farmer.active === 'No' ? 'opacity-70' : ''}`}
           >

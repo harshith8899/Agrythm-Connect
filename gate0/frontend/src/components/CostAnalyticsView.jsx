@@ -1,8 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { RefreshCw, AlertTriangle, Info, PieChart, Table, BarChart3 } from 'lucide-react';
+import { RefreshCw, AlertTriangle, Info, PieChart, Table, BarChart3, X, Wallet } from 'lucide-react';
 import { getUsage, saveUsageRate, saveSarvamBalance, didFarmerPickUpAndTalk } from '../utils';
 import { RealTimeCostChart } from './RealTimeCostChart';
 import { DonutAnalyticsGrid } from './DonutAnalyticsGrid';
+import { BentoOverview } from './BentoOverview';
+import { CostBentoSection } from './CostBentoSection';
 
 const rupees = (n) => `₹${Number(n || 0).toFixed(2)}`;
 
@@ -476,16 +478,16 @@ export const InteractiveUsageChart = ({
           )}
         </div>
 
-        <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-100 border border-slate-200/60 self-start sm:self-auto gap-0.5">
+        <div className="grid grid-cols-4 sm:inline-flex w-full sm:w-auto p-1 rounded-xl bg-slate-200/70 sm:bg-slate-100 sm:border sm:border-slate-200/60 self-start sm:self-auto gap-1">
           <button
             type="button"
             onClick={() => {
               setChartView('breakdown');
               setHoveredIdx(null);
             }}
-            className={`h-9 px-3.5 rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1.5 text-xs font-semibold transition-all cursor-pointer ${ chartView === 'breakdown' ? 'bg-white text-trust-navy shadow-xs border border-slate-200/50' : 'text-slate-500 hover:text-slate-800' }`}
+            className={`h-8 sm:h-9 px-2 sm:px-3.5 rounded-lg sm:rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold transition-all cursor-pointer ${ chartView === 'breakdown' ? 'bg-white text-trust-navy shadow-2xs sm:border sm:border-slate-200/50' : 'text-slate-600 sm:text-slate-500 hover:text-slate-800' }`}
           >
-            <PieChart className="w-3.5 h-3.5 text-trust-green" />
+            <PieChart className="hidden sm:inline w-3.5 h-3.5 text-trust-green" />
             Breakdown
           </button>
           <button
@@ -494,13 +496,14 @@ export const InteractiveUsageChart = ({
               setChartView('realtime');
               setHoveredIdx(null);
             }}
-            className={`h-9 px-3.5 rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1.5 text-xs font-semibold transition-all cursor-pointer ${ chartView === 'realtime' ? 'bg-white text-trust-navy shadow-xs border border-slate-200/50' : 'text-slate-500 hover:text-slate-800' }`}
+            className={`h-8 sm:h-9 px-2 sm:px-3.5 rounded-lg sm:rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold transition-all cursor-pointer ${ chartView === 'realtime' ? 'bg-white text-trust-navy shadow-2xs sm:border sm:border-slate-200/50' : 'text-slate-600 sm:text-slate-500 hover:text-slate-800' }`}
           >
-            <span className="relative flex h-2 w-2">
+            <span className="hidden sm:inline-flex relative h-2 w-2">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
               <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
             </span>
-            Intraday Activity
+            <span className="sm:hidden">Intraday</span>
+            <span className="hidden sm:inline">Intraday Activity</span>
           </button>
           <button
             type="button"
@@ -508,10 +511,11 @@ export const InteractiveUsageChart = ({
               setChartView('daily');
               setHoveredIdx(null);
             }}
-            className={`h-9 px-3.5 rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1.5 text-xs font-semibold transition-all cursor-pointer ${ chartView === 'daily' ? 'bg-white text-trust-navy shadow-xs border border-slate-200/50' : 'text-slate-500 hover:text-slate-800' }`}
+            className={`h-8 sm:h-9 px-2 sm:px-3.5 rounded-lg sm:rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold transition-all cursor-pointer ${ chartView === 'daily' ? 'bg-white text-trust-navy shadow-2xs sm:border sm:border-slate-200/50' : 'text-slate-600 sm:text-slate-500 hover:text-slate-800' }`}
           >
-            <BarChart3 className="w-3.5 h-3.5 text-slate-600" />
-            Daily Trends
+            <BarChart3 className="hidden sm:inline w-3.5 h-3.5 text-slate-600" />
+            <span className="sm:hidden">Trends</span>
+            <span className="hidden sm:inline">Daily Trends</span>
           </button>
           <button
             type="button"
@@ -519,10 +523,11 @@ export const InteractiveUsageChart = ({
               setChartView('table');
               setHoveredIdx(null);
             }}
-            className={`h-9 px-3.5 rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1.5 text-xs font-semibold transition-all cursor-pointer ${ chartView === 'table' ? 'bg-white text-trust-navy shadow-xs border border-slate-200/50' : 'text-slate-500 hover:text-slate-800' }`}
+            className={`h-8 sm:h-9 px-2 sm:px-3.5 rounded-lg sm:rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold transition-all cursor-pointer ${ chartView === 'table' ? 'bg-white text-trust-navy shadow-2xs sm:border sm:border-slate-200/50' : 'text-slate-600 sm:text-slate-500 hover:text-slate-800' }`}
           >
-            <Table className="w-3.5 h-3.5" />
-            Daily Table
+            <Table className="hidden sm:inline w-3.5 h-3.5" />
+            <span className="sm:hidden">Table</span>
+            <span className="hidden sm:inline">Daily Table</span>
           </button>
         </div>
       </div>
@@ -555,65 +560,113 @@ export const InteractiveUsageChart = ({
       )}
 
       {chartView === 'table' && (
-        <div className="overflow-x-auto">
+        <div>
           {n === 0 ? (
             <div className="p-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-slate-100">
               No daily call records found in this window.
             </div>
           ) : (
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="text-left text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-100">
-                  <th className="py-2.5 pr-4">Date</th>
-                  <th className="py-2.5 pr-4">Farmers Targeted</th>
-                  <th className="py-2.5 pr-4">Farmers Reached</th>
-                  <th className="py-2.5 pr-4">Farmer Reach %</th>
-                  <th className="py-2.5 pr-4">Dial Attempts (Same-Day Retries)</th>
-                  {hasTableMessages && <th className="py-2.5 pr-4">Messages Sent</th>}
-                  <th className="py-2.5 pr-4">Billed Minutes</th>
-                  <th className="py-2.5 pr-4">Voice AI Spend</th>
-                  {hasTableMessages && <th className="py-2.5 pr-4">SMS Spend</th>}
-                  <th className="py-2.5">Total Spend</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
+            <>
+              {/* Mobile Cards */}
+              <div className="md:hidden space-y-2.5">
                 {tableDays.map((day) => {
                   const targeted = day.farmers_targeted ?? (day.calls > 0 ? 1 : 0);
                   const reached = Math.min(day.farmers_reached ?? 0, targeted);
                   const reachPct = targeted > 0 ? Math.round((reached / targeted) * 100) : 0;
                   const msgs = Number(day.messages_sent || 0);
-                  const voiceSpend = day.voice_amount;
-                  const smsSpend = day.message_amount;
                   return (
-                    <tr key={day.date} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-2.5 pr-4 font-medium text-slate-700">{formatDayLabel(day.date)}</td>
-                      <td className="py-2.5 pr-4 font-mono font-medium text-slate-800">{targeted}</td>
-                      <td className="py-2.5 pr-4 font-mono text-trust-green font-semibold">{reached}</td>
-                      <td className="py-2.5 pr-4 font-mono text-slate-700 font-bold">{reachPct}%</td>
-                      <td className="py-2.5 pr-4 font-mono text-slate-500">
-                        {day.total_attempts || day.calls}
-                        {day.retries > 0 && (
-                          <span className="text-[10px] text-amber-600 font-semibold ml-1">({day.retries} retries)</span>
+                    <div key={`m-${day.date}`} className="p-3.5 rounded-xl border border-slate-200/80 bg-slate-50/60 space-y-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-900">{formatDayLabel(day.date)}</span>
+                        <span className="font-mono font-bold text-slate-900">{rupees(day.amount)}</span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 text-[11px] bg-white rounded-lg p-2 border border-slate-100">
+                        <div>
+                          <div className="text-slate-400">Reach</div>
+                          <div className="font-mono font-bold text-trust-green">{reached}/{targeted} ({reachPct}%)</div>
+                        </div>
+                        <div>
+                          <div className="text-slate-400">Attempts</div>
+                          <div className="font-mono font-semibold text-slate-700">
+                            {day.total_attempts || day.calls}
+                            {day.retries > 0 && <span className="text-amber-600"> (+{day.retries})</span>}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="text-slate-400">Minutes</div>
+                          <div className="font-mono font-semibold text-slate-700">{day.billed_minutes}m</div>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                        <span>Voice: <b className="font-mono">{rupees(day.voice_amount)}</b></span>
+                        {hasTableMessages && (
+                          <span className="text-sky-700">
+                            SMS: <b className="font-mono">{msgs > 0 ? `${msgs} (${rupees(day.message_amount)})` : '—'}</b>
+                          </span>
                         )}
-                      </td>
-                      {hasTableMessages && (
-                        <td className="py-2.5 pr-4 font-mono text-sky-700 font-medium">
-                          {msgs > 0 ? `${msgs} sent` : '—'}
-                        </td>
-                      )}
-                      <td className="py-2.5 pr-4 font-mono">{day.billed_minutes}m</td>
-                      <td className="py-2.5 pr-4 font-mono font-medium text-slate-700">{rupees(voiceSpend)}</td>
-                      {hasTableMessages && (
-                        <td className="py-2.5 pr-4 font-mono font-medium text-sky-800">
-                          {msgs > 0 ? rupees(smsSpend) : '—'}
-                        </td>
-                      )}
-                      <td className="py-2.5 font-mono font-bold text-slate-900">{rupees(day.amount)}</td>
-                    </tr>
+                      </div>
+                    </div>
                   );
                 })}
-              </tbody>
-            </table>
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-left text-[10px] uppercase tracking-wider text-slate-400 border-b border-slate-100">
+                      <th className="py-2.5 pr-4">Date</th>
+                      <th className="py-2.5 pr-4">Farmers Targeted</th>
+                      <th className="py-2.5 pr-4">Farmers Reached</th>
+                      <th className="py-2.5 pr-4">Farmer Reach %</th>
+                      <th className="py-2.5 pr-4">Dial Attempts (Same-Day Retries)</th>
+                      {hasTableMessages && <th className="py-2.5 pr-4">Messages Sent</th>}
+                      <th className="py-2.5 pr-4">Billed Minutes</th>
+                      <th className="py-2.5 pr-4">Voice AI Spend</th>
+                      {hasTableMessages && <th className="py-2.5 pr-4">SMS Spend</th>}
+                      <th className="py-2.5">Total Spend</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {tableDays.map((day) => {
+                      const targeted = day.farmers_targeted ?? (day.calls > 0 ? 1 : 0);
+                      const reached = Math.min(day.farmers_reached ?? 0, targeted);
+                      const reachPct = targeted > 0 ? Math.round((reached / targeted) * 100) : 0;
+                      const msgs = Number(day.messages_sent || 0);
+                      const voiceSpend = day.voice_amount;
+                      const smsSpend = day.message_amount;
+                      return (
+                        <tr key={day.date} className="hover:bg-slate-50/70 transition-colors">
+                          <td className="py-2.5 pr-4 font-medium text-slate-700">{formatDayLabel(day.date)}</td>
+                          <td className="py-2.5 pr-4 font-mono font-medium text-slate-800">{targeted}</td>
+                          <td className="py-2.5 pr-4 font-mono text-trust-green font-semibold">{reached}</td>
+                          <td className="py-2.5 pr-4 font-mono text-slate-700 font-bold">{reachPct}%</td>
+                          <td className="py-2.5 pr-4 font-mono text-slate-500">
+                            {day.total_attempts || day.calls}
+                            {day.retries > 0 && (
+                              <span className="text-[10px] text-amber-600 font-semibold ml-1">({day.retries} retries)</span>
+                            )}
+                          </td>
+                          {hasTableMessages && (
+                            <td className="py-2.5 pr-4 font-mono text-sky-700 font-medium">
+                              {msgs > 0 ? `${msgs} sent` : '—'}
+                            </td>
+                          )}
+                          <td className="py-2.5 pr-4 font-mono">{day.billed_minutes}m</td>
+                          <td className="py-2.5 pr-4 font-mono font-medium text-slate-700">{rupees(voiceSpend)}</td>
+                          {hasTableMessages && (
+                            <td className="py-2.5 pr-4 font-mono font-medium text-sky-800">
+                              {msgs > 0 ? rupees(smsSpend) : '—'}
+                            </td>
+                          )}
+                          <td className="py-2.5 font-mono font-bold text-slate-900">{rupees(day.amount)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
       )}
@@ -661,7 +714,22 @@ export const InteractiveUsageChart = ({
               <div className="relative w-full">
                 {hoveredDay && (
                   <div
-                    className="absolute top-1 z-20 pointer-events-none"
+                    className="sm:hidden mb-2 p-3 rounded-xl bg-slate-900 text-white text-xs space-y-1 shadow-md"
+                    role="status"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold">{formatFullDate(hoveredDay.date)}</span>
+                      <span className="font-mono text-emerald-400 font-bold">{rupees(hoveredDay.amount)}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-slate-300">
+                      <span>Reached: {hoveredDay.farmers_reached ?? 0}/{hoveredDay.farmers_targeted ?? 0}</span>
+                      <span>Billed: {hoveredDay.billed_minutes || 0}m</span>
+                    </div>
+                  </div>
+                )}
+                {hoveredDay && (
+                  <div
+                    className="hidden sm:block absolute top-1 z-20 pointer-events-none"
                     style={{
                       left: `${((padLeft + hoveredIdx * slotW + slotW / 2) / svgWidth) * 100}%`,
                       transform:
@@ -885,7 +953,15 @@ export const InteractiveUsageChart = ({
   );
 };
 
-export const CostAnalyticsView = ({ isBackendOnline = true, callLogs = [] }) => {
+export const CostAnalyticsView = ({
+  isBackendOnline = true,
+  callLogs = [],
+  farmers = [],
+  summaryMetrics = {},
+  autoDispatcher = {},
+  onSelectCall,
+  onFilterDistrict,
+}) => {
   const [usage, setUsage] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -902,6 +978,16 @@ export const CostAnalyticsView = ({ isBackendOnline = true, callLogs = [] }) => 
   const [balanceMessage, setBalanceMessage] = useState(null);
   const [selectedTimeframe, setSelectedTimeframe] = useState('today');
   const [customDate, setCustomDate] = useState('');
+  const [editorMode, setEditorMode] = useState(null); // null | 'balance' | 'rates'
+
+  useEffect(() => {
+    if (!editorMode) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setEditorMode(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [editorMode]);
 
   const load = useCallback(async (refresh = false) => {
     setLoading(true);
@@ -923,7 +1009,8 @@ export const CostAnalyticsView = ({ isBackendOnline = true, callLogs = [] }) => 
     return () => clearInterval(timer);
   }, [load]);
 
-  const handleSaveRate = async () => {
+  const handleSaveRate = async (e) => {
+    if (e) e.preventDefault();
     setRateMessage(null);
     try {
       const updated = await saveUsageRate(Number(rateInput));
@@ -935,18 +1022,21 @@ export const CostAnalyticsView = ({ isBackendOnline = true, callLogs = [] }) => 
         // ignore
       }
       setRateMessage({ ok: true, text: 'Rates saved.' });
+      setEditorMode(null);
     } catch (err) {
       setRateMessage({ ok: false, text: err.message });
     }
   };
 
-  const handleSaveBalance = async () => {
+  const handleSaveBalance = async (e) => {
+    if (e) e.preventDefault();
     setBalanceMessage(null);
     try {
       const updated = await saveSarvamBalance(Number(balanceInput));
       setUsage(updated);
       setBalanceInput('');
       setBalanceMessage({ ok: true, text: 'Balance saved.' });
+      setEditorMode(null);
     } catch (err) {
       setBalanceMessage({ ok: false, text: err.message });
     }
@@ -1184,19 +1274,21 @@ export const CostAnalyticsView = ({ isBackendOnline = true, callLogs = [] }) => 
   const noCalls = activeUsage && activeUsage.window && (activeUsage.days || []).length === 0;
 
   return (
-    <div className="space-y-4">
-      <div className="rounded-2xl border border-slate-200/80 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
-        <div>
-          <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">Cost Analytics</span>
-          <h2 className="text-xl font-bold text-slate-900">Telephony & AI Expenditure</h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Sarvam Voice AI usage (₹{Number(rateInput || 3.5).toFixed(2)}/min){hasAnyMessages ? `, advisory messages (₹${Number(smsRateInput || 0.2).toFixed(2)}/msg),` : ''} and fixed monthly number rental (₹59.00/mo, billed separately).
+    <div className="space-y-2 sm:space-y-4">
+      <div className="flex flex-wrap rounded-2xl border border-slate-200/80 bg-white p-3.5 sm:p-5 items-center justify-between gap-2.5 sm:gap-3 shadow-2xs">
+        <div className="min-w-0">
+          <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">Telephony &amp; AI Expenditure</span>
+          <h2 className="text-base sm:text-xl font-bold text-slate-900">
+            Cost and Analytics
+          </h2>
+          <p className="hidden sm:block text-xs text-slate-500 mt-0.5">
+            Live Sarvam airtime, messaging expenditure, and credit balance telemetry.
           </p>
         </div>
         <button
           onClick={() => load(true)}
           disabled={loading || !isBackendOnline}
-          className="h-9 px-3.5 rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1.5 bg-trust-navy text-white text-xs font-semibold hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+          className="ui-press h-9 px-3.5 rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1.5 bg-trust-navy text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer disabled:opacity-50 shrink-0"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
           <span>Refresh</span>
@@ -1212,56 +1304,6 @@ export const CostAnalyticsView = ({ isBackendOnline = true, callLogs = [] }) => 
         </div>
       )}
 
-      {usage && (
-        <div className="flex flex-wrap items-center gap-3 p-3.5 rounded-2xl bg-white border border-slate-200/80 text-xs text-slate-600 shadow-2xs">
-          <div>
-            <span className="block text-[10px] font-bold tracking-wider text-slate-400 uppercase">Sarvam credits left (estimate)</span>
-            {effectiveBalance && effectiveBalance.remaining !== null ? (
-              <span className={`text-lg font-bold ${effectiveBalance.low ? 'text-rose-700' : 'text-slate-900'}`}>
-                {rupees(effectiveBalance.remaining)}
-              </span>
-            ) : (
-              <span className="text-sm font-semibold text-slate-500">
-                {effectiveBalance ? `Saved ${rupees(effectiveBalance.checkpoint)}, spend not readable now` : 'Not set: type the Credits Left from Sarvam'}
-              </span>
-            )}
-            {effectiveBalance && effectiveBalance.remaining !== null && (
-              <span className="block text-[11px] text-slate-500">
-                {rupees(effectiveBalance.checkpoint)} saved on {new Date(effectiveBalance.checkpoint_at).toLocaleString('en-IN')}, minus{' '}
-                {rupees(effectiveBalance.spent)} spent since
-                {effectiveBalance.partial ? ' (older than the call records, so the spend is only partly counted)' : ''}
-              </span>
-            )}
-          </div>
-          <div className="flex items-center gap-2 ml-auto">
-            <label htmlFor="balance" className="font-semibold text-slate-700">Credits Left on Sarvam (₹)</label>
-            <input
-              id="balance"
-              type="number"
-              min="0"
-              step="1"
-              value={balanceInput}
-              onChange={(e) => setBalanceInput(e.target.value)}
-              className="w-28 px-2.5 py-1 bg-white border border-slate-200 rounded-lg text-xs font-medium focus:ring-1 focus:ring-trust-navy focus:outline-hidden"
-            />
-            <button
-              onClick={handleSaveBalance}
-              disabled={balanceInput === ''}
-              className="h-8 px-3 rounded-lg inline-flex items-center justify-center whitespace-nowrap bg-trust-navy text-white font-semibold hover:bg-slate-800 transition-colors cursor-pointer text-xs disabled:opacity-50"
-            >
-              Save balance
-            </button>
-            {balanceMessage && (
-              <span className={balanceMessage.ok ? 'text-emerald-700 font-semibold' : 'text-rose-700 font-semibold'}>{balanceMessage.text}</span>
-            )}
-          </div>
-          <p className="w-full text-[11px] text-slate-400">
-            Sarvam has no way to read the balance automatically. Copy Credits Left from Sarvam, Settings, Billing; this page then
-            takes off the estimated cost of every call after that moment. Save it again now and then to correct it.
-          </p>
-        </div>
-      )}
-
       {activeUsage?.isSimulated && (
         <div className="flex items-center gap-2 p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/80 text-amber-800 text-xs shadow-2xs">
           <Info className="w-4 h-4 shrink-0 text-amber-600" />
@@ -1273,179 +1315,189 @@ export const CostAnalyticsView = ({ isBackendOnline = true, callLogs = [] }) => 
 
       {activeUsage && activeUsage.window && (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <button
-              type="button"
-              onClick={() => { setSelectedTimeframe('today'); setCustomDate(''); }}
-              className={`text-left rounded-2xl p-4 sm:p-5 transition-all cursor-pointer flex flex-col justify-between ${
-                selectedTimeframe === 'today' && !customDate
-                  ? 'bg-emerald-50/30 border-2 border-trust-green ring-2 ring-trust-green/20 shadow-xs'
-                  : 'bg-white border border-slate-200/80 hover:border-slate-300 hover:shadow-2xs'
-              }`}
+          <CostBentoSection
+            activeUsage={activeUsage}
+            dynamicTimeframeStats={dynamicTimeframeStats}
+            effectiveBalance={effectiveBalance}
+            callLogs={callLogs}
+            rateInput={rateInput}
+            smsRateInput={smsRateInput}
+            hasAnyMessages={hasAnyMessages}
+            selectedTimeframe={selectedTimeframe}
+            customDate={customDate}
+            onSelectTimeframe={(tf) => {
+              setSelectedTimeframe(tf);
+              setCustomDate('');
+            }}
+            onOpenBalanceEditor={() => {
+              setBalanceMessage(null);
+              setEditorMode('balance');
+              setTimeout(() => document.getElementById('balance')?.focus(), 50);
+            }}
+            onOpenRateEditor={() => {
+              setRateMessage(null);
+              setEditorMode('rates');
+              setTimeout(() => document.getElementById('rate')?.focus(), 50);
+            }}
+            onSelectCall={onSelectCall}
+          />
+
+          {editorMode && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="cost-editor-title"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setEditorMode(null);
+              }}
+              className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-[1px] flex items-center justify-center p-4"
             >
-              <div className="flex items-center justify-between">
-                <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">Today</div>
-                {selectedTimeframe === 'today' && !customDate && (
-                  <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-emerald-100 text-trust-green uppercase tracking-wide">
-                    Active Period
-                  </span>
-                )}
-              </div>
-              <div className="text-2xl font-bold text-slate-900 mt-1">{rupees(activeUsage.today?.amount)}</div>
-              <div className="text-[11px] text-slate-500 mt-2.5 pt-2 border-t border-slate-100 break-words leading-relaxed">
-                {activeUsage.today?.billed_minutes || 0}m voice ({rupees(activeUsage.today?.voice_amount ?? activeUsage.today?.amount ?? 0)}){hasAnyMessages && Number(activeUsage.today?.messages_sent || 0) > 0 ? ` · ${activeUsage.today.messages_sent} SMS (${rupees(activeUsage.today?.message_amount || 0)})` : ''} · {activeUsage.today?.farmers_reached ?? 0} of {activeUsage.today?.farmers_targeted ?? (activeUsage.today?.calls ? 1 : 0)} farmers reached
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => { setSelectedTimeframe('7d'); setCustomDate(''); }}
-              className={`text-left rounded-2xl p-4 sm:p-5 transition-all cursor-pointer flex flex-col justify-between ${
-                selectedTimeframe === '7d' && !customDate
-                  ? 'bg-slate-50/70 border-2 border-trust-navy ring-2 ring-trust-navy/15 shadow-xs'
-                  : 'bg-white border border-slate-200/80 hover:border-slate-300 hover:shadow-2xs'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">Last 7 Days</div>
-                {selectedTimeframe === '7d' && !customDate && (
-                  <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-200 text-trust-navy uppercase tracking-wide">
-                    Active Period
-                  </span>
-                )}
-              </div>
-              <div className="text-2xl font-bold text-slate-900 mt-1">{rupees(activeUsage.week?.amount)}</div>
-              <div className="text-[11px] text-slate-500 mt-2.5 pt-2 border-t border-slate-100 break-words leading-relaxed">
-                {activeUsage.week?.billed_minutes || 0}m voice ({rupees(activeUsage.week?.voice_amount ?? activeUsage.week?.amount ?? 0)}){hasAnyMessages && Number(activeUsage.week?.messages_sent || 0) > 0 ? ` · ${activeUsage.week.messages_sent} SMS (${rupees(activeUsage.week?.message_amount || 0)})` : ''} · {activeUsage.week?.farmers_reached ?? 0} of {activeUsage.week?.farmers_targeted ?? (activeUsage.week?.calls ? 1 : 0)} farmers reached
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => { setSelectedTimeframe('14d'); setCustomDate(''); }}
-              className={`text-left rounded-2xl p-4 sm:p-5 transition-all cursor-pointer flex flex-col justify-between ${
-                selectedTimeframe === '14d' && !customDate
-                  ? 'bg-slate-50/70 border-2 border-trust-navy ring-2 ring-trust-navy/15 shadow-xs'
-                  : 'bg-white border border-slate-200/80 hover:border-slate-300 hover:shadow-2xs'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <div className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">Last 14 Days</div>
-                {selectedTimeframe === '14d' && !customDate && (
-                  <span className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-slate-200 text-trust-navy uppercase tracking-wide">
-                    Active Period
-                  </span>
-                )}
-              </div>
-              <div className="text-2xl font-bold text-trust-green mt-1">{rupees(activeUsage.window?.amount)}</div>
-              <div className="text-[11px] text-slate-500 mt-2.5 pt-2 border-t border-slate-100 break-words leading-relaxed">
-                {activeUsage.window?.billed_minutes || 0}m voice ({rupees(activeUsage.window?.voice_amount ?? activeUsage.window?.amount ?? 0)}){hasAnyMessages && Number(activeUsage.window?.messages_sent || 0) > 0 ? ` · ${activeUsage.window.messages_sent} SMS (${rupees(activeUsage.window?.message_amount || 0)})` : ''} · ₹59.00 Sarvam rental · {activeUsage.window?.farmers_reached ?? 0} of {activeUsage.window?.farmers_targeted ?? (activeUsage.window?.calls ? 1 : 0)} farmers reached
-              </div>
-            </button>
-          </div>
-
-          <div className="bg-white border border-slate-200/80 rounded-2xl p-4 sm:p-5 shadow-2xs">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="flex flex-wrap items-center gap-3 sm:gap-5 text-xs text-slate-600">
-                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-bold border border-slate-200/80 shrink-0">
-                  <span className="w-1.5 h-1.5 rounded-full bg-trust-green shrink-0" />
-                  <span>{dynamicTimeframeStats.timeframeLabel}</span>
-                </div>
-
-                <div className="flex items-baseline gap-1.5">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Farmer Reach:</span>
-                  <span className="font-bold text-slate-900 text-xs font-mono tabular-nums">{dynamicTimeframeStats.reachPct.toFixed(1)}%</span>
-                  <span className="text-slate-400 text-[11px]">
-                    ({dynamicTimeframeStats.reachedCount} of {dynamicTimeframeStats.targetedCount} unique farmers)
-                  </span>
-                </div>
-
-                <div className="h-4 w-px bg-slate-200 hidden sm:block" />
-
-                <div className="flex items-baseline gap-1.5">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Dial Attempts:</span>
-                  <span className="font-bold text-trust-navy text-xs font-mono tabular-nums">{dynamicTimeframeStats.dialAttempts}</span>
-                  {dynamicTimeframeStats.retries > 0 && (
-                    <span className="text-slate-400 text-[11px]">({dynamicTimeframeStats.retries} same-day retries)</span>
-                  )}
-                </div>
-
-                {dynamicTimeframeStats.totalMessages > 0 && (
-                  <>
-                    <div className="h-4 w-px bg-slate-200 hidden sm:block" />
-                    <div className="flex items-baseline gap-1.5">
-                      <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Messages Sent:</span>
-                      <span className="font-bold text-sky-700 text-xs font-mono tabular-nums">{dynamicTimeframeStats.totalMessages}</span>
-                      <span className="text-slate-400 text-[11px]">
-                        ({rupees(dynamicTimeframeStats.messageSpend)})
-                      </span>
+              <div className="ui-modal-pop w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-xl p-5 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-9 h-9 rounded-xl bg-teal-50 border border-teal-200/80 flex items-center justify-center shrink-0">
+                      <Wallet className="w-4 h-4 text-teal-700" />
                     </div>
-                  </>
-                )}
-
-                <div className="h-4 w-px bg-slate-200 hidden sm:block" />
-
-                <div className="flex items-baseline gap-1.5">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Number Rental:</span>
-                  <span className="font-bold text-trust-navy text-xs font-mono tabular-nums">₹59.00/mo</span>
-                  <span className="text-slate-400 text-[11px]">(Fixed DID · separate monthly base)</span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-3 bg-slate-50 border border-slate-200/80 px-3 py-2 rounded-xl text-xs shrink-0 self-start lg:self-auto">
-                <div className="flex items-center gap-1.5">
-                  <label htmlFor="rate" className="font-semibold text-slate-700 whitespace-nowrap">
-                    Voice:
-                  </label>
-                  <span className="text-slate-400 font-medium">₹</span>
-                  <input
-                    id="rate"
-                    type="number"
-                    min="0"
-                    step="0.05"
-                    value={rateInput}
-                    onChange={(e) => setRateInput(e.target.value)}
-                    className="w-14 px-1.5 py-0.5 bg-white border border-slate-200 rounded-md text-xs font-bold text-slate-900 text-center focus:ring-1 focus:ring-trust-navy focus:outline-hidden"
-                  />
-                  <span className="text-slate-500 text-[11px]">/m</span>
+                    <div>
+                      <h3 id="cost-editor-title" className="text-sm font-bold text-slate-900">
+                        {editorMode === 'balance' ? 'Set Sarvam Balance' : 'Edit Unit Rates'}
+                      </h3>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        {editorMode === 'balance'
+                          ? 'Copy Credits Left from Sarvam (Settings > Billing).'
+                          : 'Configure per-unit voice and messaging rates (DID rental is ₹59.00/mo).'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setEditorMode(null)}
+                    aria-label="Close popup"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
 
-                {hasAnyMessages && (
-                  <>
-                    <div className="h-4 w-px bg-slate-200" />
-                    <div className="flex items-center gap-1.5">
-                      <label htmlFor="smsRate" className="font-semibold text-slate-700 whitespace-nowrap">
-                        SMS:
+                {editorMode === 'balance' ? (
+                  <form onSubmit={handleSaveBalance} className="space-y-4 text-xs">
+                    <div>
+                      <label htmlFor="balance" className="block font-semibold text-slate-700 mb-1.5">
+                        Credits Left on Sarvam (₹)
                       </label>
-                      <span className="text-slate-400 font-medium">₹</span>
                       <input
-                        id="smsRate"
+                        id="balance"
                         type="number"
                         min="0"
-                        step="0.01"
-                        value={smsRateInput}
-                        onChange={(e) => setSmsRateInput(e.target.value)}
-                        className="w-14 px-1.5 py-0.5 bg-white border border-slate-200 rounded-md text-xs font-bold text-slate-900 text-center focus:ring-1 focus:ring-trust-navy focus:outline-hidden"
+                        step="1"
+                        value={balanceInput}
+                        onChange={(e) => setBalanceInput(e.target.value)}
+                        placeholder={
+                          effectiveBalance?.remaining != null
+                            ? `Current: ₹${Math.round(effectiveBalance.remaining)}`
+                            : 'e.g. 5000'
+                        }
+                        className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-900 focus:bg-white focus:ring-2 focus:ring-trust-navy/20 focus:border-trust-navy focus:outline-hidden"
                       />
-                      <span className="text-slate-500 text-[11px]">/msg</span>
+                      <p className="text-[11px] text-slate-400 mt-1.5">
+                        New calls recorded after saving are deducted automatically from this checkpoint.
+                      </p>
                     </div>
-                  </>
-                )}
 
-                <button
-                  onClick={handleSaveRate}
-                  className="h-8 px-3 rounded-lg inline-flex items-center justify-center whitespace-nowrap bg-trust-navy text-white text-xs font-semibold hover:bg-slate-800 transition-colors cursor-pointer"
-                >
-                  Save
-                </button>
-                {rateMessage && (
-                  <span className={`text-[11px] font-semibold ${rateMessage.ok ? 'text-emerald-700' : 'text-rose-700'}`}>
-                    {rateMessage.text}
-                  </span>
+                    {balanceMessage && !balanceMessage.ok && (
+                      <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+                        {balanceMessage.text}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setEditorMode(null)}
+                        className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={balanceInput === ''}
+                        className="h-9 px-4 rounded-xl bg-trust-navy hover:bg-slate-800 text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <form onSubmit={handleSaveRate} className="space-y-4 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label htmlFor="rate" className="block font-semibold text-slate-700 mb-1.5">
+                          Voice Rate (₹/min)
+                        </label>
+                        <input
+                          id="rate"
+                          type="number"
+                          min="0"
+                          step="0.05"
+                          value={rateInput}
+                          onChange={(e) => setRateInput(e.target.value)}
+                          className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-900 focus:bg-white focus:ring-2 focus:ring-trust-navy/20 focus:border-trust-navy focus:outline-hidden"
+                        />
+                      </div>
+
+                      {hasAnyMessages && (
+                        <div>
+                          <label htmlFor="smsRate" className="block font-semibold text-slate-700 mb-1.5">
+                            SMS Rate (₹/msg)
+                          </label>
+                          <input
+                            id="smsRate"
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            value={smsRateInput}
+                            onChange={(e) => setSmsRateInput(e.target.value)}
+                            className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-semibold text-slate-900 focus:bg-white focus:ring-2 focus:ring-trust-navy/20 focus:border-trust-navy focus:outline-hidden"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    {rateMessage && !rateMessage.ok && (
+                      <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
+                        {rateMessage.text}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setEditorMode(null)}
+                        className="h-9 px-3.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="submit"
+                        className="h-9 px-4 rounded-xl bg-trust-navy hover:bg-slate-800 text-white text-xs font-semibold transition-colors cursor-pointer"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </form>
                 )}
               </div>
             </div>
-          </div>
+          )}
+
+          <BentoOverview
+            callLogs={callLogs}
+            farmers={farmers}
+            summaryMetrics={summaryMetrics}
+            autoDispatcher={autoDispatcher}
+            onSelectCall={onSelectCall}
+            onFilterDistrict={onFilterDistrict}
+          />
 
           {noCalls ? (
             <div className="p-8 text-center text-xs text-slate-500 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">

@@ -68,11 +68,12 @@ export const KpiMetrics = ({
         <div className="flex items-center gap-3">
           {inProgress > 0 && <span className="font-semibold text-blue-700">{inProgress} in progress</span>}
           {skipped > 0 && <span>{skipped} skipped (not counted)</span>}
-          <span className="text-slate-400 text-[10px] hidden sm:inline">Click any card to filter call logs</span>
+          <span className="text-slate-400 text-[10px]">Click any card to filter call logs</span>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3.5 items-stretch">
+      {/* Tablet & desktop KPI grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-3.5 items-stretch">
         <OverviewCard
           loading={loading}
           title="Farmers Called"

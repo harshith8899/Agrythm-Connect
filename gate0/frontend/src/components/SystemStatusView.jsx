@@ -14,6 +14,7 @@ import {
   Zap,
   Mail,
   X,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { getSystemChecks, getAlerts, getMessages, getIncoming, dismissAlerts, dismissMessages, sendTestEmail } from '../utils';
 
@@ -41,19 +42,19 @@ const STATUS_STYLE = {
     icon: CheckCircle2,
     badgeBg: 'bg-emerald-50 text-emerald-700 border-emerald-200',
     dotBg: 'bg-emerald-500',
-    label: 'Operational',
+    label: 'Connected',
   },
   fail: {
     icon: XCircle,
     badgeBg: 'bg-rose-50 text-rose-700 border-rose-200',
     dotBg: 'bg-rose-500',
-    label: 'Attention Needed',
+    label: 'Attention',
   },
   off: {
     icon: MinusCircle,
     badgeBg: 'bg-slate-100 text-slate-600 border-slate-200',
     dotBg: 'bg-slate-400',
-    label: 'Inactive / Standby',
+    label: 'Off',
   },
 };
 
@@ -99,7 +100,7 @@ const SERVICE_META = {
  * System Status View:
  * Full-width, vertically stacked infrastructure & service health monitoring covering the entire page.
  */
-export const SystemStatusView = ({ isBackendOnline = true }) => {
+export const SystemStatusView = ({ isBackendOnline = true, onOpenSettings }) => {
   const [systemReport, setSystemReport] = useState(null);
   const [systemError, setSystemError] = useState('');
   const [systemLoading, setSystemLoading] = useState(false);
@@ -176,36 +177,34 @@ export const SystemStatusView = ({ isBackendOnline = true }) => {
   const avgLatency = latencies.length > 0 ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length) : null;
 
   return (
-    <div className="space-y-6 w-full">
+    <div className="space-y-2 sm:space-y-6 w-full">
       {/* 1. Header & Overview Hero Card */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-6 shadow-2xs">
+      <div className="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-6 shadow-2xs">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-5 border-b border-slate-100">
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">System Infrastructure</span>
+              <span className="text-[11px] font-bold tracking-wider text-slate-500 uppercase">Services &amp; Integrations</span>
               {overallOk ? (
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-bold bg-emerald-50 text-trust-green px-2.5 py-0.5 rounded-full border border-emerald-200">
                   <span className="w-1.5 h-1.5 rounded-full bg-trust-green animate-pulse" />
-                  All Core Systems Operational
+                  {okCount} of {checks.length || 0} connected
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 text-[11px] font-bold bg-amber-50 text-amber-700 px-2.5 py-0.5 rounded-full border border-amber-200">
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                  Configuration Attention Needed
+                  {checks.length ? `${okCount} of ${checks.length} connected` : 'Checking connections'}
                 </span>
               )}
             </div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 mt-1">
+            <h2 className="text-xl sm:text-2xl font-bold text-slate-900 mt-1">
               {systemError
                 ? 'Backend API Unreachable'
                 : !systemReport
                 ? 'Connecting to Services...'
-                : overallOk
-                ? 'Telephony, Database & Cloud Infrastructure Health'
-                : 'Service Health & Connectivity Telemetry'}
-            </h1>
+                : 'System & Integrations'}
+            </h2>
             <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-              Real-time health telemetry across API daemons, SQLite/PostgreSQL storage, Open-Meteo weather APIs, and Sarvam Voice AI carrier links.
+              Live connection telemetry across API daemons, database, Open-Meteo forecasts, Sarvam Voice AI, telephony DID, email, and scheduler.
               {systemReport && (
                 <span className="ml-1 text-slate-400">
                   (Auto-refreshes every 60s · Last poll: {String(systemReport.checked_at).replace('T', ' ').slice(0, 19)} IST)
@@ -214,47 +213,47 @@ export const SystemStatusView = ({ isBackendOnline = true }) => {
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5 self-start lg:self-auto shrink-0">
+          <div className="flex items-center gap-2 self-start lg:self-auto shrink-0">
             <button
               onClick={() => loadSystem(true)}
               disabled={systemLoading || !isBackendOnline}
-              className="h-9 px-3.5 rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-2 bg-trust-navy text-white text-xs font-semibold hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50 shadow-2xs"
+              className="ui-press h-9 px-3.5 rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-2 bg-trust-navy text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer disabled:opacity-50 shadow-2xs"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${systemLoading ? 'animate-spin' : ''}`} />
-              <span>{systemLoading ? 'Checking...' : 'Run Diagnostics'}</span>
+              <span>{systemLoading ? 'Checking...' : 'Sync all'}</span>
             </button>
           </div>
         </div>
 
         {/* Top 4 KPI Metrics Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-4 pt-1">
-          <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-100 flex flex-col justify-between">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3 mt-4">
+          <div className="ui-card-hover p-3 rounded-xl bg-slate-50/80 border border-slate-100 flex flex-col justify-between">
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Services</span>
             <div className="text-xl font-bold text-slate-900 mt-1">{checks.length || '—'}</div>
             <span className="text-[11px] text-slate-500 mt-0.5">Monitored daemons</span>
           </div>
 
-          <div className="p-3.5 rounded-xl bg-emerald-50/50 border border-emerald-100 flex flex-col justify-between">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">Operational</span>
+          <div className="ui-card-hover p-3 rounded-xl bg-emerald-50/50 border border-emerald-100 flex flex-col justify-between">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">Connected</span>
             <div className="text-xl font-bold text-trust-green mt-1">{okCount}</div>
-            <span className="text-[11px] text-emerald-600 mt-0.5">Healthy & connected</span>
+            <span className="text-[11px] text-emerald-600 mt-0.5">Healthy &amp; active</span>
           </div>
 
           {failCount > 0 ? (
-            <div className="p-3.5 rounded-xl bg-rose-50/50 border border-rose-100 flex flex-col justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700">Attention Needed</span>
+            <div className="ui-card-hover p-3 rounded-xl bg-rose-50/50 border border-rose-100 flex flex-col justify-between">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-rose-700">Attention</span>
               <div className="text-xl font-bold text-rose-600 mt-1">{failCount}</div>
               <span className="text-[11px] text-rose-600 mt-0.5">Issues detected</span>
             </div>
           ) : (
-            <div className="p-3.5 rounded-xl bg-slate-50/80 border border-slate-100 flex flex-col justify-between">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Standby / Inactive</span>
+            <div className="ui-card-hover p-3 rounded-xl bg-slate-50/80 border border-slate-100 flex flex-col justify-between">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Standby / Off</span>
               <div className="text-xl font-bold text-slate-700 mt-1">{offCount}</div>
               <span className="text-[11px] text-slate-500 mt-0.5">Simulated / idle</span>
             </div>
           )}
 
-          <div className="p-3.5 rounded-xl bg-sky-50/50 border border-sky-100 flex flex-col justify-between">
+          <div className="ui-card-hover p-3 rounded-xl bg-sky-50/50 border border-sky-100 flex flex-col justify-between">
             <span className="text-[10px] font-bold uppercase tracking-wider text-sky-800">Avg Roundtrip</span>
             <div className="text-xl font-bold text-sky-900 mt-1">
               {avgLatency !== null ? `${avgLatency} ms` : '< 2 ms'}
@@ -262,6 +261,134 @@ export const SystemStatusView = ({ isBackendOnline = true }) => {
             <span className="text-[11px] text-sky-700 mt-0.5">Internal service ping</span>
           </div>
         </div>
+      </div>
+
+      {/* 2. Monitored Service Components — 4-Column Integrations Grid */}
+      <div className="space-y-3 w-full">
+        <div className="flex items-center justify-between px-1">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+            Monitored Service Components ({checks.length})
+          </h3>
+          <span className="text-[11px] text-slate-400">Full-stack health &amp; integrations</span>
+        </div>
+
+        {systemError ? (
+          <div className="p-6 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs shadow-2xs">
+            <div className="flex items-center gap-2 font-bold text-sm">
+              <XCircle className="w-5 h-5 text-rose-600 shrink-0" />
+              <span>Cannot connect to local backend API</span>
+            </div>
+            <p className="mt-1 text-slate-600">{systemError}</p>
+          </div>
+        ) : checks.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-400 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
+            Initializing diagnostic probes...
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+            {checks.map((c) => {
+              const meta = SERVICE_META[c.id] || {
+                icon: Zap,
+                category: 'System Service',
+                description: 'Background operational module.',
+              };
+              const Icon = meta.icon;
+              const style = STATUS_STYLE[c.status] || STATUS_STYLE.off;
+              const isEmailCard = c.id === 'email';
+
+              return (
+                <div
+                  key={c.id}
+                  className={`group ui-card-hover bg-white rounded-2xl border p-4 shadow-2xs flex flex-col justify-between gap-3.5 ${
+                    c.status === 'fail' ? 'border-rose-200/90' : 'border-slate-200/80'
+                  }`}
+                >
+                  {/* Top Row: Icon + Status Pill */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border transition-transform duration-200 group-hover:scale-105 ${
+                        c.status === 'ok'
+                          ? 'bg-emerald-50 border-emerald-200 text-trust-green'
+                          : c.status === 'fail'
+                          ? 'bg-rose-50 border-rose-200 text-rose-600'
+                          : 'bg-slate-100 border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      <Icon className="w-5 h-5" />
+                    </div>
+
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-bold shrink-0 ${style.badgeBg}`}
+                    >
+                      <span className={`w-1.5 h-1.5 rounded-full ${style.dotBg} ${c.status === 'ok' ? 'animate-pulse' : ''}`} />
+                      <span>{style.label}</span>
+                    </span>
+                  </div>
+
+                  {/* Middle: Service Name, Role & Detail */}
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div>
+                      <h4 className="font-bold text-slate-900 text-sm truncate">{c.name}</h4>
+                      <p className="text-[11px] text-slate-500 line-clamp-2 leading-relaxed mt-0.5">
+                        {meta.description}
+                      </p>
+                    </div>
+
+                    <div className="pt-1 space-y-1">
+                      <div className="flex items-center gap-1.5 text-[11px] text-slate-400 font-mono">
+                        <Activity className="w-3 h-3 shrink-0" />
+                        <span>{c.ms != null ? `${c.ms} ms ping` : 'Zero overhead'}</span>
+                      </div>
+                      <p
+                        className={`text-[11px] font-medium line-clamp-2 leading-snug ${
+                          c.status === 'fail' ? 'text-rose-700' : 'text-slate-700'
+                        }`}
+                        title={c.detail}
+                      >
+                        {c.detail}
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Bottom Action Buttons */}
+                  <div className="pt-2.5 border-t border-slate-100 grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenSettings?.()}
+                      disabled={!onOpenSettings}
+                      className="ui-press h-8 px-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/80 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Settings</span>
+                    </button>
+
+                    {isEmailCard ? (
+                      <button
+                        type="button"
+                        onClick={handleTestEmail}
+                        disabled={testing || !isBackendOnline}
+                        className="ui-press h-8 px-2.5 rounded-xl bg-trust-navy hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>{testing ? 'Sending…' : 'Test email'}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => loadSystem(true)}
+                        disabled={systemLoading || !isBackendOnline}
+                        className="ui-press h-8 px-2.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${systemLoading ? 'animate-spin' : ''}`} />
+                        <span>Re-check</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Needs attention and the emails sent after calls */}
@@ -360,152 +487,98 @@ export const SystemStatusView = ({ isBackendOnline = true }) => {
               callback that was missed. A test call sends one only when a test address is set on the server.
             </p>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
-                <thead>
-                  <tr className="text-left text-[10px] uppercase tracking-wider text-slate-400">
-                    <th className="px-3 py-2">When</th>
-                    <th className="px-3 py-2">Farmer</th>
-                    <th className="px-3 py-2">Email</th>
-                    <th className="px-3 py-2">Status</th>
-                    <th className="px-3 py-2">Why</th>
-                    <th className="px-3 py-2 w-8"><span className="sr-only">Remove</span></th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {messages.slice(0, 15).map((m, i) => {
-                    const d = describeMessage(m.kind);
-                    return (
-                      <tr key={`${m.at}-${m.kind}-${i}`}>
-                        <td className="px-3 py-2 text-slate-500 whitespace-nowrap">{String(m.at).replace('T', ' ').slice(0, 16)}</td>
-                        <td className="px-3 py-2 font-medium text-slate-800">{m.farmer_name || m.farmer_id}</td>
-                        <td className="px-3 py-2 text-slate-700">
-                          {d.label}
-                          {d.isTest && <span className="ml-1.5 text-[10px] font-semibold text-slate-400 uppercase">Test</span>}
-                        </td>
-                        <td className="px-3 py-2">
+            <>
+              {/* Mobile Cards */}
+              <div className="md:hidden divide-y divide-slate-100">
+                {messages.slice(0, 15).map((m, i) => {
+                  const d = describeMessage(m.kind);
+                  return (
+                    <div key={`m-${m.at}-${m.kind}-${i}`} className="p-3 space-y-1.5 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-800 truncate">{m.farmer_name || m.farmer_id}</div>
+                          <div className="text-[11px] text-slate-500">
+                            {d.label}
+                            {d.isTest && <span className="ml-1.5 text-[10px] font-semibold text-slate-400 uppercase">Test</span>}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
                           <span className={`inline-block px-2 py-0.5 rounded-full border text-[10px] font-semibold uppercase ${MESSAGE_STATUS_STYLE[m.status] || MESSAGE_STATUS_STYLE.sending}`}>
                             {m.status}
                           </span>
-                        </td>
-                        <td className="px-3 py-2 text-slate-500">{m.note || ''}</td>
-                        <td className="px-3 py-2 text-right">
                           {m.key && (
                             <button
                               onClick={() => handleDismissMessage(m.key)}
                               title="Remove this row"
                               aria-label="Remove this row"
-                              className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-slate-50 transition-colors cursor-pointer"
+                              className="p-1 rounded-md text-slate-400 hover:text-rose-600 cursor-pointer"
                             >
                               <X className="w-3.5 h-3.5" />
                             </button>
                           )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                        <span className="font-mono">{String(m.at).replace('T', ' ').slice(0, 16)}</span>
+                        {m.note && <span className="truncate">{m.note}</span>}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="text-left text-[10px] uppercase tracking-wider text-slate-400">
+                      <th className="px-3 py-2">When</th>
+                      <th className="px-3 py-2">Farmer</th>
+                      <th className="px-3 py-2">Email</th>
+                      <th className="px-3 py-2">Status</th>
+                      <th className="px-3 py-2">Why</th>
+                      <th className="px-3 py-2 w-8"><span className="sr-only">Remove</span></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {messages.slice(0, 15).map((m, i) => {
+                      const d = describeMessage(m.kind);
+                      return (
+                        <tr key={`${m.at}-${m.kind}-${i}`}>
+                          <td className="px-3 py-2 text-slate-500 whitespace-nowrap">{String(m.at).replace('T', ' ').slice(0, 16)}</td>
+                          <td className="px-3 py-2 font-medium text-slate-800">{m.farmer_name || m.farmer_id}</td>
+                          <td className="px-3 py-2 text-slate-700">
+                            {d.label}
+                            {d.isTest && <span className="ml-1.5 text-[10px] font-semibold text-slate-400 uppercase">Test</span>}
+                          </td>
+                          <td className="px-3 py-2">
+                            <span className={`inline-block px-2 py-0.5 rounded-full border text-[10px] font-semibold uppercase ${MESSAGE_STATUS_STYLE[m.status] || MESSAGE_STATUS_STYLE.sending}`}>
+                              {m.status}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-slate-500">{m.note || ''}</td>
+                          <td className="px-3 py-2 text-right">
+                            {m.key && (
+                              <button
+                                onClick={() => handleDismissMessage(m.key)}
+                                title="Remove this row"
+                                aria-label="Remove this row"
+                                className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-slate-50 transition-colors cursor-pointer"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </div>
 
-      </div>
-
-      {/* 2. Full-Width Vertically Stacked Service Blocks (Placed Each Below the Other) */}
-      <div className="space-y-3.5 w-full">
-        <div className="flex items-center justify-between px-1">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">
-            Monitored Service Components ({checks.length})
-          </h2>
-          <span className="text-[11px] text-slate-400">Full-stack health matrix</span>
-        </div>
-
-        {systemError ? (
-          <div className="p-6 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs shadow-2xs">
-            <div className="flex items-center gap-2 font-bold text-sm">
-              <XCircle className="w-5 h-5 text-rose-600 shrink-0" />
-              <span>Cannot connect to local backend API</span>
-            </div>
-            <p className="mt-1 text-slate-600">{systemError}</p>
-          </div>
-        ) : checks.length === 0 ? (
-          <div className="p-8 text-center text-xs text-slate-400 bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
-            Initializing diagnostic probes...
-          </div>
-        ) : (
-          checks.map((c) => {
-            const meta = SERVICE_META[c.id] || {
-              icon: Zap,
-              category: 'System Service',
-              description: 'Background operational module.',
-            };
-            const Icon = meta.icon;
-            const style = STATUS_STYLE[c.status] || STATUS_STYLE.off;
-            const StatusIcon = style.icon;
-
-            return (
-              <div
-                key={c.id}
-                className="w-full bg-white rounded-2xl border border-slate-200/80 p-5 shadow-2xs hover:border-slate-300 hover:shadow-xs transition-all flex flex-col md:flex-row md:items-center justify-between gap-4"
-              >
-                {/* Left Side: Service Icon & Technical Description */}
-                <div className="flex items-start gap-4 min-w-0 flex-1">
-                  <div
-                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 border ${
-                      c.status === 'ok'
-                        ? 'bg-emerald-50 border-emerald-200 text-trust-green'
-                        : c.status === 'fail'
-                        ? 'bg-rose-50 border-rose-200 text-rose-600'
-                        : 'bg-slate-100 border-slate-200 text-slate-600'
-                    }`}
-                  >
-                    <Icon className="w-5 h-5" />
-                  </div>
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="font-bold text-slate-900 text-sm">{c.name}</h3>
-                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 uppercase tracking-wide">
-                        {meta.category}
-                      </span>
-                    </div>
-
-                    <p className="text-xs text-slate-700 font-medium mt-1 break-words leading-relaxed">
-                      {c.detail}
-                    </p>
-
-                    <p className="text-[11px] text-slate-400 mt-1 break-words">
-                      {meta.description}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Right Side: Status Badge & Latency Telemetry */}
-                <div className="flex sm:flex-row md:flex-col items-center md:items-end justify-between md:justify-center gap-2 shrink-0 pt-2 md:pt-0 border-t md:border-t-0 border-slate-100">
-                  <div
-                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-bold ${style.badgeBg}`}
-                  >
-                    <span className={`w-2 h-2 rounded-full ${style.dotBg} ${c.status === 'ok' ? 'animate-pulse' : ''}`} />
-                    <StatusIcon className="w-3.5 h-3.5" />
-                    <span>{style.label}</span>
-                  </div>
-
-                  <div className="flex items-center gap-2 text-[11px] text-slate-400 font-mono">
-                    {c.ms != null ? (
-                      <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md font-semibold">
-                        <Activity className="w-3 h-3 text-slate-500" />
-                        {c.ms} ms latency
-                      </span>
-                    ) : (
-                      <span className="text-slate-400 text-[10px]">Zero overhead</span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            );
-          })
-        )}
       </div>
     </div>
   );

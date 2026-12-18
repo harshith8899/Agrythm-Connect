@@ -1,0 +1,25 @@
+{
+  "name": "Agrythm Connect",
+  "short_name": "Agrythm",
+  "description": "Weather Voice Agent & Trust AI Operations Dashboard",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F8FAFC",
+  "theme_color": "#0F2444",
+  "icons": [
+    {
+      "src": "/agrythm-logo.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/agrythm-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

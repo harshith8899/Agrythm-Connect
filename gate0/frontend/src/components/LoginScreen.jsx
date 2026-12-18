@@ -27,7 +27,7 @@ export const LoginScreen = ({ onSignIn, initialError = '', wake }) => {
   const shownError = error || initialError;
 
   return (
-    <div className="min-h-screen bg-trust-canvas flex flex-col justify-center items-center p-4 sm:p-6 lg:p-8 antialiased selection:bg-trust-green selection:text-white">
+    <div className="min-h-screen bg-[#F5F7FA] flex flex-col justify-center items-center p-4 sm:p-6 lg:p-8 antialiased selection:bg-trust-green selection:text-white">
       {/* Background radial accent */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none">
         <div className="absolute -top-40 -left-40 w-96 h-96 bg-emerald-100/40 rounded-full blur-3xl" />
@@ -36,28 +36,28 @@ export const LoginScreen = ({ onSignIn, initialError = '', wake }) => {
 
       <div className="relative w-full max-w-md">
         {/* Card Header with Branding */}
-        <div className="text-center mb-6">
-          <div className="inline-flex items-center justify-center p-2.5 bg-white rounded-2xl border border-slate-200/80 shadow-xs mb-3.5">
+        <div className="text-center mb-4 sm:mb-6">
+          <div className="inline-flex items-center justify-center p-2 bg-white rounded-2xl border border-slate-200/80 shadow-xs mb-2.5 sm:mb-3.5">
             <img
               src="/agrythm-logo.png"
               alt="Agrythm Logo"
-              className="w-12 h-12 object-contain rounded-xl"
+              className="w-10 h-10 sm:w-12 sm:h-12 object-contain rounded-xl"
             />
           </div>
-          <h1 className="text-2xl font-black text-trust-navy tracking-tight">
+          <h1 className="text-xl sm:text-2xl font-black text-trust-navy tracking-tight">
             Agrythm Connect
           </h1>
-          <p className="text-xs font-semibold text-slate-500 mt-1 flex items-center justify-center gap-1.5">
+          <p className="hidden sm:flex text-xs font-semibold text-slate-500 mt-1 items-center justify-center gap-1.5">
             <ShieldCheck className="w-4 h-4 text-trust-green" />
             <span>Secure Admin Authentication</span>
           </p>
         </div>
 
         {/* Login Box */}
-        <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-6 sm:p-8">
-          <div className="mb-5">
-            <h2 className="text-base font-bold text-slate-900">Sign in to console</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
+        <div className="bg-slate-50/85 sm:bg-white rounded-2xl border border-slate-200/75 shadow-sm p-5 sm:p-8">
+          <div className="mb-4 sm:mb-5">
+            <h2 className="text-sm sm:text-base font-bold text-trust-navy">Sign in</h2>
+            <p className="hidden sm:block text-xs text-slate-500 mt-0.5">
               Enter authorized administrator credentials to manage campaigns and farmer records.
             </p>
           </div>
@@ -108,28 +108,27 @@ export const LoginScreen = ({ onSignIn, initialError = '', wake }) => {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-3 sm:space-y-4">
             <div>
               <label
                 htmlFor="username"
-                className="block text-xs font-bold text-slate-700 mb-1.5"
+                className="block text-xs font-semibold text-trust-navy mb-1"
               >
-                Admin Username
+                Username
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-teal-600/50">
                   <User className="w-4 h-4" />
                 </div>
                 <input
                   id="username"
                   type="text"
                   autoComplete="username"
-                  autoFocus
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Enter admin username"
-                  className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 border border-slate-200/90 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-hidden focus:bg-white focus:border-trust-navy focus:ring-2 focus:ring-trust-navy/10 transition-all"
+                  placeholder="Enter username"
+                  className="w-full h-10 pl-9 pr-3 bg-white border border-slate-200/90 rounded-xl text-xs text-trust-navy placeholder-slate-400 focus:outline-hidden focus:border-teal-500 focus:ring-2 focus:ring-teal-500/15 transition-all"
                 />
               </div>
             </div>
@@ -137,12 +136,12 @@ export const LoginScreen = ({ onSignIn, initialError = '', wake }) => {
             <div>
               <label
                 htmlFor="password"
-                className="block text-xs font-bold text-slate-700 mb-1.5"
+                className="block text-xs font-semibold text-trust-navy mb-1"
               >
                 Password
               </label>
               <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-teal-600/50">
                   <Lock className="w-4 h-4" />
                 </div>
                 <input
@@ -153,12 +152,12 @@ export const LoginScreen = ({ onSignIn, initialError = '', wake }) => {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter password"
-                  className="w-full pl-10 pr-10 py-2.5 bg-slate-50 border border-slate-200/90 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-hidden focus:bg-white focus:border-trust-navy focus:ring-2 focus:ring-trust-navy/10 transition-all"
+                  className="w-full h-10 pl-9 pr-9 bg-white border border-slate-200/90 rounded-xl text-xs text-trust-navy placeholder-slate-400 focus:outline-hidden focus:border-teal-500 focus:ring-2 focus:ring-teal-500/15 transition-all"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
+                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-teal-600/50 hover:text-trust-navy cursor-pointer"
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -168,15 +167,15 @@ export const LoginScreen = ({ onSignIn, initialError = '', wake }) => {
 
             <button
               type="submit"
-              className="w-full mt-2 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-trust-navy hover:bg-slate-800 text-white text-xs font-bold tracking-wide transition-all duration-150 shadow-xs hover:shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className="w-full h-10 mt-1 inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-trust-navy hover:bg-slate-800 text-white text-xs font-bold tracking-wide transition-all duration-150 shadow-xs hover:shadow-sm disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
-              <span>Sign In to Dashboard</span>
+              <span>Sign In</span>
             </button>
           </form>
         </div>
 
         {/* Security badge footer */}
-        <p className="text-center text-[11px] text-slate-400 mt-6 flex items-center justify-center gap-1">
+        <p className="hidden sm:flex text-center text-[11px] text-slate-400 mt-6 items-center justify-center gap-1">
           <ShieldCheck className="w-3.5 h-3.5 text-trust-green" />
           <span>Trust AI Zero-Trust Console &bull; Session Secured</span>
         </p>
