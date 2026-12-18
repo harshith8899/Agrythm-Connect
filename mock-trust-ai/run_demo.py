@@ -105,7 +105,7 @@ def main(argv: list[str] | None = None) -> None:
     # weather calls follow the same mode as the visit calls: real for real farmers (unless --simulate); a demo (test)
     # farmer's calls are always simulated, whatever the mode
     service = DashboardService(str(HERE / "data" / "connect-demo.db"), env=env)
-    service.app_settings.allow_test_modes = True        # Testing and Immediate modes: here only, never on the live server
+    service.app_settings.modes_skip_hours = True        # Testing and Immediate also ring at night: here only, never live
     supabase = (env.get("GATE0_DATABASE_URL") or "").strip()
     on_supabase = db.is_postgres(supabase) and not args.local_farm_data
     farm_target = supabase if on_supabase else service.db_path      # where the farmer tables are

@@ -448,7 +448,7 @@ function renderNav() {
   nav.querySelectorAll('button').forEach((b, idx) => { b.onclick = items[idx][3]; });
 }
 
-// ---- what Connect is set to: the wait before a visit call, and the local demo's Real / Simulated switch ----
+// ---- what Connect is set to: the wait before a visit call, and the Real / Simulated switch ----
 let visitWaitMin = null;
 function waitText() {
   if (visitWaitMin === null || visitWaitMin === undefined) return 'Connect calls the farmer after the wait set in its Settings.';
@@ -474,7 +474,7 @@ function drawMode(m) {
     + (m.real && m.test_phone ? `. All calls go to the test number ${m.test_phone}` : '');
 }
 async function loadMode() {
-  try { drawMode(await api('/api/demo-mode')); } catch (e) { $('#modeSwitch').hidden = true; }   // the live server has no switch
+  try { drawMode(await api('/api/demo-mode')); } catch (e) { $('#modeSwitch').hidden = true; }
 }
 $('#modeSwitch').onclick = async (e) => {
   const b = e.target.closest('button');
@@ -486,10 +486,11 @@ $('#modeSwitch').onclick = async (e) => {
   if (real) {
     const off = Object.entries(m.ready || {}).filter(([, ok]) => !ok).map(([k]) => k);
     const say = 'Switch to real calls? Farmers you added get real phone calls. Demo farmers stay simulated.'
-      + (off.includes('calls') ? '\n\nCalls are not set up in gate0/.env (GATE0_TELEPHONY=sarvam_agent and the Sarvam keys), so they stay simulated.' : '')
+      + (off.includes('calls') ? '\n\nCalls are not set up on this server (GATE0_TELEPHONY=sarvam_agent and the Sarvam keys), so they stay simulated.' : '')
       + (m.test_phone ? `\n\nAll calls go to the test number ${m.test_phone} (GATE0_VISIT_TEST_PHONE).` : '');
     if (!confirm(say)) return;
-  }
+  } else if (m.live_server && !confirm('Switch the LIVE system to simulated calls? No farmer gets a phone call from us until someone switches back to Real, also after a restart. '
+      + 'Calls due meanwhile are marked as made and do not ring later. Emails and WhatsApp still go out.')) return;
   try { drawMode(await api('/api/demo-mode', { real })); toast(real ? 'Real calls: the phone rings.' : 'Simulated calls: no phone rings. Emails and WhatsApp still go out.'); }
   catch (err) { toast(err.message); }
 };

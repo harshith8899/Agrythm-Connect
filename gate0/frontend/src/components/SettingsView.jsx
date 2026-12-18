@@ -254,8 +254,8 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
       </Card>
 
       <Card icon={PhoneCall} title="Calls" text="When the system calls farmers by itself. A call placed with the Call button can go at any time.">
-        {/* Testing and Immediate run 24/7: shown only in the local demo; the live server always uses these Settings */}
-        {'call_mode' in draft && page.test_modes && (
+        {/* every mode on every server (user, 18 Dec 2026); only the local demo also rings outside the calling hours */}
+        {'call_mode' in draft && (
           <div className="py-4">
             <div className="mb-3">
               <div className="text-sm font-semibold text-slate-800">Call flow mode</div>
@@ -266,13 +266,13 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
                 {
                   id: 'testing',
                   title: '1. Testing (3-min flow)',
-                  desc: '3 min delay on Visit Ack, Advisory, FPO Delivery, After-Spray & retries. FPO Products Ready is immediate. Runs 24/7.',
+                  desc: `3 min delay on observation, advisory, FPO delivery and after-spray calls and retries. FPO Products Ready is immediate. ${page.modes_skip_hours ? 'Runs 24/7.' : 'Only inside the calling hours.'}`,
                   patch: { call_mode: 'testing', visit_delay_min: 3, advisory_delay_min: 3, fpo_followup_min: 3, fpo_retry_min: 3, spray_delay_min: 3, fast_retries_3m: true },
                 },
                 {
                   id: 'immediate',
                   title: '2. Immediate (Immediate flow)',
-                  desc: 'Fires immediately (0 min) on every trigger without waiting for delays. Runs 24/7.',
+                  desc: `Calls at once (0 min) on every trigger, without waiting. ${page.modes_skip_hours ? 'Runs 24/7.' : 'Only inside the calling hours.'}`,
                   patch: { call_mode: 'immediate', visit_delay_min: 0, advisory_delay_min: 0, fpo_followup_min: 0, fpo_retry_min: 0, spray_delay_min: 0, fast_retries_3m: false },
                 },
                 {
@@ -330,7 +330,7 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
         {draft.visit_hours && (
           <Row
             label="Observation and advisory calls"
-            hint={draft.call_mode === 'production' ? 'Calls planned outside these hours move to the next start.' : 'Bypassed in Testing and Immediate modes so calls run 24/7; used in Production.'}
+            hint={draft.call_mode === 'production' || !page.modes_skip_hours ? 'Calls planned outside these hours move to the next start.' : 'Bypassed in Testing and Immediate modes so calls run 24/7; used in Production.'}
           >
             <Hours label="Observation and advisory calls" value={draft.visit_hours} limits={page.limits.visit_hours} disabled={locked} onChange={(v) => set('visit_hours', v)} />
           </Row>
@@ -402,11 +402,9 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
                 onChange={(e) => set('spray_delay_min', e.target.value === '' ? '' : Number(e.target.value))}
               />
             </Row>
-            {page.test_modes && (
-              <Row label="3-minute retry gaps (testing)" hint="When on, no-answer/busy retries wait 3 minutes instead of the 10–240 minute production gaps.">
-                <Switch label="3-minute retry gaps (testing)" on={Boolean(draft.fast_retries_3m)} disabled={locked} onChange={(v) => set('fast_retries_3m', v)} />
-              </Row>
-            )}
+            <Row label="3-minute retry gaps (testing)" hint="When on, no-answer/busy retries wait 3 minutes instead of the 10–240 minute production gaps.">
+              <Switch label="3-minute retry gaps (testing)" on={Boolean(draft.fast_retries_3m)} disabled={locked} onChange={(v) => set('fast_retries_3m', v)} />
+            </Row>
             <div className="py-4">
               <div className="mb-3">
                 <div className="text-sm font-semibold text-slate-800">Call triggers &amp; timing rules</div>
@@ -464,7 +462,7 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
                             : `${draft.attempts} tries (${(draft.retry_gaps || []).slice(0, draft.attempts - 1).join('m, ')}m)`}
                       </td>
                       <td className="py-2 px-3">
-                        {draft.call_mode === 'production'
+                        {draft.call_mode === 'production' || !page.modes_skip_hours
                           ? `Window ${draft.visit_hours?.[0] || '08:00'}–${draft.visit_hours?.[1] || '20:00'}`
                           : 'Runs 24/7 (window bypassed)'}; manual Call button bypasses delays.
                       </td>

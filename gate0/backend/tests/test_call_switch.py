@@ -1,0 +1,107 @@
+"""The Real / Simulated switch on the live server (user, 18 Dec 2026)."""
+import json
+import threading
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from types import SimpleNamespace
+
+import pytest
+
+from test_dashboard_service import D, ONE, A, Scripted, timed
+from test_visit_calls import Clock, Dial, event, make as make_visits
+from weathercall.call_switch import CallSwitch
+from weathercall.server import create_session_token, make_handler
+
+
+class LiveDial(Dial):
+    live, inbound_ready = True, True
+
+    def recording(self, attempt_id):
+        return b"audio"
+
+
+def made(tmp_path):
+    dial = LiveDial()
+    v = make_visits(tmp_path, dial, now=Clock())
+    return v, dial, CallSwitch(v._service, v)
+
+
+def test_it_starts_real_and_changes_nothing(tmp_path):
+    v, dial, sw = made(tmp_path)
+    assert sw.status()["real"] is True and v.dialler.live is True
+    v.handle_event(*event())
+    assert len(dial.placed) == 1
+
+
+def test_simulated_rings_nobody_and_the_call_is_still_logged(tmp_path):
+    v, dial, sw = made(tmp_path)
+    assert sw.set(False, "demo")["parts"]["calls"] == "simulated" and v.dialler.live is False
+    v.handle_event(*event())
+    assert dial.placed == [] and v.calls()[0]["status"] == "completed" and "simulated" in json.dumps(v.calls()[0]).lower()
+
+
+def test_a_weather_call_is_simulated_too(tmp_path):
+    d = Scripted((A.ANSWERED,))
+    s, _ = timed(tmp_path, d)
+    s.import_csv(ONE)
+    sw = CallSwitch(s, SimpleNamespace(dialler=LiveDial(), test_phone=""))
+    sw.set(False)
+    s.fire(D)
+    assert d.calls == [] and len(s.calls()) == 1
+
+
+def test_the_choice_survives_a_restart(tmp_path):
+    v, dial, sw = made(tmp_path)
+    sw.set(False, "demo")
+    v.dialler = v._service.dialler = dial                     # what a new start of the server sets up
+    again = CallSwitch(v._service, v)
+    assert again.status()["real"] is False and v.dialler.live is False
+    again.set(True, "demo")
+    assert v._service._get_setting("calls_simulated") == "0"
+
+
+def test_the_incoming_line_and_a_call_already_on_the_phone_are_not_touched(tmp_path):
+    v, dial, sw = made(tmp_path)
+    sw.set(False)
+    assert v.dialler.inbound_ready is True                    # farmers who ring us are still known
+    assert v.dialler.recording("REAL-1") == b"audio" and v.dialler.recording("mock-1") is None
+    assert v.dialler.outputs("REAL-1") == dial.outputs("REAL-1")
+
+
+def test_who_switched_is_in_the_settings_history(tmp_path):
+    v, _, sw = made(tmp_path)
+    sw.set(False, "Harshith")
+    sw.set(False, "Harshith")                                 # already so: not written twice
+    [h] = v._service.app_settings.history()
+    assert (h["who"], h["old"], h["new"]) == ("Harshith", "Real", "Simulated") and "Simulated" in h["what"]
+
+
+@pytest.fixture
+def api(tmp_path):
+    v, dial, sw = made(tmp_path)
+    mock = SimpleNamespace(demo_mode=sw, token="", pre=None)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(v._service, {"*"}, token="T", require_auth=True, visits=v, mock=mock))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    def post(body, role="ops_manager"):
+        head = {"X-API-Token": "T", "Content-Type": "application/json"}
+        if role:
+            head["Authorization"] = f"Bearer {create_session_token('demo', role=role)}"
+        req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}/api/mock-trust-ai/api/demo-mode",
+                                     data=json.dumps(body).encode(), headers=head)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.load(r)
+        except urllib.error.HTTPError as e:
+            return e.code, json.load(e)
+    yield post, sw
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_only_a_signed_in_administrator_can_switch(api):
+    post, sw = api
+    assert post({"real": False}, role=None)[0] == 401 and post({"real": False}, role="agronomist")[0] == 403
+    assert post({})[0] == 400 and sw.status()["real"] is True
+    assert post({"real": False})[1]["real"] is False
