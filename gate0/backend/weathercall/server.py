@@ -42,6 +42,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from .call_log_delete import DeletedCalls
 from .cli import ENV_FILE, load_env_file
 from .db import is_postgres
 from .preonboarding import File, PreOnboarding
@@ -207,6 +208,7 @@ def visit_call_rows(calls: list[dict], summaries: list[dict], max_attempts: int 
             disposition = c.get("next_action") or disposition
         next_at = c.get("next_try_at") or ""
         day = (c.get("received_at") or "")[:10]
+        w = c.get("weather") or {}
         out.append({
             "call_id": c["event_id"], "call_type": _call_label(group),
             "event_ids": [x["event_id"] for x in group],               # every record this one call covers
@@ -219,7 +221,9 @@ def visit_call_rows(calls: list[dict], summaries: list[dict], max_attempts: int 
             "duration_seconds": c.get("duration_s") or 0, "attempts_used": c.get("attempts") or (0 if st in ("received", "waiting") else 1),
             "max_attempts": max_attempts, "retry_count": max(0, (c.get("attempts") or 1) - 1),
             "next_attempt_at": datetime.fromisoformat(next_at).strftime("%d %b, %I:%M %p") if next_at else None, "call_packet": c.get("packet"),
-            "weather_temp": None, "callback_requested_text": c.get("callback_time") or "", "transcript": c.get("transcript") or [],
+            "weather_given": bool(w), "weather_temp": f"{w['temp_min']}-{w['temp_max']}" if w else None,   # only when it was told
+            "weather_windspeed": w.get("wind"), "weather_rainfall": w.get("rain"), "weather_humidity": w.get("humidity"),
+            "weather_source": w.get("source", ""), "callback_requested_text": c.get("callback_time") or "", "transcript": c.get("transcript") or [],
             "attempts_log": [], "is_test": False,
             "direction": "incoming" if c.get("event_type") == "inbound_call" else "outgoing", "agronomist": c.get("agronomist") or "",
             "farmer_issue": c.get("farmer_issue") or "", "written_back": c.get("written_back") or "",
@@ -335,6 +339,19 @@ def make_handler(
                 "detail": (f"Advisory version {a.version} ({a.status})" if a else ""),
                 "done_at": visits.last_completed(fid, "prescription", rx_ref) if rx_ref else ""},
         }
+
+    deleted_calls = DeletedCalls(service)
+
+    def all_call_rows() -> list[dict]:
+        return service.calls() + visit_call_rows(visits.calls(500), farm_reader.summaries(), visits.max_attempts,
+                                                 today_date=service._now().date().isoformat())
+
+    def visit_row(cid: str) -> dict | None:
+        return next((c for c in visit_call_rows(visits.calls(500), farm_reader.summaries(), visits.max_attempts)
+                     if cid in c["event_ids"]), None)
+
+    def is_deleted(call: dict | None) -> bool:
+        return call is not None and not deleted_calls.split([call])[0]
 
     def trust_ai_call(fid: str, call_type: str, again: bool) -> dict:
         p = farm_reader.get_profile(fid)
@@ -556,20 +573,23 @@ def make_handler(
                         return self._send(404, {"error": "Visit call not found"})
                     return self._send(200, visits.advisory_decisions(eid))
                 if path == "/api/calls":
-                    today_iso = service._now().date().isoformat()
-                    calls = service.calls() + visit_call_rows(visits.calls(500), farm_reader.summaries(), visits.max_attempts, today_date=today_iso)
+                    calls, gone = deleted_calls.split(all_call_rows())
+                    if "with_deleted" in q:                  # the cost page: the money was spent, whatever is deleted
+                        calls = calls + gone
                     calls.sort(key=lambda c: ((c.get("call_date") or (c.get("created_at") or "")[:10]), c.get("created_at") or ""), reverse=True)
                     limit = int(q["limit"][0]) if "limit" in q else None
                     return self._send(200, calls[:limit] if limit else calls)
+                if path == "/api/calls/deleted":             # Trust AI's farmer page leaves these out too
+                    return self._send(200, {"call_ids": deleted_calls.deleted_ids()})
                 if path == "/api/cases":
                     states = [s for item in q.get("state", []) for s in item.split(",") if s.strip()]
                     owner = q["owner"][0] if "owner" in q else None
                     unassigned = str(q.get("unassigned", [""])[0]).lower() in ("1", "true", "yes")
                     queue = q["queue"][0] if "queue" in q else None
                     fid = q["farmer_id"][0] if "farmer_id" in q else None
-                    return self._send(200, service.state_store.list_cases(
+                    return self._send(200, deleted_calls.cases(service.state_store.list_cases(
                         states=states or None, owner=owner, unassigned_only=unassigned, farmer_id=fid, queue=queue,
-                    ))
+                    ), all_call_rows))
                 if path == "/api/cases/owners":
                     return self._send(200, service.state_store.eligible_owners())
                 if path.startswith("/api/cases/") and path.endswith("/history"):
@@ -589,10 +609,9 @@ def make_handler(
                     call = service.call(cid)
                     dialler = service.dialler
                     if call is None:
-                        call = next((c for c in visit_call_rows(visits.calls(500), farm_reader.summaries(), visits.max_attempts)
-                                     if cid in c["event_ids"]), None)
+                        call = visit_row(cid)
                         dialler = visits.dialler
-                    if call is None:
+                    if call is None or is_deleted(call):
                         return self._send(404, {"error": "Call not found", "available": False})
                     attempt_id = str(call.get("attempt_id") or "").strip()
                     if not attempt_id:
@@ -611,9 +630,8 @@ def make_handler(
                     return self._send(200, {"available": False, "reason": reason})
                 if path.startswith("/api/calls/"):
                     cid = urllib.parse.unquote(path[len("/api/calls/"):])
-                    call = service.call(cid) or next((c for c in visit_call_rows(visits.calls(500), farm_reader.summaries(), visits.max_attempts)
-                                                      if cid in c["event_ids"]), None)
-                    return self._send(200, call) if call else self._send(404, {"error": "Call not found"})
+                    call = service.call(cid) or visit_row(cid)
+                    return self._send(200, call) if call and not is_deleted(call) else self._send(404, {"error": "Call not found"})
                 if path.startswith("/api/farmers/") and path.endswith("/call-options"):
                     return self._send(200, trust_ai_options(urllib.parse.unquote(path[len("/api/farmers/"):-len("/call-options")])))
                 if path == "/api/farmers":
@@ -772,6 +790,25 @@ def make_handler(
                     if not isinstance(fields, dict):
                         raise ValueError("expected a JSON object")
                     return self._send(202, trust_ai_call(fid, str(fields.get("call_type") or ""), fields.get("again") is True))
+                if path == "/api/calls/delete":              # call logs (user, 18 Dec 2026): administrators only, for good
+                    user = self._settings_user()
+                    if not user:
+                        return None
+                    if not user[1]:
+                        return self._send(403, {"error": "Only an administrator can delete call logs"})
+                    fields = json.loads(body or "{}")
+                    ids = fields.get("call_ids") if isinstance(fields, dict) else None
+                    if not isinstance(ids, list) or not ids or len(ids) > 500:
+                        raise ValueError("call_ids must be a list of 1 to 500 calls")
+                    return self._send(200, deleted_calls.delete(ids, deleted_calls.split(all_call_rows())[0], user[0]))
+                if path.startswith("/api/farmers/") and path.endswith("/cancel-waiting"):    # the farmer is deleted in Trust AI
+                    user = self._settings_user()
+                    if not user:
+                        return None
+                    if not user[1]:
+                        return self._send(403, {"error": "Only an administrator can cancel these calls"})
+                    fid = urllib.parse.unquote(path[len("/api/farmers/"):-len("/cancel-waiting")])
+                    return self._send(200, {"cancelled": visits.cancel_for_farmer(fid, user[0], "the farmer was deleted in Trust AI")})
                 if path == "/api/queue/cancel-all" or (path.startswith("/api/calls/") and path.endswith("/cancel")):
                     by, _ = actor_from_request(self.headers)     # cancel waiting calls (user, 7 Dec 2026)
                     fields = json.loads(body or "{}")

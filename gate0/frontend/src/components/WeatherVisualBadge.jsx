@@ -45,14 +45,23 @@ function getWeatherVisualMeta(rain, wind, humidity) {
   };
 }
 
+// which call it was (Observation call, Advisory call...), and today's weather when it was told on that call
 export const WeatherVisualBadge = ({ call, compact = false }) => {
-  // a visit acknowledgement or advisory call (Trust AI) carries no weather: show which call it was
-  if (call?.call_type) {
-    return (
+  if (!call?.call_type) return <WeatherTold call={call} compact={compact} />;
+  return (
+    <div className={compact ? 'space-y-1.5' : 'space-y-3'}>
       <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200" title={call.agronomist ? `Agronomist: ${call.agronomist}` : undefined}>
         {call.call_type}
       </span>
-    );
+      {call.weather_given && <WeatherTold call={call} compact={compact} />}
+    </div>
+  );
+};
+
+const WeatherTold = ({ call, compact }) => {
+  // the weather shows only on a call where the farmer was told it (user, 18 Dec 2026), on any kind of call
+  if (!call?.weather_given) {
+    return compact ? <span className="text-[11px] text-slate-400">Not given</span> : null;
   }
   const rain = Number(call?.weather_rainfall ?? 0);
   const wind = Number(call?.weather_windspeed ?? 0);

@@ -165,9 +165,12 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
     return map;
   }, [farmers]);
 
+  // a deleted log is seen nowhere, but its call was made and paid for: the cost page counts it (18 Dec 2026)
+  const deletedCallLogs = useMemo(() => callLogs.filter((c) => c.deleted), [callLogs]);
+
   // Enriched Calls (Each call joined with farmer details, 4 weather parameters, and state flags)
   const enrichedCallLogs = useMemo(() => {
-    return callLogs.map(call => {
+    return callLogs.filter((c) => !c.deleted).map(call => {
       const farmer = call.farmer_id ? farmersMap.get(String(call.farmer_id).trim()) || {} : {};
       const callDate = call.call_date || getCallDate(call) || (call.created_at ? call.created_at.slice(0, 10) : 'Today');
       const callTime = call.time || getCallTime(call) || (call.created_at ? call.created_at.slice(11, 16) : '');
@@ -585,6 +588,7 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
   return {
     farmers,
     callLogs: enrichedCallLogs,
+    deletedCallLogs,
     filteredCallLogs,
     loading,
     refreshing,

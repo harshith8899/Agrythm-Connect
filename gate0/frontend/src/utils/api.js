@@ -1,3 +1,4 @@
+import { confirmDialog } from './confirm';
 import { API_BASE, API_CONFIG } from './constants';
 
 const AUTH_TOKEN_KEY = 'gate0_session_token';
@@ -404,6 +405,25 @@ export const cancelQueuedCall = (callId, reason = '') =>
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ reason }),
   });
+
+/** Asks first, then deletes these call logs. null when the person says no; else {deleted: how many, message: why some stayed}. */
+export const askAndDeleteCallLogs = async (callIds) => {
+  const n = callIds.length;
+  const ok = await confirmDialog({
+    title: n === 1 ? 'Delete this call log?' : `Delete ${n} call logs?`,
+    message: 'The log, the conversation and the summary are deleted for good, and so is an open follow-up of that call. The cost page still counts the call, and the farmer is not called again because of this.',
+    confirmLabel: n === 1 ? 'Delete' : `Delete ${n}`,
+    cancelLabel: n === 1 ? 'Keep it' : 'Keep them',
+    tone: 'danger',
+  });
+  if (!ok) return null;
+  const out = await postJson('/api/calls/delete', {
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ call_ids: callIds }),
+  });
+  const kept = out?.kept || [];
+  return { deleted: (out?.deleted || []).length, message: kept.length ? `${kept.length} not deleted: ${kept[0].why}.` : '' };
+};
 
 export const cancelAllQueued = (reason = '') =>
   postJson('/api/queue/cancel-all', {

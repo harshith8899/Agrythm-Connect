@@ -6,7 +6,9 @@
   GET  /api/farmers/{id}/weather           today + 2 days at the farm (Open-Meteo)
   GET  /api/info                           what happens on a visit (real or simulated call), for the dashboard header
   POST /api/farmers                        {"name", "village", "district", "phone", "language", "consent"}  adds a farmer
-  POST /api/farmers/{id}/remove            removes a farmer added on the dashboard (demo farmers stay)
+  POST /api/farmers/{id}/remove            deletes a farmer's record (visits and calls stay in the history)
+  POST /api/farmers/remove                 {"farmer_ids": [...]}: several at once, admin only
+  POST /api/calls/delete                   {"call_ids": [...]}: deletes call logs in Agrythm Connect, admin only
   POST /api/farmers/{id}/edit              {"values": {"crop_cycles.crop": "...", ...}}  edits the farmer (Edit farmer form)
   POST /api/farmers/{id}/phone             {"phone": "98xxxxxxxx"}  a team test phone ('' removes it)
   POST /api/farmers/{id}/visits            {"agronomist": "...", "observations": "..."}  marks a visit complete -> event to Connect
@@ -154,6 +156,13 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
                 fpo_available=True if body.get("fpo_available") is None else bool(body.get("fpo_available")),
                 fpo_operator=str(body.get("fpo_operator") or ""),
             ))
+        if path in ("/api/farmers/remove", "/api/calls/delete"):      # (user, 18 Dec 2026)
+            if role != "admin":
+                raise PermissionError("Only Admin can delete farmers or call logs")
+            ids = body.get("farmer_ids" if path == "/api/farmers/remove" else "call_ids")
+            if not isinstance(ids, list) or not ids or len(ids) > 500:
+                raise ValueError("choose at least one")
+            return (200, app.remove_farmers(ids) if path == "/api/farmers/remove" else app.delete_call_logs(ids, actor))
         if path in ("/api/import/preview", "/api/import"):      # farmers and plots from the agronomist's workbook
             if role != "admin":
                 raise PermissionError("Only Admin can import farmers")

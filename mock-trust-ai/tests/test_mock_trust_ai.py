@@ -194,15 +194,44 @@ def test_edit_changes_what_the_call_uses_and_refuses_bad_values(tmp_path):
         a.update_farmer("nope", {"farmers.village": "x"})
 
 
-def test_a_removed_farmer_id_is_never_reused_and_demo_farmers_stay(tmp_path):
+def test_a_removed_farmer_id_is_never_reused_and_a_demo_farmer_can_go_too(tmp_path):
     a = app(tmp_path, opener=Geo())
     fid = a.add_farmer("One", "Bhalki", "Bidar", "", "kn")["farmer_id"]
     a.complete_visit(fid)
     a.remove_farmer(fid)
     assert a.farmer(fid) is None
     assert a.add_farmer("Two", "Bhalki", "Bidar", "", "kn")["farmer_id"] != fid
+    a.remove_farmer("TA-F001")                              # the user wants to clear the demo farmers too (18 Dec 2026)
+    assert a.farmer("TA-F001") is None and app(tmp_path, opener=Geo()).farmer("TA-F001") is None    # not after a restart either
     with pytest.raises(KeyError):
         a.remove_farmer("TA-F001")
+
+
+def test_the_admin_deletes_several_farmers_at_once(tmp_path):
+    from server import route_post
+    a = app(tmp_path, opener=Geo())
+    ids = [a.add_farmer(n, "Bhalki", "Bidar", "", "kn")["farmer_id"] for n in ("One", "Two", "Three")]
+    body = {"farmer_ids": [ids[0], ids[1], ids[1], "NOPE"]}
+    assert route_post(a, "/api/farmers/remove", body, headers={"X-Mock-Role": "agronomist", "X-Mock-Actor": "Chetan Dabke"})[0] == 403
+    assert route_post(a, "/api/farmers/remove", body, headers={"X-Mock-Role": "admin"}) == (200, {"removed": ids[:2], "count": 2})
+    assert a.farmer(ids[2]) is not None and a.farmer(ids[0]) is None
+    assert route_post(a, "/api/farmers/remove", {"farmer_ids": []}, headers={"X-Mock-Role": "admin"})[0] == 400
+
+
+def test_deleting_a_farmer_cancels_their_waiting_calls_and_a_call_log_goes_through_connect(tmp_path, monkeypatch):
+    a, asked = app(tmp_path, opener=Geo()), []
+    a.connect_base = "http://connect.test"
+
+    def connect(method, path, data=None, **_):
+        asked.append((method, path, data))
+        return {"call_ids": ["EV-9"]} if path == "/api/calls/deleted" else {"deleted": ["EV-9"], "kept": []}
+    monkeypatch.setattr(a, "_connect_req", connect)
+    a.remove_farmer("TA-F001")
+    assert ("POST", "/api/farmers/TA-F001/cancel-waiting", {}) in asked
+    a._exec("INSERT INTO mock_trust_ai_outcomes(event_id, farmer_id, at, data) VALUES('EV-9', 'TA-F002', '', ?)",
+            (json.dumps({"event_id": "EV-9", "summary": "what was said"}),))
+    assert a.delete_call_logs(["EV-9"], "admin")["deleted"] == ["EV-9"]
+    assert a.farmer("TA-F002")["outcomes"] == []
 
 
 # ---- visit done -> signed event ---------------------------------------------------------------------------------------

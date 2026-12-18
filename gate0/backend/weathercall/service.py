@@ -36,6 +36,7 @@ from .inbound_openings import inbound_opening
 from .adapters.sarvam_campaign import IST, scrub
 from .adapters.sheet import _ALIASES, _LANG, _key, _read_rows, load_farmers
 from .adapters.weather_store import StoredWeather
+from .weather_said import weather_given
 from .config import Settings
 from .db import (
     IntegrityError, OperationalError, classify_call_outcome, connect, migrate_call_outcomes,
@@ -259,6 +260,12 @@ class DBFarmers:
         if not r:
             return None
         return FarmerContext(r[0], r[1], Language(r[3]), r[4] or r[5], r[6], r[7], bool(r[8]), bool(r[9]), phone=r[2], email=r[10] or "")
+
+
+def _weather_told(status: str, understood: str, transcript: list) -> bool:
+    """A weather call on which the farmer was told the weather: the agent said it, or the farmer said whether they
+    understood it. Not answered, or asked to call later: not told (user, 18 Dec 2026)."""
+    return (status or "").lower() == "answered" and ((understood or "").lower() in ("yes", "no") or weather_given(transcript))
 
 
 class DashboardService:
@@ -1739,6 +1746,7 @@ class DashboardService:
                 "weather_temp": f"{w['temp_min']}-{w['temp_max']}" if w else None,
                 "weather_windspeed": w.get("wind"), "weather_rainfall": w.get("rain"), "weather_humidity": w.get("humidity"),
                 "weather_source": w.get("source", ""), "status": dash_status, "disposition": f"Test call: {disposition}",
+                "weather_given": _weather_told(status, understood, json.loads(transcript) if transcript else []),
                 "note": scrub(note or ""), "retry_count": 0, "duration_seconds": dur or 0, "attempts_used": 0,
                 "max_attempts": self.settings.max_attempts, "next_attempt_at": None, "scheduled_callback_time": None,
                 "callback_status": None, "callback_requested_text": cb or "", "summary": summary or "",
@@ -3266,6 +3274,7 @@ class DashboardService:
                 "weather_temp": f"{w['temp_min']}-{w['temp_max']}" if w else None,
                 "weather_windspeed": w.get("wind"), "weather_rainfall": w.get("rain"), "weather_humidity": w.get("humidity"),
                 "weather_source": w.get("source", ""), "status": dash_status, "disposition": disposition,
+                "weather_given": _weather_told(status, understood, json.loads(transcript) if transcript else []),
                 "note": scrub(note or ""), "retry_count": max(len(attempts) - 1, 0), "duration_seconds": dur or 0,
                 "attempts_used": len(attempts) - min(sum(1 for x in attempts if x["error_message"] == NETWORK_DROP), MAX_FREE_RETRIES), "max_attempts": self.settings.max_attempts,
                 "next_attempt_at": datetime.fromisoformat(retry_at).strftime("%d %b, %I:%M %p") if retry_at else None,

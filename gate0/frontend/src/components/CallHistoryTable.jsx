@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { 
   ChevronRight, 
   Clock, 
@@ -12,8 +12,12 @@ import {
   Calendar,
   RefreshCw,
   PhoneCall,
-  MessageSquare
+  MessageSquare,
+  Square,
+  SquareCheck,
+  Trash2
 } from 'lucide-react';
+import { askAndDeleteCallLogs, getAdminRole } from '../utils';
 import { API_CONFIG, getCallStateBadgeClass, getOutcomeBadgeClass } from '../utils/constants';
 import { showPhoneNumber, isTodayDateStr, isCallToday, callDirections, clampShort, shortenDisposition } from '../utils';
 import { SliderLoader } from './SliderLoader';
@@ -127,6 +131,37 @@ export const CallHistoryTable = ({
   onRefresh,
   onCallBack,
 }) => {
+  // choosing logs to delete: a click on a call then ticks it instead of opening it (user, 18 Dec 2026)
+  const [choosing, setChoosing] = useState(false);
+  const [chosen, setChosen] = useState(() => new Set());
+  const [deleteState, setDeleteState] = useState({ busy: false, message: '' });
+  const canDelete = (getAdminRole() || 'ops_manager') === 'ops_manager';
+  const shownIds = useMemo(() => (callLogs || []).map((c) => c.call_id), [callLogs]);
+  const chosenIds = shownIds.filter((id) => chosen.has(id));   // only what is on the screen now is ever deleted
+  const stopChoosing = () => { setChoosing(false); setChosen(new Set()); setDeleteState({ busy: false, message: '' }); };
+  const openOrTick = (call) => {
+    if (!choosing) return onSelectCall(call);
+    return setChosen((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(call.call_id)) next.add(call.call_id);
+      return next;
+    });
+  };
+  const deleteChosen = async () => {
+    setDeleteState({ busy: true, message: '' });
+    try {
+      const out = await askAndDeleteCallLogs(chosenIds);
+      if (out?.deleted) onRefresh?.();
+      if (out && !out.message) stopChoosing();
+      else setDeleteState({ busy: false, message: out?.message || '' });
+    } catch (e) {
+      setDeleteState({ busy: false, message: e.message || 'Could not delete' });
+    }
+  };
+  const tick = (call) => (chosen.has(call.call_id)
+    ? <SquareCheck className="w-4 h-4 text-trust-navy shrink-0" aria-label="Chosen" />
+    : <Square className="w-4 h-4 text-slate-400 shrink-0" aria-label="Not chosen" />);
+
   // Group call logs separately by date: current date first, then older dates descending
   const todayKey = localTodayKey();
   const dateSections = useMemo(() => {
@@ -439,8 +474,45 @@ export const CallHistoryTable = ({
               <span>Refresh</span>
             </button>
           )}
+          {canDelete && !choosing && (
+            <button
+              type="button"
+              onClick={() => setChoosing(true)}
+              title="Choose call logs to delete"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-[11px] font-semibold text-rose-700 shadow-2xs hover:bg-rose-50 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete logs</span>
+            </button>
+          )}
         </div>
       </div>
+      {choosing && (
+        <div className="px-4 sm:px-5 py-3 bg-rose-50/60 border-b border-rose-100 flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-semibold text-slate-800">
+            {chosenIds.length ? `${chosenIds.length} chosen` : 'Click the calls to delete'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setChosen(chosenIds.length === shownIds.length ? new Set() : new Set(shownIds))}
+            className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            {chosenIds.length === shownIds.length ? 'Choose none' : `Choose all ${shownIds.length} shown`}
+          </button>
+          <button
+            type="button"
+            onClick={deleteChosen}
+            disabled={!chosenIds.length || deleteState.busy}
+            className="px-2.5 py-1 rounded-lg bg-rose-700 font-semibold text-white hover:bg-rose-800 disabled:opacity-40 cursor-pointer"
+          >
+            {deleteState.busy ? 'Deleting...' : `Delete${chosenIds.length ? ` ${chosenIds.length}` : ''}`}
+          </button>
+          <button type="button" onClick={stopChoosing} className="px-2.5 py-1 rounded-lg font-semibold text-slate-600 hover:bg-white cursor-pointer">
+            Cancel
+          </button>
+          {deleteState.message && <span className="font-semibold text-rose-700" role="alert">{deleteState.message}</span>}
+        </div>
+      )}
 
       {/* Mobile Cards (Separated by date: Today first, older dates below) */}
       <div className="md:hidden">
@@ -463,11 +535,12 @@ export const CallHistoryTable = ({
                   <button
                     key={call.call_id}
                     type="button"
-                    onClick={() => onSelectCall(call)}
+                    onClick={() => openOrTick(call)}
                     className={`w-full text-left p-4 space-y-2.5 cursor-pointer ${selectedCallId === call.call_id ? 'bg-blue-50/70' : 'active:bg-slate-50'}`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
+                        {choosing && tick(call)}
                         <CallDirectionBadge call={call} compact />
                         <div className="min-w-0">
                           <div className="font-bold text-sm text-slate-900 truncate" title={call.farmer_name}>{call.farmer_name}</div>
@@ -570,7 +643,7 @@ export const CallHistoryTable = ({
                   return (
                     <tr
                       key={call.call_id}
-                      onClick={() => onSelectCall(call)}
+                      onClick={() => openOrTick(call)}
                       className={`cursor-pointer transition-all h-[62px] ${
                         isSelected ? 'bg-blue-50/70 hover:bg-blue-50' : 'hover:bg-slate-50/70'
                       }`}
@@ -578,6 +651,7 @@ export const CallHistoryTable = ({
                       {/* Direction Arrow Badge (Arrow Only) + Call ID & Timestamp */}
                       <td className="px-2.5 py-2.5 whitespace-nowrap align-middle">
                         <div className="flex items-center gap-1.5">
+                          {choosing && tick(call)}
                           <CallDirectionBadge call={call} compact />
                           <span className="font-bold text-slate-900 font-mono text-[11px]">{call.call_id}</span>
                         </div>

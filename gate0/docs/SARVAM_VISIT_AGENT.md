@@ -334,3 +334,4 @@ opening; without it a farmer we call would hear the incoming greeting.
 - Chat-tested in Kannada: an observation call (says what was seen, nothing about spraying), "how many grams, can I use 5?"
   (refused, noted for the agronomist), and advice for two plots (read in full).
 - Set `SARVAM_VISIT_APP_VERSION=34`. The incoming line is changed in the Sarvam deployment, not here.
+- **The incoming line runs version 35 since 18 Dec 2026** (before: 25). Not yet checked with a real call.
