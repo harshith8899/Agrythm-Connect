@@ -848,7 +848,7 @@ async function approveAdvisory() {
   } catch (e) { $('#advmsg').textContent = e.message; }
 }
 
-const EVENT_LABEL = { visit_completed: 'Visit call', prescription_approved: 'Advisory call', fpo_bill_ready: 'Products ready call', fpo_delivery_advisory: 'Delivery and advisory call' };
+const EVENT_LABEL = { visit_completed: 'Observation call', prescription_approved: 'Advisory call', fpo_bill_ready: 'Products ready call', fpo_delivery_advisory: 'Delivery and advisory call' };
 // each call is one line (what, result, when); its summary opens on a click (user, 17 Dec 2026)
 function callItem(at, title, o, ev) {
   const failed = ev && ev.delivery !== 'delivered' && ev.delivery !== 'pending';

@@ -44,7 +44,7 @@ def test_a_queued_visit_and_advisory_of_one_farmer_are_one_log():
                             row(event_id="V2", farmer_id="F-2", **HELD),                     # her second plot
                             row(event_id="V3", farmer_id="F-3", **HELD)], WHO)               # same last digits, other name
     assert sorted((r["farmer_name"], r["call_type"]) for r in rows) == [
-        ("Asha", "Visit + Advisory call"), ("Bala", "Visit acknowledgement call")]
+        ("Asha", "Observation + Advisory call"), ("Bala", "Observation call")]
     both = next(r for r in rows if r["farmer_name"] == "Asha")
     assert both["call_id"] == "A1" and sorted(both["event_ids"]) == ["A1", "V1", "V2"]
     assert sorted(both["farmer_ids"]) == ["F-1", "F-2"]
@@ -55,7 +55,7 @@ def test_the_name_says_what_the_call_covers():
     assert visit_call_rows([adv], WHO)[0]["call_type"] == "Advisory call"
     three = [row(event_id="V1", **HELD), adv, row(event_id="B1", event_type="bill_ready", **HELD)]
     [r] = visit_call_rows(three, WHO)
-    assert r["call_type"] == "Visit + Advisory + Products-ready call"
+    assert r["call_type"] == "Observation + Advisory + Products-ready call"
 
 
 def test_it_stays_one_log_while_ringing_retrying_and_when_done():
@@ -66,7 +66,7 @@ def test_it_stays_one_log_while_ringing_retrying_and_when_done():
     for st, shown in (("calling", "In Call"), ("retrying", "Retrying"), ("completed", "Completed")):
         [r] = visit_call_rows([row(**lead, status=st, outcome="Completed" if st == "completed" else "Unresolved"),
                                told, skipped], WHO)
-        assert (r["call_id"], r["status"], r["call_type"]) == ("A1", shown, "Visit + Advisory call")
+        assert (r["call_id"], r["status"], r["call_type"]) == ("A1", shown, "Observation + Advisory call")
     done = {**told, "status": "completed", "next_action": "Told in the evening call with the farmer's other plots (A1)"}
     assert len(visit_call_rows([row(**lead), done], WHO)) == 1
 

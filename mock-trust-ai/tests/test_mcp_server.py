@@ -271,7 +271,7 @@ def test_calls_transcripts_in_english_and_recordings(tmp_path):
     a = app(tmp_path)
     f = wire(a, calls=[{"call_id": "C-REAL", "farmer_id": "TA-F010", "call_type": None, "call_date": "2026-12-18",
                         "summary": "ok", "phone_number": "+919876543210", "transcript": [{"speaker": "Agent", "text": "Hi"}]},
-                       {"call_id": "C-SIM", "farmer_id": "TA-F011", "call_type": "visit_acknowledgement",
+                       {"call_id": "C-SIM", "farmer_id": "TA-F011", "call_type": "Observation call",
                         "call_date": "2026-12-17", "summary": "ok"}])
     weather = sc(call(f, "list_calls", call_type="weather"))["calls"]
     assert [c["call_id"] for c in weather] == ["C-REAL"] and "transcript" not in weather[0]
@@ -419,3 +419,10 @@ def test_import_shows_the_plots_then_imports_after_the_yes(tmp_path):
     assert sc(call(f, "list_farmers"))["count"] == before
     done = sc(call(f, "import_farmers", file_path=str(book), agronomist="Chetan Dabke", confirmed=True))
     assert done["added"] >= 1 and sc(call(f, "list_farmers"))["count"] == before + done["added"]
+
+
+def test_visit_and_observation_both_find_the_observation_calls(tmp_path):
+    f = wire(app(tmp_path), calls=[{"call_id": "A", "farmer_id": "F", "call_type": "Observation + Advisory call"},
+                                   {"call_id": "B", "farmer_id": "F", "call_type": "Advisory call"}])
+    for said in ("visit", "observation", "Visit acknowledgement"):
+        assert [c["call_id"] for c in sc(call(f, "list_calls", call_type=said))["calls"]] == ["A"]

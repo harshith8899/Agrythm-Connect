@@ -137,6 +137,7 @@ class Field:
         rows = rows.get("calls", rows) if isinstance(rows, dict) else rows
         rows = [{**r, "call_type": r.get("call_type") or "Weather call"} for r in rows]   # weather rows carry no type
         ct = _plain(call_type)
+        ct = "observation" if ct.startswith("visit") else ct             # the visit call is named Observation call
         rows = [r for r in rows if (not farmer_id or farmer_id in (r.get("farmer_ids") or [r.get("farmer_id")]))
                 and (not ct or ct in _plain(r.get("call_type"))) and (not date or str(r.get("call_date")) == date)]
         keep = ("call_id", "call_type", "farmer_id", "farmer_name", "village", "language", "call_date", "created_at",
@@ -400,14 +401,14 @@ class Field:
         return {"mode": self._m("POST", "/api/demo-mode", {"real": bool(real)})}
 
     def call_now(self, farmer: str = "", call_type: str = "", test: bool = False, confirmed: bool = False) -> dict:
-        """Places a call now: weather, visit (acknowledgement) or advisory."""
+        """Places a call now: weather, observation (the visit call) or advisory."""
         rec, question = self._find(farmer)
         if question:
             return question
-        kind = {"weather": "weather", "visit": "visit_acknowledgement", "visit_acknowledgement": "visit_acknowledgement",
+        kind = {"weather": "weather", "observation": "visit_acknowledgement", "visit": "visit_acknowledgement", "visit_acknowledgement": "visit_acknowledgement",
                 "advisory": "prescription", "prescription": "prescription"}.get(_plain(call_type))
         if not kind:
-            return ask(f"Which call for {label(rec)}: weather, visit or advisory?", ["weather", "visit", "advisory"])
+            return ask(f"Which call for {label(rec)}: weather, observation or advisory?", ["weather", "observation", "advisory"])
         fid = urllib.parse.quote(rec["farmer_id"])
         live = self._m("GET", "/api/demo-mode").get("real")
         if kind != "weather":
@@ -581,7 +582,7 @@ TOOLS = [
      "description": "One farmer/plot: crop, variety, planting date, soil test, field work, last visit, advisory.",
      "inputSchema": _schema({"farmer_id": S}, ["farmer_id"]), "annotations": {"readOnlyHint": True}},
     {"name": "list_calls", "title": "Agrythm Connect calls",
-     "description": "Every call on the dashboard, newest first (weather, visit, advisory, after-spray, products-ready): "
+     "description": "Every call on the dashboard, newest first (weather, observation, advisory, after-spray, products-ready): "
                     "status, outcome, summary, attempts, next try, call-back asked. Filters: farmer_id, call_type, date "
                     "(YYYY-MM-DD); with_transcript adds the conversation.",
      "inputSchema": _schema({"farmer_id": S, "call_type": S, "date": S,
@@ -665,7 +666,7 @@ TOOLS = [
      "inputSchema": _schema({"real": B, "confirmed": B}, []),
      "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True}},
     {"name": "call_now", "title": "Call a farmer now",
-     "description": "Places a call now: call_type weather, visit or advisory (test=true: a weather test call kept apart "
+     "description": "Places a call now: call_type weather, observation or advisory (test=true: a weather test call kept apart "
                     "from the day's result). Says first whether it is real; confirmed=true only after the person's yes.",
      "inputSchema": _schema({"farmer": S, "call_type": S, "test": B, "confirmed": B}, []),
      "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True}},

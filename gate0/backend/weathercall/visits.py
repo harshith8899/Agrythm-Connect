@@ -170,7 +170,7 @@ def call_window(text) -> tuple:
     except ValueError:
         return PLAN_FROM, PLAN_TO
 VISIT_DELAY = "planned_visit_call"   # visit_retries.error of the planned first call
-CALL_NAMES = {"visit_completed": "Visit acknowledgement call", "prescription_approved": "Advisory call",
+CALL_NAMES = {"visit_completed": "Observation call", "prescription_approved": "Advisory call",
               "bill_ready": "FPO products-ready call", "spray_check": "After-spray check call",
               "inbound_call": "Incoming call"}
 # ACK-114 (user, 10 Dec 2026): the farmer rings the Agrythm Connect number. The advisory agent answers every incoming
@@ -626,7 +626,7 @@ class VisitCalls:
                 at = self._evening_time(self._now())                  # held: one call per farmer at the set time
                 self._queue(event_id, 1, at, EVENING)
                 self._update(event_id, status=WAITING, outcome=UNRESOLVED, next_try_at=at.isoformat(timespec="seconds"),
-                             waited="evening", next_action=f"Calling at {at:%d %b %H:%M}: the day's visit, advisory and "
+                             waited="evening", next_action=f"Calling at {at:%d %b %H:%M}: the day's observations, advisory and "
                                                            "products, every plot of the farmer, in one call")
                 return WAITING
             evening = self._waited_how(event_id) == "evening"
@@ -1503,7 +1503,7 @@ class VisitCalls:
             pass
         text = f"Data still missing after {hours}: {reason}. Please check it in Trust AI, then call from the Farmer Directory"
         try:                                           # the same alert as in Trust AI, on Agrythm Connect's alert list
-            self._service._alert("visit_data_missing", ev["farmer_id"], f"{CALL_NAMES.get(ev['event_type'], 'Visit call')}: {text}")
+            self._service._alert("visit_data_missing", ev["farmer_id"], f"{CALL_NAMES.get(ev['event_type'], 'Observation call')}: {text}")
         except Exception:
             pass
         return self._finish(ev, "failed", ESCALATION, text, write_back=write_back)

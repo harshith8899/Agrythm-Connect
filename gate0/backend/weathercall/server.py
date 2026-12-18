@@ -115,12 +115,12 @@ def trust_ai_directory_rows(summaries: list[dict], own_ids: set[str]) -> list[di
             for s in summaries if s["farmer_id"] not in own_ids]
 
 
-_VISIT_LABEL = {"visit_completed": "Visit acknowledgement call", "prescription_approved": "Advisory call",
+_VISIT_LABEL = {"visit_completed": "Observation call", "prescription_approved": "Advisory call",
                 "bill_ready": "FPO products-ready call", "spray_check": "After-spray check call",
                 "inbound_call": "Incoming call"}                     # ACK-114: the farmer rang about his advisory
 
 
-_PART = (("visit_completed", "Visit"), ("prescription_approved", "Advisory"), ("bill_ready", "Products-ready"))
+_PART = (("visit_completed", "Observation"), ("prescription_approved", "Advisory"), ("bill_ready", "Products-ready"))
 _LEAD = ("prescription_approved", "bill_ready", "visit_completed")      # whose record stands for the call
 _TOLD_WITH = re.compile(r"evening call with the farmer's other plots \((.+?)\)")
 
@@ -165,7 +165,7 @@ def one_per_call(calls: list[dict], who: dict) -> list[tuple[dict, list[dict]]]:
 
 
 def _call_label(group: list[dict]) -> str:
-    """'Visit acknowledgement call', 'Advisory call', or both: 'Visit + Advisory call'."""
+    """'Observation call', 'Advisory call', or both: 'Observation + Advisory call' (named so by the user, 18 Dec 2026)."""
     kinds = {c.get("event_type") for c in group}
     if len(kinds) == 1:
         return _VISIT_LABEL.get(next(iter(kinds)), "Trust AI call")

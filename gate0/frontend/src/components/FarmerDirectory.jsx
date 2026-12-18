@@ -764,7 +764,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
 
   // A Trust AI farmer: choose the call (weather, visit acknowledgement or advisory). A call already done is placed again
   // only after a second yes (the weather call then as a test call, which never changes today's result).
-  const TRUST_AI_CALLS = { visit_acknowledgement: 'Visit acknowledgement call', prescription: 'Advisory call' };
+  const TRUST_AI_CALLS = { visit_acknowledgement: 'Observation call', prescription: 'Advisory call' };
   const placeTrustAICall = async (farmer, action) => {
     setCallNote((n) => ({ ...n, [farmer.farmer_id]: null }));
     let opts;
@@ -778,7 +778,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
     const weatherBlocked = action.disabled && action.why;
     const choice = await confirmDialog({
       title: `Call ${farmer.farmer_name} now?`,
-      message: `Weather call: ${isLive ? 'real' : 'simulated'}. Visit and advisory calls: ${opts.trust_ai_calls_live ? 'real' : 'simulated'}. Real calls use Sarvam credits. Which call?`,
+      message: `Weather call: ${isLive ? 'real' : 'simulated'}. Observation and advisory calls: ${opts.trust_ai_calls_live ? 'real' : 'simulated'}. Real calls use Sarvam credits. Which call?`,
       confirmLabel: 'Next',
       tone: isLive || opts.trust_ai_calls_live ? 'danger' : 'default',
       choices: [
@@ -1416,14 +1416,14 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
               <button
                 onClick={() => (fromTrustAI(farmer) ? placeTrustAICall(farmer, farmer.action) : placeCall(farmer, farmer.action))}
                 disabled={(!fromTrustAI(farmer) && farmer.action.disabled) || calling[farmer.farmer_id]}
-                title={fromTrustAI(farmer) ? 'Choose: weather, visit acknowledgement or advisory call' : farmer.action.why || 'Place a call now'}
+                title={fromTrustAI(farmer) ? 'Choose: weather, observation or advisory call' : farmer.action.why || 'Place a call now'}
                 className="h-9 px-3.5 rounded-xl whitespace-nowrap w-full inline-flex items-center justify-center gap-1.5 bg-trust-navy text-white text-xs font-semibold hover:bg-slate-800 transition-colors cursor-pointer disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed"
               >
                 <PhoneIcon className="w-3.5 h-3.5" />
                 <span>{calling[farmer.farmer_id] ? 'Calling...' : farmer.action.label}</span>
               </button>
               {fromTrustAI(farmer)
-                ? <p className="text-[11px] text-slate-500 text-center">Weather, visit acknowledgement or advisory call</p>
+                ? <p className="text-[11px] text-slate-500 text-center">Weather, observation or advisory call</p>
                 : (farmer.action.why || farmer.action.hint) && <p className="text-[11px] text-slate-500 text-center">{farmer.action.why || farmer.action.hint}</p>}
               {callNote[farmer.farmer_id] && (
                 <p className={`text-[11px] font-semibold text-center ${callNote[farmer.farmer_id].ok ? 'text-emerald-700' : 'text-rose-700'}`}>

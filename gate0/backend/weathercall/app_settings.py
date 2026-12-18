@@ -30,11 +30,11 @@ HOURS = {"visit_hours": ("Visit and advisory call hours", "06:00", "21:00"),
          "soil_hours": ("Soil test message hours", "06:00", "22:00")}
 LABELS = {**{k: v[0] for k, v in HOURS.items()}, "weather_time": "Daily weather call time", "attempts": "Tries per call",
           "retry_gaps": "Wait between tries", "call_mode": "Call timing mode",
-          "visit_delay_min": "Visit call delay", "advisory_delay_min": "Advisory FPO wait",
+          "visit_delay_min": "Observation call delay", "advisory_delay_min": "Advisory FPO wait",
           "spray_delay_min": "After-spray check delay", "fpo_followup_min": "FPO delivery follow-up delay",
           "fpo_retry_min": "FPO delivery retry delay", "fast_retries_3m": "3-minute retry gaps (testing)",
           "weather_calls": "Weather calls", "weather_messages": "Weather messages",
-          "visit_calls": "Visit calls", "visit_messages": "Visit messages", "advisory_calls": "Advisory calls",
+          "visit_calls": "Observation calls", "visit_messages": "Visit messages", "advisory_calls": "Advisory calls",
           "advisory_messages": "Advisory messages",
           "message_channel": "Messages to farmers", "notify_on": "Escalation emails", "notify_level": "Escalations to email",
           "contacts": "People told about escalations", "evening_call": "All the day's calls at one time"}

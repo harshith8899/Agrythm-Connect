@@ -162,8 +162,8 @@ def test_visit_and_advisory_calls_show_in_call_logs_with_their_outcome(api):
     ta.ctx = {**ta.ctx, "phone": "9876543210"}
     assert call("POST", "/api/farmers/D1/trust-ai-call", {"call_type": "visit_acknowledgement"})[0] == 202
     rows = call("GET", "/api/calls")[1]
-    visit = next(r for r in rows if r.get("call_type") == "Visit acknowledgement call")
+    visit = next(r for r in rows if r.get("call_type") == "Observation call")
     assert visit["farmer_name"] == "Farmer D1" and visit["status"] == "Completed" and visit["outcome"] == "Completed"
     assert visit["disposition"].startswith("Completed: ") and visit["phone_number"] == "******0002"
     assert "9876543210" not in json.dumps(rows) and "9000000002" not in json.dumps(rows)
-    assert call("GET", f"/api/calls/{visit['call_id']}")[1]["call_type"] == "Visit acknowledgement call"
+    assert call("GET", f"/api/calls/{visit['call_id']}")[1]["call_type"] == "Observation call"

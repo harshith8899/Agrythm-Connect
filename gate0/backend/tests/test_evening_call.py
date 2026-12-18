@@ -264,10 +264,10 @@ def test_call_logs_show_one_line_per_farmer_from_queue_to_result(tmp_path):
                                 ("EV-V11", "visit_completed", "TA-F011", "C11"), ("EV-V20", "visit_completed", "TA-F020", "C20")):
         send(v, eid, kind, fid, cyc)
     names = lambda: sorted(r["call_type"] for r in visit_call_rows(v.calls(), who))
-    assert names() == ["Visit + Advisory call", "Visit acknowledgement call"]           # queued: two farmers, two logs
+    assert names() == ["Observation + Advisory call", "Observation call"]           # queued: two farmers, two logs
     clock.at = SEVEN
     v.run_due_retries(SEVEN)
-    assert names() == ["Visit + Advisory call", "Visit acknowledgement call"]           # and the same two when done
+    assert names() == ["Observation + Advisory call", "Observation call"]           # and the same two when done
 
 
 def test_cancelling_a_retry_cancels_the_other_plots_too(tmp_path):
@@ -297,7 +297,7 @@ def test_cancel_in_call_logs_cancels_everything_in_that_call(tmp_path):
         send(v, "EV-V10", "visit_completed", "TA-F010", "C10")
         send(v, "EV-A10", "prescription_approved", "TA-F010", "C10")
         [log] = api("/api/calls")
-        assert log["call_type"] == "Visit + Advisory call" and log["status"] == "In Queue"
+        assert log["call_type"] == "Observation + Advisory call" and log["status"] == "In Queue"
         assert api("/api/calls/EV-V10")["call_id"] == log["call_id"]        # an older link still opens the one log
         api(f"/api/calls/{log['call_id']}/cancel", {"reason": "test"})
         clock.at = SEVEN
