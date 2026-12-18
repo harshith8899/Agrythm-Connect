@@ -546,7 +546,7 @@ export const CallHistoryTable = ({
             <tr>
               <th className="px-2.5 py-3 whitespace-nowrap min-w-[115px]">Call & Time</th>
               <th className="px-2.5 py-3 whitespace-nowrap min-w-[130px]">Farmer & Contact</th>
-              <th className="px-2.5 py-3 whitespace-nowrap min-w-[95px]">District / Village</th>
+              <th className="px-2.5 py-3 whitespace-nowrap min-w-[95px]">Village / District</th>
               <th className="px-2 py-3 whitespace-nowrap text-center min-w-[68px]">Language</th>
               <th className="px-2.5 py-3 whitespace-nowrap min-w-[165px]">Weather</th>
               <th className="px-2 py-3 whitespace-nowrap text-center min-w-[78px]">Attempts</th>
@@ -595,12 +595,12 @@ export const CallHistoryTable = ({
                         </div>
                       </td>
 
-                      {/* District & Village */}
+                      {/* Village, then its district: never a made-up one (every farmer without a district showed Mandya, 18 Dec 2026) */}
                       <td className="px-2.5 py-2.5 whitespace-nowrap align-middle">
-                        <div className="font-medium text-slate-800">{call.district || 'Mandya'}</div>
+                        <div className="font-medium text-slate-800">{call.village || 'N/A'}</div>
                         <div className="text-[10px] text-slate-500 flex items-center gap-1 mt-0.5">
                           <MapPin className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-                          <span>{call.village || 'N/A'}</span>
+                          <span>{call.district || 'District not set'}</span>
                         </div>
                       </td>
 

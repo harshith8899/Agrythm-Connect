@@ -976,7 +976,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
                     <span>•</span>
                     <span className="flex items-center gap-1">
                       <MapPin className="w-3 h-3 text-slate-400" />
-                      {call.village || 'N/A'}, {call.district || 'Mandya'}
+                      {[call.village, call.district].filter(Boolean).join(', ') || 'N/A'}
                     </span>
                   </div>
                 </div>

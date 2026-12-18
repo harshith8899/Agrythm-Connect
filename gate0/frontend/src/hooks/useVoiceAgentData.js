@@ -225,7 +225,7 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
         farmer_name: call.farmer_name || farmer.farmer_name || (call.farmer_id ? `Farmer ${call.farmer_id}` : 'Unassigned'),
         phone_number: call.phone_number || farmer.phone_number || farmer.phone || 'N/A',
         primary_language: normalizeLanguage(call.language || farmer.preferred_language || farmer.primary_language),
-        district: farmer.district || (call.location ? call.location.split(',')[1]?.trim() : 'Mandya'),
+        district: farmer.district || (call.location ? call.location.split(',')[1]?.trim() || '' : ''),
         village: farmer.village || (call.location ? call.location.split(',')[0]?.trim() : 'N/A'),
         location: call.location || `${farmer.village || ''}, ${farmer.district || ''}`.trim(),
         
