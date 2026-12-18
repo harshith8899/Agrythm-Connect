@@ -1,6 +1,6 @@
 # Call modes and the Real / Simulated switch on the live site
 
-**Sprint 2 · 18 Dec 2026 · Harshith · Status: built and tested on the branch `feat/live-modes-and-switch`, not merged yet**
+**Sprint 2 · 18 Dec 2026 · Harshith · Status: merged into `main` on 18 Dec 2026**
 
 ## Call modes (Settings, Calls)
 - **Testing:** every wait is 3 minutes, and retries too. **Immediate:** no wait. **Production:** the normal waits.
