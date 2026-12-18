@@ -635,7 +635,7 @@ function farmerView(f, obsInitial) {
       <h1>${esc(f.name)}</h1><p class="sub">${esc(sub)}</p>
       <span class="sp"></span>
       <button type="button" class="ghost" id="edittoggle">Edit farmer</button>
-      ${f.added ? '<button type="button" class="danger" id="remove">Remove farmer</button>' : ''}
+      ${role === 'fpo' ? '' : '<button type="button" class="danger" id="remove">Delete farmer</button>'}
     </div>
     <section class="sec mt" id="editpanel" hidden><h2>Edit ${esc(f.name)}</h2>
       <div class="two">${f.is_demo ? '' : `<label class="lb">Mobile number<input data-path="phone" inputmode="tel" value="${esc(f.phone || '')}" data-was="${esc(f.phone || '')}" placeholder="10 digits"></label>`}${f.edit_fields.map((x) => `<label class="lb">${esc(x.label)}${x.kind === 'language'
@@ -710,6 +710,7 @@ async function show(id, opts = {}) {
     : ((f.visits && f.visits[0] && f.visits[0].observations) || (f.scenario ? f.scenario.observation : '') || '');
   const role = roleNow();
   const typed = changed ? null : openEdit();
+  lastFarmer = f;
   $('#detail').innerHTML = role === 'fpo' ? fpoView(f) : farmerView(f, obsInitial);
   if (role === 'fpo') {
     document.querySelectorAll('.fcard[data-fid]').forEach((el) => el.onclick = () => openFarmer(el.dataset.fid, isPhone() ? 'bills' : undefined));
@@ -876,18 +877,32 @@ function callItem(at, title, o, ev) {
     o && o.farmer_issue ? `<p class="sm-t"><b>Farmer said:</b> ${esc(o.farmer_issue)}</p>` : '',
     o && o.callback_time ? `<p class="sm-t">Callback: ${esc(o.callback_time)}</p>` : '',
     failed ? `<p class="sm-t">Not sent to Agrythm Connect. <button type="button" class="lnk" onclick="resend('${esc(ev.event_id)}')">Send again</button></p>` : '',
+    o && roleNow() === 'admin' ? `<p class="sm-t"><button type="button" class="lnk" onclick="deleteCallLog('${esc(o.event_id)}')">Delete this call log</button></p>` : '',
     !o && !failed && ev ? `<p class="sm-t" data-plan="${esc(ev.event_id)}">Waiting in Agrythm Connect.</p>` : '',
   ].join('');
   const head = `<span class="ti">${esc(title)}</span>${pill}<time>${esc(when(at))}</time>`;
   const cls = o ? OUTCOME_CLASS[o.outcome] || '' : failed ? 'bad' : '';
   return { at, html: body ? `<li class="${cls}"><details><summary>${head}</summary>${body}</details></li>` : `<li class="${cls}"><div class="callrow">${head}</div></li>` };
 }
+let lastFarmer = null;
+const deletedCalls = new Set();      // call logs deleted here or in Agrythm Connect: left out of the list
+async function deleteCallLog(eventId) {
+  if (!confirm('Delete this call log? The conversation and the summary are deleted for good, here and in Agrythm Connect.')) return;
+  try {
+    const r = await api('/api/calls/delete', { call_ids: [eventId] });
+    if (!(r.deleted || []).length) { toast(((r.kept || [])[0] || {}).why || 'Not deleted.'); return; }
+    deletedCalls.add(eventId);
+    toast('Call log deleted.');
+    refresh();
+  } catch (e) { toast(e.message); }
+}
 function timeline(f) {
+  const events = (f.events || []).filter((e) => !deletedCalls.has(e.event_id));
   const evIds = new Set((f.events || []).map((e) => e.event_id));
-  const standalone = (f.outcomes || []).filter((o) => !evIds.has(o.event_id));
-  if (!f.events.length && !standalone.length) return '<p class="muted">No calls yet.</p>';
+  const standalone = (f.outcomes || []).filter((o) => !evIds.has(o.event_id) && !deletedCalls.has(o.event_id));
+  if (!events.length && !standalone.length) return '<p class="muted">No calls yet.</p>';
   const items = [
-    ...(f.events || []).map((ev) => callItem(ev.occurred_at, EVENT_LABEL[ev.type] || ev.type, f.outcomes.find((x) => x.event_id === ev.event_id), ev)),
+    ...events.map((ev) => callItem(ev.occurred_at, EVENT_LABEL[ev.type] || ev.type, f.outcomes.find((x) => x.event_id === ev.event_id), ev)),
     ...standalone.map((o) => callItem(o.at, EVENT_LABEL[o.call_type] || o.call_type || 'FPO bill call', o, null)),
   ].sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
   return `<ul class="tl">${items.map((x) => x.html).join('')}</ul>`;
@@ -949,8 +964,8 @@ async function saveEdit() {
 }
 
 async function removeFarmer() {
-  if (!confirm('Remove this farmer? Their visits and events stay in the history.')) return;
-  try { await api(`/api/farmers/${encodeURIComponent(current)}/remove`, {}); current = null; $('#detail').innerHTML = '<div class="empty">Choose a farmer.</div>'; toast('Farmer removed.'); loadList(); }
+  if (!confirm('Delete this farmer? Their farm details and advisory are deleted for good, and their waiting calls are cancelled. Calls already made stay in Call Logs.')) return;
+  try { await api(`/api/farmers/${encodeURIComponent(current)}/remove`, {}); current = null; $('#detail').innerHTML = '<div class="empty">Choose a farmer.</div>'; toast('Farmer deleted.'); if (window.Panels && window.Panels.invalidateOverview) window.Panels.invalidateOverview(); loadList(); }
   catch (e) { toast(e.message); }
 }
 
@@ -1075,6 +1090,9 @@ async function loadCases(id) {
     const res = await api(`/api/farmers/${encodeURIComponent(id)}/cases`);
     if (id !== current || !$('#casesCard')) return;
     if (!res.available) { el.innerHTML = ''; return; }
+    const fresh = (res.deleted_calls || []).filter((i) => !deletedCalls.has(i));
+    fresh.forEach((i) => deletedCalls.add(i));
+    if (fresh.length && lastFarmer && $('#eventsCard')) $('#eventsCard').innerHTML = timeline(lastFarmer);
     const cases = res.cases || [];
     // a planned call: when Connect will ring
     cases.forEach((c) => {

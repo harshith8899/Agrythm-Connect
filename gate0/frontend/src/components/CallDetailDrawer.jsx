@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import CallPacketPanel from './CallPacketPanel';
 import CancelQueuedCall from './CancelQueuedCall';
+import DeleteCallLog from './DeleteCallLog';
 
 import {
   showPhoneNumber,
@@ -1194,6 +1195,8 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
               </div>
             )}
           </div>
+
+          <DeleteCallLog call={call} onDeleted={() => { onRefreshData?.(); onClose(); }} />
         </div>
       </aside>
     </>

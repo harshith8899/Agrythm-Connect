@@ -1740,6 +1740,24 @@ class VisitCalls:
         self._settle_merged(event_id)                    # the other plots of that call are cancelled with it
         return done
 
+    def cancel_for_farmer(self, farmer_id: str, by: str = "", reason: str = "") -> int:
+        """Every waiting call of this one record is cancelled (the farmer was deleted in Trust AI). The farmer's other plots
+        are other records: their calls still go, so a retry that also covers another plot is left alone."""
+        with self.lock:
+            ids = [r[0] for r in self.db.execute(
+                "SELECT DISTINCT r.event_id FROM visit_retries r JOIN visit_calls c ON c.event_id=r.event_id "
+                "WHERE c.farmer_id=? AND r.status IN ('pending','paused')", (farmer_id,))]
+        done = 0
+        for eid in ids:
+            if any(other != eid and self._row(other).get("farmer_id") != farmer_id for other, _ in self._group_of(eid)):
+                continue
+            try:
+                self.cancel(eid, by, reason)
+                done += 1
+            except (KeyError, ValueError):
+                pass
+        return done
+
     def cancel_all(self, by: str = "", reason: str = "") -> int:
         with self.lock:
             ids = [r[0] for r in self.db.execute("SELECT DISTINCT event_id FROM visit_retries WHERE status IN ('pending','paused')")]

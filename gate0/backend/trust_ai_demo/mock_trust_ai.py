@@ -607,10 +607,15 @@ class MockTrustAI:
         return {"farmer_id": fid, "saved": sorted(values or {})}
 
     def remove_farmer(self, fid: str) -> dict:
-        """Removes a farmer added in the form (demo farmers stay). Their visits and events stay in the history."""
-        rec = self._record(fid)
-        if not rec or not rec["added"]:
+        """Deletes a farmer's record, demo farmers too (user, 18 Dec 2026). Their visits and calls stay in the history, and
+        their calls still waiting in Agrythm Connect are cancelled, so nobody deleted is rung."""
+        if not self._record(fid):
             raise KeyError(fid)
+        if self.connect_base:
+            try:
+                self._connect_req("POST", f"/api/farmers/{urllib.parse.quote(fid)}/cancel-waiting", {}, actor_id="trust_ai_admin")
+            except ConnectApiError:
+                pass                                         # Connect is away: without the record there is no number to ring
         cycles = [r["cycle_id"] for r in self._rows("SELECT cycle_id FROM crop_cycles WHERE farmer_id=?", (fid,))]
         with self.lock:
             for c in cycles:
@@ -618,6 +623,35 @@ class MockTrustAI:
             for table in ("advisories", "crop_cycles", "farms", "farmers"):
                 self._exec(f"DELETE FROM {table} WHERE farmer_id=?", (fid,))
         return {"removed": fid}
+
+    def remove_farmers(self, fids: list) -> dict:
+        """Several at once, from the admin's list. One that is gone already is left out, never an error."""
+        removed = []
+        for fid in dict.fromkeys(str(f or "").strip() for f in fids):
+            try:
+                removed.append(self.remove_farmer(fid)["removed"])
+            except KeyError:
+                pass
+        return {"removed": removed, "count": len(removed)}
+
+    def delete_call_logs(self, event_ids: list, actor: str = "") -> dict:
+        """Deletes call logs in Agrythm Connect and their results kept here."""
+        out = self._connect_req("POST", "/api/calls/delete", {"call_ids": [str(e) for e in event_ids]},
+                                actor_id=actor or "trust_ai_admin")
+        self._forget_calls(self._deleted_calls())
+        return out
+
+    def _deleted_calls(self) -> list[str]:
+        """The calls whose log was deleted, here or in Agrythm Connect. [] when it cannot be asked."""
+        try:
+            ids = self._connect_req("GET", "/api/calls/deleted").get("call_ids")
+            return [str(i) for i in ids] if isinstance(ids, list) else []
+        except (ConnectApiError, AttributeError):
+            return []
+
+    def _forget_calls(self, ids: list[str]) -> None:
+        for eid in ids:
+            self._exec("DELETE FROM mock_trust_ai_outcomes WHERE event_id=?", (eid,))
 
     def set_phone(self, fid: str, phone: str) -> dict:
         if not self._record(fid):
@@ -1232,7 +1266,9 @@ class MockTrustAI:
         owners_list = list(owners) if isinstance(owners, list) else []
         if default_agro and not any(o.get("owner") == default_agro for o in owners_list):
             owners_list.insert(0, {"owner": default_agro, "role": "agronomist"})
-        return {"available": True, "default_owner": default_agro, "cases": detailed, "owners": owners_list}
+        deleted = self._deleted_calls()                      # the page leaves these calls out
+        self._forget_calls([o["event_id"] for o in self._logged("mock_trust_ai_outcomes", fid) if o.get("event_id") in set(deleted)])
+        return {"available": True, "default_owner": default_agro, "cases": detailed, "owners": owners_list, "deleted_calls": deleted}
 
     def connect_case_action(self, case_id: str, action: str, data: dict) -> dict:
         allowed = {"assign", "resolve", "close", "reopen", "approve-stop", "cancel-callback"}
@@ -1396,6 +1432,8 @@ class MockTrustAI:
                 cases_by_farmer = {i: self._own_cases(i, cs or []) for i, cs in cases_by_farmer.items()}
             except ConnectApiError:
                 cases_by_farmer = {f["farmer_id"]: None for f in farmers}
+        there = {f["farmer_id"] for f in farmers}
+        bills = [b for b in bills if b.get("farmer_id") in there]          # a deleted farmer's bill waits for nobody
         return {"farmers": farmers, "bills": bills, "cases_by_farmer": cases_by_farmer, "calls_today": calls_today}
 
     def list_fpo_bills(self, *, farmer_id: str = "", role: str = "", actor: str = "") -> list[dict]:

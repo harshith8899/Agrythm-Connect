@@ -24,7 +24,7 @@ export const MOCK_TRUST_AI_URL = '/mock-trust-ai.html';
 
 export const API_CONFIG = {
   farmersApiUrl: `${API_BASE}/api/farmers`,
-  callLogsApiUrl: `${API_BASE}/api/calls`,
+  callLogsApiUrl: `${API_BASE}/api/calls?with_deleted=1`,   // deleted logs come without details, for the cost page only
 };
 
 export const CALL_STATE_LIST = [

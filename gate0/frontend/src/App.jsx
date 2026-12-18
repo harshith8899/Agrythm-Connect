@@ -27,6 +27,7 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
   const {
     farmers,
     callLogs,
+    deletedCallLogs,
     filteredCallLogs,
     refreshing,
     triggeringDemo,
@@ -178,7 +179,7 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
           )}
 
           {activeTab === 'cost' && (
-            <CostAnalyticsView isBackendOnline={isBackendOnline} callLogs={callLogs} />
+            <CostAnalyticsView isBackendOnline={isBackendOnline} callLogs={deletedCallLogs.length ? [...callLogs, ...deletedCallLogs] : callLogs} />
           )}
 
           {activeTab === 'system' && (

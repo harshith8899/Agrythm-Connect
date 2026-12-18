@@ -401,6 +401,40 @@
 
   // the admin's home (redesign, 17 Dec 2026): counts, every farmer with their cases and FPO bills, and moving a farmer
   // to another agronomist
+  // the admin ticks farmers and deletes them together (user, 18 Dec 2026); the ticks survive the page's own refresh
+  const ovChosen = new Set();
+  function wireOverviewDelete(slot, farmers) {
+    const btn = document.getElementById('ovDelete'), all = document.getElementById('ovAll');
+    const picks = [...slot.querySelectorAll('.ov-pick')];
+    const there = new Set(farmers.map((f) => f.farmer_id));
+    [...ovChosen].forEach((id) => { if (!there.has(id)) ovChosen.delete(id); });
+    const show = () => {
+      btn.disabled = !ovChosen.size;
+      btn.textContent = ovChosen.size ? `Delete ${ovChosen.size} farmer${ovChosen.size === 1 ? '' : 's'}` : 'Delete farmers';
+      all.checked = picks.length > 0 && ovChosen.size === picks.length;
+    };
+    picks.forEach((p) => { p.onchange = () => { if (p.checked) ovChosen.add(p.dataset.fid); else ovChosen.delete(p.dataset.fid); show(); }; });
+    all.onchange = () => { picks.forEach((p) => { p.checked = all.checked; if (all.checked) ovChosen.add(p.dataset.fid); else ovChosen.delete(p.dataset.fid); }); show(); };
+    btn.onclick = async () => {
+      const ids = [...ovChosen], names = farmers.filter((f) => ovChosen.has(f.farmer_id)).map((f) => f.name);
+      if (!ids.length || !confirm(`Delete ${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}? Their farm details and advisories are deleted for good, and their waiting calls are cancelled. Calls already made stay in Call Logs.`)) return;
+      btn.disabled = true;
+      document.getElementById('ovMsg').textContent = 'Deleting…';
+      try {
+        await roleApi('/api/farmers/remove', { farmer_ids: ids });
+        ovChosen.clear();
+        invalidateOverview();
+        if (typeof window.loadList === 'function') window.loadList();
+        await renderAdminOverview(slot, true);
+      } catch (e) {
+        show();
+        const m = document.getElementById('ovMsg');
+        if (m) m.textContent = e.message;
+      }
+    };
+    show();
+  }
+
   async function renderAdminOverview(slot, force = false) {
     if (!slot || state.role !== 'admin') {
       if (slot) slot.innerHTML = '';
@@ -435,9 +469,10 @@
           <div class="tile"><b>${offline ? '–' : openCases}</b><span>Need follow-up${offline ? ' (Connect offline)' : ''}</span></div>
           <div class="tile"><b>${pendingCount}</b><span>Bill${pendingCount === 1 ? '' : 's'} to review</span></div>
         </div>
-        <section class="sec"><h2>Overview</h2>
-          <div class="tw"><table class="at"><thead><tr><th>Farmer</th><th>Agronomist</th><th>FPO</th><th>Cases</th><th>FPO bill</th><th></th></tr></thead>
-          <tbody>${farmers.length ? '' : '<tr><td colspan="6" class="muted">No farmers yet. Use + Add farmer to add one.</td></tr>'}${farmers.map((f) => {
+        <section class="sec"><div class="row"><h2 style="margin:0">Overview</h2><span class="sp"></span>
+            <button type="button" class="danger" id="ovDelete" disabled>Delete farmers</button><span id="ovMsg" class="msg"></span></div>
+          <div class="tw"><table class="at"><thead><tr><th><input type="checkbox" id="ovAll" aria-label="Choose all farmers"></th><th>Farmer</th><th>Agronomist</th><th>FPO</th><th>Cases</th><th>FPO bill</th><th></th></tr></thead>
+          <tbody>${farmers.length ? '' : '<tr><td colspan="7" class="muted">No farmers yet. Use + Add farmer to add one.</td></tr>'}${farmers.map((f) => {
             const fb = byFarmer[f.farmer_id] || [];
             const fc = casesByFarmer[f.farmer_id];
             const openCnt = Array.isArray(fc) ? fc.filter(needsPerson).length : 0;
@@ -449,6 +484,7 @@
               ? fb.map((b) => `<span class="pill ${BILL_PILL[b.status] || 'info'}">${esc(b.status)}</span>`).join(' ')
               : '<span class="pill n">None</span>';
             return `<tr>
+              <td data-l="Choose"><input type="checkbox" class="ov-pick" data-fid="${esc(f.farmer_id)}" aria-label="Choose ${esc(f.name)}" ${ovChosen.has(f.farmer_id) ? 'checked' : ''}></td>
               <td data-l="Farmer"><span><b>${esc(f.name)}</b><br><span class="msg">${esc(f.village)} · ${esc(f.crop)} · ${esc(f.farmer_id)}</span></span></td>
               <td data-l="Agronomist">${esc(f.agronomist || 'Unassigned')}</td>
               <td data-l="FPO">${esc(f.fpo_operator || 'No FPO')}</td>
@@ -471,6 +507,7 @@
       document.getElementById('adminPreBtn').onclick = () => { if (typeof window.showPre === 'function') window.showPre(); };
       document.getElementById('adminImportBtn').onclick = () => { if (typeof window.openImport === 'function') window.openImport(true); };
       document.getElementById('adminAddBtn').onclick = () => { if (typeof window.openAdd === 'function') window.openAdd(true); };
+      wireOverviewDelete(slot, farmers);
       slot.querySelectorAll('.overview-open').forEach((btn) => {
         btn.onclick = () => { if (typeof window.openFarmer === 'function') window.openFarmer(btn.dataset.fid); };
       });
