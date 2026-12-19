@@ -133,6 +133,8 @@ def to_context(raw: dict) -> dict:
             "cycle_id": str(crop.get("cycle_id") or ""), "crop": str(crop.get("crop") or ""), "variety": str(crop.get("variety") or ""),
             "stage": str(crop.get("stage") or ""), "agronomist": str(team.get("agronomist") or ""),
             "fpo_operator": str(team.get("fpo_operator") or ""),
+            # only an FPO sent as empty means there is none; one not sent at all is unknown, and the FPO wait stays
+            "has_fpo": "fpo_operator" not in team or bool(str(team["fpo_operator"] or "").strip()),
             "fpo_email": str(team.get("fpo_email") or ""),           # for the bill reminders (T+1 rule)
             "context_version": str(raw.get("context_version") or ""),
             "prescription_id": str(rx.get("prescription_id") or ""), "prescription_status": str(rx.get("status") or ""),
