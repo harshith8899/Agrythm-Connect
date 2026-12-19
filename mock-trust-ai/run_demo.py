@@ -125,6 +125,7 @@ def main(argv: list[str] | None = None) -> None:
                             "GATE0_VISIT_TEST_PHONE": env.get("GATE0_VISIT_TEST_PHONE", ""),
                             "GEMINI_API_KEY": env.get("GEMINI_API_KEY", ""),
                             "GOOGLE_API_KEY": env.get("GOOGLE_API_KEY", ""),
+                            "GOOGLE_SHEETS_KEY": env.get("GOOGLE_SHEETS_KEY", ""), "FIELD_SHEET": env.get("FIELD_SHEET", ""),
                             "GEMINI_OCR_MODEL": env.get("GEMINI_OCR_MODEL", ""),
                             "GEMINI_NOTES_MODEL": env.get("GEMINI_NOTES_MODEL", ""),
                             "FPO_OCR_PROVIDER": env.get("FPO_OCR_PROVIDER", ""),

@@ -56,6 +56,7 @@ from weathercall import db  # noqa: E402
 from weathercall.adapters import farm_data as fd  # noqa: E402
 from fpo_bills import FpoBillStore, normalize_unit  # noqa: E402
 from field_notes_ai import polish_notes_with_gemini, validate_structured_notes  # noqa: E402
+from sheet_notes import GoogleSheet  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
 OPEN_METEO = "https://api.open-meteo.com/v1/forecast"
@@ -205,6 +206,7 @@ class MockTrustAI:
         self._stop_event = threading.Event()
         self.pre = None                                 # the Pre-onboarding page (weathercall/preonboarding.py), when wired in
         self.demo_mode = None                           # the local demo's Real / Simulated switch (run_demo.py); none live
+        self.sheet = GoogleSheet(e, opener=self._open)   # the agronomist's live Google Sheet, when connected
         self.visit_wait = None                          # () -> timedelta: Connect's wait before a visit call, for the page
         self._weather_cache: dict[str, tuple[datetime, dict]] = {}
         with self.lock:
@@ -983,11 +985,64 @@ class MockTrustAI:
         return out
 
     # -- the triggers: visit done, advisory approved -----------------------------------------------------------------------
-    def complete_visit(self, fid: str, agronomist: str = "", observations: str = "", *, role: str = "", actor: str = "") -> dict:
+    # -- the agronomist's own visits, from the live Google Sheet (user, 19 Dec 2026): read and shown, never recorded by itself ------
+    def _farmer_of_row(self, v: dict, farmers: list[dict]) -> list[dict]:
+        """The plot's record: the one imported from this row, else the farmers with that name (and plot, when the sheet has one)."""
+        for who in (v["sheet_phone"], v["name"].lower()):
+            got = self._one("SELECT farmer_id FROM farmers WHERE source_id=?", (f"xl:{who}:{v['plot'] or v['sl_no']}",)) if who else None
+            if got:
+                return [f for f in farmers if f["farmer_id"] == got["farmer_id"]]
+        plain = lambda t: " ".join(str(t or "").lower().split())        # noqa: E731
+        same = [f for f in farmers if plain(f["name"]) == plain(v["name"])]
+        return [f for f in same if f["plot"] == v["plot"]] if v["plot"] else same
+
+    def field_notes(self, day: str = "", *, role: str = "") -> dict:
+        """The visits of one day (today when empty; 'recent': the last 14 days), each with its farmer here and whether it is recorded."""
+        from sheet_notes import visits_in
+        if str(role or "").strip().lower() not in ("", "admin"):
+            raise PermissionError("Only Admin can read the agronomist's sheet")
+        today = self._now().date()
+        day = str(day or "").strip().lower()
+        try:
+            first = today - timedelta(days=14) if day == "recent" else datetime.strptime(day, "%Y-%m-%d").date() if day else today
+        except ValueError:
+            raise ValueError("the date must be like 2026-12-19, or recent") from None
+        last = today if day == "recent" else first
+        farmers, out = self.summaries(), []
+        for v in visits_in(self.sheet.download()):
+            if not first.isoformat() <= v["date"] <= last.isoformat():
+                continue
+            hits = self._farmer_of_row(v, farmers)
+            v.pop("sheet_phone")
+            one = hits[0] if len(hits) == 1 else None
+            done = bool(one and self._one("SELECT visit_id FROM visits WHERE farmer_id=? AND visited_on=?", (one["farmer_id"], v["date"])))
+            out.append({**v, "farmer_id": one["farmer_id"] if one else "", "already_recorded": done,
+                        "has_phone": bool(one and one["has_phone"]),
+                        "problem": "" if one else "this farmer is not in the dashboard yet: import the sheet first" if not hits
+                        else "more than one plot has this name: ask which one",
+                        **({} if one or not hits else {"which": [{"farmer_id": f["farmer_id"], "plot": f["plot"]} for f in hits]})})
+        return {"from": first.isoformat(), "to": last.isoformat(), "visits": out, "count": len(out)}
+
+    def _visit_time(self, visit_date: str) -> str:
+        """When the visit was: now, or the day given (a visit written down later keeps its own date)."""
+        now = self._now()
+        text = str(visit_date or "").strip()
+        if not text:
+            return self._stamp()
+        try:
+            day = datetime.strptime(text, "%Y-%m-%d").date()
+        except ValueError:
+            raise ValueError("the visit date must be like 2026-12-19") from None
+        if day > now.date() or (now.date() - day).days > 60:
+            raise ValueError("the visit date must be today or in the last 60 days")
+        return self._stamp() if day == now.date() else f"{day.isoformat()}T18:00:00+05:30"
+
+    def complete_visit(self, fid: str, agronomist: str = "", observations: str = "", *, role: str = "", actor: str = "",
+                       visit_date: str = "") -> dict:
         rec = self._authorize(fid, role=role, actor=actor, write_kind="visit")
-        now = self._stamp()
+        now = self._visit_time(visit_date)
         visit = {"visit_id": "V-" + uuid.uuid4().hex[:8].upper(), "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"],
-                 "agronomist": (agronomist or rec["team"]["agronomist"]).strip()[:60], "observations": observations.strip()[:1000],
+                 "agronomist": (agronomist or rec["team"]["agronomist"]).strip()[:60], "observations": observations.strip()[:2000],
                  "completed_at": now}
         self._upsert("visits", {"visit_id": visit["visit_id"], "farmer_id": fid, "farm_id": rec["farm"]["plot_id"],
                                 "cycle_id": visit["cycle_id"], "visited_by": visit["agronomist"], "visited_on": now[:10],
@@ -1044,7 +1099,7 @@ class MockTrustAI:
         diag = rec.get("draft_diagnosis") or "" if diagnosis is None else str(diagnosis).strip()[:250]
         if _PHONE_IN_TEXT.search(diag):
             raise ValueError("no phone numbers in an advisory diagnosis")
-        obs = rec.get("draft_observation") or "" if observation is None else str(observation).strip()[:1000]
+        obs = rec.get("draft_observation") or "" if observation is None else str(observation).strip()[:2000]
         if _PHONE_IN_TEXT.search(obs):
             raise ValueError("no phone numbers in observations")
         now = self._stamp()
