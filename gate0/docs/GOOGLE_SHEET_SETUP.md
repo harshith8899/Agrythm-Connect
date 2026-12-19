@@ -1,6 +1,6 @@
 # Connect the agronomist's Google Sheet
 
-**Sprint 2 · 19 Dec 2026 · Harshith · Status: built and tested on the branch `feat/field-notes-from-sheet`, not merged yet; the Google set-up below is still to be done**
+**Sprint 2 · 19 Dec 2026 · Harshith · Status: merged into `main` on 19 Dec 2026; the Google set-up below is still to be done**
 
 ## What it does
 In ChatGPT or Claude, with the Agrythm connect MCP, say: "Read today's field visits." The tool `read_field_notes` opens the live
