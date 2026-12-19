@@ -259,6 +259,10 @@ const trustAi = async (path, payload) => {
 export const getAgronomists = () => trustAi('/api/agronomists');
 export const addAgronomist = (name) => trustAi('/api/agronomists', { name });
 export const deleteAgronomist = (name, moveTo = '') => trustAi('/api/agronomists/delete', { name, move_to: moveTo });
+export const getFpos = () => trustAi('/api/fpos');
+export const addFpo = (name, email = '') => trustAi('/api/fpos', { name, email });
+export const deleteFpo = (name, moveTo = '') => trustAi('/api/fpos/delete', { name, move_to: moveTo, no_fpo: moveTo === '' });
+export const setFarmersFpo = (farmerIds, fpo) => trustAi('/api/farmers/set-fpo', { farmer_ids: farmerIds, fpo });
 export const reassignFarmers = (farmerIds, agronomist) => trustAi('/api/farmers/reassign', { farmer_ids: farmerIds, agronomist });
 
 /** Deletes multiple farmers by their IDs. */

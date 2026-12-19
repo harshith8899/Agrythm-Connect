@@ -1378,6 +1378,17 @@ class FpoBillStore:
             self.db.commit()
         return self.get_bill(bill_id)
 
+    def reassign_fpo(self, fid: str, fpo: str) -> None:
+        """A farmer's unfinished bills and unread notes go to the new FPO; with none they stay where they are."""
+        if not fpo:
+            return
+        now = self._stamp()
+        with self.lock:
+            self.db.execute("UPDATE fpo_bills SET fpo_operator=?, updated_at=? WHERE farmer_id=? AND status IN ('Needs Agronomist Review', 'Rejected')",
+                            (fpo, now, fid))
+            self.db.execute("UPDATE fpo_notifications SET fpo_operator=?, updated_at=? WHERE farmer_id=? AND status!='resolved'", (fpo, now, fid))
+            self.db.commit()
+
     def reassign_farmer(self, fid: str, new_agronomist: str) -> None:
         """Route pending bill reviews, unread notifications, and unsent WhatsApp reminders to the new agronomist."""
         agro = str(new_agronomist or "").strip()
