@@ -1,6 +1,6 @@
 # Farmer consultation: questions on a call, with a monthly plan
 
-**Sprint 2 · 19 Dec 2026 · Harshith · Status: built and tested on the laptop, with the real Gemini; not pushed, not live**
+**Sprint 2 · 19 Dec 2026 · Harshith · Status: the page is live; on calls not switched on yet**
 
 ## Where
 Agrythm Connect dashboard, menu **Consultation** (on a phone: **Advice** in the bar below). It shows real farmers and real calls only.
@@ -32,17 +32,18 @@ A plan is given only to a farmer who can use it. Without a phone number, without
 while inactive, the phone line does not serve the farmer. For an inactive farmer the page offers "Make active and give plan".
 
 ## Before farmers can use it
-1. Pull request, merge and deploy. Starting the new version makes five new tables in Supabase by itself (`consult_plans`,
+1. Done (pull request 102). Starting the new version made five new tables in Supabase by itself (`consult_plans`,
    `consult_subscriptions`, `consult_plan_log`, `consultations`, `consult_questions`). Nothing existing is changed.
-2. Sarvam: a new version of the agent with the tool below, chat-tested in four languages.
-3. Render: `GATE0_AGENT_TOOL_TOKEN` (the same secret as in Sarvam), `GEMINI_API_KEY`, and last `SARVAM_CONSULTATION_TOOL=on`. Only
+2. Done: agent versions 36 (calls we make) and 37 (incoming line), see `SARVAM_VISIT_AGENT.md`. The line has to be moved to 37.
+3. Render: `GATE0_AGENT_TOOL_TOKEN` and `GEMINI_API_KEY` (both set), then `SARVAM_VISIT_APP_VERSION=36`, and last `SARVAM_CONSULTATION_TOOL=on`. Only
    after step 2: an agent that does not know `consult_ref` refuses the call. The incoming line then gets the full list of
    farmers again by itself, and a farmer who is given a plan is sent to the line at once.
 4. One real call, with the owner's yes. Until all is set, the page says what is missing.
 
 ## The Sarvam tool
 - New input variable `consult_ref`, empty by default.
-- API tool `ask_consultation`: POST `https://agrythm-connect.onrender.com/api/agent/consultation`, credential Bearer, timeout 25 seconds.
+- API tool `ask_consultation`: POST `https://agrythm-connect.onrender.com/api/agent/consultation`, no credential, timeout 25 seconds.
+  The signed `consult_ref` is the key: only our server can make it, for one farmer, good for two days.
   Body: `consult_ref` = `{{consult_ref}}`; `question` = the farmer's question in their own words (the agent decides); `language` = the
   language of the call (the agent decides). If Sarvam offers the call's interaction id as a variable, send it as `call_id`.
 - Prompt: for every farming question that is not about the advisory or today's weather, say "give me a moment", call the tool, and say
