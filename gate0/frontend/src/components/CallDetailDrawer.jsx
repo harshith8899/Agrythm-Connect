@@ -16,7 +16,8 @@ import {
   History,
   AlertTriangle,
   Volume2,
-  Download
+  Download,
+  Loader2
 } from 'lucide-react';
 import CallPacketPanel from './CallPacketPanel';
 import CancelQueuedCall from './CancelQueuedCall';
@@ -25,6 +26,7 @@ import DeleteCallLog from './DeleteCallLog';
 import {
   showPhoneNumber,
   getCallTranslation,
+  getCallTranscript,
   getCallRecording,
   hasIndicScript,
   isTodayDateStr,
@@ -169,9 +171,26 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
   const [translation, setTranslation] = useState({ key: '', turns: null, error: '' });   // the English of one call's turns
   const [recording, setRecording] = useState({ key: '', loading: true, available: false, blobUrl: '', reason: '', error: '' });
 
+  // A call that keeps no transcript (an incoming one, or one Sarvam was slow with): asked from Sarvam when it is opened
+  const keptTurns = Array.isArray(call?.transcript) ? call.transcript.length : String(call?.transcript || '').trim().length;
+  const askTranscript = Boolean(call?.call_id) && !keptTurns && !call?.transcript_preview && !['In Call', 'In Queue'].includes(call?.status);
+  const [askAgain, setAskAgain] = useState(0);
+  const [asked, setAsked] = useState({ key: '', turns: [], reason: '', failed: false });
+  const askKey = `${call?.call_id || ''}:${askAgain}`;
+  React.useEffect(() => {
+    if (!askTranscript) return undefined;
+    let stopped = false;
+    getCallTranscript(call.call_id)
+      .then((r) => { if (!stopped) setAsked({ key: askKey, turns: r?.turns || [], reason: r?.reason || '', failed: Boolean(r?.failed) }); })
+      .catch((err) => { if (!stopped) setAsked({ key: askKey, turns: [], reason: `The transcript could not be loaded (${err.message || 'no answer from the server'}).`, failed: true }); });
+    return () => { stopped = true; };
+  }, [askTranscript, call?.call_id, askKey]);
+  const askedNow = asked.key === askKey ? asked : null;
+  const loadingTranscript = askTranscript && !askedNow;
+
   // The English is asked from the server when "Translate to English" is chosen. The key names the call and its length, so
   // another call, or new turns on this one, is never shown with an old answer.
-  const translationKey = `${call?.call_id || ''}:${call?.transcript?.length || 0}`;
+  const translationKey = `${call?.call_id || ''}:${call?.transcript?.length || askedNow?.turns.length || 0}`;
   React.useEffect(() => {
     if (transcriptMode !== 'translated' || !call?.call_id) return undefined;
     let stopped = false;
@@ -227,7 +246,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
   const activeRecording = recording.key === recordingKey ? recording : { loading: true, available: false, blobUrl: '', reason: '', error: '' };
 
 
-  const rawTranscript = call.transcript_preview || call.transcript || '';
+  const rawTranscript = call.transcript_preview || (keptTurns ? call.transcript : '');
 
   const formatDuration = (seconds) => {
     const s = parseInt(seconds, 10);
@@ -437,6 +456,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
       // plain string
     }
   }
+  if (!transcriptItems.length && askTranscript && askedNow) transcriptItems = askedNow.turns;
 
   return (
     <>
@@ -1142,10 +1162,18 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
                   ? translated.turns.map(t => `${t.speaker ? t.speaker + ': ' : ''}${t.english || t.text}`).join('\n')
                   : String(rawTranscript)}
               </div>
+            ) : loadingTranscript ? (
+              <div role="status" className="p-6 text-center border border-dashed border-slate-200 rounded-xl bg-slate-50/50 text-slate-600 text-xs">
+                <Loader2 className="w-5 h-5 mx-auto mb-1.5 text-trust-navy animate-spin" />
+                Loading the conversation from Sarvam…
+              </div>
             ) : (
-              <div className="p-6 text-center border border-dashed border-slate-200 rounded-xl bg-slate-50/50 text-slate-400 text-xs">
-                <MessageSquare className="w-5 h-5 mx-auto mb-1.5 text-slate-400" />
-                No conversation was recorded for this call (it may not have been picked up).
+              <div role="status" className="p-6 text-center border border-dashed border-slate-200 rounded-xl bg-slate-50/50 text-slate-600 text-xs space-y-2">
+                <MessageSquare className="w-5 h-5 mx-auto text-slate-400" />
+                <p>{askedNow?.reason || 'The conversation appears here when the call has ended.'}</p>
+                {askedNow?.failed && (
+                  <button type="button" onClick={() => setAskAgain(askAgain + 1)} className="h-9 px-3 rounded-xl bg-white border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50 cursor-pointer">Try again</button>
+                )}
               </div>
             )}
           </div>

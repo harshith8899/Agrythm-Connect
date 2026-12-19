@@ -14,6 +14,8 @@ export const Header = ({
 }) => {
   const getTabTitle = () => {
     switch (activeTab) {
+      case 'consultation':
+        return 'Consultation';
       case 'farmers':
         return 'Farmer Profiles Directory';
       case 'cost':

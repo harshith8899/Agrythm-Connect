@@ -102,6 +102,8 @@ class SarvamDialler(SarvamAgentTelephony):
         # ACK-114: the agent that answers the line (the advisory agent once the line is moved to it); its calls, notes
         # and recordings are read from that agent, with the advisory notes as well as the weather ones
         self.inbound_app = (e.get("SARVAM_INBOUND_APP_ID") or "").strip() or self.app
+        # whose records a call to the line can be under: the line may have been moved from one agent to another since
+        self.line_apps = tuple(dict.fromkeys(a for a in (self.inbound_app, (e.get("SARVAM_VISIT_APP_ID") or "").strip(), self.app) if a))
 
     @property
     def inbound_ready(self) -> bool:
@@ -257,6 +259,23 @@ class SarvamDialler(SarvamAgentTelephony):
         return [{"speaker": "Agent" if m.get("role") == "assistant" else "Farmer", "text": scrub(m.get("content") or "")}
                 for m in data.get("messages") or [] if m.get("content")]
 
+    def transcript(self, attempt_id: str) -> list[dict]:
+        """What was said on one call, asked from Sarvam now. [] when Sarvam has nothing; an error is raised, so that the page
+        can say why it failed (outputs() reads it once, right after the call, and hides errors)."""
+        iid = self._interaction_id(attempt_id)
+        for app in (self.line_apps if "/" in str(attempt_id or "") else (self.app,)) if iid else ():
+            try:
+                data = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{app}/transcripts/{urllib.parse.quote(iid, safe='')}")
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404:
+                    continue
+                raise
+            turns = [{"speaker": "Agent" if m.get("role") == "assistant" else "Farmer", "text": scrub(m.get("content") or "")}
+                     for m in data.get("messages") or [] if m.get("content")]
+            if turns:
+                return turns
+        return []
+
     def _interaction_id(self, attempt_id: str) -> str:
         """Resolves a Sarvam attempt_id (or returns an existing YYYYMMDD/... interaction_id)."""
         aid = str(attempt_id or "").strip()
@@ -285,15 +304,16 @@ class SarvamDialler(SarvamAgentTelephony):
         if not iid:
             return None
         encoded = urllib.parse.quote(iid, safe="")
-        app = self.inbound_app if "/" in str(attempt_id or "") else self.app     # a call to the line: the line's agent
-        url = f"{BASE}/analytics/v1/{self.org}/{self.ws}/{app}/recordings/{encoded}"
-        try:
-            data = self._request_bytes(url)
-            return data or None
-        except urllib.error.HTTPError as exc:
-            if exc.code == 404:
-                return None
-            raise
+        for app in self.line_apps if "/" in str(attempt_id or "") else (self.app,):     # a call to the line: the line's agent
+            try:
+                data = self._request_bytes(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{app}/recordings/{encoded}")
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404:
+                    continue
+                raise
+            if data:
+                return data
+        return None
 
 
 def make_dialler(env: dict | None = None):

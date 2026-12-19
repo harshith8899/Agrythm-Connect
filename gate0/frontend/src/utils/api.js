@@ -243,6 +243,26 @@ export const updateFarmer = (farmerId, fields) => sendJson('PUT', `/api/farmers/
 /** Deletes one farmer from the database. */
 export const deleteFarmer = (farmerId) => sendJson('DELETE', `/api/farmers/${encodeURIComponent(farmerId)}`);
 
+// Farmer consultation (user, 19 Dec 2026): plans, what farmers asked on calls, and the agronomist's answers
+export const getConsultations = async () => {
+  const [overview, { calls }, { plans, farmers }] = await Promise.all(
+    ['overview', 'calls', 'subscriptions'].map((p) => getJson(`${API_BASE}/api/consultation/${p}`)));
+  return { overview, calls, plans, farmers };
+};
+/** activate: an inactive farmer is made active in the same step; without it the server refuses, as the plan would be of no use. */
+export const setConsultationPlan = (farmerId, planId, activate = false) => sendJson('POST', '/api/consultation/subscriptions', { farmer_id: farmerId, plan_id: planId, activate });
+export const removeConsultationPlan = (farmerId) => sendJson('POST', '/api/consultation/subscriptions/remove', { farmer_id: farmerId });
+export const getConsultation = (id) => getJson(`${API_BASE}/api/consultation/calls/${encodeURIComponent(id)}`);
+export const reviewConsultation = (id, fields) => sendJson('POST', `/api/consultation/calls/${encodeURIComponent(id)}/review`, fields);
+export const getConsultationTranscript = (id) => getJson(`${API_BASE}/api/consultation/calls/${encodeURIComponent(id)}/transcript`);
+/** The recording as an address the page can play and download; the caller frees it with URL.revokeObjectURL. */
+export const getConsultationRecording = async (id) => {
+  const response = await fetch(`${API_BASE}/api/consultation/calls/${encodeURIComponent(id)}/recording`, { headers: authHeaders(), cache: 'no-store' });
+  checkAuthResponse(response);
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `HTTP ${response.status}`);
+  return URL.createObjectURL(await response.blob());
+};
+
 /** Deletes multiple farmers by their IDs. */
 export const batchDeleteFarmers = (farmerIds) =>
   postJson('/api/farmers/batch-delete', {
@@ -301,6 +321,9 @@ export const dismissAlerts = (id) =>
 /** The emails sent (or not) after calls: one row per farmer, day and kind, with why when one was skipped or failed. */
 /** Sends one sample email to the test address and says what happened: { status: sent | failed | skipped, note }. */
 export const sendTestEmail = () => postJson('/api/mail/test', { headers: { 'Content-Type': 'application/json' }, body: '{}' });
+/** What was said on a call, asked from Sarvam when it is not kept: { available, turns: [{ speaker, text }], reason, failed }. */
+export const getCallTranscript = (callId) => getJson(`${API_BASE}/api/calls/${encodeURIComponent(callId)}/transcript`);
+
 /** The call's transcript with an English line under each turn: { available, turns: [{ speaker, text, english }], error }. */
 export const getCallTranslation = (callId) => getJson(`${API_BASE}/api/calls/${encodeURIComponent(callId)}/translation`);
 

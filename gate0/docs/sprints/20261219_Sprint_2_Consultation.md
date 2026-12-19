@@ -1,0 +1,65 @@
+# Farmer consultation: questions on a call, with a monthly plan
+
+**Sprint 2 · 19 Dec 2026 · Harshith · Status: built and tested on the laptop, with the real Gemini; not pushed, not live**
+
+## Where
+Agrythm Connect dashboard, menu **Consultation** (on a phone: **Advice** in the bar below). It shows real farmers and real calls only.
+
+## What happens on a call
+The farmer rings Agrythm Connect, or we ring them. They are greeted as today and say what they need. When it is a farming question,
+the agent asks our server, which checks the plan and says what to answer.
+
+| The farmer | Hears | Uses the plan? |
+|---|---|---|
+| has no plan | what a plan is for, and the three plans with their prices. No request is kept | no |
+| asks about crops, seeds or planning | Gemini's answer, in the language of the call | once per call |
+| asks about pesticides, doses, pests or diseases | "our agronomist will get back to you", and to spray nothing until then | once per call |
+| has used up the month | that it is used up, the next bigger plan, and when the new month starts. Gemini is not asked | no |
+| asks and Gemini fails | "our agronomist will get back to you" | no |
+
+- Plans: Starter ₹100 for 10 a month, Standard ₹150 for 18, Pro ₹250 for 35. The month runs from the day the plan was given.
+- One call counts once, however many questions were asked. One phone number is one person: two plots share one plan.
+- Languages: Kannada, Hindi, Telugu, English. The fixed sentences are drafts until a native speaker has read them.
+- Gemini's answer is checked before it is spoken: with an amount of a chemical or fertiliser, or the name of a pesticide, it is held
+  back and the agronomist sees it as a draft. Gemini never gets the farmer's name or number.
+
+## Who does what
+Everyone signed in sees the questions, gives, changes and removes plans (who did it is kept), and can enter the agronomist's answer,
+with the agronomist's name. Only administrators open recordings on this page. Questions for the agronomist wait on the page; the people on the
+escalation list in Settings also get an email, when escalation emails are on.
+
+A plan is given only to a farmer who can use it. Without a phone number, without call consent, after asking us to stop the calls, or
+while inactive, the phone line does not serve the farmer. For an inactive farmer the page offers "Make active and give plan".
+
+## Before farmers can use it
+1. Pull request, merge and deploy. Starting the new version makes five new tables in Supabase by itself (`consult_plans`,
+   `consult_subscriptions`, `consult_plan_log`, `consultations`, `consult_questions`). Nothing existing is changed.
+2. Sarvam: a new version of the agent with the tool below, chat-tested in four languages.
+3. Render: `GATE0_AGENT_TOOL_TOKEN` (the same secret as in Sarvam), `GEMINI_API_KEY`, and last `SARVAM_CONSULTATION_TOOL=on`. Only
+   after step 2: an agent that does not know `consult_ref` refuses the call. The incoming line then gets the full list of
+   farmers again by itself, and a farmer who is given a plan is sent to the line at once.
+4. One real call, with the owner's yes. Until all is set, the page says what is missing.
+
+## The Sarvam tool
+- New input variable `consult_ref`, empty by default.
+- API tool `ask_consultation`: POST `https://agrythm-connect.onrender.com/api/agent/consultation`, credential Bearer, timeout 25 seconds.
+  Body: `consult_ref` = `{{consult_ref}}`; `question` = the farmer's question in their own words (the agent decides); `language` = the
+  language of the call (the agent decides). If Sarvam offers the call's interaction id as a variable, send it as `call_id`.
+- Prompt: for every farming question that is not about the advisory or today's weather, say "give me a moment", call the tool, and say
+  exactly what is in `say`. Never answer from general knowledge. `consult_ref` empty or the tool fails: say the team will get back.
+
+## Known limits
+- The agronomist's written answer reaches the farmer only by email, and most farmers have none. The page says "not sent" then, and
+  somebody must ring the farmer.
+- Gemini's advice can differ a little from one time to the next (seed quantity for onion did in our test). An agronomist should read
+  the first weeks' answers on the page.
+- The live server can need half a minute to wake up; a question in that time gets the "tool failed" sentence.
+- Without `call_id`, a farmer who rings again before Sarvam has sent the record of the first call (usually seconds) continues the same
+  consultation.
+- The cost is an estimate: Google's list price, 90 rupees a dollar (`CONSULT_USD_INR`), and the Sarvam rate from the cost page.
+- A plan has no end date and no payment: the administrator gives and removes it.
+
+## For developers
+`weathercall/consultation.py` (plans, questions, count, routes), `weathercall/consultation_text.py` (sentences, safety checks);
+hooks in `service.py`, `visits.py`, `server.py`; `ConsultationView.jsx`, `ConsultationDrawer.jsx`; tests `test_consultation.py`.
+The first draft's `supabase/consultation.sql` was removed: it worked only on Postgres, and all tables are made by the code.

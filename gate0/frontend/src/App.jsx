@@ -7,6 +7,7 @@ import {
   CallHistoryTable, 
   CallDetailDrawer, 
   FarmerDirectory, 
+  ConsultationView,
   SystemStatusView,
   SettingsView,
   CostAnalyticsView,
@@ -177,6 +178,8 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
               isLive={Boolean(autoDispatcher?.live)}
             />
           )}
+
+          {activeTab === 'consultation' && !signingIn && <ConsultationView onFarmersChanged={() => fetchAllData(false)} />}
 
           {activeTab === 'cost' && (
             <CostAnalyticsView isBackendOnline={isBackendOnline} callLogs={deletedCallLogs.length ? [...callLogs, ...deletedCallLogs] : callLogs} />
