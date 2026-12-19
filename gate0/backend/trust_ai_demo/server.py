@@ -19,6 +19,7 @@
   POST /api/fpo/orders/{rx_id}/ready       {"bill_amount", "fulfilment": "pickup"|"delivery", "ready_on"} -> 'bill_ready'
   POST /api/farmers/{id}/advisory          the approved advisory is ready -> 'prescription_approved' event to Agrythm Connect
   POST /api/events/{event_id}/resend       sends an event to Connect again
+  GET, POST /api/consultation/...          plans, farmers' questions and the agronomist's answers (weathercall/consultation.py)
   GET  /api/v1/context/{id}                for Agrythm Connect (Bearer TRUST_AI_TOKEN when set): the farmer's context, with phone
   POST /api/v1/outcomes                    for Agrythm Connect (Bearer TRUST_AI_TOKEN when set): one call's outcome
 
@@ -48,6 +49,8 @@ if __package__:
 else:
     from field_notes_ai import AiProviderError  # type: ignore[import-not-found]  # noqa: E402
     from mock_trust_ai import ConnectApiError, MockTrustAI  # type: ignore[import-not-found]  # noqa: E402
+from weathercall.adapters.farm_data_reader import FarmDataReader  # type: ignore[import-not-found]  # noqa: E402
+from weathercall.consultation import Consultations  # type: ignore[import-not-found]  # noqa: E402
 from weathercall.preonboarding import File, PreOnboarding  # type: ignore[import-not-found]  # noqa: E402
 
 PUBLIC_DIR = HERE.parents[1] / "frontend" / "public"
@@ -114,6 +117,8 @@ def route_get(app: MockTrustAI, path: str, auth: str = "", headers: dict | None 
             return (200, app.notifications(role=role, actor=actor))
         if parts[:2] == ["api", "pre-onboarding"] and app.pre:
             return app.pre.get(parts[2:])
+        if parts[:2] == ["api", "consultation"] and app.consult:      # plans and farmers' questions (weathercall/consultation.py)
+            return app.consult.get(parts[2:], q, role, actor)
         if path == "/api/fpo/orders":                       # the FPO page (ACK-118)
             return (200, app.fpo_orders())
         if path == "/api/demo-mode":                         # the Real / Simulated switch: the local demo only
@@ -157,6 +162,8 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
     try:
         if parts[:2] == ["api", "pre-onboarding"] and app.pre:
             return app.pre.post(parts[2:], body)
+        if parts[:2] == ["api", "consultation"] and app.consult:
+            return app.consult.post(parts[2:], body, role, actor)
         if path == "/api/farmers":
             if role == "fpo":
                 raise PermissionError("FPO Panel cannot add farmers")
@@ -381,6 +388,7 @@ def main() -> None:
     port = int(os.environ.get("MOCK_TRUST_AI_PORT", 8090))
     app = MockTrustAI()
     app.pre = PreOnboarding(app.target, env={})         # by itself: the page works, every message is simulated
+    app.consult = Consultations(app.target, FarmDataReader(app.target, include_demo=True))
     server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app))
     print(f"Mock Trust AI on http://127.0.0.1:{port}  database: {app.target if not app.target.startswith('postgres') else 'Supabase'}"
           f"  (events to: {app.events_url or 'not set'};"

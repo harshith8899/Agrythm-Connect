@@ -2293,6 +2293,9 @@ class DashboardService:
                         variables.update({k: "" for k in ("temp_min_c", "temp_max_c", "wind_kmh", "rain_chance_pct",
                                                           "humidity_pct")})
                     key = f"{state}|rx:{rx}" if rx else state
+                consult = getattr(self, "consult", None)
+                if consult is not None and consult.send_ref:    # so the farmer can ask a farming question on this call
+                    variables["consult_ref"] = "" if state in ("unregistered", "stopped") else consult.ref(fid)
                 lang_name = _LANG_NAMES[Language(r[2])]
                 entries.append({"fid": fid, "state": key, "phone": r[1], "language_name": lang_name, "variables": variables,
                                 "opening": inbound_opening(state, lang_name, variables.get("farmer_name", ""),
@@ -2398,6 +2401,10 @@ class DashboardService:
                 key = chash or last4                          # the exact hash of the number when Sarvam gives it, else the last 4 digits
                 seen += 1
                 who = waiting_by_key.get(key, [])
+                consult = getattr(self, "consult", None)
+                if consult is not None:                       # a farming question asked on this call: its recording and transcript
+                    consult.call_ended([f for f, _ in who + all_by_key.get(key, [])], res.provider_call_id, ended, res.duration_s,
+                                       lambda res=res: self._outputs(res))
                 if len(who) == 1:
                     try:
                         line = getattr(self, "advisory_line", None)

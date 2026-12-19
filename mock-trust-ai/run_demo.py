@@ -52,7 +52,7 @@ from weathercall.adapters.msg91_whatsapp import NullWhatsApp, make_whatsapp   # 
 from weathercall.preonboarding import make_sender                         # noqa: E402
 from weathercall.adapters.trust_ai_http import TrustAIHttp                # noqa: E402
 from weathercall.cli import load_env_file                                 # noqa: E402
-from weathercall.server import DEFAULT_ORIGINS, make_handler              # noqa: E402
+from weathercall.server import DEFAULT_ORIGINS, make_handler, start_consultation              # noqa: E402
 from weathercall.service import DashboardService                          # noqa: E402
 from weathercall.visits import VisitCalls                                 # noqa: E402
 
@@ -136,6 +136,8 @@ def main(argv: list[str] | None = None) -> None:
     service.app_settings.bind_pre(mock.pre)
     service.app_settings.bind_bills(mock.bills)
     mock.visit_wait = lambda: visits.call_delay            # the page says Connect's real wait before a visit call
+    # its tables stay in the local file, like the call records; the farmers come from where the farmer tables are
+    start_consultation(mock, service, visits, service.db_path, farm_target, env)
     mock.demo_mode = DemoMode(service, visits, mock, real_env)
     mock.demo_mode.set(False)                            # always starts Simulated: Real is chosen on the page
     connect = ThreadingHTTPServer(("127.0.0.1", args.port),

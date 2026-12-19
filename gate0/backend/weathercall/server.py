@@ -45,6 +45,7 @@ from pathlib import Path
 from .call_log_delete import DeletedCalls
 from .call_switch import CallSwitch
 from .cli import ENV_FILE, load_env_file
+from .consultation import Consultations
 from .db import is_postgres
 from .preonboarding import File, PreOnboarding
 from .service import SIM_PHONE, DashboardService, hide_phones
@@ -290,6 +291,19 @@ def start_mock(db_target: str, env, port: int, dialler):
         return None
 
 
+def start_consultation(mock, service, visits, target: str, farm_target: str, env, **kw):
+    """Farmer consultation (consultation.py), shown in Mock Trust AI. target: where its tables are; farm_target: where the
+    farmers are. None (with the reason printed) if it cannot start: never stops the API."""
+    try:
+        mock.consult = Consultations(target, FarmDataReader(farm_target, include_demo=True), env=env, **kw)
+        mock.consult.connect(service, visits)
+        return mock.consult
+    except Exception as exc:
+        mock.consult = None
+        print(f"Consultation not started: {type(exc).__name__}", flush=True)
+        return None
+
+
 def make_handler(
     service: DashboardService,
     origins: set[str],
@@ -377,6 +391,13 @@ def make_handler(
         if p is not None and ctx is not None:
             service.keep_trust_ai_farmer(ctx, p.village, p.district, p.state, simulated=p.is_demo)
 
+    consult = getattr(mock, "consult", None)
+    if consult is not None:
+        def line_knows(fid: str) -> None:                    # a farmer with a plan rings us: the line must know the number
+            keep_trust_ai_copy(fid)
+            service._refresh_inbound_later([fid])
+        consult.on_subscribed = line_knows
+
     effective_admin_user = admin_user if admin_user is not None else os.environ.get("GATE0_ADMIN_USER", "")
     effective_admin_pass = admin_password if admin_password is not None else os.environ.get("GATE0_ADMIN_PASSWORD", "")
     effective_token = token or os.environ.get("GATE0_API_TOKEN", "")
@@ -431,7 +452,8 @@ def make_handler(
 
         def _denied(self, path: str) -> bool:
             """True (after answering 401) when a token is required and the request does not carry it."""
-            if path in ("/api/health", "/api/auth/login", "/api/trust-ai/events", "/api/agent/weather"):   # own signature / token
+            if path in ("/api/health", "/api/auth/login", "/api/trust-ai/events", "/api/agent/weather",
+                        "/api/agent/consultation"):                                  # own signature / token
                 return False
             if not require_auth:
                 return False
@@ -532,6 +554,15 @@ def make_handler(
                 return self._send(404, {"error": "it is switched off on the server (MOCK_TRUST_AI)"})
             from trust_ai_demo.server import route_get, route_post
             hdrs = dict(self.headers)
+            # plans, recordings and tried calls: administrators, whatever role the page says
+            if sub.startswith(("/api/consultation/subscriptions", "/api/consultation/usage", "/api/consultation/try")) or (
+                    sub.startswith("/api/consultation/") and sub.endswith("/recording")):
+                user = self._settings_user()
+                if not user:
+                    return None
+                if not user[1]:
+                    return self._send(403, {"error": "Only an administrator can do this"})
+                hdrs = {**{k: v for k, v in hdrs.items() if k.lower() != "x-mock-actor"}, "X-Mock-Actor": user[0]}
             if not post:
                 code, answer = route_get(mock, sub, auth, hdrs, query)
                 return self._send_file(answer) if isinstance(answer, File) else \
@@ -751,6 +782,13 @@ def make_handler(
                     return self._send(500, {"error": "server error"})
             try:
                 body = self._body()
+                if path == "/api/agent/consultation":        # the Sarvam agent, during a call: its own token
+                    fields = json.loads(body or "{}")
+                    if not isinstance(fields, dict):
+                        raise ValueError("expected a JSON object")
+                    if consult is None:
+                        return self._send(503, {"error": "the consultation tool is not set up"})
+                    return self._send(*consult.agent_tool(self.headers.get("X-Agent-Token", "") or self._extract_token(), fields))
                 if path == "/api/trust-ai/advisory/guardrail":
                     fields = json.loads(body or "{}")
                     if not isinstance(fields, dict):
@@ -1076,6 +1114,7 @@ def run(port: int | None = None) -> None:
     mock = start_mock(db, os.environ, port, visits.dialler) if mock_on else None
     switch = CallSwitch(service, visits)                 # Real or Simulated, as last chosen; also when the page is off
     if mock:
+        start_consultation(mock, service, visits, db, db, os.environ)
         mock.demo_mode = switch
         mock.visit_wait = lambda: visits.call_delay      # the page says the real wait, as set in Settings
     pre = PreOnboarding(db)                              # soil test messages on WhatsApp; its page is in the mock Trust AI

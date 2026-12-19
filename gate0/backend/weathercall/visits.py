@@ -734,6 +734,9 @@ class VisitCalls:
                 call_type, _LANG_NAMES[language], packet.name, packet.agronomist_spoken, packet.crop, bool(identity))
             if self.send_call_ref and not demo:
                 variables["call_ref"] = event_id            # for the weather tool; never a name or a number
+            consult = getattr(self._service, "consult", None)
+            if consult is not None and consult.send_ref and not demo:
+                variables["consult_ref"] = consult.ref(ev["farmer_id"])    # so the farmer can ask a farming question
             if self.send_weather:                           # today's weather goes with the call: if he asks, the agent knows
                 variables.update(self._weather_variables(packet))      # at once (18 Dec 2026: asking the server mid-call failed)
             self._update(event_id, status="calling", attempts=attempt_no, next_try_at="",
@@ -771,6 +774,8 @@ class VisitCalls:
                     out = dialler.outputs(res.provider_call_id) or {}
                 except Exception:
                     out = {}
+                if consult is not None:                     # a farming question asked on this call
+                    consult.call_ended([ev["farmer_id"]], res.provider_call_id, self._now(), res.duration_s, out)
             if (res.status is AttemptStatus.ANSWERED and call_type == PRESCRIPTION and packet.advisory_kind != "custom"
                     and str(out.get("procured") or "").strip().lower() == "no"):
                 return self._not_procured(ev, res, out)                       # GR-09 / GR-10: no advice read yet
