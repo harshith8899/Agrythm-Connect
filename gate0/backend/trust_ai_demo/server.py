@@ -167,13 +167,13 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
             if role != "admin":
                 raise PermissionError("Only Admin can import farmers")
             import base64
-            from sheet_import import preview_rows, read_workbook
+            from sheet_import import fill_in, preview_rows, read_workbook
             try:
                 data = base64.b64decode(str(body.get("file") or ""), validate=False)
             except ValueError:
                 return (400, {"error": "the file could not be read"})
             rows = [int(x) for x in re.findall(r"\d+", str(body.get("rows") or ""))] or None
-            plots = app.fill_districts(read_workbook(data, rows))
+            plots = app.fill_districts(fill_in(read_workbook(data, rows), body.get("typed")))
             if path == "/api/import/preview":
                 return (200, {"plots": preview_rows(plots)})
             return (201, app.import_plots(plots, str(body.get("agronomist") or ""), str(body.get("fpo_operator") or "")))

@@ -13,7 +13,7 @@ from openpyxl.worksheet.hyperlink import Hyperlink  # noqa: E402
 HERE_T = Path(__file__).resolve()
 BACKEND_T = HERE_T.parents[2] / "gate0" / "backend"
 sys.path[:0] = [str(BACKEND_T / "trust_ai_demo"), str(BACKEND_T)]
-from sheet_import import preview_rows, read_workbook  # noqa: E402
+from sheet_import import fill_in, preview_rows, read_workbook  # noqa: E402
 from test_mock_trust_ai import app  # noqa: E402
 
 PINK = PatternFill("solid", fgColor="FFF4CCCC")
@@ -220,3 +220,31 @@ def test_the_flags_stay_on_the_farmer_until_the_details_are_added(tmp_path):
     assert out["added"] == 0 and a._record(ids[4])["name"] == "Esha" and flags()[ids[4]] == []
     assert all(f["missing"] == [] for f in a.summaries() if not f["added"])             # test farmers are never flagged
     a.close()
+
+
+def test_missing_details_typed_before_importing(tmp_path):
+    """(user, 19 Dec 2026) Only what the sheet lacks is taken, and the same sheet again makes no second farmer."""
+    book = gaps_book(GAPS)
+    shown = {p["sl_no"]: p["row"] for p in preview_rows(read_workbook(book))}
+    typed = {str(shown[1]): {"phone": "9999999999", "name": "Other"},                    # the sheet has these: not touched
+             str(shown[2]): {"name": " Devi "}, str(shown[4]): {"name": "Esha"},         # 4: only one of the two
+             str(shown[3]): {"phone": "+91 98765 00023", "language": "te", "village": "Rampur"}, "999": {"name": "Nobody"}}
+    a = app(tmp_path)
+    ids = a.import_plots(fill_in(read_workbook(book), typed))["farmer_ids"]
+    flags = {f["farmer_id"]: f["missing"] for f in a.summaries()}
+    assert [flags[i] for i in ids] == [[], [], [], ["phone"], ["name", "phone"], ["phone"]]
+    one, three = a._record(ids[0]), a._record(ids[2])
+    assert (one["name"], one["_phone"][-10:]) == ("Asha", "9876500021")
+    assert (three["_phone"][-10:], three["language"], three["location"]["village"]) == ("9876500023", "te", "Rampur")
+    again = a.import_plots(read_workbook(book))                                          # the sheet itself still has the gaps
+    assert again["added"] == 0 and again["farmer_ids"] == ids
+    assert a._record(ids[2])["_phone"][-10:] == "9876500023" and a._record(ids[1])["name"] == "Devi"
+    a.close()
+
+
+def test_a_wrong_number_typed_stops_the_import_and_names_the_row():
+    plots = read_workbook(gaps_book(GAPS))
+    with pytest.raises(ValueError, match=r"Sl No\. 3 \(Bala\): the phone number"):
+        fill_in(plots, {str(plots[2]["row"]): {"phone": "12345"}})
+    with pytest.raises(ValueError, match="Kannada, Telugu"):
+        fill_in(read_workbook(gaps_book(GAPS)), {str(plots[2]["row"]): {"language": "French"}})
