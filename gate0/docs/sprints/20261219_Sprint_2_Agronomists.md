@@ -1,6 +1,6 @@
 # Adding, deleting and changing agronomists and FPOs
 
-**Sprint 2 · 19 Dec 2026 · Harshith · Status: agronomists merged into `main` on 19 Dec 2026; FPOs and the new page built on the branch `feat/manage-fpos`, not merged yet**
+**Sprint 2 · 19 Dec 2026 · Harshith · Status: merged into `main` on 19 Dec 2026**
 
 ## Where
 - **Agrythm Connect:** menu, **Agronomists & FPOs**. On a phone: Farmers, then the button "Agronomists & FPOs".

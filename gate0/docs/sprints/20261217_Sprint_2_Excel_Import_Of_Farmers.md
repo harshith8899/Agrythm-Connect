@@ -38,7 +38,7 @@ Rows may be put in, moved or corrected: nobody is added twice. The Sl No. is not
 - A farmer whose calls were stopped stays stopped.
 - If a farmer's name, phone, tab and planting date all change at once, the row counts as a new farmer.
 
-(Built on the branch `feat/import-no-duplicates`, not merged yet.)
+(Merged 19 Dec.)
 
 ## Rules
 The farmer data is sensitive: it stays on the local computer, is never put in git. Only village names are sent out,
