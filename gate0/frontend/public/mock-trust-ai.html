@@ -1369,7 +1369,7 @@ window.goHome = async () => {
   current = null; window._lastFarmer = null; clearTimeout(timer); openAdd(false); window.scrollTo(0, 0);
   const role = roleNow();
   $('#app').dataset.role = role;
-  if (role === 'admin') { setPage('admin', 'admin'); await loadList(); return showAdmin(); }
+  if (role === 'admin') { setPage('admin', 'admin'); await Promise.all([loadList(), showAdmin()]); return; }
   setPage('farmer');
   $('#detail').innerHTML = '<div class="empty">Choose a farmer.</div>';
   await loadList();

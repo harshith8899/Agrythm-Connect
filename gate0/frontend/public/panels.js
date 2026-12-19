@@ -131,8 +131,15 @@
     else if (typeof window.loadList === 'function') await window.loadList();
   }
 
+  let rolesAsked = null;                 // already on its way: wait for that answer, do not ask twice
   async function loadRolesMeta(force = false) {
     if (state.rolesMetaLoaded && !force) return state.rolesMeta;
+    if (rolesAsked && !force) return rolesAsked;
+    const asked = fetchRolesMeta();
+    rolesAsked = asked;
+    try { return await asked; } finally { if (rolesAsked === asked) rolesAsked = null; }
+  }
+  async function fetchRolesMeta() {
     try {
       const meta = await roleApi('/api/roles');
       state.rolesMeta = meta;
@@ -515,7 +522,8 @@
     }
     try {
       if (force || state.overviewDirty || !state.overviewCache) {
-        state.overviewCache = await roleApi('/api/admin/overview');
+        // the names of the agronomists and FPOs are drawn with it: both are asked for at the same time
+        [state.overviewCache] = await Promise.all([roleApi('/api/admin/overview'), loadRolesMeta()]);
         state.overviewDirty = false;
       }
       const { farmers = [], bills = [], cases_by_farmer: casesByFarmer = {} } = state.overviewCache || {};

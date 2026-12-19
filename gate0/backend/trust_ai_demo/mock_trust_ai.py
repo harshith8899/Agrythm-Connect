@@ -43,6 +43,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import urllib.parse
@@ -263,7 +264,7 @@ class MockTrustAI:
     def _db(self):
         if db.is_postgres(self.target):
             if self._pg is None:                            # one connection for all requests: the web server answers each
-                self._pg = db.connect(self.target)          # in its own thread, and one per thread would exhaust Supabase
+                self._pg = db.own_connection(self.target)   # in its own thread, and one per thread would exhaust Supabase
             return self._pg
         if self._sqlite is None:
             self._sqlite = db.connect(self.target, check_same_thread=False)
@@ -459,10 +460,13 @@ class MockTrustAI:
                 used |= {r["farmer_id"] for r in self._rows(f"SELECT DISTINCT farmer_id FROM {table}")}
         return used
 
-    def _own_cases(self, fid: str, cases: list) -> list:
+    def _own_cases(self, fid: str, cases: list, created_at: str | None = None) -> list:
         """Agrythm Connect's cases of this farmer, without those from before they were added: the id was somebody else's."""
-        row = self._one("SELECT created_at FROM farmers WHERE farmer_id=?", (fid,)) or {}
-        added = str(row.get("created_at") or "")[:10]
+        if not cases:
+            return []
+        if created_at is None:
+            created_at = (self._one("SELECT created_at FROM farmers WHERE farmer_id=?", (fid,)) or {}).get("created_at")
+        added = str(created_at or "")[:10]
         return [c for c in cases if not added or str(c.get("created_at") or c.get("call_date") or added)[:10] >= added]
 
     def add_farmer(self, name: str, village: str, district: str = "", phone: str = "", language: str = "kn",
@@ -812,7 +816,8 @@ class MockTrustAI:
     # -- the FPOs (user, 19 Dec 2026): the same, but a farmer may have none: then nobody waits for an FPO's bill ------------------
     def fpos(self) -> list[dict]:
         """[{name, farmers, email}], by name. The email gets the bill reminders."""
-        return [{**f, "email": self.fpo_email(f["name"])} for f in self._people("mock_fpos", "fpo_operator")]
+        emails = {r["operator"]: r["email"] or "" for r in self._rows("SELECT operator, email FROM mock_fpo_contacts")}
+        return [{**f, "email": emails.get(f["name"], "")} for f in self._people("mock_fpos", "fpo_operator")]
 
     def add_fpo(self, name: str, email: str = "", *, role: str = "") -> dict:
         self._admin_only(role)
@@ -1484,40 +1489,47 @@ class MockTrustAI:
         default_agro, _ = self._authorize_light(fid, role=role, actor=actor)
         if not self.connect_base:
             return {"available": False, "default_owner": default_agro, "cases": [], "owners": []}
+        pool = ThreadPoolExecutor(4)                         # asked at the same time, not one after the other
         try:
+            asked_owners = pool.submit(self._connect_req, "GET", "/api/cases/owners")
+            asked_deleted = pool.submit(self._deleted_calls)
             summary_list = self._connect_req("GET", f"/api/cases?farmer_id={urllib.parse.quote(fid)}")
-            owners = self._connect_req("GET", "/api/cases/owners")
+            owners = asked_owners.result()
+            mine = [c for c in self._own_cases(fid, summary_list if isinstance(summary_list, list) else []) if c.get("case_id")]
+            detailed = list(pool.map(lambda c: self._whole_case(c, default_agro), mine))
+            deleted = asked_deleted.result()                 # the page leaves these calls out
         except ConnectApiError as exc:
             return {"available": False, "error": exc.message, "default_owner": default_agro, "cases": [], "owners": []}
-        detailed: list[dict] = []
-        for c in self._own_cases(fid, summary_list if isinstance(summary_list, list) else []):
-            cid = str(c.get("case_id") or "")
-            if not cid:
-                continue
-            if default_agro and not (c.get("assigned_owner") or "").strip() and c.get("call_state") != "S14":
-                try:
-                    self._connect_req(
-                        "POST",
-                        f"/api/cases/{urllib.parse.quote(cid)}/assign",
-                        {"owner": default_agro, "reason": "Auto-assigned default owner (agronomist)"},
-                        actor_id="trust_ai_admin",
-                        actor_role="ops_manager",
-                    )
-                except ConnectApiError:
-                    pass
-            try:
-                full = self._connect_req("GET", f"/api/cases/{urllib.parse.quote(cid)}")
-                full.setdefault("farmer_name", c.get("farmer_name") or "")
-                full.setdefault("outcome", c.get("outcome") or "")
-                detailed.append(full)
-            except ConnectApiError:
-                detailed.append(c)
+        finally:
+            pool.shutdown(wait=False)
         owners_list = list(owners) if isinstance(owners, list) else []
         if default_agro and not any(o.get("owner") == default_agro for o in owners_list):
             owners_list.insert(0, {"owner": default_agro, "role": "agronomist"})
-        deleted = self._deleted_calls()                      # the page leaves these calls out
-        self._forget_calls([o["event_id"] for o in self._logged("mock_trust_ai_outcomes", fid) if o.get("event_id") in set(deleted)])
+        if deleted:
+            self._forget_calls([o["event_id"] for o in self._logged("mock_trust_ai_outcomes", fid) if o.get("event_id") in set(deleted)])
         return {"available": True, "default_owner": default_agro, "cases": detailed, "owners": owners_list, "deleted_calls": deleted}
+
+    def _whole_case(self, c: dict, default_agro: str) -> dict:
+        """One case with its history; a case nobody owns goes to the farmer's agronomist."""
+        cid = str(c["case_id"])
+        if default_agro and not (c.get("assigned_owner") or "").strip() and c.get("call_state") != "S14":
+            try:
+                self._connect_req(
+                    "POST",
+                    f"/api/cases/{urllib.parse.quote(cid)}/assign",
+                    {"owner": default_agro, "reason": "Auto-assigned default owner (agronomist)"},
+                    actor_id="trust_ai_admin",
+                    actor_role="ops_manager",
+                )
+            except ConnectApiError:
+                pass
+        try:
+            full = self._connect_req("GET", f"/api/cases/{urllib.parse.quote(cid)}")
+        except ConnectApiError:
+            return c
+        full.setdefault("farmer_name", c.get("farmer_name") or "")
+        full.setdefault("outcome", c.get("outcome") or "")
+        return full
 
     def connect_case_action(self, case_id: str, action: str, data: dict) -> dict:
         allowed = {"assign", "resolve", "close", "reopen", "approve-stop", "cancel-callback"}
@@ -1657,30 +1669,32 @@ class MockTrustAI:
         """Single fast batch payload for Admin Overview (all farmers, bills, and Connect cases grouped by farmer_id)."""
         if role and role != "admin":
             raise PermissionError("Admin Overview is only available in Admin Panel")
+        # Connect is asked for its calls and its cases while our own tables are read: the page waits for the slowest, not for all
+        pool = ThreadPoolExecutor(2)
+        asked = [pool.submit(self._connect_req, "GET", p) for p in ("/api/calls?limit=500", "/api/cases")] if self.connect_base else []
+        pool.shutdown(wait=False)
         farmers = self.summaries()
-        bills = self.bills.list_bills()
-        cases_by_farmer: dict[str, list[dict] | None] = {
-            f["farmer_id"]: ([] if self.connect_base else None) for f in farmers
-        }
+        bills = self.bills.list_bills(photos=False)
+        cases_by_farmer: dict[str, list[dict] | None] = {f["farmer_id"]: None for f in farmers}
         calls_today = None                                   # calls really placed today, one per call (not per visit or advisory)
-        if self.connect_base:
+        if asked:
             try:
                 today, mine = self._now().date().isoformat(), {f["farmer_id"] for f in farmers}
-                logs = self._connect_req("GET", "/api/calls?limit=500")
+                logs = asked[0].result()
                 calls_today = sum(1 for c in (logs if isinstance(logs, list) else [])
                                   if c.get("call_date") == today and c.get("status") not in ("In Queue", "Cancelled", "Skipped")
                                   and mine & set(c.get("farmer_ids") or [c.get("farmer_id")]))
             except (ConnectApiError, AttributeError, TypeError):
                 pass
             try:
-                all_cases = self._connect_req("GET", "/api/cases")
+                all_cases = asked[1].result()
+                found: dict[str, list[dict]] = {}
                 for c in (all_cases if isinstance(all_cases, list) else []):
-                    cfid = str(c.get("farmer_id") or "")
-                    if cfid in cases_by_farmer and isinstance(cases_by_farmer[cfid], list):
-                        cases_by_farmer[cfid].append(c)
-                cases_by_farmer = {i: self._own_cases(i, cs or []) for i, cs in cases_by_farmer.items()}
+                    found.setdefault(str(c.get("farmer_id") or ""), []).append(c)
+                added = {r["farmer_id"]: r["created_at"] or "" for r in self._rows("SELECT farmer_id, created_at FROM farmers")}
+                cases_by_farmer = {i: self._own_cases(i, found.get(i, []), added.get(i, "")) for i in cases_by_farmer}
             except ConnectApiError:
-                cases_by_farmer = {f["farmer_id"]: None for f in farmers}
+                pass                                         # None: the page says Connect is offline
         there = {f["farmer_id"] for f in farmers}
         bills = [b for b in bills if b.get("farmer_id") in there]          # a deleted farmer's bill waits for nobody
         return {"farmers": farmers, "bills": bills, "cases_by_farmer": cases_by_farmer, "calls_today": calls_today}
