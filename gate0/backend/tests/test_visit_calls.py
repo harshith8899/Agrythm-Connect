@@ -373,9 +373,9 @@ def test_a_call_cancelled_while_another_rings_is_not_dialled_afterwards(tmp_path
     details meanwhile, and was dialled anyway from the list taken before (it ended as 'failed')."""
     clock = Clock(T0)
     dial = Dial(status=A.NO_ANSWER)
-    v = make(tmp_path, dial, now=clock)
+    v = make(tmp_path, dial, FakeTrustAI(context(visit_id="")), now=clock)
     v.handle_event(*event())
-    v.handle_event(*event(event_id="EV-2"))
+    v.handle_event(*event(event_id="EV-2", visit_id="V-2", occurred_at="2026-12-01T11:00:00+05:30"))   # another visit
     assert len(dial.placed) == 2
     due = max(next_try(v, "EV-1"), next_try(v, "EV-2"))
     ringing = dial.place

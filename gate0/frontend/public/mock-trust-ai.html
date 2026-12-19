@@ -307,7 +307,7 @@
   </div>
   <label class="who" id="whoWrap" hidden>Acting as <select id="actorSelect" aria-label="Acting as"></select></label>
   <span class="sp"></span>
-  <a id="back" class="back" href="/">Agrythm Connect dashboard</a>
+  <a id="back" class="back" href="/" target="_blank" rel="noopener">Agrythm Connect dashboard</a>
   <button type="button" class="ghost hp" id="pretoggle">Pre-onboarding</button>
   <div class="notif-wrap" id="notifWrap" hidden>
     <button type="button" class="bell" id="notifBellBtn" aria-label="Notifications" title="Bills to review and other notices">
@@ -861,6 +861,7 @@ async function saveAdvisory() {
 function forgetAdvisoryDraft() { const d = drafts[current]; drafts[current] = d ? { obs: d.obs } : undefined; }
 
 async function approveAdvisory() {
+  if ($('#approverx')) $('#approverx').disabled = true;      // a double click is one approval
   try {
     const fpoChk = $('#fpoAvailChk');
     const fpoSel = $('#fpoOpSel');
@@ -874,7 +875,7 @@ async function approveAdvisory() {
     forgetAdvisoryDraft();
     toast(custom || !(fpoChk && fpoChk.checked) ? 'Approved. The farmer will be called directly.' : 'Approved. The FPO is told first, then the farmer is called.');
     refresh();
-  } catch (e) { $('#advmsg').textContent = e.message; }
+  } catch (e) { $('#advmsg').textContent = e.message; if ($('#approverx')) $('#approverx').disabled = false; }
 }
 
 const EVENT_LABEL = { visit_completed: 'Observation call', prescription_approved: 'Advisory call', fpo_bill_ready: 'Products ready call', fpo_delivery_advisory: 'Delivery and advisory call' };
@@ -947,9 +948,11 @@ async function completeVisit() {
   $('#visitmsg').textContent = 'Recording…';
   const noObs = !$('#obs').value.trim();
   try {
-    await api(`/api/farmers/${encodeURIComponent(current)}/visits`, { agronomist: $('#agro').value, observations: $('#obs').value });
+    const done = await api(`/api/farmers/${encodeURIComponent(current)}/visits`, { agronomist: $('#agro').value, observations: $('#obs').value });
     if (drafts[current]) drafts[current].obs = undefined;
-    const said = noObs
+    const said = done.again && !noObs
+      ? 'A visit was already recorded for today: its observations are updated. The farmer gets one call for it, not two.'
+      : noObs
       ? 'Visit recorded without observations: Connect makes no call (nothing new to tell the farmer).'
       : `Visit sent to Agrythm Connect. ${waitText()} Not if the advisory is approved first.`;
     $('#visitmsg').textContent = said;
