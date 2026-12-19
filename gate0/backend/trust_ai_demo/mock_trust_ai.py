@@ -533,9 +533,11 @@ class MockTrustAI:
         with self.lock:
             used = self._used_ids()
             for p in plots:
-                key = f"xl:{p['phone'] or p['name'].lower()}:{p['plot'] or p['sl_no']}"
+                # told again by what the sheet itself says, never by a detail typed in the preview
+                sheet_name, sheet_phone = p.get("sheet_name", p["name"]).lower(), p.get("sheet_phone", p["phone"])
+                key = f"xl:{sheet_phone or sheet_name}:{p['plot'] or p['sl_no']}"
                 old = self._one("SELECT farmer_id FROM farmers WHERE source_id=?", (key,))
-                for who in (p["name"].lower(), "") if not old else ():   # imported before the sheet had the phone or the name
+                for who in (sheet_name, "") if not old else ():   # imported before the sheet had the phone or the name
                     old = old or self._one("SELECT farmer_id FROM farmers WHERE source_id=?",
                                            (f"xl:{who}:{p['plot'] or p['sl_no']}",))
                 if old:

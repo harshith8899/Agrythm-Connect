@@ -149,7 +149,7 @@ def read_workbook(data: bytes, rows: list[int] | None = None, today: date | None
         lang_raw = _txt(ix.cell(r, col["language"]).value) if "language" in col else ""
         survey = re.sub(r"(?i)^survey\s*(no\.?)?\s*", "", _txt(ix.cell(r, col["survey"]).value)) if "survey" in col else ""
         acres = ix.cell(r, col["acres"]).value if "acres" in col else None
-        p = {"sl_no": sl_no, "name": name, "village": _txt(ix.cell(r, col["village"]).value),
+        p = {"row": r, "sl_no": sl_no, "name": name, "village": _txt(ix.cell(r, col["village"]).value),
              "phone": _phone(ix.cell(r, col["phone"]).value), "language": LANG.get(lang_raw.lower(), ""),
              "district": _txt(ix.cell(r, col["district"]).value) if "district" in col else "",
              "state": _txt(ix.cell(r, col["state"]).value) if "state" in col else "",
@@ -180,9 +180,37 @@ def read_workbook(data: bytes, rows: list[int] | None = None, today: date | None
     return plots
 
 
+def fill_in(plots: list[dict], typed) -> list[dict]:
+    """The missing details a person typed in the preview before importing (user, 19 Dec 2026): {excel row: {name, phone,
+    language, village}}. Only what the sheet does not have is taken; what the sheet says is never changed here. A wrong value
+    stops the import, with the row in the message. The sheet's own name and phone are kept beside it: they tell the same
+    plot again when the sheet is imported a second time."""
+    if not isinstance(typed, dict):
+        return plots
+    for p in plots:
+        got = typed.get(str(p["row"]))
+        if not isinstance(got, dict):
+            continue
+        p["sheet_name"], p["sheet_phone"] = p["name"], p["phone"]
+        for k in list(p["missing"]):
+            v = _txt(got.get(k))[:60]
+            if not v:
+                continue
+            good = {"phone": _phone(v), "language": LANG.get(v.lower(), ""),
+                    "name": "" if re.search(r"\d", v) else v, "village": "" if re.search(r"\d{6}", v) else v}[k]
+            if not good:
+                what = {"phone": "the phone number must be a 10-digit mobile starting with 6, 7, 8 or 9",
+                        "language": "choose Kannada, Telugu, Hindi or English", "name": "a name has no digits",
+                        "village": "the village name is not right"}[k]
+                raise ValueError(f"Sl No. {p['sl_no']}{' (' + p['name'] + ')' if p['name'] else ''}: {what}")
+            p[k] = good
+            p["missing"].remove(k)
+    return plots
+
+
 def preview_rows(plots: list[dict]) -> list[dict]:
     """What the page shows before importing, with the whole phone number so a wrong one is seen (user, 18 Dec 2026)."""
-    return [{"sl_no": p["sl_no"], "name": p["name"], "village": p["village"], "district": p.get("district") or "",
+    return [{"row": p["row"], "sl_no": p["sl_no"], "name": p["name"], "village": p["village"], "district": p.get("district") or "",
              "state": p.get("state") or "", "plot": p["plot"], "language": p["language"],
              "phone": p["phone"], "crop": p["crop"] or "Watermelon", "variety": p["variety"], "planted": p["planted"],
              "acres": p["acres"], "steps": len(p["steps"]), "soil": bool(p["soil"]), "problems": p["problems"], "missing": p["missing"],

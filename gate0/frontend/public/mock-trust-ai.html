@@ -42,6 +42,8 @@
   .lb input, .lb select, .lb textarea { width:100%; }
   .tick { display:inline-flex; gap:8px; align-items:center; font-size:13px; color:var(--ink); }
   .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  input.fillin:not([type=file]), select.fillin { width:100%; min-width:130px; max-width:190px; border-color:var(--red-d); background:var(--red-l); }
+  input.fillin.ok:not([type=file]), select.fillin.ok { border-color:var(--green); background:#fff; }
   .two { display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:10px; }
   .mt { margin-top:12px; } .sp { margin-left:auto; }
   .soft, .muted { color:var(--muted); }
@@ -504,7 +506,6 @@ function listDot(f) {
 // the details every farmer must have; what is missing is flagged where it belongs (user, 19 Dec 2026)
 const NEEDED = { name: 'name', phone: 'phone number', language: 'language', village: 'village' };
 const missingText = (m) => 'Missing: ' + (m || []).map((k) => NEEDED[k] || k).join(', ');
-const missPill = '<span class="pill bad">Missing</span>';
 async function loadList() {
   let list;
   try { list = await api('/api/farmers'); } catch (e) {
@@ -1020,16 +1021,35 @@ $('#importcheck').onclick = async () => {
     importBody = { file: await base64(file), rows: $('#importrows').value };
     const r = await api('/api/import/preview', importBody);
     const n = r.plots.length, gaps = r.plots.filter((p) => p.missing.length).length, gone = (p, k) => p.missing.includes(k);
+    const notes = (p) => p.problems.filter((x) => !/^no (mobile number|language)/.test(x));     // the boxes say these
+    const box = (p, k) => k === 'language'          // what the sheet does not have is typed right here (user, 19 Dec 2026)
+      ? `<select class="fillin" data-row="${esc(p.row)}" data-k="language" aria-label="Language of Sl No. ${esc(p.sl_no)}"><option value="">Missing: choose</option>${Object.entries(LANG).map(([c, t]) => `<option value="${c}">${esc(t)}</option>`).join('')}</select>`
+      : `<input class="fillin" data-row="${esc(p.row)}" data-k="${k}" ${k === 'phone' ? 'inputmode="tel" maxlength="16"' : 'maxlength="60"'} autocomplete="off" aria-label="${{ name: 'Name', phone: 'Phone number', village: 'Village' }[k]} of Sl No. ${esc(p.sl_no)}" placeholder="${k === 'phone' ? 'Missing: 10 digits' : 'Missing: type here'}">`;
     $('#importmsg').textContent = '';
-    $('#importpreview').innerHTML = r.plots.length ? `${gaps ? `<p class="alert mt">${gaps} of ${n} rows have missing details, marked in red. They are imported too, and stay flagged until you add the details.</p>` : ''}<div class="tw mt"><table class="at"><thead><tr><th>Sl No.</th><th>Farmer</th><th>Plot</th><th>Village</th><th>Language</th><th>Phone</th><th>Crop</th><th>Planted</th><th>Notes</th></tr></thead><tbody>
-      ${r.plots.map((p) => `<tr><td data-l="Sl No.">${esc(p.sl_no)}</td><td data-l="Farmer">${p.name ? `<b>${esc(p.name)}</b>` : missPill}${p.plots_of_farmer > 1 ? ` <span class="pill info">${p.plots_of_farmer} plots, one call</span>` : ''}</td>
-        <td data-l="Plot">${esc(p.plot ? 'Sy ' + p.plot : '-')}</td><td data-l="Village"><span>${p.village ? esc(p.village) : missPill}${p.district ? `<br><small class="muted">${esc([p.district, p.state].filter(Boolean).join(', '))}</small>` : ''}</span></td><td data-l="Language">${gone(p, 'language') ? missPill : esc(LANG[p.language] || p.language)}</td>
-        <td data-l="Phone">${p.phone ? esc(p.phone) : missPill}</td><td data-l="Crop">${esc(p.crop)}${p.variety ? ' · ' + esc(p.variety) : ''}</td>
-        <td data-l="Planted">${esc(p.planted || '-')}</td><td data-l="Notes">${p.problems.length ? `<span class="msg" style="color:var(--amber-d)">${p.problems.map(esc).join('; ')}</span>` : '<span class="pill ok">Ready</span>'}</td></tr>`).join('')}
+    $('#importpreview').innerHTML = r.plots.length ? `${gaps ? `<p class="alert mt">${gaps} of ${n} rows have missing details, marked in red. Type them in the boxes before you import. A row left empty is imported too, and stays flagged.</p>` : ''}<div class="tw mt"><table class="at"><thead><tr><th>Sl No.</th><th>Farmer</th><th>Plot</th><th>Village</th><th>Language</th><th>Phone</th><th>Crop</th><th>Planted</th><th>Notes</th></tr></thead><tbody>
+      ${r.plots.map((p) => `<tr><td data-l="Sl No.">${esc(p.sl_no)}</td><td data-l="Farmer">${p.name ? `<b>${esc(p.name)}</b>` : box(p, 'name')}${p.plots_of_farmer > 1 ? ` <span class="pill info">${p.plots_of_farmer} plots, one call</span>` : ''}</td>
+        <td data-l="Plot">${esc(p.plot ? 'Sy ' + p.plot : '-')}</td><td data-l="Village"><span>${p.village ? esc(p.village) : box(p, 'village')}${p.district ? `<br><small class="muted">${esc([p.district, p.state].filter(Boolean).join(', '))}</small>` : ''}</span></td><td data-l="Language">${gone(p, 'language') ? box(p, 'language') : esc(LANG[p.language] || p.language)}</td>
+        <td data-l="Phone">${p.phone ? esc(p.phone) : box(p, 'phone')}</td><td data-l="Crop">${esc(p.crop)}${p.variety ? ' · ' + esc(p.variety) : ''}</td>
+        <td data-l="Planted">${esc(p.planted || '-')}</td><td data-l="Notes">${notes(p).length ? `<span class="msg" style="color:var(--amber-d)">${notes(p).map(esc).join('; ')}</span>` : p.missing.length ? '-' : '<span class="pill ok">Ready</span>'}</td></tr>`).join('')}
       </tbody></table></div>
       <div class="row mt"><span class="msg" id="importdone"></span><span class="sp"></span><button type="button" id="importgo">Import ${n} plot${n === 1 ? '' : 's'}</button></div>`
       : '<p class="alert">No farmers found: INDEX has no farmer names, or none of the Sl No. typed.</p>';
+    const fills = [...document.querySelectorAll('#importpreview .fillin')];
+    const digits = (v) => v.replace(/\D/g, '').replace(/^(?:91(?=\d{10}$)|0(?=\d{10}$))/, '');
+    const wrong = (el) => Boolean(el.value.trim()) && el.dataset.k === 'phone' && !/^[6-9]\d{9}$/.test(digits(el.value));
+    const who = (row) => { const p = r.plots.find((x) => String(x.row) === row); return p && p.name ? `${p.name}|${p.village}`.toLowerCase() : row; };
+    fills.forEach((el) => el.onchange = () => {
+      // the same farmer's other plots get the same phone number and language, unless something is typed there
+      if (el.value && !wrong(el) && ['phone', 'language'].includes(el.dataset.k))
+        fills.forEach((o) => { if (o !== el && !o.value && o.dataset.k === el.dataset.k && who(o.dataset.row) === who(el.dataset.row)) { o.value = el.value; o.classList.add('ok'); } });
+      el.classList.toggle('ok', Boolean(el.value.trim()) && !wrong(el));
+      $('#importdone').textContent = wrong(el) ? 'A phone number has 10 digits and starts with 6, 7, 8 or 9.' : '';
+    });
     if ($('#importgo')) $('#importgo').onclick = async () => {
+      const bad = fills.find(wrong);
+      if (bad) { $('#importdone').textContent = 'A phone number has 10 digits and starts with 6, 7, 8 or 9.'; bad.focus(); return; }
+      importBody.typed = {};
+      fills.forEach((el) => { if (el.value.trim()) (importBody.typed[el.dataset.row] ||= {})[el.dataset.k] = el.value.trim(); });
       $('#importgo').disabled = true; $('#importdone').textContent = 'Importing…';
       try {
         const out = await api('/api/import', { ...importBody, agronomist: $('#importagro').value, fpo_operator: $('#importfpo').value });
