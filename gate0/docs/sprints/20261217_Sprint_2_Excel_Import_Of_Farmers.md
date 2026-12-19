@@ -1,6 +1,6 @@
 # Import farmers and plots from the agronomist's Excel sheet
 
-**Sprint 2 · 17 Dec 2026 · Harshith · For the field test on 19 Dec · Status: merged into `main` on 18 Dec 2026; every farmer, not only pink rows: branch `feat/import-every-farmer`, 19 Dec 2026, not merged yet**
+**Sprint 2 · 17 Dec 2026 · Harshith · For the field test on 19 Dec · Status: merged into `main` on 18 Dec 2026; every farmer and the missing-details flags merged on 19 Dec 2026**
 
 ## What it is
 Until the real Trust AI is ready, farmers come from the agronomist's Excel workbook (an INDEX sheet and one sheet per plot).
