@@ -75,7 +75,6 @@
   .who { font-size:13px; display:flex; gap:8px; align-items:center; }
   .who select { border:0; min-height:30px; padding:4px 8px; max-width:200px; }
   .bar button.ghost { background:rgba(255,255,255,.1); border-color:rgba(255,255,255,.35); color:#fff; }
-  .bar button.ghost:hover:not(:disabled) { background:rgba(255,255,255,.22); }
   .notif-wrap { position:relative; }
   .bell { position:relative; width:34px; height:34px; min-height:34px; border-radius:50%; border:1px solid rgba(255,255,255,.35); background:rgba(255,255,255,.1); color:#fff; padding:0; }
   .bell svg { width:18px; height:18px; }
@@ -226,31 +225,6 @@
   .drift-warn { background:var(--red-l); color:var(--red-d); border-radius:8px; padding:9px 11px; font-size:12.5px; margin-top:8px; }
   .seg-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px; }
 
-  /* consultation: the month's use, and one call in a drawer */
-  .meter { display:flex; align-items:center; gap:8px; white-space:nowrap; }
-  .meter i { width:72px; height:6px; border-radius:3px; background:var(--line); overflow:hidden; display:block; }
-  .meter i span { display:block; height:100%; background:var(--green); }
-  .meter.full i span { background:var(--red); }
-  .ask { display:block; max-width:44ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .planset { display:flex; gap:8px; justify-content:flex-end; align-items:center; }
-  .planset select { width:auto; }
-  .drawer { margin:0 0 0 auto; width:min(560px, 100vw); max-width:none; height:100dvh; max-height:none; border:0; border-left:1px solid var(--line);
-            padding:0; background:var(--bg); color:var(--ink); overflow-y:auto; overscroll-behavior:contain; }
-  .drawer::backdrop { background:rgba(27,42,36,.45); }
-  .drawer[open] { animation:drawer .18s ease-out; }
-  @keyframes drawer { from { transform:translateX(32px); opacity:.4; } }
-  .drawer .dhead { position:sticky; top:0; z-index:2; background:#fff; border-bottom:1px solid var(--line); padding:14px 18px; display:flex; gap:12px; align-items:flex-start; }
-  .drawer .dhead h2 { font-size:20px; line-height:1.2; }
-  .drawer .dbody { padding:16px 18px 32px; display:grid; gap:14px; grid-template-columns:minmax(0, 1fr); }
-  .qa { border-left:3px solid var(--green); padding:2px 0 2px 12px; margin-top:12px; display:grid; gap:6px; overflow-wrap:anywhere; }
-  .qa:first-of-type { margin-top:0; }
-  .qa.agronomist, .qa.failed { border-color:var(--amber); } .qa.limit, .qa.no_plan { border-color:var(--line); }
-  .qa .q { font-weight:600; font-size:15px; }
-  .qa .draft { background:var(--amber-l); border-radius:8px; padding:8px 10px; font-size:13px; }
-  .said { margin:0; padding:0; list-style:none; display:grid; gap:8px; overflow-wrap:anywhere; }
-  .said b { display:block; font-size:12px; color:var(--muted); font-weight:500; }
-  .drawer audio { width:100%; margin-top:8px; }
-
   .toast { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); max-width:560px; width:calc(100% - 32px); background:var(--ink); color:#fff; border-radius:8px;
            padding:10px 14px; font-size:14px; display:flex; gap:12px; align-items:center; justify-content:space-between; z-index:50; }
   .toast button { border:0; background:none; color:#fff; text-decoration:underline; min-height:32px; padding:0 4px; font-weight:500; }
@@ -273,26 +247,12 @@
     summary { min-height:44px; }
     body { font-size:15px; }
   }
-  /* consultation on a tablet: cards two by two, so no button is cut off */
-  @media (max-width:960px) {
-    #consultSlot table.at, #consultSlot table.at tr { display:block; }
-    #consultSlot table.at thead { display:none; }
-    #consultSlot table.at tbody { display:grid; grid-template-columns:repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap:10px; }
-    #consultSlot table.at tr { border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin:0; }
-    #consultSlot table.at td { display:flex; justify-content:space-between; align-items:center; gap:10px; border:0; padding:3px 0; text-align:right; }
-    #consultSlot table.at td::before { content:attr(data-l); color:var(--muted); font-size:12.5px; white-space:nowrap; }
-    #consultSlot table.at td:last-child { justify-content:flex-end; padding-top:8px; }
-    #consultSlot .ask { white-space:normal; }
-    #consultSlot .planset { width:100%; }
-    #consultSlot .planset select { flex:1; min-width:0; }
-  }
   /* phone: one section at a time, picked from the bottom bar */
   @media (max-width:720px) {
     .bar { padding:10px 16px; gap:8px 10px; }
     .roles { order:9; width:100%; }
     .roles button { flex:1; }
-    .bar .hp, .app[data-role=admin] #consulttoggle { display:none; }
-    .drawer { border-left:0; }
+    .bar .hp { display:none; }
     .fl { flex-direction:column; overflow:visible; }
     .fi { min-width:0; }
     .main { padding:16px 16px 90px; }
@@ -348,7 +308,6 @@
   <label class="who" id="whoWrap" hidden>Acting as <select id="actorSelect" aria-label="Acting as"></select></label>
   <span class="sp"></span>
   <a id="back" class="back" href="/">Agrythm Connect dashboard</a>
-  <button type="button" class="ghost" id="consulttoggle">Consultation</button>
   <button type="button" class="ghost hp" id="pretoggle">Pre-onboarding</button>
   <div class="notif-wrap" id="notifWrap" hidden>
     <button type="button" class="bell" id="notifBellBtn" aria-label="Notifications" title="Bills to review and other notices">
@@ -404,7 +363,6 @@
   <main class="main" id="detail"><div class="empty">Choose a farmer.</div></main>
 </div>
 <nav class="bnav" id="bnav" aria-label="Sections"></nav>
-<dialog class="drawer" id="consultDrawer" aria-label="Consultation call"></dialog>
 <div class="toast" id="toast" role="status" hidden><span id="toastText"></span><button type="button" id="toastClose">Dismiss</button></div>
 </div>
 <script>
@@ -470,8 +428,6 @@ function setPage(p, tab) {
   $('#shell').classList.toggle('noside', p !== 'farmer' || role === 'fpo');
   $('#sideTitle').textContent = role === 'admin' ? 'All farmers' : 'My farmers';
   $('#pretoggle').textContent = p === 'pre' ? 'Back to farmers' : 'Pre-onboarding';
-  $('#consulttoggle').textContent = p === 'consult' ? 'Back to farmers' : 'Consultation';
-  $('#consulttoggle').hidden = role === 'fpo';
   setTab(tab || (role === 'fpo' ? 'fulfil' : 'list'));
 }
 function setTab(t) {
@@ -482,18 +438,16 @@ function setTab(t) {
 }
 const ICON = { people: 'M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM4 21a8 8 0 0 1 16 0', pen: 'M4 20h4L19 9l-4-4L4 16v4z', doc: 'M6 3h9l4 4v14H6zM9 12h7M9 16h7',
   phone: 'M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A15 15 0 0 1 3 6a2 2 0 0 1 2-2z', leaf: 'M5 19C5 9 11 4 20 4c0 9-5 15-15 15zM5 19l8-8',
-  ask: 'M4 5h16v11H9l-5 4zM8 9h8M8 12h5',
   grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', flask: 'M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3', bag: 'M6 7h12l1 13H5zM9 7a3 3 0 0 1 6 0' };
 function renderNav() {
   const role = roleNow();
   const items = role === 'fpo'
     ? [['fulfil', 'To fulfil', 'bag', () => setTab('fulfil')], ['bills', 'Bill', 'doc', () => setTab('bills')]]
     : role === 'admin' && page !== 'farmer'
-      ? [['admin', 'Overview', 'grid', showAdmin], ['farmer', 'Farmers', 'people', openFarmers], ['consult', 'Consultation', 'ask', () => showConsult()], ['pre', 'Soil tests', 'flask', openPre]]
-      : page !== 'farmer' ? [['farmer', 'Farmers', 'people', openFarmers], ['consult', 'Consultation', 'ask', () => showConsult()]]
+      ? [['admin', 'Overview', 'grid', showAdmin], ['farmer', 'Farmers', 'people', openFarmers], ['pre', 'Soil tests', 'flask', openPre]]
       : [['list', 'Farmers', 'people'], ['visit', 'Visit', 'pen'], ['advisory', 'Advisory', 'doc'], ['calls', 'Calls', 'phone'], ['farm', 'Farm', 'leaf']]
         .map(([k, l, i]) => [k, l, i, () => setTab(k)]);
-  const on = (k) => (page !== 'farmer' ? k === page : k === ptab);
+  const on = (k) => (role === 'admin' && page !== 'farmer' ? k === page : k === ptab);
   const nav = $('#bnav');
   nav.innerHTML = items.map(([k, l, i]) => `<button type="button" data-k="${k}" class="${on(k) ? 'on' : ''}" ${on(k) ? 'aria-current="page"' : ''}>
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[i]}"/></svg>${l}</button>`).join('');
@@ -1393,7 +1347,7 @@ async function resumeCalls(farmerId) {
 async function refresh(opts = {}) {
   if (!opts.silent && window.Panels) window.Panels.invalidateOverview();
   if (page === 'admin') return showAdmin();
-  if (page === 'pre' || page === 'consult') return;
+  if (page === 'pre') return;
   await loadList();
   if (current) await show(current, opts);
 }
@@ -1417,16 +1371,6 @@ window.goHome = async () => {
   $('#detail').innerHTML = '<div class="empty">Choose a farmer.</div>';
   await loadList();
 };
-
-// ---- Consultation: plans, farmers' questions and the agronomist's answers (panels.js draws it). callId opens that call ----
-async function showConsult(callId) {
-  clearTimeout(timer); showSeq += 1; current = null; window.scrollTo(0, 0);
-  setPage('consult', 'consult');
-  $('#detail').innerHTML = '<div id="consultSlot"><div class="empty">Loading the consultations…</div></div>';
-  await window.Panels.renderConsult($('#consultSlot'));
-  if (callId) await window.Panels.openConsultCall(callId);
-}
-window.showConsult = showConsult;
 
 // ---- Pre-onboarding: soil test messages on WhatsApp (gate0/backend/weathercall/preonboarding.py) ----
 const PRE = '/api/pre-onboarding';
@@ -1582,7 +1526,6 @@ async function showBatch(id) {
 }
 window.showPre = showPre;
 function openPre() { showPre().catch((e) => { $('#detail').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }); }
-$('#consulttoggle').onclick = () => (page === 'consult' ? window.goHome() : showConsult());
 $('#pretoggle').onclick = () => (page === 'pre' ? (roleNow() === 'admin' ? showAdmin() : window.goHome()) : openPre());
 $('#addtoggle').onclick = () => openAdd($('#addcard').hidden);
 $('#addclose').onclick = () => openAdd(false);

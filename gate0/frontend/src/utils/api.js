@@ -265,6 +265,24 @@ export const deleteFpo = (name, moveTo = '') => trustAi('/api/fpos/delete', { na
 export const setFarmersFpo = (farmerIds, fpo) => trustAi('/api/farmers/set-fpo', { farmer_ids: farmerIds, fpo });
 export const reassignFarmers = (farmerIds, agronomist) => trustAi('/api/farmers/reassign', { farmer_ids: farmerIds, agronomist });
 
+// Farmer consultation (user, 19 Dec 2026): plans, what farmers asked on calls, and the agronomist's answers
+export const getConsultations = async () => {
+  const [overview, { calls }, { plans, farmers }] = await Promise.all(
+    ['overview', 'calls', 'subscriptions'].map((p) => getJson(`${API_BASE}/api/consultation/${p}`)));
+  return { overview, calls, plans, farmers };
+};
+export const setConsultationPlan = (farmerId, planId) => sendJson('POST', '/api/consultation/subscriptions', { farmer_id: farmerId, plan_id: planId });
+export const removeConsultationPlan = (farmerId) => sendJson('POST', '/api/consultation/subscriptions/remove', { farmer_id: farmerId });
+export const getConsultation = (id) => getJson(`${API_BASE}/api/consultation/calls/${encodeURIComponent(id)}`);
+export const reviewConsultation = (id, fields) => sendJson('POST', `/api/consultation/calls/${encodeURIComponent(id)}/review`, fields);
+/** The recording as an address the page can play and download; the caller frees it with URL.revokeObjectURL. */
+export const getConsultationRecording = async (id) => {
+  const response = await fetch(`${API_BASE}/api/consultation/calls/${encodeURIComponent(id)}/recording`, { headers: authHeaders(), cache: 'no-store' });
+  checkAuthResponse(response);
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `HTTP ${response.status}`);
+  return URL.createObjectURL(await response.blob());
+};
+
 /** Deletes multiple farmers by their IDs. */
 export const batchDeleteFarmers = (farmerIds) =>
   postJson('/api/farmers/batch-delete', {

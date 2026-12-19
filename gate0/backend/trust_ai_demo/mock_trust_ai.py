@@ -206,7 +206,6 @@ class MockTrustAI:
         self._sqlite = self._pg = None
         self._stop_event = threading.Event()
         self.pre = None                                 # the Pre-onboarding page (weathercall/preonboarding.py), when wired in
-        self.consult = None                             # farmer consultation (weathercall/consultation.py), when wired in
         self.demo_mode = None                           # the local demo's Real / Simulated switch (run_demo.py); none live
         self.sheet = GoogleSheet(e, opener=self._open)   # the agronomist's live Google Sheet, when connected
         self.visit_wait = None                          # () -> timedelta: Connect's wait before a visit call, for the page
@@ -672,8 +671,6 @@ class MockTrustAI:
                 self._connect_req("POST", f"/api/farmers/{urllib.parse.quote(fid)}/cancel-waiting", {}, actor_id="trust_ai_admin")
             except ConnectApiError:
                 pass                                         # Connect is away: without the record there is no number to ring
-        if self.consult:
-            self.consult.farmer_removed(fid)                 # their plan ends, or stays with their other plot
         cycles = [r["cycle_id"] for r in self._rows("SELECT cycle_id FROM crop_cycles WHERE farmer_id=?", (fid,))]
         with self.lock:
             for c in cycles:
@@ -1812,10 +1809,6 @@ class MockTrustAI:
                 "whatsapp_reminder": rem,
                 "created_at": n["created_at"],
             })
-        if self.consult and r == "agronomist" and a:         # questions from calls that only the agronomist may answer
-            items += [{"kind": "consultation", "id": c["consultation_id"], "farmer_id": c["farmer_id"], "farmer_name": c["farmer_name"],
-                       "assigned_agronomist": a, "title": "Asked on a call", "message": c["question"], "action_label": "Answer",
-                       "created_at": c["created_at"]} for c in self.consult.waiting_for(a)]
         # Include assigned open escalations from Connect
         if self.connect_base:
             try:

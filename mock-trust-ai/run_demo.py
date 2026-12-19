@@ -137,7 +137,7 @@ def main(argv: list[str] | None = None) -> None:
     service.app_settings.bind_bills(mock.bills)
     mock.visit_wait = lambda: visits.call_delay            # the page says Connect's real wait before a visit call
     # its tables stay in the local file, like the call records; the farmers come from where the farmer tables are
-    start_consultation(mock, service, visits, service.db_path, farm_target, env)
+    start_consultation(service, visits, service.db_path, farm_target, env)
     mock.demo_mode = DemoMode(service, visits, mock, real_env)
     mock.demo_mode.set(False)                            # always starts Simulated: Real is chosen on the page
     connect = ThreadingHTTPServer(("127.0.0.1", args.port),

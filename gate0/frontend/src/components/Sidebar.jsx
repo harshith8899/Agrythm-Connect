@@ -8,7 +8,8 @@ import {
   LogOut,
   Sprout,
   Settings,
-  UserCog
+  UserCog,
+  MessageCircleQuestionMark
 } from 'lucide-react';
 import { MOCK_TRUST_AI_URL } from '../utils/constants';
 
@@ -35,6 +36,11 @@ export const Sidebar = ({
       id: 'people',
       label: 'Agronomists & FPOs',
       icon: UserCog,
+    },
+    {
+      id: 'consultation',
+      label: 'Consultation',
+      icon: MessageCircleQuestionMark,
     },
     {
       id: 'cost',

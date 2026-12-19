@@ -8,6 +8,7 @@ import {
   CallDetailDrawer, 
   FarmerDirectory, 
   PeopleView,
+  ConsultationView,
   SystemStatusView,
   SettingsView,
   CostAnalyticsView,
@@ -181,6 +182,8 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
           )}
 
           {activeTab === 'people' && !signingIn && <PeopleView onChanged={() => fetchAllData(false)} />}
+
+          {activeTab === 'consultation' && !signingIn && <ConsultationView />}
 
           {activeTab === 'cost' && (
             <CostAnalyticsView isBackendOnline={isBackendOnline} callLogs={deletedCallLogs.length ? [...callLogs, ...deletedCallLogs] : callLogs} />

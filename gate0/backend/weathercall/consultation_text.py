@@ -25,7 +25,7 @@ _MONTHS = {
 SAY = {
     "en": {
         "plan": "{name}: {price} rupees a month for {n} consultations",
-        "no_plan": "This farming advice service is for farmers with a plan. {plans}. I have noted your request, and our team can start a plan for you.",
+        "no_plan": "Farming advice on a call is for farmers with a plan. With a plan you can ask about crops, seeds and farm planning. The plans are: {plans}.",
         "limit": "You have used all {n} consultations of your {plan} plan for this month.{upgrade} Your consultations start again on {day}.",
         "upgrade": " If you would like more, you can move to the {name} plan: {n} consultations for {price} rupees a month.",
         "agronomist": "An agronomist should look at this question. I have passed it on, and our agronomist will get back to you. "
@@ -36,7 +36,7 @@ SAY = {
     },
     "hi": {
         "plan": "{name}: महीने के {price} रुपये में {n} सलाह",
-        "no_plan": "खेती की सलाह की यह सेवा प्लान लेने वाले किसानों के लिए है। {plans}। आपका अनुरोध लिख लिया गया है, हमारी टीम आपका प्लान शुरू कर सकती है।",
+        "no_plan": "फ़ोन पर खेती की सलाह प्लान लेने वाले किसानों के लिए है। प्लान के साथ आप फसल, बीज और खेती की योजना के बारे में पूछ सकते हैं। प्लान ये हैं: {plans}।",
         "limit": "आपके {plan} प्लान की इस महीने की सभी {n} सलाह पूरी हो चुकी हैं।{upgrade} {day} से आप फिर सलाह ले सकते हैं।",
         "upgrade": " अगर आपको और सलाह चाहिए, तो आप {name} प्लान ले सकते हैं: महीने के {price} रुपये में {n} सलाह।",
         "agronomist": "यह सवाल कृषि विशेषज्ञ को देखना चाहिए। आपका सवाल उन तक पहुँचा दिया गया है, वे आपको जवाब देंगे। "
@@ -47,7 +47,7 @@ SAY = {
     },
     "kn": {
         "plan": "{name}: ತಿಂಗಳಿಗೆ {price} ರೂಪಾಯಿಗೆ {n} ಸಲಹೆಗಳು",
-        "no_plan": "ಕೃಷಿ ಸಲಹೆಯ ಈ ಸೇವೆ ಪ್ಲಾನ್ ಪಡೆದ ರೈತರಿಗಾಗಿ ಇದೆ. {plans}. ನಿಮ್ಮ ಕೋರಿಕೆಯನ್ನು ಬರೆದುಕೊಂಡಿದ್ದೇವೆ, ನಮ್ಮ ತಂಡ ನಿಮ್ಮ ಪ್ಲಾನ್ ಆರಂಭಿಸಬಹುದು.",
+        "no_plan": "ಫೋನ್‌ನಲ್ಲಿ ಕೃಷಿ ಸಲಹೆ ಪ್ಲಾನ್ ಪಡೆದ ರೈತರಿಗಾಗಿ ಇದೆ. ಪ್ಲಾನ್ ಇದ್ದರೆ ಬೆಳೆ, ಬೀಜ ಮತ್ತು ಕೃಷಿ ಯೋಜನೆಯ ಬಗ್ಗೆ ಕೇಳಬಹುದು. ಪ್ಲಾನ್‌ಗಳು ಹೀಗಿವೆ: {plans}.",
         "limit": "ನಿಮ್ಮ {plan} ಪ್ಲಾನ್‌ನ ಈ ತಿಂಗಳ ಎಲ್ಲಾ {n} ಸಲಹೆಗಳು ಮುಗಿದಿವೆ.{upgrade} {day} ರಿಂದ ನೀವು ಮತ್ತೆ ಸಲಹೆ ಪಡೆಯಬಹುದು.",
         "upgrade": " ಇನ್ನೂ ಹೆಚ್ಚು ಸಲಹೆಗಳು ಬೇಕಿದ್ದರೆ {name} ಪ್ಲಾನ್ ಪಡೆಯಬಹುದು: ತಿಂಗಳಿಗೆ {price} ರೂಪಾಯಿಗೆ {n} ಸಲಹೆಗಳು.",
         "agronomist": "ಈ ಪ್ರಶ್ನೆಯನ್ನು ಕೃಷಿ ತಜ್ಞರು ನೋಡಬೇಕು. ನಿಮ್ಮ ಪ್ರಶ್ನೆಯನ್ನು ಅವರಿಗೆ ತಲುಪಿಸಿದ್ದೇವೆ, ಅವರು ನಿಮಗೆ ಉತ್ತರ ನೀಡುತ್ತಾರೆ. "
@@ -58,7 +58,7 @@ SAY = {
     },
     "te": {
         "plan": "{name}: నెలకు {price} రూపాయలకు {n} సలహాలు",
-        "no_plan": "ఈ వ్యవసాయ సలహా సేవ ప్లాన్ తీసుకున్న రైతుల కోసం. {plans}. మీ అభ్యర్థన నమోదు చేసుకున్నాము, మా బృందం మీ ప్లాన్ ప్రారంభించగలదు.",
+        "no_plan": "ఫోన్‌లో వ్యవసాయ సలహా ప్లాన్ తీసుకున్న రైతుల కోసం. ప్లాన్ ఉంటే పంటలు, విత్తనాలు, సాగు ప్రణాళిక గురించి అడగవచ్చు. ప్లాన్‌లు ఇవి: {plans}.",
         "limit": "మీ {plan} ప్లాన్‌లో ఈ నెల {n} సలహాలు అన్నీ పూర్తయ్యాయి.{upgrade} {day} నుండి మీరు మళ్ళీ సలహా పొందవచ్చు.",
         "upgrade": " ఇంకా సలహాలు కావాలంటే {name} ప్లాన్ తీసుకోవచ్చు: నెలకు {price} రూపాయలకు {n} సలహాలు.",
         "agronomist": "ఈ ప్రశ్నను వ్యవసాయ నిపుణులు చూడాలి. మీ ప్రశ్నను వారికి పంపించాము, వారు మీకు సమాధానం ఇస్తారు. "

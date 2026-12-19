@@ -188,12 +188,12 @@
         <b style="font-size:12px">Notifications (${items.length})</b>
         <span class="muted" style="font-size:11px">${esc(state.actor || 'All')}</span>
       </div>` + (items.length ? items.map((n, idx) => {
-        const pillClass = n.kind === 'bill_review' || n.kind === 'consultation'
+        const pillClass = n.kind === 'bill_review'
           ? 'warn'
           : ((n.kind === 'fpo_advisory_approved' || n.kind === 'bill_call_placed') ? 'ok' : 'bad');
         const pillText = n.kind === 'bill_review'
           ? 'Bill Escalated'
-          : n.kind === 'consultation' ? 'Question' : (n.kind === 'fpo_advisory_approved' ? 'Approved Advisory'
+          : (n.kind === 'fpo_advisory_approved' ? 'Approved Advisory'
             : (n.kind === 'fpo_bill_rejected' ? 'Bill Rejected'
               : (n.kind === 'bill_call_placed' ? 'Call Placed'
                 : (n.kind === 'bill_call_unacknowledged' ? 'Not Acknowledged' : 'Escalation'))));
@@ -215,7 +215,6 @@
         if (!item) return;
         state.notifOpen = false;
         renderNotifMenu();
-        if (item.kind === 'consultation') { await window.showConsult(item.id); return; }
         if ((item.kind === 'bill_call_placed' || item.kind === 'bill_call_unacknowledged') && item.id) {
           try { await roleApi(`/api/notifications/${encodeURIComponent(item.id)}/ack`, {}); } catch (_) {}
         }
@@ -585,201 +584,6 @@
       wirePeople(slot, 'fpo', farmers);
     } catch (e) {
       slot.innerHTML = `<div class="empty">The admin overview is not available: ${esc(e.message)}</div>`;
-    }
-  }
-
-  // ---- Consultation (19 Dec 2026): who has a plan, what farmers asked on calls, and the agronomist's answers ----
-  const ASKED = { answered: ['ok', 'Answered'], agronomist: ['warn', 'Sent to agronomist'], failed: ['bad', 'No answer, sent to agronomist'],
-    limit: ['info', 'Month used up'], no_plan: ['n', 'No plan'], working: ['n', 'In progress'] };
-  const REVIEW = { to_review: ['warn', 'Waiting for agronomist'], reviewed: ['ok', 'Done'] };
-  const FILTERS = [['', 'All calls', () => true], ['review', 'Waiting for agronomist', (c) => c.review === 'to_review'], ['answered', 'Answered', (c) => c.status === 'answered'],
-    ['no_plan', 'Asked without a plan', (c) => c.status === 'no_plan'], ['limit', 'Month used up', (c) => c.status === 'limit']];
-  const LANGS = { hi: 'Hindi', kn: 'Kannada', te: 'Telugu', en: 'English' };
-  const SHOWN = 30;
-  const consult = { search: '', filter: null, overview: {}, calls: [], plans: [], farmers: [] };
-  const pill = ([cls, text]) => `<span class="pill ${cls}">${text}</span>`;
-  const rupees = (n) => (n === null || n === undefined ? 'not known' : n > 0 && n < 0.01 ? 'under ₹0.01' : `₹${Number(n).toFixed(2)}`);
-  const dayOf = (d) => (d ? new Date(`${d}T00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '');
-  const minutes = (s) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} min` : 'not known yet');
-  const enc = encodeURIComponent;
-
-  async function renderConsult(slot) {
-    const admin = state.role === 'admin';
-    try {
-      const [o, c, s] = await Promise.all([roleApi('/api/consultation/overview'), roleApi('/api/consultation/calls'),
-        admin ? roleApi('/api/consultation/subscriptions') : { plans: [], farmers: [] }]);
-      Object.assign(consult, { overview: o, calls: c.calls, plans: s.plans, farmers: s.farmers });
-    } catch (e) {
-      slot.innerHTML = `<div class="empty">Consultation is not available: ${esc(e.message)}</div>`;
-      return;
-    }
-    const o = consult.overview;
-    // the agronomist starts with what waits for an answer, the admin with everything; after that the choice stays
-    const who = `${state.role}/${state.actor}`;
-    if (consult.filter === null || consult.who !== who) consult.filter = !admin && o.to_review ? 'review' : '';
-    consult.who = who;
-    const tile = (n, text) => `<div class="tile"><b>${n}</b><span>${text}</span></div>`;
-    slot.innerHTML = `<div class="head"><h1>Consultation</h1><p class="sub">${admin ? 'Farmers with a plan ask farming questions on a call.' : 'Questions your farmers asked on calls.'}</p></div>
-      ${o.gemini_ready ? '' : '<p class="alert">Gemini is not set up on this server, so every question goes to the agronomist. Add GEMINI_API_KEY to its settings.</p>'}
-      <div class="tiles">${admin ? tile(o.subscribers, 'Farmers with a plan') : ''}${tile(o.month, 'Consultations this month')}${tile(o.to_review, 'Waiting for the agronomist')}${admin ? tile(rupees(o.cost_inr), 'Estimated cost this month') : ''}</div>
-      <div class="col">
-        ${admin ? `<section class="sec" aria-labelledby="planTitle"><div class="sechead"><h2 id="planTitle">Plans</h2><span class="sm-t">${consult.plans.map((p) => `${esc(p.name)} ₹${p.price_inr} for ${p.consultations} a month`).join(', ')}</span></div>
-          <input id="planSearch" type="search" placeholder="Find a farmer by name, village or crop" aria-label="Find a farmer" value="${esc(consult.search)}" style="width:min(100%, 360px)">
-          <div id="planMsg" class="msg" role="status" style="margin:6px 0;min-height:18px"></div><div id="planRows"></div></section>` : ''}
-        <section class="sec" aria-labelledby="callsTitle"><div class="sechead"><h2 id="callsTitle">Questions asked on calls</h2><span class="sp"></span>
-          <select id="callFilter" aria-label="Show">${FILTERS.map(([k, t, f]) => `<option value="${k}" ${k === consult.filter ? 'selected' : ''}>${t} (${consult.calls.filter(f).length})</option>`).join('')}</select></div>
-          <div id="callRows"></div></section>
-        ${o.can_try ? `<section class="sec"><details><summary>Try a call without a phone</summary>
-          <p class="sm-t">The question goes through the same steps as a real call and uses the farmer's plan. Only while calls are Simulated.</p>
-          <form id="tryForm" autocomplete="off"><div class="two"><label class="lb">Farmer<select name="farmer_id">${consult.farmers.map((f) => `<option value="${esc(f.farmer_id)}">${esc(f.name || f.farmer_id)}${f.plan ? ` (${esc(f.plan)})` : ''}</option>`).join('')}</select></label>
-            <label class="lb">Language<select name="language"><option value="">The farmer's own</option>${Object.entries(LANGS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></label></div>
-            <label class="lb mt">Question<textarea name="question" required maxlength="1000" placeholder="Which tomato variety should I sow in January?"></textarea></label>
-            <div class="row mt"><button type="submit">Try the call</button><span id="tryMsg" class="msg" role="status"></span></div></form></details></section>` : ''}
-      </div>`;
-    if (admin) {
-      drawPlans(slot);
-      document.getElementById('planSearch').oninput = (e) => { consult.search = e.target.value; drawPlans(slot); };
-    }
-    drawCalls();
-    document.getElementById('callFilter').onchange = (e) => { consult.filter = e.target.value; drawCalls(); };
-    const form = document.getElementById('tryForm');
-    if (form) form.onsubmit = async (e) => {
-      e.preventDefault();
-      const msg = document.getElementById('tryMsg'), btn = form.querySelector('button');
-      btn.disabled = true; msg.textContent = 'Asking…';
-      try {
-        const out = await roleApi('/api/consultation/try', Object.fromEntries(new FormData(form)));
-        await renderConsult(slot);
-        await openConsultCall(out.consultation_id);
-      } catch (err) { msg.textContent = err.message; btn.disabled = false; }
-    };
-  }
-
-  function drawPlans(slot) {
-    const q = consult.search.trim().toLowerCase();
-    const found = consult.farmers.filter((f) => !q || [f.name, f.village, f.crop, ...f.farmer_ids].join(' ').toLowerCase().includes(q));
-    const rows = found.slice(0, SHOWN);
-    document.getElementById('planRows').innerHTML = !rows.length ? `<p class="muted">${q ? 'No farmer matches this search.' : 'No farmers yet. Add one from the overview.'}</p>`
-      : `<div class="tw"><table class="at"><thead><tr><th>Farmer</th><th>Plan</th><th>Used this month</th><th>New month starts</th><th></th></tr></thead><tbody>${rows.map((f) => `<tr>
-        <td data-l="Farmer"><span><b>${esc(f.name || 'No name')}</b><br><span class="msg">${esc([f.village, f.crop].filter(Boolean).join(', '))}${f.farmer_ids.length > 1 ? `, ${f.farmer_ids.length} plots` : ''}</span></span></td>
-        <td data-l="Plan">${f.plan ? pill(['ok', esc(f.plan)]) : pill(['n', 'No plan'])}</td>
-        <td data-l="Used this month">${f.plan ? `<span class="meter ${f.left ? '' : 'full'}"><i aria-hidden="true"><span style="width:${Math.min(100, (100 * f.used) / f.limit)}%"></span></i>${f.used} of ${f.limit}</span>` : '<span class="muted">-</span>'}</td>
-        <td data-l="New month starts">${f.plan ? esc(dayOf(f.until)) : '<span class="muted">-</span>'}</td>
-        <td><span class="planset"><select aria-label="Plan for ${esc(f.name)}" data-was="${esc(f.plan_id)}">${f.plan ? '' : '<option value="">Choose a plan</option>'}${consult.plans.map((p) => `<option value="${esc(p.plan_id)}" ${p.plan_id === f.plan_id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
-          <button type="button" class="ghost plan-set" data-fid="${esc(f.farmer_id)}" disabled>${f.plan ? 'Change' : 'Give plan'}</button>${f.plan ? `<button type="button" class="danger plan-del" data-fid="${esc(f.farmer_id)}">Remove</button>` : ''}</span></td></tr>`).join('')}</tbody></table></div>
-        ${found.length > rows.length ? `<p class="msg mt">Showing ${rows.length} of ${found.length} farmers. Search to find the others.</p>` : ''}`;
-    const box = document.getElementById('planRows');
-    const save = async (path, body, said) => {
-      try {
-        const out = await roleApi(path, body);
-        await renderConsult(slot);
-        document.getElementById('planMsg').textContent = said(out);
-      } catch (e) { document.getElementById('planMsg').textContent = e.message; }
-    };
-    box.querySelectorAll('.planset select').forEach((s) => { s.onchange = () => { s.parentElement.querySelector('.plan-set').disabled = !s.value || s.value === s.dataset.was; }; });
-    const nameOf = (id) => (consult.farmers.find((f) => f.farmer_id === id) || {}).name || id;
-    box.querySelectorAll('.plan-set').forEach((b) => {
-      b.onclick = () => { b.disabled = true; save('/api/consultation/subscriptions', { farmer_id: b.dataset.fid, plan_id: b.parentElement.querySelector('select').value },
-        (o) => `${nameOf(b.dataset.fid)} now has the ${o.plan} plan: ${o.left} of ${o.limit} consultations left this month.`); };
-    });
-    box.querySelectorAll('.plan-del').forEach((b) => {
-      b.onclick = () => {
-        const name = nameOf(b.dataset.fid);
-        if (confirm(`Remove the plan of ${name}? On their next call they hear about the plans instead of an answer. What they asked before stays here.`)) {
-          save('/api/consultation/subscriptions/remove', { farmer_id: b.dataset.fid }, () => `${name} has no plan now.`);
-        }
-      };
-    });
-  }
-
-  function drawCalls() {
-    const rows = consult.calls.filter((FILTERS.find(([k]) => k === consult.filter) || FILTERS[0])[2]);
-    const admin = state.role === 'admin';
-    const box = document.getElementById('callRows');
-    box.innerHTML = !rows.length ? `<p class="muted">${consult.calls.length ? 'No calls of this kind.' : 'No questions yet. They show here as soon as a farmer asks one on a call.'}</p>`
-      : `<div class="tw"><table class="at"><thead><tr><th>When</th><th>Farmer</th><th>Question</th><th>Result</th>${admin ? '<th>Cost</th>' : ''}<th></th></tr></thead><tbody>${rows.map((c) => `<tr>
-        <td data-l="When" style="white-space:nowrap">${esc(fmtTime(c.created_at))}</td>
-        <td data-l="Farmer"><span><b>${esc(c.farmer_name)}</b>${admin ? `<br><span class="msg">${esc(c.agronomist || 'No agronomist')}</span>` : ''}</span></td>
-        <td data-l="Question"><span class="ask" title="${esc(c.question)}">${esc(c.question)}</span>${c.questions > 1 ? `<span class="msg">and ${c.questions - 1} more</span>` : ''}</td>
-        <td data-l="Result"><span class="row" style="gap:4px">${c.review ? pill(REVIEW[c.review]) : pill(ASKED[c.status] || ASKED.working)}${c.simulated ? pill(['n', 'Simulated']) : ''}</span></td>
-        ${admin ? `<td data-l="Cost" style="white-space:nowrap">${rupees(c.cost.total_inr)}</td>` : ''}
-        <td><button type="button" class="${c.review === 'to_review' && !admin ? '' : 'ghost '}call-open" data-id="${esc(c.consultation_id)}" aria-label="Open the call of ${esc(c.farmer_name)}, ${esc(fmtTime(c.created_at))}">${c.review === 'to_review' && !admin ? 'Answer' : 'Open'}</button></td></tr>`).join('')}</tbody></table></div>`;
-    box.querySelectorAll('.call-open').forEach((b) => { b.onclick = () => openConsultCall(b.dataset.id); });
-  }
-
-  // one call: what was asked and said, the agronomist's answer, the recording and what it cost
-  async function openConsultCall(id) {
-    const box = document.getElementById('consultDrawer');
-    box.innerHTML = '<div class="dhead"><h2>Loading…</h2></div>';
-    if (!box.open) box.showModal();
-    box.onclick = (e) => { if (e.target === box) box.close(); };
-    try { drawCall(box, await roleApi(`/api/consultation/calls/${enc(id)}`)); } catch (e) {
-      box.innerHTML = `<div class="dhead"><h2>This call could not be opened</h2><span class="sp"></span><button type="button" class="ghost" id="drawerClose">Close</button></div><div class="dbody"><p>${esc(e.message)}</p></div>`;
-      document.getElementById('drawerClose').onclick = () => box.close();
-    }
-  }
-
-  function drawCall(box, c) {
-    const mine = state.role === 'agronomist' && c.review === 'to_review';
-    const pairs = (list) => `<dl>${list.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join('')}</dl>`;
-    const noRecord = c.simulated ? 'A simulated call has no recording.' : c.record === 'waiting' ? 'Waiting for Sarvam to send the record of this call.' : 'Sarvam sent no record of this call. What was asked and answered is kept above.';
-    box.innerHTML = `<div class="dhead"><div><h2>${esc(c.farmer_name)}</h2><p class="sm-t">${esc(fmtTime(c.created_at))}, ${esc(LANGS[c.language] || c.language)}</p>
-        <p class="row" style="margin-top:6px;gap:4px">${pill(ASKED[c.status] || ASKED.working)}${c.review ? pill(REVIEW[c.review]) : ''}${c.simulated ? pill(['n', 'Simulated']) : ''}</p></div>
-        <span class="sp"></span><button type="button" class="ghost" id="drawerClose">Close</button></div>
-      <div class="dbody">
-        <section class="sec"><h2>Question and answer</h2>${c.asked.map((a) => `<div class="qa ${esc(a.status)}"><p class="q">${esc(a.question)}</p>
-          <p>${a.said ? esc(a.said) : '<span class="muted">Being answered…</span>'}</p>
-          ${a.reason ? `<p class="sm-t">Why it went to the agronomist: ${esc(a.reason)}</p>` : ''}
-          ${a.draft ? `<p class="draft"><b>Gemini's draft, not told to the farmer:</b> ${esc(a.draft)}</p>` : ''}</div>`).join('')}</section>
-        ${c.review ? `<section class="sec"><h2>Agronomist</h2>${c.review === 'reviewed'
-          ? `${c.review_answer ? `<p style="white-space:pre-wrap">${esc(c.review_answer)}</p>` : ''}${c.review_note ? `<p>${esc(c.review_note)}</p>` : ''}
-             <p class="sm-t" style="margin-top:6px">${esc(c.reviewed_by)}, ${esc(fmtTime(c.reviewed_at))}${c.farmer_told ? `. Message to the farmer: ${esc(c.farmer_told)}` : ''}</p>`
-          : mine ? `<label class="lb">Your answer for the farmer<textarea id="revAnswer" rows="4" maxlength="2000"></textarea></label>
-             <div class="row mt"><button type="button" id="revSend">Send answer</button></div>
-             <label class="lb mt">Or, if you already spoke to the farmer, what you did<input id="revNote" maxlength="500"></label>
-             <div class="row mt"><button type="button" class="ghost" id="revDone">Mark as done</button></div><p id="revMsg" class="msg" role="status"></p>`
-          : `<p>Waiting for ${esc(c.agronomist || 'an agronomist. This farmer has none: give them one from the overview')}.</p>
-             <p class="sm-t">${c.team_told ? `An email goes to ${c.team_told} ${c.team_told === 1 ? 'person' : 'people'} on the escalation list.` : 'No email went out: escalation emails are off, or nobody is on the list in Agrythm Connect, Settings.'}</p>`}</section>` : ''}
-        ${c.summary ? `<section class="sec"><h2>Summary</h2><p>${esc(c.summary)}</p></section>` : ''}
-        <section class="sec"><h2>Call</h2>
-          ${c.recording ? (c.can_download ? '<div id="recBox"><button type="button" class="ghost" id="recLoad">Load the recording</button> <span id="recMsg" class="msg" role="status"></span></div>'
-            : '<p class="sm-t">Recorded. Only Admin can open the recording.</p>') : `<p class="sm-t">${noRecord}</p>`}
-          <details class="mt"><summary>Transcript</summary>${c.transcript.length ? `<ul class="said">${c.transcript.map((t) => `<li><b>${esc(t.speaker)}</b>${esc(t.text)}</li>`).join('')}</ul>` : `<p class="muted">${c.record === 'here' ? 'Sarvam has not sent the transcript yet.' : 'No transcript.'}</p>`}</details>
-          <details><summary>Use and cost</summary>${pairs([['Counted in the plan', c.counted ? `Yes, once${c.plan ? ` (${c.plan})` : ''}` : 'No'], ['Length', minutes(c.duration_s)],
-            ['Tokens', `${c.tokens.input} in, ${c.tokens.output} out`], ['Gemini', rupees(c.cost.gemini_inr)], ['Phone call', rupees(c.cost.call_inr)], ['Estimated total', rupees(c.cost.total_inr)]])}</details></section>
-      </div>`;
-    document.getElementById('drawerClose').onclick = () => box.close();
-    const load = document.getElementById('recLoad');
-    if (load) load.onclick = async () => {
-      const msg = document.getElementById('recMsg');
-      load.disabled = true; msg.textContent = 'Loading…';
-      try {
-        const headers = getHeaders();
-        if (isHosted() && sessionToken()) headers.Authorization = `Bearer ${sessionToken()}`;
-        const r = await fetch(`${isHosted() ? '/api/mock-trust-ai' : ''}/api/consultation/calls/${enc(c.consultation_id)}/recording`, { headers });
-        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
-        const url = URL.createObjectURL(await r.blob());
-        document.getElementById('recBox').innerHTML = `<audio controls src="${url}"></audio><p style="margin-top:6px"><a href="${url}" download="${esc(c.consultation_id)}.wav">Download the recording</a></p>`;
-        box.addEventListener('close', () => URL.revokeObjectURL(url), { once: true });
-      } catch (e) { msg.textContent = e.message; load.disabled = false; }
-    };
-    const send = async (body) => {
-      const msg = document.getElementById('revMsg');
-      const btns = [document.getElementById('revSend'), document.getElementById('revDone')];
-      btns.forEach((b) => { b.disabled = true; });
-      msg.textContent = 'Saving…';
-      try {
-        const after = await roleApi(`/api/consultation/calls/${enc(c.consultation_id)}/review`, body);
-        consult.filter = null;
-        drawCall(box, after);
-        const slot = document.getElementById('consultSlot');
-        if (slot) await renderConsult(slot);
-        loadNotifications();
-      } catch (e) { msg.textContent = e.message; btns.forEach((b) => { b.disabled = false; }); }
-    };
-    if (mine) {
-      document.getElementById('revSend').onclick = () => send({ action: 'answer', answer: document.getElementById('revAnswer').value });
-      document.getElementById('revDone').onclick = () => send({ action: 'done', note: document.getElementById('revNote').value });
     }
   }
 
@@ -1171,7 +975,5 @@
     getState: () => state,
     switchRole,
     renderAdminOverview,
-    renderConsult,
-    openConsultCall,
   };
 })();

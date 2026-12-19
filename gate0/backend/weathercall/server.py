@@ -45,7 +45,7 @@ from pathlib import Path
 from .call_log_delete import DeletedCalls
 from .call_switch import CallSwitch
 from .cli import ENV_FILE, load_env_file
-from .consultation import Consultations
+from .consultation import ConnectFarmers, Consultations
 from .db import is_postgres
 from .preonboarding import File, PreOnboarding
 from .service import SIM_PHONE, DashboardService, hide_phones
@@ -291,15 +291,14 @@ def start_mock(db_target: str, env, port: int, dialler):
         return None
 
 
-def start_consultation(mock, service, visits, target: str, farm_target: str, env, **kw):
-    """Farmer consultation (consultation.py), shown in Mock Trust AI. target: where its tables are; farm_target: where the
-    farmers are. None (with the reason printed) if it cannot start: never stops the API."""
+def start_consultation(service, visits, target: str, farm_target: str, env, **kw):
+    """Farmer consultation (consultation.py). target: where its tables are; farm_target: where the farmer tables are.
+    None (with the reason printed) if it cannot start: never stops the API."""
     try:
-        mock.consult = Consultations(target, FarmDataReader(farm_target, include_demo=True), env=env, **kw)
-        mock.consult.connect(service, visits)
-        return mock.consult
+        consult = Consultations(target, ConnectFarmers(service, FarmDataReader(farm_target)), env=env, **kw)
+        consult.connect(service, visits)
+        return consult
     except Exception as exc:
-        mock.consult = None
         print(f"Consultation not started: {type(exc).__name__}", flush=True)
         return None
 
@@ -391,11 +390,11 @@ def make_handler(
         if p is not None and ctx is not None:
             service.keep_trust_ai_farmer(ctx, p.village, p.district, p.state, simulated=p.is_demo)
 
-    consult = getattr(mock, "consult", None)
+    consult = getattr(service, "consult", None)
     if consult is not None:
         def line_knows(fid: str) -> None:                    # a farmer with a plan rings us: the line must know the number
             keep_trust_ai_copy(fid)
-            service._refresh_inbound_later([fid])
+            service._refresh_inbound_later([fid], force=True)   # at once: the farmer may ring right after getting the plan
         consult.on_subscribed = line_knows
 
     effective_admin_user = admin_user if admin_user is not None else os.environ.get("GATE0_ADMIN_USER", "")
@@ -554,15 +553,6 @@ def make_handler(
                 return self._send(404, {"error": "it is switched off on the server (MOCK_TRUST_AI)"})
             from trust_ai_demo.server import route_get, route_post
             hdrs = dict(self.headers)
-            # plans, recordings and tried calls: administrators, whatever role the page says
-            if sub.startswith(("/api/consultation/subscriptions", "/api/consultation/usage", "/api/consultation/try")) or (
-                    sub.startswith("/api/consultation/") and sub.endswith("/recording")):
-                user = self._settings_user()
-                if not user:
-                    return None
-                if not user[1]:
-                    return self._send(403, {"error": "Only an administrator can do this"})
-                hdrs = {**{k: v for k, v in hdrs.items() if k.lower() != "x-mock-actor"}, "X-Mock-Actor": user[0]}
             if not post:
                 code, answer = route_get(mock, sub, auth, hdrs, query)
                 return self._send_file(answer) if isinstance(answer, File) else \
@@ -589,6 +579,17 @@ def make_handler(
                     return self._send(403, {"error": "Only an administrator can add, delete or change agronomists and FPOs"})
             return self._send(*route_post(mock, sub, body if isinstance(body, dict) else {}, auth, hdrs))
 
+        def _consultation(self, path: str, body: dict | None = None, farmer_id: str = "") -> None:
+            """The Consultation page: only for the session of someone signed in, like Settings."""
+            user = self._settings_user()
+            if not user:
+                return None
+            if consult is None:
+                return self._send(503, {"error": "Consultation could not start on the server"})
+            parts = [urllib.parse.unquote(p) for p in path[len("/api/consultation/"):].split("/")]
+            code, answer = consult.route(parts, body, user[0], user[1], farmer_id)
+            return self._send_file(answer) if isinstance(answer, File) else self._send(code, answer)
+
         def do_GET(self):
             u = urllib.parse.urlparse(self.path)
             q = urllib.parse.parse_qs(u.query)
@@ -604,6 +605,8 @@ def make_handler(
                     # which build is running: Render sets RENDER_GIT_COMMIT on every deploy (a commit id, nothing secret)
                     return self._send(200, {"status": "ok", "service": "Agrythm Connect API",
                                             "version": (os.environ.get("RENDER_GIT_COMMIT") or "")[:7]})
+                if path.startswith("/api/consultation/"):
+                    return self._consultation(path, farmer_id=(q.get("farmer_id") or [""])[0])
                 if path == "/api/farm-data/farmers":     # ACK-106: farmers from the farmer tables, demo ones marked
                     rows = farm_reader.summaries()
                     return self._send(200, {"farmers": rows, "error": farm_reader.last_error})
@@ -789,6 +792,11 @@ def make_handler(
                     if consult is None:
                         return self._send(503, {"error": "the consultation tool is not set up"})
                     return self._send(*consult.agent_tool(self.headers.get("X-Agent-Token", "") or self._extract_token(), fields))
+                if path.startswith("/api/consultation/"):
+                    fields = json.loads(body or "{}")
+                    if not isinstance(fields, dict):
+                        raise ValueError("expected a JSON object")
+                    return self._consultation(path, fields)
                 if path == "/api/trust-ai/advisory/guardrail":
                     fields = json.loads(body or "{}")
                     if not isinstance(fields, dict):
@@ -863,6 +871,8 @@ def make_handler(
                     if not user[1]:
                         return self._send(403, {"error": "Only an administrator can cancel these calls"})
                     fid = urllib.parse.unquote(path[len("/api/farmers/"):-len("/cancel-waiting")])
+                    if consult is not None:
+                        consult.farmer_removed(fid)          # their plan ends, or stays with their other record
                     return self._send(200, {"cancelled": visits.cancel_for_farmer(fid, user[0], "the farmer was deleted in Trust AI")})
                 if path == "/api/queue/cancel-all" or (path.startswith("/api/calls/") and path.endswith("/cancel")):
                     by, _ = actor_from_request(self.headers)     # cancel waiting calls (user, 7 Dec 2026)
@@ -1111,10 +1121,10 @@ def run(port: int | None = None) -> None:
     mock_on = mock_settings(os.environ, port)            # before VisitCalls reads the Trust AI settings
     service = DashboardService(db)
     visits = VisitCalls(service)
+    start_consultation(service, visits, db, db, os.environ)
     mock = start_mock(db, os.environ, port, visits.dialler) if mock_on else None
     switch = CallSwitch(service, visits)                 # Real or Simulated, as last chosen; also when the page is off
     if mock:
-        start_consultation(mock, service, visits, db, db, os.environ)
         mock.demo_mode = switch
         mock.visit_wait = lambda: visits.call_delay      # the page says the real wait, as set in Settings
     pre = PreOnboarding(db)                              # soil test messages on WhatsApp; its page is in the mock Trust AI

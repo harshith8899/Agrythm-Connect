@@ -688,6 +688,8 @@ class DashboardService:
             raise KeyError(fid)
         if busy:
             raise ValueError("a call to this farmer is in progress: delete after it ends")
+        if getattr(self, "consult", None) is not None:
+            self.consult.farmer_removed(fid)                # their consultation plan ends, or stays with their other record
         if self._inbound_ready() and r[0]:
             blank = {k: "" for k in ("farmer_name", "place_name", "temp_min_c", "temp_max_c", "wind_kmh", "rain_chance_pct",
                                      "humidity_pct", "callback_context")}
@@ -2318,14 +2320,14 @@ class DashboardService:
         except Exception:
             return 0
 
-    def _refresh_inbound_later(self, fids: list[str] | None = None) -> None:
+    def _refresh_inbound_later(self, fids: list[str] | None = None, force: bool = False) -> None:
         """The same, off the request that changed a farmer (it may need weather lookups)."""
         if not self._inbound_ready():
             return
         if self.async_inbound:
-            threading.Thread(target=self._refresh_inbound, args=(fids,), daemon=True).start()
+            threading.Thread(target=self._refresh_inbound, args=(fids, force), daemon=True).start()
         else:
-            self._refresh_inbound(fids)
+            self._refresh_inbound(fids, force)
 
     def _daily_inbound_roster(self) -> None:
         """Once a day, the full list again (the day's states start fresh)."""
