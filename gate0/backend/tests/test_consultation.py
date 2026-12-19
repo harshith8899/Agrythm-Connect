@@ -505,6 +505,21 @@ def test_the_page_lists_every_real_farmer_once_and_no_demo_farmer(api):
         assert next(r for r in api("/consultation/subscriptions")[1]["farmers"] if r["farmer_id"] == "OWN2")["blocked"] == why
 
 
+def test_a_plan_is_not_given_to_a_farmer_who_could_not_use_it(api):
+    """Found on a real call, 19 Dec 2026: an inactive farmer with a plan heard that the number is not registered."""
+    plan = {"farmer_id": "OWN2", "plan_id": "starter"}
+    api("/farmers/OWN2", {"active": False}, method="PUT")
+    code, out = api("/consultation/subscriptions", plan)
+    assert code == 400 and "inactive" in out["error"] and api("/consultation/usage?farmer_id=OWN2")[1]["plan"] == ""
+    assert api("/consultation/subscriptions", {**plan, "activate": True})[1]["plan"] == "Starter"          # in one step
+    assert next(f for f in api("/farmers")[1] if f["farmer_id"] == "OWN2")["active"] == "Yes"
+    api("/farmers/OWN2", {"call_consent": False}, method="PUT")
+    assert "not agreed" in api("/consultation/subscriptions", {**plan, "plan_id": "pro", "activate": True})[1]["error"]     # never assumed
+    assert api("/consultation/subscriptions/remove", plan)[0] == 200                                       # removing always works
+    fd.upsert(db.connect(api.c.target), "farmers", {"farmer_id": "F1", "active": 0})
+    assert "Trust AI" in api("/consultation/subscriptions", {"farmer_id": "F1", "plan_id": "pro", "activate": True})[1]["error"]
+
+
 def test_anyone_signed_in_gives_plans_and_nobody_else_sees_anything(api):
     plan = {"farmer_id": "F1", "plan_id": "starter"}
     for path in ("overview", "calls", "subscriptions"):

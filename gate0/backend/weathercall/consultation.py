@@ -205,11 +205,28 @@ class ConnectFarmers:
         rows = self.reader.summaries()
         have = {f["farmer_id"] for f in rows}
         with self.service.lock:
+            stopped = {r[0] for r in self.service.db.execute("SELECT farmer_id FROM dash_paused").fetchall()}
             own = self.service.db.execute("SELECT farmer_id, name, phone, language, village, district, state, consent, active FROM dash_farmers "
                                           "WHERE COALESCE(source,'') NOT LIKE 'trust_ai%' ORDER BY farmer_id").fetchall()
-        return rows + [{"farmer_id": r[0], "name": r[1] or "", "phone": r[2] or "", "language": LANGUAGE_NAMES.get(r[3], "English"),
+        rows = rows + [{"farmer_id": r[0], "own": True, "name": r[1] or "", "phone": r[2] or "", "language": LANGUAGE_NAMES.get(r[3], "English"),
                         "village": r[4] or "", "district": r[5] or "", "state": r[6] or "", "consent": bool(r[7]), "active": bool(r[8]),
                         "crop": "", "agronomist": ""} for r in own if r[0] not in have]
+        return [{**f, "stopped": f["farmer_id"] in stopped} for f in rows]
+
+    def make_active(self, farmer_id: str) -> None:
+        if not next((f for f in self.summaries() if f["farmer_id"] == farmer_id), {}).get("own"):
+            raise ValueError("this farmer is kept in Trust AI: make them active there first")
+        self.service.update_farmer(farmer_id, {"active": True})      # tells the phone line too
+
+
+# why the phone line treats a farmer as an unknown number, or turns them away: then a plan is of no use (user, 19 Dec 2026)
+BLOCKED = {"no_phone": "this farmer has no phone number", "inactive": "this farmer is inactive",
+           "stopped": "this farmer asked us to stop the calls", "no_consent": "this farmer has not agreed to calls"}
+
+
+def blocked(f: dict) -> str:
+    return ("no_phone" if not f.get("phone") else "inactive" if not f["active"] else "no_consent" if not f["consent"]
+            else "stopped" if f.get("stopped") else "")
 
 
 class Consultations:
@@ -331,17 +348,23 @@ class Consultations:
             f, ids = person[0], [x["farmer_id"] for x in person]
             out.append({"farmer_id": f["farmer_id"], "farmer_ids": ids, "name": f["name"], "village": f["village"], "language": f["language"],
                         "crop": ", ".join(dict.fromkeys(x["crop"] for x in person if x["crop"])), 
-                        # why the phone line would treat this farmer as an unknown number, plan or not (19 Dec 2026)
-                        "blocked": "no_phone" if not f["phone"] else "inactive" if not f["active"] else "" if f["consent"] else "no_consent",
+                        "blocked": blocked(f), "own": bool(f.get("own")),
                         **self._usage(ids, next((subs[i] for i in ids if i in subs), None))})
         return sorted(out, key=lambda r: (not r["plan_id"], r["name"].lower()))
 
-    def set_plan(self, farmer_id: str, plan_id: str, by: str = "") -> dict:
-        """Gives the farmer a plan, changes it, or removes it (plan_id ''). Changing keeps the month and what was used in it."""
+    def set_plan(self, farmer_id: str, plan_id: str, by: str = "", activate: bool = False) -> dict:
+        """Gives the farmer a plan, changes it, or removes it (plan_id ''). Changing keeps the month and what was used in it.
+        A farmer who could not use it on a call gets none; an inactive one is made active first when activate says so."""
         ids = self._ids(farmer_id)
         plan_id = str(plan_id or "").strip().lower()
         if plan_id and plan_id not in {p["plan_id"] for p in self.plans()}:
             raise ValueError("choose a plan from the list")
+        why = blocked(self._records_of(farmer_id)[0]) if plan_id else ""
+        if why == "inactive" and activate and hasattr(self.farmers, "make_active"):
+            self.farmers.make_active(self._records_of(farmer_id)[0]["farmer_id"])
+            why = blocked(self._records_of(farmer_id)[0])
+        if why:
+            raise ValueError(f"A plan cannot be used yet: {BLOCKED[why]}")
         with self.lock:
             old, at = self._subscription(ids), self._stamp()
             was = (old or {}).get("plan_id", "")
@@ -688,7 +711,8 @@ class Consultations:
             elif parts in (["subscriptions"], ["subscriptions", "remove"]):
                 if len(parts) == 1 and not body.get("plan_id"):
                     raise ValueError("choose a plan")
-                return 200, self.set_plan(str(body.get("farmer_id") or ""), str(body["plan_id"]) if len(parts) == 1 else "", who)
+                return 200, self.set_plan(str(body.get("farmer_id") or ""), str(body["plan_id"]) if len(parts) == 1 else "", who,
+                                          activate=body.get("activate") is True)
             elif len(parts) == 3 and parts[0] == "calls" and parts[2] == "review":
                 return 200, self.review(parts[1], *(str(body.get(k) or "") for k in ("action", "answer", "note", "agronomist")), who)
         except PermissionError as exc:

@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Search } from 'lucide-react';
-import { confirmDialog, getConsultations, removeConsultationPlan, setConsultationPlan } from '../utils';
+import { confirmDialog, getConsultations, removeConsultationPlan, setConsultationPlan, updateFarmer } from '../utils';
 import { ConsultationDrawer } from './ConsultationDrawer';
 import { Pill, RESULT, REVIEW, callTime, rupees } from './consultationParts';
 
@@ -16,8 +16,9 @@ const FILTERS = [
 // the phone line treats these farmers as an unknown number, plan or not (19 Dec 2026)
 const BLOCKED = {
   no_phone: 'No phone number: this farmer cannot ask on a call. Add it in Farmer Directory.',
-  inactive: 'Inactive: when this farmer calls, they hear that the number is not registered. Make them active in Farmer Directory.',
+  inactive: 'Inactive: when this farmer calls, they hear that the number is not registered.',
   no_consent: 'No call consent: when this farmer calls, they hear that the number is not registered. Add consent in Farmer Directory.',
+  stopped: 'This farmer asked us to stop the calls, so questions are not answered either.',
 };
 const dayOf = (d) => (d ? new Date(`${d}T00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '');
 
@@ -28,15 +29,17 @@ const Tile = ({ value, text }) => (
   </div>
 );
 
-const PlanRow = ({ farmer: f, plans, onSave, busy }) => {
+const PlanRow = ({ farmer: f, plans, onSave, onActivate, busy }) => {
   const [plan, setPlan] = useState(f.plan_id);
+  const canActivate = f.blocked === 'inactive' && f.own;       // everything else has to be put right first
+  const noUse = Boolean(f.blocked) && !canActivate;
   const name = f.name || 'No name';
   return (
     <li className="py-3 grid gap-3 items-center md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_19.5rem]">
       <div className="min-w-0">
         <p className="text-sm font-semibold text-slate-900 truncate">{name}</p>
         <p className="text-xs text-slate-500 truncate">{[f.village, f.crop].filter(Boolean).join(', ')}{f.farmer_ids.length > 1 ? `, ${f.farmer_ids.length} records` : ''}</p>
-        {f.blocked && <p className="text-xs text-rose-700 mt-0.5">{BLOCKED[f.blocked]}</p>}
+        {f.blocked && <p className="text-xs text-rose-700 mt-0.5">{BLOCKED[f.blocked]}{f.blocked === 'inactive' && !f.own ? ' Make them active in Trust AI.' : ''}</p>}
       </div>
       {f.plan ? (
         <div className="text-xs text-slate-600 space-y-1">
@@ -47,11 +50,12 @@ const PlanRow = ({ farmer: f, plans, onSave, busy }) => {
         </div>
       ) : <p><Pill text="No plan" tone="slate" /></p>}
       <div className="flex flex-wrap gap-2 md:justify-end">
-          <select value={plan} onChange={(e) => setPlan(e.target.value)} disabled={busy} aria-label={`Plan for ${name}`} className="h-9 px-2 flex-1 w-0 min-w-28 md:flex-none bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 cursor-pointer">
+          <select value={plan} onChange={(e) => setPlan(e.target.value)} disabled={busy || noUse} aria-label={`Plan for ${name}`} className="h-9 px-2 flex-1 w-0 min-w-28 md:flex-none bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold text-slate-700 cursor-pointer">
             {!f.plan_id && <option value="">Choose a plan</option>}
             {plans.map((p) => <option key={p.plan_id} value={p.plan_id}>{p.name}, ₹{p.price_inr}</option>)}
           </select>
-          <button type="button" disabled={busy || !plan || plan === f.plan_id} onClick={() => onSave(f, plan)} className="h-9 px-3 rounded-xl bg-trust-navy text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 cursor-pointer">{f.plan ? 'Change plan' : 'Give plan'}</button>
+          <button type="button" disabled={busy || noUse || !plan || plan === f.plan_id} onClick={() => onSave(f, plan)} className="h-9 px-3 rounded-xl bg-trust-navy text-white text-xs font-semibold hover:bg-slate-800 disabled:opacity-40 cursor-pointer">{f.plan ? 'Change plan' : 'Give plan'}</button>
+          {f.plan && canActivate && <button type="button" disabled={busy} onClick={() => onActivate(f)} className="h-9 px-3 rounded-xl bg-trust-green text-white text-xs font-semibold hover:bg-emerald-600 disabled:opacity-50 cursor-pointer">Make active</button>}
           {f.plan && <button type="button" disabled={busy} onClick={() => onSave(f, '')} className="h-9 px-3 rounded-xl bg-white border border-rose-200 text-rose-700 text-xs font-semibold hover:bg-rose-50 disabled:opacity-50 cursor-pointer">Remove</button>}
       </div>
     </li>
@@ -69,11 +73,28 @@ const Plans = ({ plans, farmers, onChanged }) => {
       title: `Remove the plan of ${f.name}?`, message: 'On the next call this farmer hears about the plans instead of an answer. What was asked before stays here.',
       confirmLabel: 'Remove plan', cancelLabel: 'Keep', tone: 'danger',
     }))) return;
+    const activate = Boolean(plan) && f.blocked === 'inactive';
+    if (activate && !(await confirmDialog({
+      title: `${f.name} is inactive`, message: `A plan is of no use while this farmer is inactive: on a call they hear that the number is not registered. Make ${f.name} active and give the plan? An active farmer also gets the daily weather call when that is on.`,
+      confirmLabel: 'Make active and give plan', cancelLabel: 'Cancel',
+    }))) return;
     setBusy(true);
     try {
-      const out = plan ? await setConsultationPlan(f.farmer_id, plan) : await removeConsultationPlan(f.farmer_id);
+      const out = plan ? await setConsultationPlan(f.farmer_id, plan, activate) : await removeConsultationPlan(f.farmer_id);
       await onChanged();
-      setNote({ ok: !(plan && f.blocked), text: plan ? `${f.name} now has the ${out.plan} plan: ${out.left} of ${out.limit} consultations left this month.${f.blocked ? ` But it cannot be used yet. ${BLOCKED[f.blocked]}` : ''}` : `${f.name} has no plan now.` });
+      setNote({ ok: true, text: plan ? `${f.name} ${activate ? 'is active and' : 'now'} has the ${out.plan} plan: ${out.left} of ${out.limit} consultations left this month.` : `${f.name} has no plan now.` });
+    } catch (err) {
+      setNote({ ok: false, text: err.message });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const makeActive = async (f) => {
+    setBusy(true);
+    try {
+      await updateFarmer(f.farmer_id, { active: true });
+      await onChanged();
+      setNote({ ok: true, text: `${f.name} is active. The ${f.plan} plan can be used on the next call.` });
     } catch (err) {
       setNote({ ok: false, text: err.message });
     } finally {
@@ -91,7 +112,7 @@ const Plans = ({ plans, farmers, onChanged }) => {
       {note && <p role="status" className={`mt-2 text-sm font-semibold ${note.ok ? 'text-trust-green' : 'text-rose-700'}`}>{note.text}</p>}
       {found.length === 0 ? <p className="mt-4 text-sm text-slate-500">{q ? 'No farmer matches this search.' : 'No farmers yet. Add one in Farmer Directory.'}</p> : (
         <ul className="mt-2 divide-y divide-slate-100">
-          {found.slice(0, SHOWN).map((f) => <PlanRow key={`${f.farmer_id}:${f.plan_id}`} farmer={f} plans={plans} onSave={save} busy={busy} />)}
+          {found.slice(0, SHOWN).map((f) => <PlanRow key={`${f.farmer_id}:${f.plan_id}`} farmer={f} plans={plans} onSave={save} onActivate={makeActive} busy={busy} />)}
         </ul>
       )}
       {found.length > SHOWN && <p className="mt-2 text-xs text-slate-500">Showing {SHOWN} of {found.length} farmers. Search to find the others.</p>}

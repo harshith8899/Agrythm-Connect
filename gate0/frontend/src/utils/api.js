@@ -271,7 +271,8 @@ export const getConsultations = async () => {
     ['overview', 'calls', 'subscriptions'].map((p) => getJson(`${API_BASE}/api/consultation/${p}`)));
   return { overview, calls, plans, farmers };
 };
-export const setConsultationPlan = (farmerId, planId) => sendJson('POST', '/api/consultation/subscriptions', { farmer_id: farmerId, plan_id: planId });
+/** activate: an inactive farmer is made active in the same step; without it the server refuses, as the plan would be of no use. */
+export const setConsultationPlan = (farmerId, planId, activate = false) => sendJson('POST', '/api/consultation/subscriptions', { farmer_id: farmerId, plan_id: planId, activate });
 export const removeConsultationPlan = (farmerId) => sendJson('POST', '/api/consultation/subscriptions/remove', { farmer_id: farmerId });
 export const getConsultation = (id) => getJson(`${API_BASE}/api/consultation/calls/${encodeURIComponent(id)}`);
 export const reviewConsultation = (id, fields) => sendJson('POST', `/api/consultation/calls/${encodeURIComponent(id)}/review`, fields);

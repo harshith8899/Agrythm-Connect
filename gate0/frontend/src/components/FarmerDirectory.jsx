@@ -722,6 +722,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
   const [callNote, setCallNote] = useState({}); // farmer id -> { ok, text } shown on the card
   const [calling, setCalling] = useState({});
   const [selectedIds, setSelectedIds] = useState(new Set());
+  const [selecting, setSelecting] = useState(false);       // the tick boxes show only while choosing several (user, 19 Dec 2026)
   const [batchCalling, setBatchCalling] = useState(false);
   const [batchActivating, setBatchActivating] = useState(false);
   const [batchDeleting, setBatchDeleting] = useState(false);
@@ -1126,7 +1127,16 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
       {/* Regional Filters & Select All Toolbar */}
       <div className="bg-white rounded-2xl border border-slate-200/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
         <div className="flex items-center gap-3">
-          <label className="inline-flex items-center gap-2 cursor-pointer font-bold text-xs text-slate-800 select-none">
+          <button
+            type="button"
+            onClick={() => { setSelecting(!selecting); setSelectedIds(new Set()); }}
+            aria-pressed={selecting}
+            title="Choose several farmers to call, make active or delete together"
+            className="h-9 px-3.5 rounded-xl whitespace-nowrap bg-white border border-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-50 cursor-pointer"
+          >
+            {selecting ? 'Done selecting' : 'Select farmers'}
+          </button>
+          {selecting && <label className="inline-flex items-center gap-2 cursor-pointer font-bold text-xs text-slate-800 select-none">
             <input
               type="checkbox"
               checked={isAllVisibleSelected}
@@ -1138,9 +1148,9 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
               aria-label="Select all visible farmers"
             />
             <span>
-              Select All ({filtered.length} visible{filtered.length !== farmers.length ? ` of ${farmers.length}` : ''})
+              Select All ({visibleFarmerIds.length})
             </span>
-          </label>
+          </label>}
           {selectedIds.size > 0 && (
             <button
               type="button"
@@ -1321,14 +1331,13 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <input
+                {selecting && !fromTrustAI(farmer) && <input
                   type="checkbox"
                   checked={isSelected}
-                  disabled={fromTrustAI(farmer)}
                   onChange={() => toggleSelectFarmer(farmer.farmer_id)}
                   className="w-4 h-4 rounded-md border-slate-300 text-trust-navy focus:ring-trust-navy/20 cursor-pointer"
                   aria-label={`Select ${farmer.farmer_name}`}
-                />
+                />}
                 <div className="w-10 h-10 rounded-xl bg-trust-navy text-white flex items-center justify-center font-bold text-base shadow-xs shrink-0">
                   {String(farmer.farmer_name || 'F').charAt(0)}
                 </div>
@@ -1346,11 +1355,6 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
                 {fromTrustAI(farmer) && (
                   <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200" title="From the farmer tables, sent by Trust AI. Change this farmer in Trust AI.">
                     Trust AI{farmer.is_demo ? ' · Demo' : ''}
-                  </span>
-                )}
-                {farmer.active === 'No' && (
-                  <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
-                    Inactive
                   </span>
                 )}
                 {farmer.call_consent === 'No' && (
@@ -1399,10 +1403,21 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
             </div>
 
             <div className="flex items-center justify-between text-xs">
-              <label className="inline-flex items-center gap-2 cursor-pointer text-slate-600 font-semibold">
-                <input type="checkbox" checked={farmer.active !== 'No'} disabled={fromTrustAI(farmer)} onChange={() => toggleActive(farmer)} />
-                <span>{farmer.active === 'No' ? 'Inactive' : 'Active'}</span>
-              </label>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={farmer.active !== 'No'}
+                aria-label={`${farmer.farmer_name || 'This farmer'}: active`}
+                disabled={fromTrustAI(farmer)}
+                onClick={() => toggleActive(farmer)}
+                title={fromTrustAI(farmer) ? 'Changed in Trust AI' : farmer.active === 'No' ? 'Inactive: not called, and their number is unknown when they call. Press to make active' : 'Active: called, and known when they call. Press to make inactive'}
+                className="h-9 inline-flex items-center gap-2 font-semibold cursor-pointer disabled:cursor-default"
+              >
+                <span className={`w-9 h-5 rounded-full p-0.5 transition-colors ${farmer.active === 'No' ? 'bg-slate-300' : 'bg-trust-green'} ${fromTrustAI(farmer) ? 'opacity-50' : ''}`} aria-hidden="true">
+                  <span className={`block w-4 h-4 rounded-full bg-white shadow-xs transition-transform ${farmer.active === 'No' ? '' : 'translate-x-4'}`} />
+                </span>
+                <span className={farmer.active === 'No' ? 'text-rose-700' : 'text-slate-700'}>{farmer.active === 'No' ? 'Inactive' : 'Active'}</span>
+              </button>
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
