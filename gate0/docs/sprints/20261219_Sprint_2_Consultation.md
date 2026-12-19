@@ -55,6 +55,11 @@ while inactive, the phone line does not serve the farmer. For an inactive farmer
 - Gemini's advice can differ a little from one time to the next (seed quantity for onion did in our test). An agronomist should read
   the first weeks' answers on the page.
 - The live server can need half a minute to wake up; a question in that time gets the "tool failed" sentence.
+- The first real call (19 Dec, 15:42) got no answer: Gemini's fast model was busy and the second model, `gemini-3.5-flash`, took longer
+  than our 9 seconds (15 to 40 when measured). Now the second is `gemini-3.1-flash-lite`, with 3 tries of 5 seconds. The Gemini key we
+  measured with is on Google's free plan: 15 questions a minute, and Google may use the questions to improve its products. Before many
+  farmers use this, turn on billing for it. An open question ("I have 10 acres, what can I grow?") is now answered with 2 or 3 crops
+  also when the soil and water are not known, and "red gram" is no longer taken for an amount in grams.
 - Without `call_id`, a farmer who rings again before Sarvam has sent the record of the first call (usually seconds) continues the same
   consultation.
 - The cost is an estimate: Google's list price, 90 rupees a dollar (`CONSULT_USD_INR`), and the Sarvam rate from the cost page.
