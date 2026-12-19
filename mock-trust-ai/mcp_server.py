@@ -530,8 +530,8 @@ class Field:
 
     def import_farmers(self, file_path: str = "", rows: str = "", agronomist: str = "", fpo_operator: str = "",
                        confirmed: bool = False) -> dict:
-        """Imports farmers and plots from the agronomist's Excel workbook on this computer (pink rows, or the Sl No.
-        given in rows). It is checked first and saved only after the person's yes."""
+        """Imports farmers and plots from the agronomist's Excel workbook on this computer (every farmer, or only the
+        Sl No. given in rows). It is checked first and saved only after the person's yes."""
         import base64
         path = Path(str(file_path or "").strip().strip('"'))
         if not str(file_path or "").strip():
@@ -716,8 +716,9 @@ TOOLS = [
      "inputSchema": _schema({"farmer": S, "confirmed": B}, []),
      "annotations": {"readOnlyHint": False, "destructiveHint": True}},
     {"name": "import_farmers", "title": "Import from the Excel workbook",
-     "description": "Imports farmers and plots from the agronomist's .xlsx on this computer (file_path; the pink rows, "
-                    "or the Sl No. in rows, e.g. \"6, 10-11\"). Shows the plots first; confirmed=true after the yes.",
+     "description": "Imports farmers and plots from the agronomist's .xlsx on this computer (file_path): every farmer, "
+                    "whatever the row's colour, or only the Sl No. in rows "
+                    "(e.g. \"6, 10-11\"). Shows the plots first; confirmed=true after the yes.",
      "inputSchema": _schema({"file_path": S, "rows": S, "agronomist": S, "fpo_operator": S, "confirmed": B}, []),
      "annotations": {"readOnlyHint": False, "destructiveHint": False}},
 ]

@@ -485,7 +485,7 @@
               : '<span class="pill n">None</span>';
             return `<tr>
               <td data-l="Choose"><input type="checkbox" class="ov-pick" data-fid="${esc(f.farmer_id)}" aria-label="Choose ${esc(f.name)}" ${ovChosen.has(f.farmer_id) ? 'checked' : ''}></td>
-              <td data-l="Farmer"><span><b>${esc(f.name)}</b><br><span class="msg">${esc(f.village)} · ${esc(f.crop)} · ${esc(f.farmer_id)}</span></span></td>
+              <td data-l="Farmer"><span><b>${esc(f.name || 'No name')}</b><br><span class="msg">${esc([f.village, f.crop, f.farmer_id].filter(Boolean).join(' · '))}</span>${(f.missing || []).length ? `<br><span class="pill bad">Missing: ${esc(f.missing.map((k) => (k === 'phone' ? 'phone number' : k)).join(', '))}</span>` : ''}</span></td>
               <td data-l="Agronomist">${esc(f.agronomist || 'Unassigned')}</td>
               <td data-l="FPO">${esc(f.fpo_operator || 'No FPO')}</td>
               <td data-l="Cases">${caseSummary}</td>

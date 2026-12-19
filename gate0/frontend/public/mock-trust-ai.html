@@ -337,10 +337,10 @@
 
 <section class="addcard" id="importcard" aria-label="Import farmers from Excel" hidden>
   <div class="row" style="justify-content:space-between;margin-bottom:12px"><h2>Import farmers from Excel</h2><button type="button" class="ghost" id="importclose">Close</button></div>
-  <p class="sm-t" style="margin-bottom:10px">The agronomist's workbook: the INDEX sheet and one sheet per plot. The pink rows of INDEX are imported, or the Sl No. you type. A farmer with two plots gets one record per plot (survey/hissa) and one call for both.</p>
+  <p class="sm-t" style="margin-bottom:10px">The agronomist's workbook: the INDEX sheet and one sheet per plot. Every farmer in INDEX is imported, whatever the row's colour. A farmer with two plots gets one record per plot (survey/hissa) and one call for both.</p>
   <div class="two">
     <label class="lb">Workbook (.xlsx)<input type="file" id="importfile" accept=".xlsx,.xlsm"></label>
-    <label class="lb">Only these Sl No. (optional)<input id="importrows" placeholder="e.g. 3, 8, 9 (empty: the pink rows)"></label>
+    <label class="lb">Only these Sl No. (optional)<input id="importrows" placeholder="e.g. 3, 8, 9 (empty: every farmer)"></label>
     <label class="lb">Agronomist<select id="importagro"></select></label>
     <label class="lb">FPO operator<select id="importfpo"></select></label>
   </div>
@@ -501,6 +501,10 @@ function listDot(f) {
   if (f.last_visit) return ['d-wait', 'Visited: advisory to write'];
   return ['d-call', 'Visit to do'];
 }
+// the details every farmer must have; what is missing is flagged where it belongs (user, 19 Dec 2026)
+const NEEDED = { name: 'name', phone: 'phone number', language: 'language', village: 'village' };
+const missingText = (m) => 'Missing: ' + (m || []).map((k) => NEEDED[k] || k).join(', ');
+const missPill = '<span class="pill bad">Missing</span>';
 async function loadList() {
   let list;
   try { list = await api('/api/farmers'); } catch (e) {
@@ -513,8 +517,8 @@ async function loadList() {
     const [dot, why] = listDot(f);
     return `<li><button type="button" class="fi ${f.farmer_id === current ? 'cur' : ''}" data-id="${esc(f.farmer_id)}" ${f.farmer_id === current ? 'aria-current="true"' : ''}
       data-q="${esc((f.name + ' ' + f.village + ' ' + f.crop + ' ' + f.farmer_id).toLowerCase())}">
-      <b>${esc(f.name)}</b><span class="dt ${dot}" title="${esc(why)}"></span>
-      <small>${esc(f.village)}${f.crop ? ' · ' + esc(f.crop) : ''}${f.plot ? ' · Sy ' + esc(f.plot) : ''}</small></button></li>`;
+      <b>${esc(f.name || 'No name')}</b><span class="dt ${dot}" title="${esc(why)}"></span>
+      <small>${esc(f.village)}${f.crop ? ' · ' + esc(f.crop) : ''}${f.plot ? ' · Sy ' + esc(f.plot) : ''}</small>${(f.missing || []).length ? `<small style="color:var(--red-d)">${esc(missingText(f.missing))}</small>` : ''}</button></li>`;
   }).join('') : `<li class="empty-l">${role === 'fpo' ? 'No farmers with an approved advisory for this FPO yet.' : 'No farmers assigned in this panel yet.'}</li>`;
   document.querySelectorAll('.fi').forEach((el) => el.onclick = () => openFarmer(el.dataset.id));
   filterList();
@@ -633,14 +637,15 @@ function farmerView(f, obsInitial) {
   return `
     <div class="head">
       ${role === 'admin' ? '<button type="button" class="ghost hp" id="toAdmin">&lt; All farmers</button>' : ''}
-      <h1>${esc(f.name)}</h1><p class="sub">${esc(sub)}</p>
+      <h1>${esc(f.name || 'No name')}</h1><p class="sub">${esc(sub)}</p>
       <span class="sp"></span>
       <button type="button" class="ghost" id="edittoggle">Edit farmer</button>
       ${role === 'fpo' ? '' : '<button type="button" class="danger" id="remove">Delete farmer</button>'}
     </div>
-    <section class="sec mt" id="editpanel" hidden><h2>Edit ${esc(f.name)}</h2>
+    ${(f.missing || []).length ? `<p class="alert" id="missingnote">${esc(missingText(f.missing))}. Add ${f.missing.length > 1 ? 'them' : 'it'} in Edit farmer.${f.missing.includes('phone') ? ' No phone number: this farmer is not called.' : ''}${f.missing.includes('language') ? ' Until a language is set, calls use Kannada.' : ''}</p>` : ''}
+    <section class="sec mt" id="editpanel" hidden><h2>Edit ${esc(f.name || 'farmer')}</h2>
       <div class="two">${f.is_demo ? '' : `<label class="lb">Mobile number<input data-path="phone" inputmode="tel" value="${esc(f.phone || '')}" data-was="${esc(f.phone || '')}" placeholder="10 digits"></label>`}${f.edit_fields.map((x) => `<label class="lb">${esc(x.label)}${x.kind === 'language'
-        ? `<select data-path="${esc(x.path)}">${Object.entries(LANG).map(([k, v]) => `<option value="${k}" ${x.value === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`
+        ? `<select data-path="${esc(x.path)}">${(f.missing || []).includes('language') ? '<option value="" selected>Not set (calls use Kannada)</option>' : ''}${Object.entries(LANG).map(([k, v]) => `<option value="${k}" ${x.value === k && !(f.missing || []).includes('language') ? 'selected' : ''}>${v}</option>`).join('')}</select>`
         : x.kind === 'bool'
         ? `<select data-path="${esc(x.path)}"><option value="1" ${x.value ? 'selected' : ''}>Yes</option><option value="0" ${x.value ? '' : 'selected'}>No</option></select>`
         : `<input data-path="${esc(x.path)}" ${x.kind === 'date' ? 'type="date"' : ''} ${x.path === 'farmers.fpo_operator' ? 'list="fpoOperatorsList"' : ''} value="${esc(x.value)}">`}</label>`).join('')}</div>
@@ -1014,16 +1019,16 @@ $('#importcheck').onclick = async () => {
   try {
     importBody = { file: await base64(file), rows: $('#importrows').value };
     const r = await api('/api/import/preview', importBody);
-    const ok = r.plots.filter((p) => !p.problems.some((x) => x.startsWith('no plot sheet')));
+    const n = r.plots.length, gaps = r.plots.filter((p) => p.missing.length).length, gone = (p, k) => p.missing.includes(k);
     $('#importmsg').textContent = '';
-    $('#importpreview').innerHTML = r.plots.length ? `<div class="tw mt"><table class="at"><thead><tr><th>Sl No.</th><th>Farmer</th><th>Plot</th><th>Village</th><th>Language</th><th>Phone</th><th>Crop</th><th>Planted</th><th>Notes</th></tr></thead><tbody>
-      ${r.plots.map((p) => `<tr><td data-l="Sl No.">${esc(p.sl_no)}</td><td data-l="Farmer"><b>${esc(p.name)}</b>${p.plots_of_farmer > 1 ? ` <span class="pill info">${p.plots_of_farmer} plots, one call</span>` : ''}</td>
-        <td data-l="Plot">${esc(p.plot ? 'Sy ' + p.plot : '-')}</td><td data-l="Village"><span>${esc(p.village)}${p.district ? `<br><small class="muted">${esc([p.district, p.state].filter(Boolean).join(', '))}</small>` : ''}</span></td><td data-l="Language">${esc(LANG[p.language] || p.language)}</td>
-        <td data-l="Phone">${p.phone ? esc(p.phone) : '<span class="pill bad">none</span>'}</td><td data-l="Crop">${esc(p.crop)}${p.variety ? ' · ' + esc(p.variety) : ''}</td>
+    $('#importpreview').innerHTML = r.plots.length ? `${gaps ? `<p class="alert mt">${gaps} of ${n} rows have missing details, marked in red. They are imported too, and stay flagged until you add the details.</p>` : ''}<div class="tw mt"><table class="at"><thead><tr><th>Sl No.</th><th>Farmer</th><th>Plot</th><th>Village</th><th>Language</th><th>Phone</th><th>Crop</th><th>Planted</th><th>Notes</th></tr></thead><tbody>
+      ${r.plots.map((p) => `<tr><td data-l="Sl No.">${esc(p.sl_no)}</td><td data-l="Farmer">${p.name ? `<b>${esc(p.name)}</b>` : missPill}${p.plots_of_farmer > 1 ? ` <span class="pill info">${p.plots_of_farmer} plots, one call</span>` : ''}</td>
+        <td data-l="Plot">${esc(p.plot ? 'Sy ' + p.plot : '-')}</td><td data-l="Village"><span>${p.village ? esc(p.village) : missPill}${p.district ? `<br><small class="muted">${esc([p.district, p.state].filter(Boolean).join(', '))}</small>` : ''}</span></td><td data-l="Language">${gone(p, 'language') ? missPill : esc(LANG[p.language] || p.language)}</td>
+        <td data-l="Phone">${p.phone ? esc(p.phone) : missPill}</td><td data-l="Crop">${esc(p.crop)}${p.variety ? ' · ' + esc(p.variety) : ''}</td>
         <td data-l="Planted">${esc(p.planted || '-')}</td><td data-l="Notes">${p.problems.length ? `<span class="msg" style="color:var(--amber-d)">${p.problems.map(esc).join('; ')}</span>` : '<span class="pill ok">Ready</span>'}</td></tr>`).join('')}
       </tbody></table></div>
-      <div class="row mt"><span class="msg" id="importdone"></span><span class="sp"></span><button type="button" id="importgo" ${ok.length ? '' : 'disabled'}>Import ${ok.length} plot${ok.length === 1 ? '' : 's'}</button></div>`
-      : '<p class="alert">No rows found: no pink rows in INDEX, or none of the Sl No. typed.</p>';
+      <div class="row mt"><span class="msg" id="importdone"></span><span class="sp"></span><button type="button" id="importgo">Import ${n} plot${n === 1 ? '' : 's'}</button></div>`
+      : '<p class="alert">No farmers found: INDEX has no farmer names, or none of the Sl No. typed.</p>';
     if ($('#importgo')) $('#importgo').onclick = async () => {
       $('#importgo').disabled = true; $('#importdone').textContent = 'Importing…';
       try {
