@@ -48,10 +48,12 @@ from .system import DEFAULT_RATE, TELEPHONY_PULSE_RATE
 IST = timezone(timedelta(hours=5, minutes=30))
 # the plans to start with (user, 19 Dec 2026); kept in the table consult_plans, where they can be changed later
 PLANS = (("starter", "Starter", 100, 10), ("standard", "Standard", 150, 18), ("pro", "Pro", 250, 35))
-MODELS = ("gemini-3.5-flash-lite", "gemini-3.5-flash")          # as for field notes and bills
-PRICES = {"gemini-3.5-flash-lite": (0.30, 2.50), "gemini-3.5-flash": (1.50, 9.00)}   # USD per million tokens in, out (ai.google.dev, 19 Dec 2026)
+# the second is asked when the first is busy. Not gemini-3.5-flash: it took 15 to 40 s while the farmer waited (a real call, 19 Dec 2026)
+MODELS = ("gemini-3.5-flash-lite", "gemini-3.1-flash-lite")     # 3.1 may be shut down from 7 May 2027
+PRICES = {"gemini-3.5-flash-lite": (0.30, 2.50), "gemini-3.1-flash-lite": (0.25, 1.50), "gemini-3.5-flash": (1.50, 9.00)}   # USD per million tokens in, out (ai.google.dev, 19 Dec 2026)
 USD_INR = 90.0                          # for the estimate only; CONSULT_USD_INR changes it
-GEMINI_TIMEOUT_S = 9                    # the farmer is waiting on the line; two models at most
+GEMINI_TIMEOUT_S = 5                    # the farmer is waiting on the line; a good answer takes 1 to 4 s
+GEMINI_TRIES = 3                        # the first model, the second, the first again: 15 s at most, Sarvam waits 25
 SAME_CALL = timedelta(minutes=15)       # without Sarvam's call id: a question this soon after the last is the same call
 RECORD_SLACK = timedelta(minutes=3)
 REF_DAYS = 2                            # the line gets new references every day; yesterday's still works if that failed
@@ -101,9 +103,12 @@ def _prompt(question: str, context: dict, lang: str) -> str:
         "Answer questions on choosing a crop or a seed variety, sowing time, spacing, seed quantity, irrigation, crop planning, "
         "rotation and general farming. How much seed to sow per acre is one of these: give the usual amount. Be useful: name real "
         "varieties or crops grown in the farmer's area and say in a few words why they suit.\n"
+        "An open question, such as what to grow on the land he has, is safe: answer it even when his soil or water is not known. "
+        "Name 2 or 3 crops of his area for the coming season, and say which one needs little water and which one needs irrigation. "
+        "Land, soil, water or season not being known is never a reason to choose agronomist for such a question.\n"
         'Set "risk" to "agronomist" and do not answer when the question is about: a pesticide or any other chemical, the amount of '
         "a fertiliser, naming or treating a disease, pest or deficiency, a crop that looks unwell, a danger to people "
-        "or animals, or when you are not sure, or an important fact is missing.\n"
+        "or animals, or when a wrong answer could harm the crop.\n"
         "Never name a pesticide. Never give an amount of a chemical or fertiliser. Never name a disease the crop may have. Never "
         "make up a fact about this farmer.\n"
         f"Write the answer in simple spoken {LANGUAGE_NAMES[lang]}, in its own script: 2 to 4 short sentences, no lists, no symbols. "
@@ -139,8 +144,9 @@ def ask_gemini(question: str, context: dict, lang: str, *, env=None, opener=urll
     first = str(e.get("GEMINI_CONSULTATION_MODEL") or MODELS[0]).strip()
     body = json.dumps({"contents": [{"role": "user", "parts": [{"text": _prompt(question, context, lang)}]}],
                        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 1500, "responseMimeType": "application/json"}}).encode()
-    why, used = "", {}
-    for model in list(dict.fromkeys((first, *MODELS)))[:2]:
+    whys, used = [], {}
+    second = next(m for m in MODELS if m != first)
+    for model in (first, second, first)[:GEMINI_TRIES]:
         req = urllib.request.Request(
             f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model, safe='')}:generateContent",
             data=body, method="POST", headers={"Content-Type": "application/json", "x-goog-api-key": key})
@@ -148,12 +154,12 @@ def ask_gemini(question: str, context: dict, lang: str, *, env=None, opener=urll
             with opener(req, timeout=GEMINI_TIMEOUT_S) as r:
                 payload = json.loads(r.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:               # the code only: an error text could quote the request
-            why = f"Gemini answered with an error ({exc.code})"
+            whys.append(f"Gemini answered with an error ({exc.code})")
             if exc.code in (400, 401, 403):                 # the key or the request: another model will not help
                 break
             continue
         except (OSError, ValueError) as exc:
-            why = f"Gemini could not be reached ({type(exc).__name__})"
+            whys.append(f"Gemini could not be reached ({type(exc).__name__})")
             continue
         used = _add(used, _used(payload, model))
         try:
@@ -161,18 +167,18 @@ def ask_gemini(question: str, context: dict, lang: str, *, env=None, opener=urll
             got = json.loads(re.sub(r"^```(?:json)?|```$", "", text.strip()).strip())
             risk, answer = str(got["risk"]).strip().lower(), str(got.get("answer") or "").strip()
         except (KeyError, IndexError, TypeError, ValueError, AttributeError):
-            why = "Gemini's answer could not be read"
+            whys.append("Gemini's answer could not be read")
             continue
         if risk != "agronomist":
             if risk != "safe" or not answer:
-                why = "Gemini's answer could not be read"
+                whys.append("Gemini's answer could not be read")
                 continue
             if language_code(script_language(answer) or "en") != lang:
-                why = "Gemini answered in another language"
+                whys.append("Gemini answered in another language")
                 continue
         return {"risk": risk, "reason": str(got.get("reason") or "").strip()[:200], "answer": answer[:1500],
                 "summary": str(got.get("summary") or "").strip()[:400], **used}
-    raise ConsultationError(why or "Gemini gave no answer", used)
+    raise ConsultationError("; then ".join(whys), used)
 
 
 # ---- months ----------------------------------------------------------------------------------------------------------------
@@ -483,7 +489,7 @@ class Consultations:
 
     def _as_before(self, qid: str, lang: str, cid: str) -> dict:
         """The answer already given, or being looked up right now by the first request."""
-        for _ in range(int((2 * GEMINI_TIMEOUT_S + 2) / 0.2)):
+        for _ in range(int((GEMINI_TRIES * GEMINI_TIMEOUT_S + 2) / 0.2)):
             q = self._one("SELECT status, said FROM consult_questions WHERE question_id=?", (qid,))
             if q["status"] != WORKING:
                 return {"status": q["status"], "say": q["said"], "language": lang, "consultation_id": cid}

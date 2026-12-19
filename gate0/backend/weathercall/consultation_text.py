@@ -108,6 +108,7 @@ _RISKY = _words(
 _RESISTANT = _words(r"resist|toleran|प्रतिरोध|रोधी|ನಿರೋಧಕ|ತಡೆದುಕೊಳ್ಳುವ|నిరోధక|తట్టుకునే")
 _AMOUNT = _words(
     r"\b(?:ml|millilit\w+|gm|gms|gram\w*|cc|ppm)\b|\d\s*g\b|\bdos(?:e|es|age)\b|मिली|मि\.ली|ग्राम|ಮಿಲಿ|ಮಿ\.ಲೀ|ಗ್ರಾಂ|ಗ್ರಾಮ್|మిల్లీ|మి\.లీ|గ్రాము")
+_GRAM_CROP = _words(r"\b(?:red|green|black|bengal|horse)[ -]?grams?\b")        # crops, not an amount in grams
 _KILO = _words(r"\d\s*(?:kgs?|kilos?|kilograms?|bags?|किलो|किग्रा|बोरी|ಕೆ\.?ಜಿ|ಕಿಲೋ|ಚೀಲ|కిలో|కేజీ|బస్తా)")
 _FERTILISER = _words(
     r"\b(?:urea|dap|mop|npk|ssp|potash|fertili[sz]ers?|nitrogen|phosph\w+|zinc|boron|sulph\w+)\b|यूरिया|डीएपी|पोटाश|उर्वरक|खाद|"
@@ -123,7 +124,7 @@ _PRODUCT = _words(
 
 def needs_agronomist(question: str) -> bool:
     """Pesticides, doses, pests, diseases and their signs: these go to the agronomist without asking Gemini."""
-    q = _same(question)
+    q = _GRAM_CROP.sub("pulse", _same(question))
     if _PRODUCT.search(q) or _CHEM_SUFFIX_RE.search(q.lower()) or (_AMOUNT.search(q) and not _SEED.search(q)):
         return True
     return bool(_RISKY.search(q)) and (not _RESISTANT.search(q) or bool(_AMOUNT.search(q)))
@@ -132,7 +133,7 @@ def needs_agronomist(question: str) -> bool:
 def unsafe_answer(text: str) -> str:
     """Why this answer must not be spoken, or ''. An amount of any product, or the name of a pesticide, is never said
     without approved advice. How much seed to sow, spacing and water are planning, and are allowed."""
-    text = _same(text)
+    text = _GRAM_CROP.sub("pulse", _same(text))
     low = text.lower()
     if _PRODUCT.search(low) or _CHEM_SUFFIX_RE.search(low) or _FORMULATION_RE.search(text):
         return "it names a pesticide"

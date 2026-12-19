@@ -16,6 +16,7 @@ from weathercall import db
 from weathercall.adapters import farm_data as fd
 from weathercall.adapters.farm_data_reader import FarmDataReader
 from weathercall.adapters.mailer import RecordingMailer
+from weathercall import consultation
 from weathercall.consultation import IST, Consultations, ConsultationError, ask_gemini, plan_month
 from weathercall.consultation_text import SAY, needs_agronomist, unsafe_answer
 from weathercall.contracts import AttemptStatus, ProviderCallResult
@@ -202,7 +203,7 @@ def test_risky_questions_go_to_the_agronomist_without_gemini(setup, q):
     assert d["review"] == "to_review" and d["counted"] and d["team_told"] == 1
 
 
-@pytest.mark.parametrize("q", [SEED_Q, "How many kg of onion seed per acre?", "which seed is disease resistant", "गेहूं की बुवाई कब करें?", "सड़क के पास खेत है, क्या बोऊं?",
+@pytest.mark.parametrize("q", [SEED_Q, "How many kg of onion seed per acre?", "which seed is disease resistant", "When should I sow red gram?", "गेहूं की बुवाई कब करें?", "सड़क के पास खेत है, क्या बोऊं?",
                                "ಈರುಳ್ಳಿ ಬಿತ್ತನೆಗೆ ಸರಿಯಾದ ಸಮಯ ಯಾವುದು?", "మిరప ఎప్పుడు నాటాలి?", "వర్షం ముందు ఏ పంట వేయాలి?"])
 def test_crop_seed_and_planning_questions_are_not_held_back(q):
     assert not needs_agronomist(q)
@@ -211,7 +212,8 @@ def test_crop_seed_and_planning_questions_are_not_held_back(q):
 @pytest.mark.parametrize("text,bad", [
     ("Mix 2 ml per litre of water.", True), ("Use Mancozeb on the leaves.", True), ("Treat the seed with 5 grams per kg.", True),
     ("Apply 50 kg urea per acre.", True), ("एक एकड़ में 50 किलो यूरिया डालें।", True), ("ಲೀಟರ್ ನೀರಿಗೆ 2 ಮಿಲಿ ಹಾಕಿ.", True), ("లీటరుకు 2 గ్రాములు కలపండి.", True),
-    ("Sow 25 kg of seed per acre.", False), ("500 grams of seed is enough for one acre.", False), ("Give 20 litres of water per plant.", False),
+    ("Sow 25 kg of seed per acre.", False), ("Grow ragi or red gram on your 10 acres.", False), ("Bengal gram needs little water.", False),
+    ("Spray green gram with 2 grams per litre.", True), ("500 grams of seed is enough for one acre.", False), ("Give 20 litres of water per plant.", False),
     ("ಎಕರೆಗೆ 4 ಕೆಜಿ ಬೀಜ ಸಾಕು.", False), *((a, False) for a in ANSWERS.values())])
 def test_an_answer_with_an_amount_or_a_pesticide_is_never_spoken(text, bad):
     assert bool(unsafe_answer(text)) == bad
@@ -265,12 +267,27 @@ def test_the_gemini_request_hides_the_key_counts_the_cost_and_tries_a_second_mod
     good = json.dumps({"risk": "safe", "answer": ANSWERS["en"], "summary": "s"})
     web = Web(503, good)
     got = ask_gemini(SEED_Q, {}, "en", env={"GEMINI_API_KEY": "k-123"}, opener=web)
-    assert got["answer"] == ANSWERS["en"] and got["model"] == "gemini-3.5-flash" and got["cost_usd"] == pytest.approx(0.0033)
+    assert got["answer"] == ANSWERS["en"] and got["model"] == "gemini-3.1-flash-lite" and got["cost_usd"] == pytest.approx(0.00055)
     assert all("k-123" not in r.full_url and r.get_header("X-goog-api-key") == "k-123" for r in web.requests)
 
 
-@pytest.mark.parametrize("replies,why", [((401,), "(401)"), ((TimeoutError(), TimeoutError()), "could not be reached"), (("not json", "{}"), "could not be read"),
-                                         ((json.dumps({"risk": "safe", "answer": ANSWERS["hi"]}),) * 2, "another language")])
+def test_gemini_is_told_to_answer_what_to_grow_also_when_the_soil_is_not_known():
+    web = Web(json.dumps({"risk": "safe", "answer": ANSWERS["en"], "summary": "s"}))
+    ask_gemini("I have 10 acres, what can I grow?", {}, "en", env={"GEMINI_API_KEY": "k"}, opener=web)     # the farmer's question, 19 Dec 2026
+    assert "even when his soil or water is not known" in web.requests[0].data.decode()
+
+
+def test_a_busy_gemini_is_asked_three_times_within_what_sarvam_waits():
+    good = json.dumps({"risk": "safe", "answer": ANSWERS["en"], "summary": "s"})       # a real call, 19 Dec 2026: the one second model was too slow
+    web = Web(503, TimeoutError(), good)
+    assert ask_gemini(SEED_Q, {}, "en", env={"GEMINI_API_KEY": "k-123"}, opener=web)["answer"] == ANSWERS["en"]
+    assert [r.full_url.split("models/")[1].split(":")[0] for r in web.requests] == ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]
+    assert consultation.GEMINI_TRIES * consultation.GEMINI_TIMEOUT_S + 2 < 25
+
+
+@pytest.mark.parametrize("replies,why", [((401,), "(401)"), ((503, TimeoutError(), 429), r"(503); then Gemini could not be reached (TimeoutError); then Gemini answered with an error (429)"),
+                                         (("not json", "{}", "[]"), "could not be read"),
+                                         ((json.dumps({"risk": "safe", "answer": ANSWERS["hi"]}),) * 3, "another language")])
 def test_a_gemini_answer_that_cannot_be_used_is_an_error_without_secrets(replies, why):
     with pytest.raises(ConsultationError) as e:
         ask_gemini(SEED_Q, {}, "en", env={"GEMINI_API_KEY": "k-123"}, opener=Web(*replies))
