@@ -327,6 +327,8 @@
       <label class="lb">District<input name="district" maxlength="60" placeholder="District"></label>
       <label class="lb">Phone, 10 digits<input name="phone" inputmode="tel" maxlength="16" placeholder="Leave empty for a demo farmer"></label>
       <label class="lb">Language<select name="language"><option value="kn">Kannada</option><option value="hi">Hindi</option><option value="te">Telugu</option><option value="en">English</option></select></label>
+      <label class="lb">Agronomist<select name="agronomist_choice" id="addAgroSel"></select></label>
+      <label class="lb" id="addAgroNewWrap" hidden>New agronomist<input id="addAgroNew" maxlength="60" placeholder="Name"></label>
       <!-- a real dropdown of every FPO operator, plus Other for a new one (user, 13 Dec 2026) -->
       <label class="lb">FPO operator<select name="fpo_choice" id="addFpoSel"><option value="Basavaraj K">Basavaraj K</option><option value="__custom__">Other FPO operator…</option></select></label>
       <label class="lb" id="addFpoNewWrap" hidden>New FPO operator<input name="fpo_operator_new" id="addFpoNew" maxlength="60" placeholder="Name"></label>
@@ -344,6 +346,7 @@
     <label class="lb">Workbook (.xlsx)<input type="file" id="importfile" accept=".xlsx,.xlsm"></label>
     <label class="lb">Only these Sl No. (optional)<input id="importrows" placeholder="e.g. 3, 8, 9 (empty: every farmer)"></label>
     <label class="lb">Agronomist<select id="importagro"></select></label>
+    <label class="lb" id="importagroNewWrap" hidden>New agronomist<input id="importagroNew" maxlength="60" placeholder="Name"></label>
     <label class="lb">FPO operator<select id="importfpo"></select></label>
   </div>
   <div class="row mt"><span class="msg" id="importmsg"></span><span class="sp"></span><button type="button" id="importcheck">Check the sheet</button></div>
@@ -996,6 +999,33 @@ window.fillAddFpo = (ops) => {
   if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
   syncAddFpo();
 };
+// ---- the agronomist: one from the list, or a new one typed right there (user, 19 Dec 2026) ----
+const NEW_AGRO = '__new__';
+function fillAgro(id, names) {
+  const sel = $('#' + id), keep = sel.value;
+  sel.innerHTML = '<option value="">Choose the agronomist</option>' + (names || []).map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('')
+    + `<option value="${NEW_AGRO}">Add a new agronomist…</option>`;
+  if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  syncAgro(id);
+}
+function syncAgro(id) { $('#' + (id === 'addAgroSel' ? 'addAgroNewWrap' : 'importagroNewWrap')).hidden = $('#' + id).value !== NEW_AGRO; }
+// the name to use; a new one is put on the list first. Throws what to do when none is chosen
+async function pickAgro(id) {
+  const value = $('#' + id).value, box = $(id === 'addAgroSel' ? '#addAgroNew' : '#importagroNew');
+  if (value !== NEW_AGRO) {
+    if (!value) { $('#' + id).focus(); throw new Error('Choose the agronomist first.'); }
+    return value;
+  }
+  if (!box.value.trim()) { box.focus(); throw new Error("Type the new agronomist's name."); }
+  const { added } = await api('/api/agronomists', { name: box.value });
+  box.value = '';
+  if (window.Panels) await window.Panels.loadRolesMeta(true);
+  fillAgro(id, window.Panels ? window.Panels.getState().rolesMeta.agronomists : [added]);
+  $('#' + id).value = added; syncAgro(id);
+  return added;
+}
+['addAgroSel', 'importagro'].forEach((id) => { $('#' + id).onchange = () => syncAgro(id); });
+window.fillAgros = (names) => { fillAgro('addAgroSel', names); fillAgro('importagro', names); };
 // ---- import farmers and plots from the agronomist's workbook (user, 17 Dec 2026) ----
 let importBody = null;
 function openImport(open = true) {
@@ -1004,7 +1034,7 @@ function openImport(open = true) {
   openAdd(false);
   const meta = window.Panels ? window.Panels.getState().rolesMeta : {};
   const opts = (list) => (list || []).map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
-  $('#importagro').innerHTML = opts(meta.agronomists);
+  fillAgro('importagro', meta.agronomists);
   $('#importfpo').innerHTML = '<option value="">No FPO</option>' + opts(meta.fpo_operators);
   if ((meta.fpo_operators || []).length) $('#importfpo').value = meta.fpo_operators[0];
   $('#importpreview').innerHTML = ''; $('#importmsg').textContent = ''; importBody = null;
@@ -1052,7 +1082,8 @@ $('#importcheck').onclick = async () => {
       fills.forEach((el) => { if (el.value.trim()) (importBody.typed[el.dataset.row] ||= {})[el.dataset.k] = el.value.trim(); });
       $('#importgo').disabled = true; $('#importdone').textContent = 'Importing…';
       try {
-        const out = await api('/api/import', { ...importBody, agronomist: $('#importagro').value, fpo_operator: $('#importfpo').value });
+        const agronomist = await pickAgro('importagro');
+        const out = await api('/api/import', { ...importBody, agronomist, fpo_operator: $('#importfpo').value });
         if (window.Panels) { await window.Panels.loadRolesMeta(true); window.Panels.invalidateOverview(); }
         openImport(false);
         toast(`Imported: ${out.added} new, ${out.updated} updated.`);
@@ -1070,10 +1101,11 @@ async function addFarmer(ev) {
   const fd = new FormData(ev.target);
   $('#addmsg').textContent = 'Adding…';
   try {
-    const r = await api('/api/farmers', { name: fd.get('name'), village: fd.get('village'), district: fd.get('district'),
+    const agronomist = await pickAgro('addAgroSel');
+    const r = await api('/api/farmers', { agronomist, name: fd.get('name'), village: fd.get('village'), district: fd.get('district'),
       phone: fd.get('phone'), language: fd.get('language'), consent: true,   // farmers are added only after they agreed (MoM 13 Dec 2026)
       fpo_available: fd.get('fpo_available') === 'on', fpo_operator: addFpoOperator(fd) });
-    ev.target.reset(); syncAddFpo(); $('#addmsg').textContent = ''; openAdd(false);
+    ev.target.reset(); syncAddFpo(); syncAgro('addAgroSel'); $('#addmsg').textContent = ''; openAdd(false);
     if (window.Panels) { await window.Panels.loadRolesMeta(true); window.Panels.invalidateOverview(); }
     toast('Farmer added. It shows in the list marked "added".');
     current = r.farmer_id; setPage('farmer', isPhone() ? 'visit' : undefined); await loadList(); show(r.farmer_id);
