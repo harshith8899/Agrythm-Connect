@@ -62,7 +62,7 @@ const PlanRow = ({ farmer: f, plans, onSave, onActivate, busy }) => {
   );
 };
 
-const Plans = ({ plans, farmers, onChanged }) => {
+const Plans = ({ plans, farmers, onChanged, onFarmersChanged }) => {
   const [search, setSearch] = useState('');
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null);
@@ -82,6 +82,7 @@ const Plans = ({ plans, farmers, onChanged }) => {
     try {
       const out = plan ? await setConsultationPlan(f.farmer_id, plan, activate) : await removeConsultationPlan(f.farmer_id);
       await onChanged();
+      if (activate && onFarmersChanged) onFarmersChanged();      // Farmer Directory shows it too
       setNote({ ok: true, text: plan ? `${f.name} ${activate ? 'is active and' : 'now'} has the ${out.plan} plan: ${out.left} of ${out.limit} consultations left this month.` : `${f.name} has no plan now.` });
     } catch (err) {
       setNote({ ok: false, text: err.message });
@@ -94,6 +95,7 @@ const Plans = ({ plans, farmers, onChanged }) => {
     try {
       await updateFarmer(f.farmer_id, { active: true });
       await onChanged();
+      if (onFarmersChanged) onFarmersChanged();
       setNote({ ok: true, text: `${f.name} is active. The ${f.plan} plan can be used on the next call.` });
     } catch (err) {
       setNote({ ok: false, text: err.message });
@@ -156,7 +158,7 @@ const missing = (ready) => [
   !ready.calls && 'calls are set to Simulated',
 ].filter(Boolean);
 
-export const ConsultationView = () => {
+export const ConsultationView = ({ onFarmersChanged }) => {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [open, setOpen] = useState('');
@@ -187,7 +189,7 @@ export const ConsultationView = () => {
         <Tile value={rupees(o.cost_inr)} text="Estimated cost this month" />
       </div>
       <Calls calls={calls} onOpen={setOpen} />
-      <Plans plans={plans} farmers={farmers} onChanged={load} />
+      <Plans plans={plans} farmers={farmers} onChanged={load} onFarmersChanged={onFarmersChanged} />
       {open && <ConsultationDrawer id={open} onClose={() => setOpen('')} onChanged={load} />}
     </div>
   );

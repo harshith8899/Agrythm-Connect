@@ -179,7 +179,7 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
             />
           )}
 
-          {activeTab === 'consultation' && !signingIn && <ConsultationView />}
+          {activeTab === 'consultation' && !signingIn && <ConsultationView onFarmersChanged={() => fetchAllData(false)} />}
 
           {activeTab === 'cost' && (
             <CostAnalyticsView isBackendOnline={isBackendOnline} callLogs={deletedCallLogs.length ? [...callLogs, ...deletedCallLogs] : callLogs} />
