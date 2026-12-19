@@ -813,16 +813,17 @@ class FpoBillStore:
     def _stamp(self, dt: datetime | None = None) -> str:
         return (dt or self._now()).isoformat(timespec="seconds")
 
+    _BILL_COLS = (
+        "bill_id", "idempotency_key", "farmer_id", "farmer_name", "advisory_id", "advisory_version",
+        "fpo_operator", "assigned_agronomist", "fulfilment_mode", "delivery_date", "bill_date",
+        "image_mime", "image_data_url", "image_sha256", "raw_ocr_text", "ocr_available",
+        "extracted_json", "approved_items_json", "total_cost", "status", "review_reasons",
+        "version_changed", "approved_by", "approved_at", "approval_reason", "review_history",
+        "created_at", "updated_at",
+    )
+
     def _hydrate_bill(self, row: tuple) -> dict:
-        cols = (
-            "bill_id", "idempotency_key", "farmer_id", "farmer_name", "advisory_id", "advisory_version",
-            "fpo_operator", "assigned_agronomist", "fulfilment_mode", "delivery_date", "bill_date",
-            "image_mime", "image_data_url", "image_sha256", "raw_ocr_text", "ocr_available",
-            "extracted_json", "approved_items_json", "total_cost", "status", "review_reasons",
-            "version_changed", "approved_by", "approved_at", "approval_reason", "review_history",
-            "created_at", "updated_at",
-        )
-        b = dict(zip(cols, row))
+        b = dict(zip(self._BILL_COLS, row))
         b["ocr_available"] = bool(b["ocr_available"])
         b["version_changed"] = bool(b["version_changed"])
         for jcol, dest, default in (
@@ -900,7 +901,8 @@ class FpoBillStore:
             row = self.db.execute("SELECT * FROM fpo_bills WHERE bill_id=?", (bill_id,)).fetchone()
         return self._hydrate_bill(row) if row else None
 
-    def list_bills(self, *, farmer_id: str = "", agronomist: str = "", fpo_operator: str = "") -> list[dict]:
+    def list_bills(self, *, farmer_id: str = "", agronomist: str = "", fpo_operator: str = "", photos: bool = True) -> list[dict]:
+        """photos=False leaves the photos in the database: they are big, and a list of bills does not show them."""
         clauses, params = [], []
         if farmer_id:
             clauses.append("farmer_id=?")
@@ -912,9 +914,10 @@ class FpoBillStore:
             clauses.append("fpo_operator=?")
             params.append(fpo_operator)
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        cols = "*" if photos else ", ".join("''" if c == "image_data_url" else c for c in self._BILL_COLS)
         with self.lock:
             rows = self.db.execute(
-                f"SELECT * FROM fpo_bills{where} ORDER BY created_at DESC, bill_id DESC",
+                f"SELECT {cols} FROM fpo_bills{where} ORDER BY created_at DESC, bill_id DESC",
                 tuple(params),
             ).fetchall()
         return [self._hydrate_bill(r) for r in rows]

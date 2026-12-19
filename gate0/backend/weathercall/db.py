@@ -129,6 +129,7 @@ class PgConnection:
             raise ValueError("the database schema name may only hold letters, digits and underscores")
         self.url = urlunparse(parts._replace(query=urlencode(query)))
         self._info: dict[str, tuple[list[str], list[str]]] = {}
+        self.tables: set[str] = set()                 # tables seen to exist: not asked again
         self._link = link or _Link(self.url)
         with self._link.lock:
             self._link.ensure()
@@ -220,6 +221,12 @@ def _postgres(url: str, schema: str | None = None, fresh: bool = False) -> PgCon
     return conn
 
 
+def own_connection(target):
+    """A connection to Postgres that is not the calling thread's: it can be kept and used by every thread, and does not
+    wait behind their queries. Opening one takes several trips to the database, so keep it. Anything else: connect()."""
+    return PgConnection(str(target)) if is_postgres(target) else connect(target, check_same_thread=False)
+
+
 def connect(target, check_same_thread: bool = True):
     """A SQLite file or :memory:, or Postgres for a postgres:// URL (a connection shared by the calling thread)."""
     target = str(target)
@@ -261,10 +268,12 @@ OUTCOME_CHECK = f"CHECK (outcome IS NULL OR outcome IN ({OUTCOME_SQL_LIST}))"
 
 def _table_exists(conn, table: str) -> bool:
     if isinstance(conn, PgConnection):
-        return conn._run(
+        if table not in conn.tables and conn._run(
             "SELECT 1 FROM information_schema.tables WHERE table_schema=current_schema() AND table_name=%s",
             (table,),
-        ).fetchone() is not None
+        ).fetchone() is not None:
+            conn.tables.add(table)
+        return table in conn.tables
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone() is not None
 
 

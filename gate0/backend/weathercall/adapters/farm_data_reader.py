@@ -43,6 +43,14 @@ class FarmDataReader:
     def __init__(self, target: str, include_demo: bool = False):
         self.target, self.include_demo = str(target), include_demo
         self.last_error = ""
+        self._pg = None                                 # Postgres: one connection, kept for every request
+
+    def _connect(self):
+        if not db.is_postgres(self.target):
+            return db.connect(self.target, check_same_thread=False)
+        if self._pg is None:
+            self._pg = db.own_connection(self.target)
+        return self._pg
 
     def __repr__(self) -> str:                          # never shows a database address (it can hold a password)
         return f"FarmDataReader(include_demo={self.include_demo})"
@@ -50,13 +58,13 @@ class FarmDataReader:
     # -- database ------------------------------------------------------------------------------------------------------
     def _query(self, sql: str, params=()) -> list[dict]:
         postgres = db.is_postgres(self.target)
-        conn = db.connect(self.target, check_same_thread=False)
+        conn = self._connect()
         try:
             cur = conn.execute(sql, params)
             names = [d[0] for d in cur.description]
             return [dict(zip(names, r)) for r in cur.fetchall()]
         finally:
-            if not postgres:                             # Postgres connections are shared per thread by db.connect
+            if not postgres:                             # the Postgres connection is kept
                 conn.close()
 
     def _read(self, fn, empty):
@@ -71,7 +79,7 @@ class FarmDataReader:
     def prepare(self) -> None:
         """Creates any missing farmer table (the API does this when it starts). Never raises."""
         def go():
-            conn = db.connect(self.target, check_same_thread=False)
+            conn = self._connect()
             farm_data.ensure_schema(conn)
         self._read(go, None)
 
@@ -141,7 +149,7 @@ class FarmDataReader:
         """One short row per farmer for the dashboard. The whole phone number (the API hides it unless signed in); demo farmers only when include_demo is set."""
         def go():
             postgres = db.is_postgres(self.target)
-            conn = db.connect(self.target, check_same_thread=False)
+            conn = self._connect()
             try:
                 def rows_of(sql: str) -> list[dict]:
                     cur = conn.execute(sql)
