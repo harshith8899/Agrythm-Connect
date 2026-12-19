@@ -7,7 +7,6 @@ import {
   CallHistoryTable, 
   CallDetailDrawer, 
   FarmerDirectory, 
-  PeopleView,
   SystemStatusView,
   SettingsView,
   CostAnalyticsView,
@@ -176,11 +175,8 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
               onSelectFarmer={handleSelectFarmerFromDirectory}
               onImported={() => fetchAllData(false)}
               isLive={Boolean(autoDispatcher?.live)}
-              onPeople={() => setActiveTab('people')}
             />
           )}
-
-          {activeTab === 'people' && !signingIn && <PeopleView onChanged={() => fetchAllData(false)} />}
 
           {activeTab === 'cost' && (
             <CostAnalyticsView isBackendOnline={isBackendOnline} callLogs={deletedCallLogs.length ? [...callLogs, ...deletedCallLogs] : callLogs} />

@@ -133,9 +133,9 @@ def test_an_old_visit_is_not_acknowledged(tmp_path):
 
 
 def test_the_last_three_calls_go_in_the_packet(tmp_path):
-    v = make(tmp_path)
-    for n in range(4):
-        v.handle_event(*event(event_id=f"EV-{n}"))
+    v = make(tmp_path, trust=FakeTrustAI(context(visit_id="")))
+    for n in range(4):                                      # four visits, each on its own day
+        v.handle_event(*event(event_id=f"EV-{n}", visit_id=f"V-{n}", occurred_at=f"2026-11-{27 + n}T11:00:00+05:30"))
     rec = next(c for c in v.calls() if c["event_id"] == "EV-3")["packet"]["recent_calls"]
     assert len(rec) == 3 and all(c["kind"] == "visit acknowledgement" and c["outcome"] == COMPLETED for c in rec)
 

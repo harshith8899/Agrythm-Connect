@@ -7,8 +7,7 @@ import {
   X,
   LogOut,
   Sprout,
-  Settings,
-  UserCog
+  Settings
 } from 'lucide-react';
 import { MOCK_TRUST_AI_URL } from '../utils/constants';
 
@@ -30,11 +29,6 @@ export const Sidebar = ({
       id: 'farmers',
       label: 'Farmer Directory',
       icon: Users,
-    },
-    {
-      id: 'people',
-      label: 'Agronomists & FPOs',
-      icon: UserCog,
     },
     {
       id: 'cost',

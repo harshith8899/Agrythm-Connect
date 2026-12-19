@@ -91,8 +91,9 @@ def api(tmp_path):
 
 def test_the_api_cancels_one_call_or_everything_waiting(api):
     post, v, dial = api
+    v.trust_ai.ctx = {**v.trust_ai.ctx, "visit_id": ""}
     v.handle_event(*event())
-    v.handle_event(*event(event_id="EV-2"))
+    v.handle_event(*event(event_id="EV-2", visit_id="V-2", occurred_at="2026-12-01T11:00:00+05:30"))   # another visit
     assert post("/api/calls/EV-1/cancel", {"reason": "test"}) == (200, {"cancelled": ["visit call"], "call_id": "EV-1"})
     assert post("/api/calls/EV-1/cancel")[0] == 400                 # already cancelled
     assert post("/api/queue/cancel-all") == (200, {"cancelled": 1})  # EV-2
