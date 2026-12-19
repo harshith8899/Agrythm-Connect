@@ -499,6 +499,10 @@ def test_the_page_lists_every_real_farmer_once_and_no_demo_farmer(api):
     rows = api("/consultation/subscriptions")[1]["farmers"]
     assert sorted((r["name"], len(r["farmer_ids"])) for r in rows) == [("Devi Test", 2), ("Gopal Test", 1)]
     assert "900000000" not in json.dumps(rows)                                # no phone numbers
+    assert {r["blocked"] for r in rows} == {""}
+    for change, why in (({"active": False}, "inactive"), ({"active": True, "call_consent": False}, "no_consent")):      # the page warns
+        api("/farmers/OWN2", change, method="PUT")
+        assert next(r for r in api("/consultation/subscriptions")[1]["farmers"] if r["farmer_id"] == "OWN2")["blocked"] == why
 
 
 def test_anyone_signed_in_gives_plans_and_nobody_else_sees_anything(api):

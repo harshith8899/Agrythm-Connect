@@ -329,8 +329,10 @@ class Consultations:
         out = []
         for person in self._people():
             f, ids = person[0], [x["farmer_id"] for x in person]
-            out.append({"farmer_id": f["farmer_id"], "farmer_ids": ids, "name": f["name"], "has_phone": bool(f["phone"]), "village": f["village"], "language": f["language"],
-                        "crop": ", ".join(dict.fromkeys(x["crop"] for x in person if x["crop"])), "can_call": bool(f["consent"] and f["active"]),
+            out.append({"farmer_id": f["farmer_id"], "farmer_ids": ids, "name": f["name"], "village": f["village"], "language": f["language"],
+                        "crop": ", ".join(dict.fromkeys(x["crop"] for x in person if x["crop"])), 
+                        # why the phone line would treat this farmer as an unknown number, plan or not (19 Dec 2026)
+                        "blocked": "no_phone" if not f["phone"] else "inactive" if not f["active"] else "" if f["consent"] else "no_consent",
                         **self._usage(ids, next((subs[i] for i in ids if i in subs), None))})
         return sorted(out, key=lambda r: (not r["plan_id"], r["name"].lower()))
 

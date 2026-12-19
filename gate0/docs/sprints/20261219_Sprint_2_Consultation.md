@@ -46,6 +46,8 @@ escalation list in Settings also get an email, when escalation emails are on.
   exactly what is in `say`. Never answer from general knowledge. `consult_ref` empty or the tool fails: say the team will get back.
 
 ## Known limits
+- A farmer who is inactive, or has no call consent or phone number, is an unknown number to the phone line, also with a plan. The
+  page says so in red. Make them active in Farmer Directory.
 - The agronomist's written answer reaches the farmer only by email, and most farmers have none. The page says "not sent" then, and
   somebody must ring the farmer.
 - Gemini's advice can differ a little from one time to the next (seed quantity for onion did in our test). An agronomist should read

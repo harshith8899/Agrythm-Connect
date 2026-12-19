@@ -13,6 +13,12 @@ const FILTERS = [
   ['no_plan', 'Asked without a plan', (c) => c.status === 'no_plan'],
   ['limit', 'Month used up', (c) => c.status === 'limit'],
 ];
+// the phone line treats these farmers as an unknown number, plan or not (19 Dec 2026)
+const BLOCKED = {
+  no_phone: 'No phone number: this farmer cannot ask on a call. Add it in Farmer Directory.',
+  inactive: 'Inactive: when this farmer calls, they hear that the number is not registered. Make them active in Farmer Directory.',
+  no_consent: 'No call consent: when this farmer calls, they hear that the number is not registered. Add consent in Farmer Directory.',
+};
 const dayOf = (d) => (d ? new Date(`${d}T00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '');
 
 const Tile = ({ value, text }) => (
@@ -30,7 +36,7 @@ const PlanRow = ({ farmer: f, plans, onSave, busy }) => {
       <div className="min-w-0">
         <p className="text-sm font-semibold text-slate-900 truncate">{name}</p>
         <p className="text-xs text-slate-500 truncate">{[f.village, f.crop].filter(Boolean).join(', ')}{f.farmer_ids.length > 1 ? `, ${f.farmer_ids.length} records` : ''}</p>
-        {!f.has_phone && <p className="text-xs text-rose-700">No phone number: this farmer cannot ask on a call</p>}
+        {f.blocked && <p className="text-xs text-rose-700 mt-0.5">{BLOCKED[f.blocked]}</p>}
       </div>
       {f.plan ? (
         <div className="text-xs text-slate-600 space-y-1">
@@ -67,7 +73,7 @@ const Plans = ({ plans, farmers, onChanged }) => {
     try {
       const out = plan ? await setConsultationPlan(f.farmer_id, plan) : await removeConsultationPlan(f.farmer_id);
       await onChanged();
-      setNote({ ok: true, text: plan ? `${f.name} now has the ${out.plan} plan: ${out.left} of ${out.limit} consultations left this month.` : `${f.name} has no plan now.` });
+      setNote({ ok: !(plan && f.blocked), text: plan ? `${f.name} now has the ${out.plan} plan: ${out.left} of ${out.limit} consultations left this month.${f.blocked ? ` But it cannot be used yet. ${BLOCKED[f.blocked]}` : ''}` : `${f.name} has no plan now.` });
     } catch (err) {
       setNote({ ok: false, text: err.message });
     } finally {
