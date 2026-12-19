@@ -1,6 +1,6 @@
 # Adding, deleting and changing agronomists
 
-**Sprint 2 · 19 Dec 2026 · Harshith · Status: built and tested on the branch `feat/manage-agronomists`, not merged yet**
+**Sprint 2 · 19 Dec 2026 · Harshith · Status: merged into `main` on 19 Dec 2026**
 
 Before, the list had two made-up names and whoever was already on a farmer. A new agronomist could not be added.
 
