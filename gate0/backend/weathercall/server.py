@@ -653,8 +653,18 @@ def make_handler(
                     cid = urllib.parse.unquote(path[len("/api/cases/"):])
                     c = service.state_store.get_case(cid)
                     return self._send(200, c) if c else self._send(404, {"error": "Case not found"})
-                if path.startswith("/api/calls/") and path.endswith("/translation"):
-                    return self._send(200, service.transcript_english(urllib.parse.unquote(path[len("/api/calls/"):-len("/translation")])))
+                if path.startswith("/api/calls/") and path.endswith(("/translation", "/transcript")):
+                    cid, _, what = path[len("/api/calls/"):].rpartition("/")
+                    cid = urllib.parse.unquote(cid)
+                    call, dialler = service.call(cid), service.dialler
+                    if call is None:
+                        call, dialler = visit_row(cid), visits.dialler
+                    if call is None or is_deleted(call):
+                        return self._send(404, {"error": "Call not found"})
+                    if require_auth and not self._signed_in():     # it may be asked from Sarvam: never for a stranger
+                        return self._send(401, {"error": "unauthorized"})
+                    got = service.call_transcript(call, dialler)
+                    return self._send(200, got if what == "transcript" else service.transcript_english(cid, {**call, "transcript": got["turns"]}))
                 if path.startswith("/api/calls/") and path.endswith("/recording"):
                     cid = urllib.parse.unquote(path[len("/api/calls/"):-len("/recording")])
                     call = service.call(cid)

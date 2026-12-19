@@ -17,6 +17,7 @@ import re
 import sqlite3
 import tempfile
 import threading
+import urllib.error
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -340,6 +341,7 @@ class DashboardService:
         self._tick_lock = threading.Lock()
         self._manual: set[str] = set()          # farmers with a call placed by hand in progress
         self.async_inbound = True               # farmer changes update the inbound line in the background (tests switch it off)
+        self._fetched_turns: dict[str, list] = {}            # transcripts asked from Sarvam for the call details
         # Calls are placed at the same time, as many as there are farmers (up to this many): the long part of a call is waiting
         # for Sarvam, which costs no database. Database work borrows one of a few shared connections for a moment (the
         # Supabase pooler allows few connections), so a hundred calls never mean a hundred connections.
@@ -2943,10 +2945,38 @@ class DashboardService:
             self.db.commit()
         return n
 
-    def transcript_english(self, call_id: str) -> dict:
+    def call_transcript(self, call: dict, dialler) -> dict:
+        """What was said on this call: kept with it, or asked from Sarvam now (incoming calls keep none). {available, turns,
+        reason, failed}: the reason is for the page, failed says that trying again may help. Never raises."""
+        turns = call.get("transcript") if isinstance(call.get("transcript"), list) else []
+        if turns:
+            return {"available": True, "turns": turns, "reason": "", "failed": False}
+        attempt = str(call.get("attempt_id") or "").strip()
+        ask = getattr(dialler, "transcript", None)
+        if not attempt:
+            why = "This call did not connect, so nothing was said."
+        elif attempt.startswith(("SIM-", "mock-")) or not callable(ask):
+            why = "This was a simulated call, so there was no conversation."
+        else:
+            kept = self._fetched_turns.get(attempt)
+            try:
+                turns = kept or ask(attempt)
+            except Exception as exc:                        # type and code only: an error text could quote a number
+                return {"available": False, "turns": [], "failed": True,
+                        "reason": f"The transcript could not be loaded from Sarvam ({f'HTTP {exc.code}' if isinstance(exc, urllib.error.HTTPError) else _error_detail(exc)})."}
+            if turns:
+                self._fetched_turns[attempt] = turns         # the English is asked for right after: not fetched twice
+                while len(self._fetched_turns) > 100:
+                    self._fetched_turns.pop(next(iter(self._fetched_turns)), None)
+                return {"available": True, "turns": turns, "reason": "", "failed": False}
+            return {"available": False, "turns": [], "failed": True,
+                    "reason": "Sarvam has no transcript for this call. If the call just ended, try again in a few minutes."}
+        return {"available": False, "turns": [], "reason": why, "failed": False}
+
+    def transcript_english(self, call_id: str, call: dict | None = None) -> dict:
         """The call's transcript with an English line under each turn, translated through Sarvam and kept so each turn is
         translated once. {available, turns: [{speaker, text, english}], error}."""
-        call = self.call(call_id)
+        call = call or self.call(call_id)
         if call is None:
             raise KeyError(call_id)
         turns = [{"speaker": t.get("speaker", ""), "text": t.get("text", "")} for t in call.get("transcript") or []]

@@ -276,6 +276,7 @@ export const setConsultationPlan = (farmerId, planId, activate = false) => sendJ
 export const removeConsultationPlan = (farmerId) => sendJson('POST', '/api/consultation/subscriptions/remove', { farmer_id: farmerId });
 export const getConsultation = (id) => getJson(`${API_BASE}/api/consultation/calls/${encodeURIComponent(id)}`);
 export const reviewConsultation = (id, fields) => sendJson('POST', `/api/consultation/calls/${encodeURIComponent(id)}/review`, fields);
+export const getConsultationTranscript = (id) => getJson(`${API_BASE}/api/consultation/calls/${encodeURIComponent(id)}/transcript`);
 /** The recording as an address the page can play and download; the caller frees it with URL.revokeObjectURL. */
 export const getConsultationRecording = async (id) => {
   const response = await fetch(`${API_BASE}/api/consultation/calls/${encodeURIComponent(id)}/recording`, { headers: authHeaders(), cache: 'no-store' });
@@ -342,6 +343,9 @@ export const dismissAlerts = (id) =>
 /** The emails sent (or not) after calls: one row per farmer, day and kind, with why when one was skipped or failed. */
 /** Sends one sample email to the test address and says what happened: { status: sent | failed | skipped, note }. */
 export const sendTestEmail = () => postJson('/api/mail/test', { headers: { 'Content-Type': 'application/json' }, body: '{}' });
+/** What was said on a call, asked from Sarvam when it is not kept: { available, turns: [{ speaker, text }], reason, failed }. */
+export const getCallTranscript = (callId) => getJson(`${API_BASE}/api/calls/${encodeURIComponent(callId)}/transcript`);
+
 /** The call's transcript with an English line under each turn: { available, turns: [{ speaker, text, english }], error }. */
 export const getCallTranslation = (callId) => getJson(`${API_BASE}/api/calls/${encodeURIComponent(callId)}/translation`);
 

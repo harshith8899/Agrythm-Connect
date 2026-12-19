@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, Volume2, X } from 'lucide-react';
-import { getAdminUser, getConsultation, getConsultationRecording, reviewConsultation } from '../utils';
+import { Download, Loader2, Volume2, X } from 'lucide-react';
+import { getAdminUser, getConsultation, getConsultationRecording, getConsultationTranscript, reviewConsultation } from '../utils';
 import { LANGUAGES, Pill, RESULT, REVIEW, callTime, rupees } from './consultationParts';
 
 const Section = ({ title, children }) => (
@@ -42,6 +42,30 @@ const Recording = ({ call }) => {
       <button type="button" onClick={load} disabled={state.busy} className={plain}><Volume2 className="w-4 h-4" />Load the recording</button>
       <span role="status" className="text-sm text-slate-500">{state.note}</span>
     </div>
+  );
+};
+
+const Transcript = ({ call }) => {
+  const [open, setOpen] = useState(false);
+  const [again, setAgain] = useState(0);
+  const [got, setGot] = useState(call.transcript.length ? { turns: call.transcript } : null);
+  useEffect(() => {
+    if (!open || got) return undefined;
+    let on = true;
+    getConsultationTranscript(call.consultation_id).then((r) => on && setGot(r))
+      .catch((err) => on && setGot({ turns: [], failed: true, reason: `The transcript could not be loaded (${err.message}).` }));
+    return () => { on = false; };
+  }, [open, got, again, call.consultation_id]);
+  return (
+    <details className="border-t border-slate-100 pt-3" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary className="text-sm font-semibold cursor-pointer">Transcript</summary>
+      {!got ? <p role="status" className="mt-2 text-sm text-slate-600 flex items-center gap-2"><Loader2 className="w-4 h-4 animate-spin" />Loading from Sarvam…</p>
+        : got.turns.length ? (
+          <ul className="mt-2 space-y-2">{got.turns.map((t, i) => <li key={i} className="text-sm break-words"><span className="block text-xs text-slate-500">{t.speaker}</span>{t.text}</li>)}</ul>
+        ) : (
+          <p role="status" className="mt-2 text-sm text-slate-600">{got.reason} {got.failed && <button type="button" onClick={() => { setGot(null); setAgain(again + 1); }} className="font-semibold text-trust-navy underline cursor-pointer">Try again</button>}</p>
+        )}
+    </details>
   );
 };
 
@@ -134,12 +158,7 @@ export const ConsultationDrawer = ({ id, onClose, onChanged }) => {
             {call.summary && <Section title="Summary"><p className="text-sm">{call.summary}</p></Section>}
             <Section title="Call">
               <Recording call={call} />
-              <details className="border-t border-slate-100 pt-3">
-                <summary className="text-sm font-semibold cursor-pointer">Transcript</summary>
-                {call.transcript.length ? (
-                  <ul className="mt-2 space-y-2">{call.transcript.map((t, i) => <li key={i} className="text-sm break-words"><span className="block text-xs text-slate-500">{t.speaker}</span>{t.text}</li>)}</ul>
-                ) : <p className="mt-2 text-sm text-slate-500">{call.record === 'here' ? 'Sarvam has not sent the transcript yet.' : 'No transcript.'}</p>}
-              </details>
+              <Transcript call={call} />
               <details className="border-t border-slate-100 pt-3">
                 <summary className="text-sm font-semibold cursor-pointer">Use and cost</summary>
                 <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">{facts.map(([k, v]) => <React.Fragment key={k}><dt className="text-slate-500">{k}</dt><dd>{v}</dd></React.Fragment>)}</dl>

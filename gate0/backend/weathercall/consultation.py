@@ -205,7 +205,8 @@ class ConnectFarmers:
         rows = self.reader.summaries()
         have = {f["farmer_id"] for f in rows}
         with self.service.lock:
-            stopped = {r[0] for r in self.service.db.execute("SELECT farmer_id FROM dash_paused").fetchall()}
+            stopped = {r[0] for r in self.service.db.execute("SELECT farmer_id FROM dash_paused UNION SELECT farmer_id FROM stop_call_requests "
+                                                             "WHERE status IN ('pending_approval', 'approved')").fetchall()}
             own = self.service.db.execute("SELECT farmer_id, name, phone, language, village, district, state, consent, active FROM dash_farmers "
                                           "WHERE COALESCE(source,'') NOT LIKE 'trust_ai%' ORDER BY farmer_id").fetchall()
         rows = rows + [{"farmer_id": r[0], "own": True, "name": r[1] or "", "phone": r[2] or "", "language": LANGUAGE_NAMES.get(r[3], "English"),
@@ -250,6 +251,7 @@ class Consultations:
         self.tell_team = None          # (ref, farmer_id, text, agronomist) -> how many people get the email
         self.tell_farmer = None        # (farmer_id, subject, text) -> (sent/skipped/failed, why)
         self.recording_of = None       # (attempt_id) -> the sound, or None
+        self.transcript_of = None      # (attempt_id) -> {turns, reason, failed}, asked from Sarvam now
         self.outputs_of = None         # (attempt_id) -> what Sarvam kept of the call
         self.calls_are_real = lambda: False
         self.call_rate = lambda: DEFAULT_RATE
@@ -267,6 +269,7 @@ class Consultations:
         service.consult = self                               # the call records come from here (service.py, visits.py)
         self.recording_of = lambda a: visits.dialler.recording(a)
         self.outputs_of = lambda a: visits.dialler.outputs(a)
+        self.transcript_of = lambda a: service.call_transcript({"attempt_id": a}, visits.dialler)
         self.calls_are_real = lambda: bool(getattr(visits.dialler, "live", False))
         self.tell_team = lambda ref, fid, text, agronomist: service.app_settings.escalated(ref, fid, "agronomy", text, agronomist)
         self.tell_farmer = lambda fid, subject, text: service._email_once(fid, (subject, text, ""), False)
@@ -676,6 +679,21 @@ class Consultations:
                      ("sent by email" if state == "sent" else f"not sent: {why or state}", cid))
         return self.detail(cid)
 
+    def transcript(self, cid: str) -> dict:
+        """{turns, reason, failed}: the one kept, or asked from Sarvam now and then kept."""
+        c, _ = self._get(cid)
+        turns = json.loads(c["transcript"] or "[]")
+        if turns:
+            return {"turns": turns, "reason": "", "failed": False}
+        if not c["attempt_id"]:
+            return {"turns": [], "failed": True, "reason": "Sarvam has not sent the record of this call yet."}
+        if not self.transcript_of:
+            return {"turns": [], "failed": False, "reason": "No transcript."}
+        got = self.transcript_of(c["attempt_id"])
+        if got["turns"]:
+            self._do("UPDATE consultations SET transcript=? WHERE consultation_id=?", (json.dumps(got["turns"], ensure_ascii=False), cid))
+        return {k: got[k] for k in ("turns", "reason", "failed")}
+
     def recording(self, cid: str) -> File:
         c, _ = self._get(cid)
         sound = None
@@ -704,6 +722,8 @@ class Consultations:
                     return 200, self.usage(farmer_id)
                 if len(parts) == 2 and parts[0] == "calls":
                     return 200, self.detail(parts[1], admin)
+                if len(parts) == 3 and parts[0] == "calls" and parts[2] == "transcript":
+                    return 200, self.transcript(parts[1])
                 if len(parts) == 3 and parts[0] == "calls" and parts[2] == "recording":
                     if not admin:
                         raise PermissionError("Only an administrator can open or download a recording")
