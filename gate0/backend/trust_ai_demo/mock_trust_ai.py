@@ -532,19 +532,17 @@ class MockTrustAI:
 
     def import_plots(self, plots: list[dict], agronomist: str = "", fpo_operator: str = "") -> dict:
         """The plots read from the agronomist's workbook (sheet_import.read_workbook): one record each, real farmers. A plot
-        imported before (same phone or name, same survey/hissa) is updated, and its advisory, visits and calls stay."""
+        imported before is updated, wherever its row is now, and its advisory, visits and calls stay."""
+        from sheet_import import row_key
+        if any("known_id" not in p for p in plots):
+            plots = self.find_imported(plots)
         added = updated = 0
         ids = []
         with self.lock:
             used = self._used_ids()
             for p in plots:
-                # told again by what the sheet itself says, never by a detail typed in the preview
-                sheet_name, sheet_phone = p.get("sheet_name", p["name"]).lower(), p.get("sheet_phone", p["phone"])
-                key = f"xl:{sheet_phone or sheet_name}:{p['plot'] or p['sl_no']}"
-                old = self._one("SELECT farmer_id FROM farmers WHERE source_id=?", (key,))
-                for who in (sheet_name, "") if not old else ():   # imported before the sheet had the phone or the name
-                    old = old or self._one("SELECT farmer_id FROM farmers WHERE source_id=?",
-                                           (f"xl:{who}:{p['plot'] or p['sl_no']}",))
+                key = row_key(p)
+                old = self._one("SELECT farmer_id FROM farmers WHERE farmer_id=?", (p["known_id"],)) if p["known_id"] else None
                 if old:
                     fid = old["farmer_id"]
                     farm = self._one("SELECT farm_id FROM farms WHERE farmer_id=? ORDER BY created_at, farm_id", (fid,)) or {}
@@ -560,7 +558,7 @@ class MockTrustAI:
                     fid, pid, cid = f"TA-F{n:03d}", f"TA-P{n:03d}", f"TA-C{n:03d}"
                     used.add(fid)
                     added += 1
-                was = self._one("SELECT name, language, village, district, state, phone FROM farmers WHERE farmer_id=?", (fid,)) or {} if old else {}
+                was = self._one("SELECT name, language, village, district, state, phone, active FROM farmers WHERE farmer_id=?", (fid,)) or {} if old else {}
                 p = {**p, "name": p["name"] or was.get("name") or "", "village": p["village"] or was.get("village") or ""}
                 no_language = "language" in (p.get("missing") or ()) and (not old or self._language_missing(fid))
                 if "language" in (p.get("missing") or ()) and not no_language:
@@ -568,7 +566,8 @@ class MockTrustAI:
                 district = p.get("district") or was.get("district") or ""       # one set by hand is never emptied
                 state = p.get("state") or was.get("state") or ""
                 planted = p.get("planted") or ""
-                f = {"farmer_id": fid, "name": p["name"][:60], "language": p["language"], "consent": True, "active": True,
+                f = {"farmer_id": fid, "name": p["name"][:60], "language": p["language"], "consent": True,
+                     "active": bool(was.get("active", 1)),      # one whose calls were stopped stays stopped
                      "location": {"state": state, "district": district, "taluk": "", "village": p["village"][:60], "survey_no": p["survey"]},
                      "land_record": {"source": "Agronomist's workbook", "owner_name": p["name"][:60], "survey_no": p["survey"],
                                      "hissa_no": p["hissa"], "recorded_area_acres": p["acres"]},
@@ -593,6 +592,18 @@ class MockTrustAI:
                 ids.append(fid)
         self._weather_cache.clear()
         return {"added": added, "updated": updated, "farmer_ids": ids}
+
+    def find_imported(self, rows: list[dict], guess: bool = True) -> list[dict]:
+        """Every row of the sheet with known_id: the farmer imported from it before, or ""."""
+        from sheet_import import match_rows
+        records = []
+        for f in self._rows("SELECT farmer_id, source_id, name, village, phone FROM farmers WHERE source_id LIKE 'xl:%' ORDER BY farmer_id"):
+            farm = self._one("SELECT survey_no, hissa_no FROM farms WHERE farmer_id=? ORDER BY created_at, farm_id", (f["farmer_id"],)) or {}
+            cyc = self._one("SELECT actual_planting_date FROM crop_cycles WHERE farmer_id=? AND status='active' ORDER BY updated_at DESC",
+                            (f["farmer_id"],)) or {}
+            records.append({**f, "plot": "/".join(str(x) for x in (farm.get("survey_no"), farm.get("hissa_no")) if x),
+                            "planted": cyc.get("actual_planting_date") or ""})
+        return [{**p, "known_id": fid} for p, fid in zip(rows, match_rows(rows, records, guess))]
 
     # what every farmer must have (user, 19 Dec 2026). An empty name, phone or village is seen in the record; a call needs some
     # language, so Kannada is kept there and that nobody chose it is remembered here
@@ -988,16 +999,15 @@ class MockTrustAI:
     # -- the agronomist's own visits, from the live Google Sheet (user, 19 Dec 2026): read and shown, never recorded by itself ------
     def _farmer_of_row(self, v: dict, farmers: list[dict]) -> list[dict]:
         """The plot's record: the one imported from this row, else the farmers with that name (and plot, when the sheet has one)."""
-        for who in (v["sheet_phone"], v["name"].lower()):
-            got = self._one("SELECT farmer_id FROM farmers WHERE source_id=?", (f"xl:{who}:{v['plot'] or v['sl_no']}",)) if who else None
-            if got:
-                return [f for f in farmers if f["farmer_id"] == got["farmer_id"]]
+        if v["known_id"]:
+            return [f for f in farmers if f["farmer_id"] == v["known_id"]]
         plain = lambda t: " ".join(str(t or "").lower().split())        # noqa: E731
         same = [f for f in farmers if plain(f["name"]) == plain(v["name"])]
         return [f for f in same if f["plot"] == v["plot"]] if v["plot"] else same
 
     def field_notes(self, day: str = "", *, role: str = "") -> dict:
         """The visits of one day (today when empty; 'recent': the last 14 days), each with its farmer here and whether it is recorded."""
+        from sheet_import import read_workbook
         from sheet_notes import visits_in
         if str(role or "").strip().lower() not in ("", "admin"):
             raise PermissionError("Only Admin can read the agronomist's sheet")
@@ -1009,11 +1019,14 @@ class MockTrustAI:
             raise ValueError("the date must be like 2026-12-19, or recent") from None
         last = today if day == "recent" else first
         farmers, out = self.summaries(), []
-        for v in visits_in(self.sheet.download()):
+        data = self.sheet.download()
+        known = {p["sheet"].strip(): p["known_id"] for p in self.find_imported(read_workbook(data), guess=False) if p["sheet"]}
+        for v in visits_in(data):
+            v["known_id"] = known.get(v["tab"], "")
             if not first.isoformat() <= v["date"] <= last.isoformat():
                 continue
             hits = self._farmer_of_row(v, farmers)
-            v.pop("sheet_phone")
+            v.pop("sheet_phone"), v.pop("known_id")
             one = hits[0] if len(hits) == 1 else None
             done = bool(one and self._one("SELECT visit_id FROM visits WHERE farmer_id=? AND visited_on=?", (one["farmer_id"], v["date"])))
             out.append({**v, "farmer_id": one["farmer_id"] if one else "", "already_recorded": done,

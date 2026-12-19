@@ -248,3 +248,98 @@ def test_a_wrong_number_typed_stops_the_import_and_names_the_row():
         fill_in(plots, {str(plots[2]["row"]): {"phone": "12345"}})
     with pytest.raises(ValueError, match="Kannada, Telugu"):
         fill_in(read_workbook(gaps_book(GAPS)), {str(plots[2]["row"]): {"language": "French"}})
+
+
+# ---- the same sheet again, changed in between (user, 19 Dec 2026): no farmer twice, and no plot mixed up -------------------------
+def season(rows) -> bytes:
+    """rows: (sl, name, survey, hissa, village, phone, tab, planted)"""
+    wb = openpyxl.Workbook()
+    ix = wb.active
+    ix.title = "INDEX"
+    ix.append(["Sl No.", "Farmer Name", "Survey No", "Hissa No", "Village", "Phone No.", "Language"])
+    for sl, name, sy, hi, vil, ph, tab, planted in rows:
+        ix.append([sl, name, sy, hi, vil, ph, "Telugu"])
+        if tab:
+            ix.cell(ix.max_row, 2).hyperlink = Hyperlink(ref=f"B{ix.max_row}", location=f"'{tab}'!A1")
+            ws = wb.create_sheet(tab)
+            for r in (["x"], ["y"], ["Watermelon"], ["Variety", "Simbha"], [planted and datetime.fromisoformat(planted)]):
+                ws.append(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+BEFORE = [(1, "Asha", None, None, "Hokrana B", 9876500031, "Asha", "2026-12-01"), (2, "Ravi", None, None, "Zaheerabad", None, "Ravi Z", "2026-11-21"),
+          (3, "Krishna", None, None, "Zaheerabad", None, "Krishna R", "2026-11-20"), (4, "Channa", "190", 8, "Mandaknalli", None, "Channa 1", "2026-11-06"),
+          (5, "Channa", "190", 7, "Mandaknalli", None, "Channa 2", "2026-11-07"), (6, "Bhima", None, None, "Katak", 9876500032, None, None)]
+
+
+def ids_by(a, out, rows):
+    return {r[6] or r[1]: fid for r, fid in zip(rows, out["farmer_ids"])}
+
+
+@pytest.mark.parametrize("old_build", [False, True])
+def test_a_row_put_in_the_middle_makes_one_new_farmer_only(tmp_path, old_build):
+    a = app(tmp_path)
+    first = a.import_plots(read_workbook(season(BEFORE)))
+    was = ids_by(a, first, BEFORE)
+    if old_build:                                        # farmers imported before this change were told by their Sl No.
+        for r, fid in zip(BEFORE, first["farmer_ids"]):
+            who, plot = r[5] or r[1].lower(), f"{r[2]}/{r[3]}" if r[2] else r[0]
+            a._upsert("farmers", {"farmer_id": fid, "source_id": f"xl:{who}:{plot}"})
+    after = [BEFORE[0], BEFORE[1], (3, "Ravi", None, None, "Zaheerabad", None, "Ravi Z 2", "2026-12-05"),
+             *[(r[0] + 1, *r[1:]) for r in BEFORE[2:]]]
+    out = a.import_plots(read_workbook(season(after)))
+    assert (out["added"], out["updated"]) == (1, 6)
+    now = ids_by(a, out, after)
+    assert {k: v for k, v in now.items() if k != "Ravi Z 2"} == was                  # everybody kept their own record
+    again = a.import_plots(read_workbook(season(after)))
+    assert again["added"] == 0 and again["farmer_ids"] == out["farmer_ids"]
+    a.close()
+
+
+def test_rows_in_another_order_with_tabs_renamed_and_details_corrected(tmp_path):
+    a = app(tmp_path)
+    was = ids_by(a, a.import_plots(read_workbook(season(BEFORE))), BEFORE)
+    after = [(1, "Channa", "190", 7, "Mandaknalli", 9876500033, "Channa 2nd Plot", "2026-11-07"),       # a phone, and the tab renamed
+             (2, "Krishna Rao", None, None, "Zaheerabad", None, "Krishna R", "2026-11-20"),             # the name written in full
+             (3, "Asha", None, None, "Hokrana B", 9876500039, "Asha", "2026-12-01"),                    # the phone corrected
+             (4, "Ravi", "12", 1, "Zaheerabad", None, "Ravi Z", "2026-11-22"),                          # a survey number now, the date corrected
+             (5, "Channa", "190", 8, "Mandaknalli", 9876500033, "Channa 1st Plot", "2026-11-06"),
+             (6, "Bhima", None, None, "Katak", 9876500032, "Bhima K", "2026-12-10")]                    # a tab now
+    out = a.import_plots(read_workbook(season(after)))
+    assert out["added"] == 0
+    assert out["farmer_ids"] == [was["Channa 2"], was["Krishna R"], was["Asha"], was["Ravi Z"], was["Channa 1"], was["Bhima"]]
+    a.close()
+
+
+def test_somebody_else_with_the_same_name_is_a_new_farmer(tmp_path):
+    a = app(tmp_path)
+    a.import_plots(read_workbook(season(BEFORE)))
+    other = [(1, "Asha", None, None, "Rampur", None, "Asha R", "2026-12-01"),                           # another village
+             (2, "Bhima", None, None, "Katak", 9876500044, None, None)]                                 # another phone, nothing else the same
+    assert a.import_plots(read_workbook(season(other)))["added"] == 2
+    a.close()
+
+
+def test_one_row_chosen_by_its_number_is_matched_with_the_whole_sheet_in_mind(tmp_path):
+    import base64
+    from server import route_post
+    a = app(tmp_path)
+    a.import_plots(read_workbook(season(BEFORE)))
+    after = [BEFORE[0], BEFORE[1], (3, "Ravi", None, None, "Zaheerabad", None, "Ravi Z 2", None)]
+    body = {"file": base64.b64encode(season(after)).decode(), "rows": "3"}
+    h = {"X-Mock-Role": "admin"}
+    assert [p["known"] for p in route_post(a, "/api/import/preview", body, "", h)[1]["plots"]] == [False]
+    assert route_post(a, "/api/import", body, "", h)[1]["added"] == 1                                   # not written over the first plot
+    assert all(p["known"] for p in route_post(a, "/api/import/preview", {**body, "rows": ""}, "", h)[1]["plots"])
+    a.close()
+
+
+def test_importing_again_never_starts_calls_that_were_stopped(tmp_path):
+    a = app(tmp_path)
+    ids = a.import_plots(read_workbook(season(BEFORE)))["farmer_ids"]
+    a.update_farmer(ids[0], {"farmers.active": False})
+    a.import_plots(read_workbook(season(BEFORE)))
+    assert a._record(ids[0])["active"] is False and a._record(ids[1])["active"] is True
+    a.close()
