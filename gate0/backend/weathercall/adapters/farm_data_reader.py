@@ -150,7 +150,7 @@ class FarmDataReader:
 
                 where = "" if self.include_demo else " WHERE is_demo=0"
                 farmers = rows_of(
-                    f"SELECT farmer_id, name, language, village, district, state, consent, active, is_demo, agronomist, phone "
+                    f"SELECT farmer_id, name, language, village, district, state, consent, active, is_demo, agronomist, fpo_operator, phone "
                     f"FROM farmers{where} ORDER BY farmer_id"
                 )
                 if not farmers:
@@ -197,6 +197,7 @@ class FarmDataReader:
                     "crop": (cyc.get("crop") or "") if cyc else "",
                     "stage": (cyc.get("stage") or "") if cyc else "",
                     "agronomist": f["agronomist"] or "",
+                    "fpo": f["fpo_operator"] or "",
                     "advisory_status": (rx.get("status") or "draft") if rx else "",
                     "advisory_version": int(rx.get("version") or 1) if rx else 0,
                     "last_visit": visits.get(fid, ""),

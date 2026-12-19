@@ -93,6 +93,8 @@ def route_get(app: MockTrustAI, path: str, auth: str = "", headers: dict | None 
             return (200, app.role_options())
         if path == "/api/agronomists":                       # {name, farmers} of each (user, 19 Dec 2026)
             return (200, {"agronomists": app.agronomists()})
+        if path == "/api/fpos":
+            return (200, {"fpos": app.fpos()})
         if path == "/api/field-notes":                       # the agronomist's visits in the Google Sheet (user, 19 Dec 2026)
             from sheet_notes import SheetError
             raw = q.get("date", "")
@@ -170,6 +172,15 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
             return (201, app.add_agronomist(str(body.get("name") or ""), role=role))
         if path == "/api/agronomists/delete":
             return (200, app.delete_agronomist(str(body.get("name") or ""), str(body.get("move_to") or ""), role=role, actor=actor))
+        if path == "/api/fpos":
+            return (201, app.add_fpo(str(body.get("name") or ""), str(body.get("email") or ""), role=role))
+        if path == "/api/fpos/delete":
+            return (200, app.delete_fpo(str(body.get("name") or ""), str(body.get("move_to") or ""), body.get("no_fpo") is True, role=role, actor=actor))
+        if path == "/api/farmers/set-fpo":
+            ids = body.get("farmer_ids")
+            if not isinstance(ids, list) or not ids or len(ids) > 500 or not isinstance(body.get("fpo"), str):
+                raise ValueError("choose at least one farmer, and an FPO or none")
+            return (200, app.set_fpo_for(ids, body["fpo"], role=role, actor=actor))
         if path == "/api/farmers/reassign":
             ids = body.get("farmer_ids")
             if not isinstance(ids, list) or not ids or len(ids) > 500:
@@ -192,7 +203,8 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
             except ValueError:
                 return (400, {"error": "the file could not be read"})
             rows = [int(x) for x in re.findall(r"\d+", str(body.get("rows") or ""))] or None
-            plots = app.fill_districts(fill_in(read_workbook(data, rows), body.get("typed")))
+            everyone = app.find_imported(read_workbook(data))        # all rows: a plot is told by what the others are not
+            plots = app.fill_districts(fill_in([p for p in everyone if not rows or p["sl_no"] in rows], body.get("typed")))
             if path == "/api/import/preview":
                 return (200, {"plots": preview_rows(plots)})
             return (201, app.import_plots(plots, str(body.get("agronomist") or ""), str(body.get("fpo_operator") or "")))

@@ -31,6 +31,15 @@ flagged in red: in its cell when you check the sheet, then in the farmer lists a
 - No language: calls use Kannada until one is chosen.
 - A row with only a Sl No. is skipped.
 
+## Importing the sheet again (19 Dec)
+Rows may be put in, moved or corrected: nobody is added twice. The Sl No. is not used to tell farmers apart, because it shifts.
+- A farmer is known by the phone number, or the name and village; a plot by its survey number, its tab or its planting date.
+- **Check the sheet** marks these rows "Already here: updated".
+- A farmer whose calls were stopped stays stopped.
+- If a farmer's name, phone, tab and planting date all change at once, the row counts as a new farmer.
+
+(Merged 19 Dec.)
+
 ## Rules
 The farmer data is sensitive: it stays on the local computer, is never put in git. Only village names are sent out,
 to find the district.

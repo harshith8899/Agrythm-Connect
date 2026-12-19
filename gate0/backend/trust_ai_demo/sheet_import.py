@@ -213,5 +213,81 @@ def preview_rows(plots: list[dict]) -> list[dict]:
     return [{"row": p["row"], "sl_no": p["sl_no"], "name": p["name"], "village": p["village"], "district": p.get("district") or "",
              "state": p.get("state") or "", "plot": p["plot"], "language": p["language"],
              "phone": p["phone"], "crop": p["crop"] or "Watermelon", "variety": p["variety"], "planted": p["planted"],
-             "acres": p["acres"], "steps": len(p["steps"]), "soil": bool(p["soil"]), "problems": p["problems"], "missing": p["missing"],
+             "acres": p["acres"], "steps": len(p["steps"]), "soil": bool(p["soil"]), "problems": p["problems"], "missing": p["missing"], "known": bool(p.get("known_id")),
              "plots_of_farmer": p["plots_of_farmer"]} for p in plots]
+
+
+# ---- the same plot again, when the sheet is imported a second time (user, 19 Dec 2026) -----------------------------------------
+# The Sl No. shifts whenever a row is put in, so it never tells who a farmer is. What lasts: the phone or name with the survey
+# number, else with the plot's own tab, else with the planting date.
+def _plain(t) -> str:
+    return " ".join(str(t or "").lower().split())
+
+
+def row_key(p: dict) -> str:
+    """What is kept with the farmer: the sheet's own phone or name (never one typed in the preview), and which plot it is."""
+    who = p.get("sheet_phone", p["phone"]) or _plain(p.get("sheet_name", p["name"]))
+    return f"xl:{who}:{p['plot'] or ('tab ' + _plain(p['sheet']) if p.get('sheet') else p['sl_no'])}"
+
+
+def match_rows(rows: list[dict], records: list[dict], guess: bool = True) -> list[str]:
+    """For each row of INDEX the farmer_id imported from it before, or "" for a new one. Give every row of the sheet, also the ones
+    not being imported: a plot is told by what its neighbours are not. records: {farmer_id, source_id, name, village, phone, plot,
+    planted}. guess: plots that nothing tells apart go in the order of the sheet; False leaves them out, for a person to say."""
+    recs = {}
+    for r in records:
+        who, _, rest = str(r.get("source_id") or "")[3:].rpartition(":")
+        recs[r["farmer_id"]] = {**r, "who": who, "tab": rest[4:] if rest.startswith("tab ") else "", "sl": int(rest) if rest.isdigit() else None,
+                                "key": r.get("source_id"), "phone": str(r.get("phone") or "")[-10:]}
+    out, free = [""] * len(rows), dict(recs)
+
+    def info(p):
+        return (p.get("sheet_phone", p["phone"]), _plain(p.get("sheet_name", p["name"])), _plain(p["village"]), p["plot"], _plain(p.get("sheet")),
+                p.get("planted") or "")
+    rows_i = [info(p) for p in rows]
+
+    def person(i, r) -> bool:
+        phone, name, village, *_ = rows_i[i]
+        if phone and phone in (r["who"], r["phone"]):
+            return True
+        if not name and not phone:                      # a row with neither: only like one that had neither
+            return not r["who"] and bool(village) and village == _plain(r["village"])
+        same = bool(name) and name in (r["who"], _plain(r["name"])) and (not village or not r["village"] or village == _plain(r["village"]))
+        return same and not (phone and r["phone"] and phone != r["phone"])
+
+    def other_plot(i, r) -> bool:
+        """Sure to be another plot: the survey numbers differ, or both the tab and the planting date do."""
+        *_, plot, tab, planted = rows_i[i]
+        return bool((plot and r["plot"] and plot != r["plot"])
+                    or (tab and r["tab"] and tab != r["tab"] and planted and r["planted"] and planted != r["planted"]))
+
+    def take(test) -> None:
+        """Gives a row its record when each is the other's only match, until nothing changes."""
+        moved = True
+        while moved:
+            moved = False
+            hits = {i: [f for f, r in free.items() if test(i, r)] for i in range(len(rows)) if not out[i]}
+            wanted = [f for h in hits.values() for f in h]
+            for i, h in hits.items():
+                if len(h) == 1 and wanted.count(h[0]) == 1:
+                    out[i] = h[0]
+                    free.pop(h[0])
+                    moved = True
+
+    take(lambda i, r: bool(rows_i[i][3]) and rows_i[i][3] == r["plot"] and person(i, r))
+    take(lambda i, r: not rows_i[i][3] and bool(rows_i[i][4]) and rows_i[i][4] == r["tab"]
+         and (person(i, r) or bool(rows_i[i][2]) and rows_i[i][2] == _plain(r["village"])))             # a name written better
+    take(lambda i, r: bool(rows_i[i][5]) and rows_i[i][5] == r["planted"] and person(i, r) and not other_plot(i, r))
+    take(lambda i, r: person(i, r) and not other_plot(i, r))
+    # a phone number changed in the sheet: the same name and village, and the same tab or planting date
+    take(lambda i, r: bool(rows_i[i][1]) and rows_i[i][1] in (r["who"], _plain(r["name"])) and rows_i[i][2] == _plain(r["village"])
+         and not other_plot(i, r) and (bool(rows_i[i][4]) and rows_i[i][4] == r["tab"] or bool(rows_i[i][5]) and rows_i[i][5] == r["planted"]))
+    # the name or phone of a row that had neither is in the sheet now
+    take(lambda i, r: not r["who"] and r["sl"] == rows[i]["sl_no"] and bool(rows_i[i][2]) and rows_i[i][2] == _plain(r["village"]))
+    if guess:
+        for i in sorted((i for i in range(len(rows)) if not out[i]), key=lambda i: rows[i]["sl_no"]):
+            left = sorted((f for f, r in free.items() if person(i, r) and not other_plot(i, r)), key=lambda f: (recs[f]["sl"] or 0, f))
+            if left:
+                out[i] = left[0]
+                free.pop(left[0])
+    return out

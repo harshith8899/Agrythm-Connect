@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS mock_fpo_orders(prescription_id TEXT PRIMARY KEY, far
 CREATE TABLE IF NOT EXISTS mock_fpo_contacts(operator TEXT PRIMARY KEY, email TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS mock_settings(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS mock_agronomists(name TEXT PRIMARY KEY, added_at TEXT);
+CREATE TABLE IF NOT EXISTS mock_fpos(name TEXT PRIMARY KEY, added_at TEXT);
 """
 _PHONE_IN_TEXT = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)")
 
@@ -220,6 +221,10 @@ class MockTrustAI:
                     if not self._one("SELECT farmer_id FROM farmers WHERE farmer_id=?", (fid,)):
                         self._seed(self.demo[fid])
                 self._exec("INSERT INTO mock_settings(k, v) VALUES('demo_seeded', '1')")
+            # the FPO that was always on the list: put there once, so it can be deleted (user, 19 Dec 2026)
+            if not self._one("SELECT v FROM mock_settings WHERE k='fpos_seeded'"):
+                self._exec("INSERT OR IGNORE INTO mock_fpos(name, added_at) VALUES('Basavaraj K', '')")
+                self._exec("INSERT INTO mock_settings(k, v) VALUES('fpos_seeded', '1')")
             # the demo farmers (demo_data.json) are simulated test farmers and never get a phone; a farmer added in the
             # form is a real farmer (4 Dec 2026): real calls, any valid mobile number, only with consent
             for r in self._rows("SELECT farmer_id, is_demo, phone FROM farmers"):
@@ -532,19 +537,17 @@ class MockTrustAI:
 
     def import_plots(self, plots: list[dict], agronomist: str = "", fpo_operator: str = "") -> dict:
         """The plots read from the agronomist's workbook (sheet_import.read_workbook): one record each, real farmers. A plot
-        imported before (same phone or name, same survey/hissa) is updated, and its advisory, visits and calls stay."""
+        imported before is updated, wherever its row is now, and its advisory, visits and calls stay."""
+        from sheet_import import row_key
+        if any("known_id" not in p for p in plots):
+            plots = self.find_imported(plots)
         added = updated = 0
         ids = []
         with self.lock:
             used = self._used_ids()
             for p in plots:
-                # told again by what the sheet itself says, never by a detail typed in the preview
-                sheet_name, sheet_phone = p.get("sheet_name", p["name"]).lower(), p.get("sheet_phone", p["phone"])
-                key = f"xl:{sheet_phone or sheet_name}:{p['plot'] or p['sl_no']}"
-                old = self._one("SELECT farmer_id FROM farmers WHERE source_id=?", (key,))
-                for who in (sheet_name, "") if not old else ():   # imported before the sheet had the phone or the name
-                    old = old or self._one("SELECT farmer_id FROM farmers WHERE source_id=?",
-                                           (f"xl:{who}:{p['plot'] or p['sl_no']}",))
+                key = row_key(p)
+                old = self._one("SELECT farmer_id FROM farmers WHERE farmer_id=?", (p["known_id"],)) if p["known_id"] else None
                 if old:
                     fid = old["farmer_id"]
                     farm = self._one("SELECT farm_id FROM farms WHERE farmer_id=? ORDER BY created_at, farm_id", (fid,)) or {}
@@ -560,7 +563,7 @@ class MockTrustAI:
                     fid, pid, cid = f"TA-F{n:03d}", f"TA-P{n:03d}", f"TA-C{n:03d}"
                     used.add(fid)
                     added += 1
-                was = self._one("SELECT name, language, village, district, state, phone FROM farmers WHERE farmer_id=?", (fid,)) or {} if old else {}
+                was = self._one("SELECT name, language, village, district, state, phone, active, agronomist, fpo_operator FROM farmers WHERE farmer_id=?", (fid,)) or {} if old else {}
                 p = {**p, "name": p["name"] or was.get("name") or "", "village": p["village"] or was.get("village") or ""}
                 no_language = "language" in (p.get("missing") or ()) and (not old or self._language_missing(fid))
                 if "language" in (p.get("missing") or ()) and not no_language:
@@ -568,7 +571,8 @@ class MockTrustAI:
                 district = p.get("district") or was.get("district") or ""       # one set by hand is never emptied
                 state = p.get("state") or was.get("state") or ""
                 planted = p.get("planted") or ""
-                f = {"farmer_id": fid, "name": p["name"][:60], "language": p["language"], "consent": True, "active": True,
+                f = {"farmer_id": fid, "name": p["name"][:60], "language": p["language"], "consent": True,
+                     "active": bool(was.get("active", 1)),      # one whose calls were stopped stays stopped
                      "location": {"state": state, "district": district, "taluk": "", "village": p["village"][:60], "survey_no": p["survey"]},
                      "land_record": {"source": "Agronomist's workbook", "owner_name": p["name"][:60], "survey_no": p["survey"],
                                      "hissa_no": p["hissa"], "recorded_area_acres": p["acres"]},
@@ -581,7 +585,9 @@ class MockTrustAI:
                      "sprays": [{"date": st["date"], "target": "", "product": st["what"], "note": ""} for st in p.get("steps") or []],
                      "irrigation": {"source": "", "method": "Drip" if any("drip" in st["what"].lower() for st in p.get("steps") or []) else "",
                                     "notes": ""},
-                     "team": {"agronomist": agronomist or "", "fpo_operator": fpo_operator or ""}}
+                     # who looks after a farmer is chosen for new ones: importing again never undoes a change made here
+                     "team": {"agronomist": was.get("agronomist") or agronomist or "",
+                              "fpo_operator": (was.get("fpo_operator") or "") if old else fpo_operator or ""}}
                 if not old:                                      # a new plot starts with an empty draft advisory
                     f["prescription"] = {"items": [], "notes": "", "status": "draft"}
                 rx_id = None if old else "RX-" + fid.split("-")[-1][1:]
@@ -593,6 +599,18 @@ class MockTrustAI:
                 ids.append(fid)
         self._weather_cache.clear()
         return {"added": added, "updated": updated, "farmer_ids": ids}
+
+    def find_imported(self, rows: list[dict], guess: bool = True) -> list[dict]:
+        """Every row of the sheet with known_id: the farmer imported from it before, or ""."""
+        from sheet_import import match_rows
+        records = []
+        for f in self._rows("SELECT farmer_id, source_id, name, village, phone FROM farmers WHERE source_id LIKE 'xl:%' ORDER BY farmer_id"):
+            farm = self._one("SELECT survey_no, hissa_no FROM farms WHERE farmer_id=? ORDER BY created_at, farm_id", (f["farmer_id"],)) or {}
+            cyc = self._one("SELECT actual_planting_date FROM crop_cycles WHERE farmer_id=? AND status='active' ORDER BY updated_at DESC",
+                            (f["farmer_id"],)) or {}
+            records.append({**f, "plot": "/".join(str(x) for x in (farm.get("survey_no"), farm.get("hissa_no")) if x),
+                            "planted": cyc.get("actual_planting_date") or ""})
+        return [{**p, "known_id": fid} for p, fid in zip(rows, match_rows(rows, records, guess))]
 
     # what every farmer must have (user, 19 Dec 2026). An empty name, phone or village is seen in the record; a call needs some
     # language, so Kannada is kept there and that nobody chose it is remembered here
@@ -723,31 +741,34 @@ class MockTrustAI:
         return (self._now().date() - planted).days
 
     def role_options(self) -> dict:
-        fpos = {"Basavaraj K"}
-        for r in self._rows("SELECT DISTINCT fpo_operator FROM farmers"):
-            if (r.get("fpo_operator") or "").strip():
-                fpos.add(r["fpo_operator"].strip())
         return {
             "roles": ["admin", "agronomist", "fpo"],
             "agronomists": [a["name"] for a in self.agronomists()],
-            "fpo_operators": sorted(fpos),
+            "fpo_operators": [f["name"] for f in self.fpos()],
         }
 
     # -- the agronomists (user, 19 Dec 2026): added and deleted by the admin. Whoever looks after a farmer is always one --------
     def agronomists(self) -> list[dict]:
         """[{name, farmers}], by name: the ones added, and everyone on a farmer's record."""
+        return self._people("mock_agronomists", "agronomist")
+
+    def _people(self, table: str, column: str) -> list[dict]:
         count: dict[str, int] = {}
-        for r in self._rows("SELECT agronomist FROM farmers"):
-            name = str(r.get("agronomist") or "").strip()
+        for r in self._rows(f"SELECT {column} AS who FROM farmers"):
+            name = str(r.get("who") or "").strip()
             if name:
                 count[name] = count.get(name, 0) + 1
-        names = {r["name"] for r in self._rows("SELECT name FROM mock_agronomists")} | set(count)
+        names = {r["name"] for r in self._rows(f"SELECT name FROM {table}")} | set(count)
         return [{"name": n, "farmers": count.get(n, 0)} for n in sorted(names, key=str.lower)]
 
-    def _known_agronomist(self, name: str) -> str:
+    @staticmethod
+    def _as_kept(name: str, people: list[dict]) -> str:
         """The name as it is kept ('chetan dabke' finds 'Chetan Dabke'), or ''."""
         want = " ".join(str(name or "").split()).lower()
-        return next((a["name"] for a in self.agronomists() if a["name"].lower() == want), "") if want else ""
+        return next((a["name"] for a in people if a["name"].lower() == want), "") if want else ""
+
+    def _known_agronomist(self, name: str) -> str:
+        return self._as_kept(name, self.agronomists())
 
     def _keep_agronomist(self, *names: str) -> None:
         for n in names:
@@ -757,7 +778,7 @@ class MockTrustAI:
     @staticmethod
     def _admin_only(role: str) -> None:
         if str(role or "").strip().lower() not in ("", "admin"):
-            raise PermissionError("Only Admin can add, delete or change agronomists")
+            raise PermissionError("Only Admin can add, delete or change agronomists and FPOs")
 
     def add_agronomist(self, name: str, *, role: str = "") -> dict:
         self._admin_only(role)
@@ -787,6 +808,61 @@ class MockTrustAI:
             self.reassign_farmers(theirs, target, f"{kept} was deleted", role="admin", actor=actor)
         self._exec("DELETE FROM mock_agronomists WHERE name=?", (kept,))
         return {"deleted": kept, "moved": len(theirs), "agronomists": self.agronomists()}
+
+    # -- the FPOs (user, 19 Dec 2026): the same, but a farmer may have none: then nobody waits for an FPO's bill ------------------
+    def fpos(self) -> list[dict]:
+        """[{name, farmers, email}], by name. The email gets the bill reminders."""
+        return [{**f, "email": self.fpo_email(f["name"])} for f in self._people("mock_fpos", "fpo_operator")]
+
+    def add_fpo(self, name: str, email: str = "", *, role: str = "") -> dict:
+        self._admin_only(role)
+        name = " ".join(str(name or "").split())
+        if not name:
+            raise ValueError("type the FPO's name")
+        if len(name) > 60 or re.search(r"[<>@]|\d{6}", name):
+            raise ValueError("the FPO's name has at most 60 letters, and no email or phone number in it")
+        with self.lock:
+            if self._as_kept(name, self.fpos()):
+                raise ValueError(f"{self._as_kept(name, self.fpos())} is already on the list")
+            if str(email or "").strip():
+                self.set_fpo_email(name, email)                 # checked first: a wrong address adds nobody
+            self._exec("INSERT OR IGNORE INTO mock_fpos(name, added_at) VALUES(?,?)", (name, self._stamp()))
+        return {"added": name, "fpos": self.fpos()}
+
+    def delete_fpo(self, name: str, move_to: str = "", no_fpo: bool = False, *, role: str = "", actor: str = "") -> dict:
+        """Takes an FPO off the list. Their farmers go to another one, or to none when the person says so."""
+        self._admin_only(role)
+        kept = self._as_kept(name, self.fpos())
+        if not kept:
+            raise KeyError(name)
+        theirs = [r["farmer_id"] for r in self._rows("SELECT farmer_id, fpo_operator FROM farmers") if (r["fpo_operator"] or "").strip() == kept]
+        if theirs:
+            target = self._as_kept(move_to, self.fpos())
+            if not no_fpo and (not target or target == kept):
+                raise ValueError(f"{kept} serves {len(theirs)} farmer{'' if len(theirs) == 1 else 's'}: choose another FPO for them, or no FPO")
+            self.set_fpo_for(theirs, "" if no_fpo else target, role="admin", actor=actor)
+        self._exec("DELETE FROM mock_fpos WHERE name=?", (kept,))
+        self._exec("DELETE FROM mock_fpo_contacts WHERE operator=?", (kept,))
+        return {"deleted": kept, "moved": len(theirs), "fpos": self.fpos()}
+
+    def set_fpo_for(self, fids: list, fpo: str, *, role: str = "", actor: str = "") -> dict:
+        """Several farmers to one FPO of the list, or '' for none. One that is gone already is left out."""
+        self._admin_only(role)
+        target = self._as_kept(fpo, self.fpos()) if str(fpo or "").strip() else ""
+        if str(fpo or "").strip() and not target:
+            raise ValueError("choose an FPO from the list")
+        done = []
+        for fid in dict.fromkeys(str(f or "").strip() for f in fids):
+            try:
+                prev = str((self._one("SELECT fpo_operator FROM farmers WHERE farmer_id=?", (fid,)) or {}).get("fpo_operator") or "").strip()
+                if prev:                                        # one whose last farmer moved away stays on the list
+                    self._exec("INSERT OR IGNORE INTO mock_fpos(name, added_at) VALUES(?,?)", (prev, self._stamp()))
+                self.set_farmer_fpo(fid, fpo_available=bool(target), fpo_operator=target, role="admin", actor=actor)
+                self.bills.reassign_fpo(fid, target)
+                done.append(fid)
+            except KeyError:
+                pass
+        return {"moved": done, "count": len(done), "fpo": target}
 
     def reassign_farmers(self, fids: list, agronomist: str, reason: str = "", *, role: str = "", actor: str = "") -> dict:
         """Several farmers to one agronomist of the list. One that is gone already is left out."""
@@ -988,16 +1064,15 @@ class MockTrustAI:
     # -- the agronomist's own visits, from the live Google Sheet (user, 19 Dec 2026): read and shown, never recorded by itself ------
     def _farmer_of_row(self, v: dict, farmers: list[dict]) -> list[dict]:
         """The plot's record: the one imported from this row, else the farmers with that name (and plot, when the sheet has one)."""
-        for who in (v["sheet_phone"], v["name"].lower()):
-            got = self._one("SELECT farmer_id FROM farmers WHERE source_id=?", (f"xl:{who}:{v['plot'] or v['sl_no']}",)) if who else None
-            if got:
-                return [f for f in farmers if f["farmer_id"] == got["farmer_id"]]
+        if v["known_id"]:
+            return [f for f in farmers if f["farmer_id"] == v["known_id"]]
         plain = lambda t: " ".join(str(t or "").lower().split())        # noqa: E731
         same = [f for f in farmers if plain(f["name"]) == plain(v["name"])]
         return [f for f in same if f["plot"] == v["plot"]] if v["plot"] else same
 
     def field_notes(self, day: str = "", *, role: str = "") -> dict:
         """The visits of one day (today when empty; 'recent': the last 14 days), each with its farmer here and whether it is recorded."""
+        from sheet_import import read_workbook
         from sheet_notes import visits_in
         if str(role or "").strip().lower() not in ("", "admin"):
             raise PermissionError("Only Admin can read the agronomist's sheet")
@@ -1009,11 +1084,14 @@ class MockTrustAI:
             raise ValueError("the date must be like 2026-12-19, or recent") from None
         last = today if day == "recent" else first
         farmers, out = self.summaries(), []
-        for v in visits_in(self.sheet.download()):
+        data = self.sheet.download()
+        known = {p["sheet"].strip(): p["known_id"] for p in self.find_imported(read_workbook(data), guess=False) if p["sheet"]}
+        for v in visits_in(data):
+            v["known_id"] = known.get(v["tab"], "")
             if not first.isoformat() <= v["date"] <= last.isoformat():
                 continue
             hits = self._farmer_of_row(v, farmers)
-            v.pop("sheet_phone")
+            v.pop("sheet_phone"), v.pop("known_id")
             one = hits[0] if len(hits) == 1 else None
             done = bool(one and self._one("SELECT visit_id FROM visits WHERE farmer_id=? AND visited_on=?", (one["farmer_id"], v["date"])))
             out.append({**v, "farmer_id": one["farmer_id"] if one else "", "already_recorded": done,
@@ -1154,7 +1232,9 @@ class MockTrustAI:
             target = str(fpo_operator or "").strip()[:60] or str((rec.get("team") or {}).get("fpo_operator") or "").strip()
             if not target:
                 ops = self.role_options().get("fpo_operators") or []
-                target = ops[0] if ops else "Basavaraj K"
+                if not ops:
+                    raise ValueError("add an FPO first, or choose no FPO")
+                target = ops[0]
             self._upsert("farmers", {"farmer_id": fid, "fpo_operator": target})
             updated = self._record(fid)
             if (updated.get("prescription") or {}).get("status") == "approved":
