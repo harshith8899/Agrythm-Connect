@@ -27,7 +27,7 @@ def workbook() -> bytes:
     rows = [(1, "Test Farmer One", None, None, "Hokrana B", 2, 9876500001.0, "Kannada", 40, "Plot A", True),
             (2, "Test Farmer Two", "Survey 190", 8, "Mandaknalli", 1.5, 9876500002.0, "Telugu", None, "Plot B1", True),
             (3, "Test Farmer Two", "Survey 190", 7, "Mandaknalli", 1.5, 9876500002.0, "Telugu", None, "Plot B2", True),
-            (4, "Not Pink", None, None, "Zaheerabad", 1, None, None, 50, "Plot C", False)]
+            (4, "Not Coloured", None, None, "Zaheerabad", 1, None, None, 50, "Plot C", False)]
     for sl, name, sy, hi, vil, ac, ph, lang, age, sheet, pink in rows:
         ix.append([sl, name, sy, hi, vil, ac, ph, lang, age])
         r = ix.max_row
@@ -51,15 +51,32 @@ def workbook() -> bytes:
     return buf.getvalue()
 
 
-def test_the_pink_rows_with_their_plot_sheets():
+def test_every_farmer_is_read_whatever_the_colour():
+    """Colours are for the people who test, never for the application (user, 19 Dec 2026)."""
     plots = read_workbook(workbook(), today=date(2026, 12, 17))
-    assert [p["sl_no"] for p in plots] == [1, 2, 3]                       # the white row is left out
-    one, b1, b2 = plots
+    assert [p["sl_no"] for p in plots] == [1, 2, 3, 4]                    # 4 has no colour
+    one, b1, b2, white = plots
+    assert white["name"] == "Not Coloured" and white["sheet"] == "Plot C" and white["variety"] == "Simbha"
     assert one["phone"] == "9876500001" and one["language"] == "kn" and one["sheet"] == "Plot A"
     assert one["variety"] == "Simbha" and one["planted"] == "2026-12-02" and "pH" not in one["soil"] and "Ph 7.8" in one["soil"]
     assert [s["what"] for s in one["steps"]] == ["1st Spray"]
     assert (b1["plot"], b2["plot"]) == ("190/8", "190/7") and b1["plots_of_farmer"] == b2["plots_of_farmer"] == 2
     assert b1["language"] == "te" and b2["sheet"] == "Plot B2"
+
+
+def test_a_farmer_without_a_link_never_gets_the_sheet_of_another():
+    wb = openpyxl.Workbook()
+    ix = wb.active
+    ix.title = "INDEX"
+    ix.append(["Sl No.", "Farmer Name", "Village", "Phone No."])
+    ix.append([1, "Asha Reddy", "Hokrana B", None])                       # no link, and shares a word with the sheet of 2
+    ix.append([2, "Bala Reddy", "Hokrana B", None])
+    ix.append([3, None, None, None])                                      # an empty numbered row
+    ix.cell(3, 2).hyperlink = Hyperlink(ref="B3", location="'Bala Reddy Hokrana'!A1")
+    wb.create_sheet("Bala Reddy Hokrana").append(["x"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    assert [(p["name"], p["sheet"]) for p in read_workbook(buf.getvalue())] == [("Asha Reddy", ""), ("Bala Reddy", "Bala Reddy Hokrana")]
 
 
 def test_rows_by_sl_no_and_the_preview_masks_the_phone():
@@ -75,7 +92,7 @@ def test_import_makes_one_record_per_plot_and_updates_on_reimport(tmp_path):
     a = app(tmp_path)
     plots = read_workbook(workbook(), today=date(2026, 12, 17))
     out = a.import_plots(plots, agronomist="Chetan Dabke", fpo_operator="Basavaraj K")
-    assert out["added"] == 3 and out["updated"] == 0
+    assert out["added"] == 4 and out["updated"] == 0
     rec = a.farmer(out["farmer_ids"][1])
     assert rec["name"] == "Test Farmer Two" and rec["language"] == "te" and not rec["is_demo"]
     assert rec["crop_cycle"]["crop"] == "Watermelon" and rec["crop_cycle"]["variety"] == "Simbha"
@@ -83,7 +100,7 @@ def test_import_makes_one_record_per_plot_and_updates_on_reimport(tmp_path):
     listed = {f["farmer_id"]: f for f in a.summaries()}
     assert listed[out["farmer_ids"][1]]["plot"] == "190/8" and listed[out["farmer_ids"][2]]["plot"] == "190/7"
     again = a.import_plots(plots, agronomist="Chetan Dabke")
-    assert again["added"] == 0 and again["updated"] == 3 and again["farmer_ids"] == out["farmer_ids"]
+    assert again["added"] == 0 and again["updated"] == 4 and again["farmer_ids"] == out["farmer_ids"]
     a.close()
 
 
@@ -137,3 +154,69 @@ def test_zaheerabad_is_in_sangareddy(tmp_path):
     """India Post's directory still says Medak (Harshith, 18 Dec 2026)."""
     from test_mock_trust_ai import app
     assert app(tmp_path, opener=IndiaPost())._district_of(" zaheerabad ") == ("Sangareddy", "Telangana")
+
+
+def test_a_phone_number_found_later_stays_and_makes_no_second_farmer(tmp_path):
+    """Most rows of the real sheet have no phone number yet (19 Dec 2026)."""
+    a = app(tmp_path)
+    plots = read_workbook(workbook(), rows=[4], today=date(2026, 12, 17))
+    [fid] = a.import_plots(plots)["farmer_ids"]
+    a.set_phone(fid, "9876500009")
+    phone = lambda: a._one("SELECT phone FROM farmers WHERE farmer_id=?", (fid,))["phone"]
+    typed = phone()
+    assert typed and a.import_plots(plots)["updated"] == 1 and phone() == typed       # the sheet has none: kept
+    plots[0]["phone"] = "9876500010"
+    out = a.import_plots(plots)                                                       # now the sheet has one
+    assert (out["added"], out["farmer_ids"]) == (0, [fid]) and phone().endswith("9876500010")
+    assert a.import_plots(plots)["added"] == 0
+    a.close()
+
+
+def gaps_book(rows) -> bytes:
+    wb = openpyxl.Workbook()
+    ix = wb.active
+    ix.title = "INDEX"
+    ix.append(["Sl No.", "Farmer Name", "Village", "Phone No.", "Language"])
+    for r in rows:
+        ix.append(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+GAPS = [[1, "Asha", "Hokrana B", 9876500021, "Kannada"], [2, None, "Hokrana B", 9876500022, "Telugu"],
+        [3, "Bala", None, None, None], [4, None, "Hokrana B", None, "Hindi"], [5, None, "Hokrana B", None, "Hindi"],
+        [6, "Chitra", "Hokrana B", 12345, "Kannada"], [7, None, None, None, None]]
+
+
+def test_missing_details_are_flagged_on_the_row_and_still_read():
+    plots = read_workbook(gaps_book(GAPS))
+    assert [(p["sl_no"], p["missing"]) for p in plots] == [                # 7 is only a number: no farmer there
+        (1, []), (2, ["name"]), (3, ["phone", "language", "village"]), (4, ["name", "phone"]), (5, ["name", "phone"]), (6, ["phone"])]
+    assert "not a valid mobile" in plots[5]["problems"][0] and [p["plots_of_farmer"] for p in plots] == [1] * 6
+    assert preview_rows(plots)[1]["missing"] == ["name"]
+
+
+def test_the_flags_stay_on_the_farmer_until_the_details_are_added(tmp_path):
+    a = app(tmp_path)
+    book = gaps_book(GAPS)
+    ids = a.import_plots(read_workbook(book))["farmer_ids"]
+    flags = lambda: {f["farmer_id"]: f["missing"] for f in a.summaries() if f["farmer_id"] in ids}
+    assert [flags()[i] for i in ids] == [[], ["name"], ["phone", "language", "village"], ["name", "phone"], ["name", "phone"], ["phone"]]
+    assert a.farmer(ids[2])["missing"] == ["phone", "language", "village"] and a._record(ids[2])["language"] == "kn"
+    a.update_farmer(ids[2], {"farmers.language": "", "farmers.village": "Rampur"})      # the form with the language still not set
+    assert flags()[ids[2]] == ["phone", "language"]
+    a.update_farmer(ids[2], {"farmers.language": "te"})
+    a.set_phone(ids[2], "9876500023")
+    a.update_farmer(ids[3], {"farmers.name": "Devi"})
+    assert flags()[ids[2]] == [] and flags()[ids[3]] == ["phone"]
+    again = a.import_plots(read_workbook(book))                                         # the same sheet: nothing typed is lost
+    assert again["added"] == 0 and flags()[ids[2]] == [] and flags()[ids[3]] == ["phone"]
+    rec = a._record(ids[2])
+    assert (rec["language"], rec["location"]["village"], a._record(ids[3])["name"]) == ("te", "Rampur", "Devi")
+    filled = [list(r) for r in GAPS]
+    filled[4] = [5, "Esha", "Hokrana B", 9876500025, "Hindi"]                           # name and number added in the sheet
+    out = a.import_plots(read_workbook(gaps_book(filled)))
+    assert out["added"] == 0 and a._record(ids[4])["name"] == "Esha" and flags()[ids[4]] == []
+    assert all(f["missing"] == [] for f in a.summaries() if not f["added"])             # test farmers are never flagged
+    a.close()

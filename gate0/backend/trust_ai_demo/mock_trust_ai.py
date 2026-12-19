@@ -535,6 +535,9 @@ class MockTrustAI:
             for p in plots:
                 key = f"xl:{p['phone'] or p['name'].lower()}:{p['plot'] or p['sl_no']}"
                 old = self._one("SELECT farmer_id FROM farmers WHERE source_id=?", (key,))
+                for who in (p["name"].lower(), "") if not old else ():   # imported before the sheet had the phone or the name
+                    old = old or self._one("SELECT farmer_id FROM farmers WHERE source_id=?",
+                                           (f"xl:{who}:{p['plot'] or p['sl_no']}",))
                 if old:
                     fid = old["farmer_id"]
                     farm = self._one("SELECT farm_id FROM farms WHERE farmer_id=? ORDER BY created_at, farm_id", (fid,)) or {}
@@ -550,7 +553,11 @@ class MockTrustAI:
                     fid, pid, cid = f"TA-F{n:03d}", f"TA-P{n:03d}", f"TA-C{n:03d}"
                     used.add(fid)
                     added += 1
-                was = self._one("SELECT district, state FROM farmers WHERE farmer_id=?", (fid,)) or {} if old else {}
+                was = self._one("SELECT name, language, village, district, state, phone FROM farmers WHERE farmer_id=?", (fid,)) or {} if old else {}
+                p = {**p, "name": p["name"] or was.get("name") or "", "village": p["village"] or was.get("village") or ""}
+                no_language = "language" in (p.get("missing") or ()) and (not old or self._language_missing(fid))
+                if "language" in (p.get("missing") or ()) and not no_language:
+                    p["language"] = was.get("language") or p["language"]    # set by hand: the empty cell does not undo it
                 district = p.get("district") or was.get("district") or ""       # one set by hand is never emptied
                 state = p.get("state") or was.get("state") or ""
                 planted = p.get("planted") or ""
@@ -572,19 +579,40 @@ class MockTrustAI:
                     f["prescription"] = {"items": [], "notes": "", "status": "draft"}
                 rx_id = None if old else "RX-" + fid.split("-")[-1][1:]
                 self._seed(f, farmer_id=fid, ids=(pid, cid, rx_id),
-                           phone=p["phone"], is_demo=False, gps=self._geocode(p["village"], district)
+                           phone=p["phone"] or was.get("phone") or "", is_demo=False, gps=(self._geocode(p["village"], district) if p["village"] else None)
                            or (self._geocode(district, district) if district else None) or (None, None))
                 self._upsert("farmers", {"farmer_id": fid, "source_id": key})
+                self._flag_language(fid, no_language)
                 ids.append(fid)
         self._weather_cache.clear()
         return {"added": added, "updated": updated, "farmer_ids": ids}
+
+    # what every farmer must have (user, 19 Dec 2026). An empty name, phone or village is seen in the record; a call needs some
+    # language, so Kannada is kept there and that nobody chose it is remembered here
+    def _flag_language(self, fid: str, missing: bool) -> None:
+        self._exec("DELETE FROM mock_settings WHERE k=?", (f"no_language:{fid}",))
+        if missing:
+            self._exec("INSERT INTO mock_settings(k, v) VALUES(?, '1')", (f"no_language:{fid}",))
+
+    def _language_missing(self, fid: str) -> bool:
+        return bool(self._one("SELECT v FROM mock_settings WHERE k=?", (f"no_language:{fid}",)))
+
+    @staticmethod
+    def _missing(fr: dict, no_language: bool) -> list[str]:
+        if fr.get("is_demo"):
+            return []                                           # test farmers have no phone number on purpose
+        gone = {"name": not fr.get("name"), "phone": not fr.get("phone"), "language": no_language, "village": not fr.get("village")}
+        return [k for k, v in gone.items() if v]
 
     def update_farmer(self, fid: str, values: dict) -> dict:
         rec = self._record(fid)
         if not rec:
             raise KeyError(fid)
         by_table: dict[str, dict] = {}
-        for path, value in (values or {}).items():
+        values = dict(values or {})
+        if not values.get("farmers.language", "-") and self._language_missing(fid):
+            values.pop("farmers.language")                      # still "Not set" in the form: the flag stays
+        for path, value in values.items():
             if path not in _EDIT:
                 raise ValueError(f"{path} cannot be edited here")
             table, col = path.split(".")
@@ -596,6 +624,8 @@ class MockTrustAI:
             if not key_value:
                 raise ValueError(f"this farmer has no {table[:-1].replace('_', ' ')} to edit")
             self._upsert(table, {key: key_value, **row})
+        if "farmers.language" in values:
+            self._flag_language(fid, False)
         if "farmers.fpo_operator" in (values or {}):
             new_fpo = str((by_table.get("farmers") or {}).get("fpo_operator") or "").strip()
             updated = self._record(fid)
@@ -622,6 +652,7 @@ class MockTrustAI:
                 self._exec("DELETE FROM crop_inputs WHERE cycle_id=?", (c,))
             for table in ("advisories", "crop_cycles", "farms", "farmers"):
                 self._exec(f"DELETE FROM {table} WHERE farmer_id=?", (fid,))
+            self._flag_language(fid, False)
         return {"removed": fid}
 
     def remove_farmers(self, fids: list) -> dict:
@@ -777,6 +808,7 @@ class MockTrustAI:
             rx_status: dict[tuple[str, str], str] = {}
             for ad in self._rows("SELECT farmer_id, cycle_id, status FROM advisories ORDER BY updated_at"):
                 rx_status[(ad["farmer_id"], ad["cycle_id"])] = str(ad["status"] or "")
+            no_language = {s["k"].split(":", 1)[1] for s in self._rows("SELECT k FROM mock_settings WHERE k LIKE 'no_language:%'")}
             last_visits: dict[str, str] = {}
             for vs in self._rows("SELECT farmer_id, MAX(done_at) AS last_visit FROM visits WHERE status='done' GROUP BY farmer_id"):
                 last_visits[vs["farmer_id"]] = vs["last_visit"] or ""
@@ -803,6 +835,7 @@ class MockTrustAI:
                 "crop": cyc.get("crop") or "",
                 "cycle_id": cid,
                 "has_phone": bool(phone),
+                "missing": self._missing(fr, fid in no_language),
                 "added": fid not in self.demo,
                 "last_visit": last_visits.get(fid, ""),
                 "advisory": rx_status.get((fid, cid), ""),
@@ -845,7 +878,9 @@ class MockTrustAI:
         phone = self._phone_for_call(rec)
         rec.pop("_phone")
         return {**rec, "phone": phone, "days_after_planting": self._days_after_planting(rec),
-                "edit_fields": fields, "visits": self._visits(fid)[::-1],
+                "edit_fields": fields,
+                "missing": self._missing({**rec, "phone": phone, "village": rec["location"]["village"]}, self._language_missing(fid)),
+                "visits": self._visits(fid)[::-1],
                 "call_scenario": (self.demo.get(fid) or {}).get("call_scenario", "") if rec["is_demo"] else "",
                 "events": self._logged("mock_trust_ai_events", fid)[::-1],
                 "outcomes": self._logged("mock_trust_ai_outcomes", fid)[::-1],
