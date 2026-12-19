@@ -25,6 +25,8 @@ In Mock Trust AI: Admin, **Import from Excel**.
 ## Missing details (19 Dec)
 Every farmer needs a name, phone number, language and village. A row without one is still imported, and what is missing is
 flagged in red: in its cell when you check the sheet, then in the farmer lists and on the farmer's page until it is added.
+- You can type a missing detail in its red box before you import. The same farmer's other plots get the same number and
+  language. Boxes left empty stay flagged. (Merged 19 Dec.)
 - No phone number, or a wrong one: the farmer is not called.
 - No language: calls use Kannada until one is chosen.
 - A row with only a Sl No. is skipped.
