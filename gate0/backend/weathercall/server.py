@@ -795,13 +795,13 @@ def make_handler(
                     return self._send(500, {"error": "server error"})
             try:
                 body = self._body()
-                if path == "/api/agent/consultation":        # the Sarvam agent, during a call: its own token
+                if path == "/api/agent/consultation":        # the Sarvam agent, during a call: the farmer's signed reference
                     fields = json.loads(body or "{}")
                     if not isinstance(fields, dict):
                         raise ValueError("expected a JSON object")
                     if consult is None:
                         return self._send(503, {"error": "the consultation tool is not set up"})
-                    return self._send(*consult.agent_tool(self.headers.get("X-Agent-Token", "") or self._extract_token(), fields))
+                    return self._send(*consult.agent_tool(fields))
                 if path.startswith("/api/consultation/"):
                     fields = json.loads(body or "{}")
                     if not isinstance(fields, dict):

@@ -335,3 +335,17 @@ opening; without it a farmer we call would hear the incoming greeting.
   (refused, noted for the agronomist), and advice for two plots (read in full).
 - Set `SARVAM_VISIT_APP_VERSION=34`. The incoming line is changed in the Sarvam deployment, not here.
 - **The incoming line runs version 35 since 18 Dec 2026** (before: 25). Not yet checked with a real call.
+
+## Versions 36 and 37 (19 Dec 2026): consultation
+- New input `consult_ref` and API tool `ask_consultation` (POST `/api/agent/consultation`, no credential: the signed reference is the
+  key). For every farming question that the approved advisory does not answer, also about a medicine or an amount, the agent asks our
+  server and says the reply word for word. It never answers from general knowledge.
+- The reply comes in the language the agent is speaking, so it has nothing to translate. (When a test reply came in another
+  language, it translated it and said a wrong price.)
+- A known farmer who has no advisory is now asked "How can I help you today?" before the weather is offered.
+- With no `consult_ref`, or an unknown number, everything is as in versions 34 and 35.
+- **36 is for calls we make, 37 is for the incoming line.** Chat-tested: the reply word for word in Kannada, the plans with their prices,
+  a dose question (no dose, also when pressed), the weather (not sent to the tool), the server not answering, an unknown number, and
+  the right language asked for in Hindi, Telugu and English. Not yet with a real call.
+- To switch on: move the line's deployment to 37, set `SARVAM_VISIT_APP_VERSION=36` and `SARVAM_CONSULTATION_TOOL=on`. To go back: the
+  flag off, then 35 and 34.
