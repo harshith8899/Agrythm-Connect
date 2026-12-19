@@ -343,6 +343,14 @@ def test_the_same_question_sent_twice_at_the_same_moment_is_asked_once(setup):
     assert len(g.asked) == 1 and len(got) == 4 and all(x == got[0] for x in got) and c.usage("F1")["used"] == 1
 
 
+def test_a_call_cannot_ask_without_end(setup):
+    g = Gemini()
+    c = setup(g)
+    c.set_plan("F1", "starter")
+    got = [c.ask("F1", f"Question number {n}?", call_id="a")["status"] for n in range(22)]
+    assert got == ["answered"] * 20 + ["unavailable"] * 2 and len(g.asked) == 20
+
+
 def test_a_call_with_no_question_or_of_somebody_else_adds_nothing(setup):
     c = setup()
     asked = []
@@ -382,18 +390,23 @@ def test_the_agronomists_answer_is_kept_once_and_the_farmer_gets_the_message(set
         c.review(cid, "done", "", "again", "", "boss")
 
 
-def test_the_agent_tool_wants_its_token_and_a_signed_farmer(setup):
-    c = setup()
+def test_the_agent_tool_wants_a_signed_reference_that_is_not_old(setup):
+    clock = Clock()
+    c = setup(clock=clock)
     ref = c.ref("F1")
     body = {"consult_ref": ref, "question": SEED_Q, "language": "English"}
-    assert c.agent_tool("", body)[0] == 401 and c.agent_tool("wrong", body)[0] == 401
     for bad in ("", "F1", "F2" + ref[2:], ref[:-1] + ("0" if ref[-1] != "0" else "1")):
-        assert c.agent_tool("tool-token", {**body, "consult_ref": bad})[0] == 404
-    assert c.agent_tool("tool-token", body)[1]["status"] == "no_plan"
-    assert c.agent_tool("tool-token", {**body, "question": " "})[1]["status"] == "again"
+        assert c.agent_tool({**body, "consult_ref": bad})[0] == 404
+    assert c.agent_tool(body)[1]["status"] == "no_plan"
+    assert c.agent_tool({**body, "question": " "})[1]["status"] == "again"
     farmer(c.path, "F1", "Devi Test", "9000000001", consent=0)
-    assert c.agent_tool("tool-token", body)[1]["status"] == "unavailable"
-    assert setup(env={"GATE0_AGENT_TOOL_TOKEN": ""}).agent_tool("x", body)[0] == 503
+    assert c.agent_tool(body)[1]["status"] == "unavailable"
+    clock.at += timedelta(days=1)
+    assert c.agent_tool(body)[0] == 200                                        # yesterday's list, if today's did not reach the line
+    clock.at += timedelta(days=1)
+    assert c.agent_tool(body)[0] == 404 and c.agent_tool({**body, "consult_ref": c.ref("F1")})[0] == 200
+    assert setup(env={"GATE0_AGENT_TOOL_TOKEN": "another"}).agent_tool({**body, "consult_ref": c.ref("F1")})[0] == 404
+    assert setup(env={"GATE0_AGENT_TOOL_TOKEN": ""}).agent_tool(body)[0] == 503
     assert setup(env={"SARVAM_CONSULTATION_TOOL": ""}).ref("F1") == ""          # the agent does not know the variable yet
 
 
@@ -419,7 +432,7 @@ def test_a_farmer_who_rings_is_known_to_the_line_and_the_call_is_added_to_the_co
     assert dial.pushed("F1")["variables"]["consult_ref"] == ref               # at once, though nothing else changed today
     c.set_plan("F8", "starter")                                               # both records on the line now
     clock.at += timedelta(minutes=5)
-    cid = c.agent_tool("tool-token", {"consult_ref": ref, "question": SEED_Q})[1]["consultation_id"]
+    cid = c.agent_tool({"consult_ref": ref, "question": SEED_Q})[1]["consultation_id"]
     dial.inbound_out["transcript"] = [{"speaker": "Farmer", "text": SEED_Q}]
     clock.at += timedelta(minutes=2)
     dial.calls_in.append(("0001", ProviderCallResult(AttemptStatus.ANSWERED, provider_call_id="IN-7", duration_s=100), clock.at))
@@ -433,7 +446,7 @@ def test_a_farmer_who_rings_is_known_to_the_line_and_the_call_is_added_to_the_co
 def test_a_call_we_make_carries_the_reference_and_its_record_comes_back(tmp_path):
     class Asks(VisitDial):
         def place(self, phone, language_name, variables):
-            self.heard = c.agent_tool("tool-token", {"consult_ref": variables["consult_ref"], "question": SEED_Q})[1]
+            self.heard = c.agent_tool({"consult_ref": variables["consult_ref"], "question": SEED_Q})[1]
             return super().place(phone, language_name, variables)
     path, dial = str(tmp_path / "v.db"), Asks()
     farmer(path, "TA-F001", "Devi Test", "9000000001")
@@ -474,12 +487,10 @@ def api(tmp_path):
     srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(v._service, {"*"}, token="T", require_auth=True, visits=v))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
-    def call(path, body=None, session="ops_manager", agent="", method=None):
+    def call(path, body=None, session="ops_manager", method=None):
         head = {"X-API-Token": "T"}                                           # the Cloudflare Worker adds the API token
         if session:
             head["Authorization"] = f"Bearer {create_session_token('boss', role=session)}"
-        if agent:
-            head = {"X-Agent-Token": agent}
         req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}/api{path}", headers=head, method=method,
                                      data=None if body is None else json.dumps(body).encode())
         try:
@@ -538,8 +549,8 @@ def test_anyone_signed_in_gives_plans_and_nobody_else_sees_anything(api):
 def test_the_agent_asks_over_http_and_the_dashboard_shows_it(api):
     body = {"consult_ref": api.c.ref("F1"), "question": "How do I treat leaf curl?", "language": "Kannada"}
     api("/consultation/subscriptions", {"farmer_id": "F1", "plan_id": "starter"})
-    assert api("/agent/consultation", body, agent="wrong")[0] == 401
-    code, out = api("/agent/consultation", body, agent="tool-token")
+    assert api("/agent/consultation", {**body, "consult_ref": "F1.20261219.0"}, session="")[0] == 404
+    code, out = api("/agent/consultation", body, session="")
     assert code == 200 and out["say"] == SAY["kn"]["agronomist"]
     cid = out["consultation_id"]
     api.c.call_ended(["F1"], "20261219/a", api.c.now(), 30, {})

@@ -1,7 +1,8 @@
 """Farmer consultation: a farmer with a plan asks a farming question on the phone and hears the answer in their language.
 
 How a call goes
-1. Every call the voice agent takes or makes carries `consult_ref`, a signed reference to the farmer (never a name or number).
+1. Every call the voice agent takes or makes carries `consult_ref`, a signed reference to the farmer (never a name or number),
+   good for two days. Only our server can make one, so it is also the key to the tool: Sarvam keeps no password of ours.
 2. When the farmer asks a farming question the agent calls POST /api/agent/consultation with that reference and the question,
    and says what comes back in "say". Everything is decided here, so the agent has no rules of its own to get wrong:
    no plan -> the plans are explained; month used up -> a bigger plan is offered (Gemini is not asked in either case);
@@ -53,6 +54,8 @@ USD_INR = 90.0                          # for the estimate only; CONSULT_USD_INR
 GEMINI_TIMEOUT_S = 9                    # the farmer is waiting on the line; two models at most
 SAME_CALL = timedelta(minutes=15)       # without Sarvam's call id: a question this soon after the last is the same call
 RECORD_SLACK = timedelta(minutes=3)
+REF_DAYS = 2                            # the line gets new references every day; yesterday's still works if that failed
+MAX_QUESTIONS = 20                      # on one call: more is not a farmer talking
 FILL_FOR, FILL_EVERY = timedelta(hours=24), timedelta(minutes=10)
 MADE_UP = ("SIM-", "mock-")             # attempt ids of simulated calls
 
@@ -401,23 +404,26 @@ class Consultations:
             self._do("DELETE FROM consult_subscriptions WHERE farmer_id=?", (farmer_id,))
 
     # -- the farmer's reference, for the voice agent ----------------------------------------------------------------------------
-    def _sign(self, farmer_id: str) -> str:
-        return hmac.new(self.token.encode(), b"consult:" + farmer_id.encode(), hashlib.sha256).hexdigest()[:20]
+    def _sign(self, said: str) -> str:
+        return hmac.new(self.token.encode(), b"consult:" + said.encode(), hashlib.sha256).hexdigest()[:32]
 
     def ref(self, farmer_id: str) -> str:
-        return f"{farmer_id}.{self._sign(farmer_id)}" if self.send_ref and farmer_id else ""
+        said = f"{farmer_id}.{self.now().astimezone(IST):%Y%m%d}"
+        return f"{said}.{self._sign(said)}" if self.send_ref and farmer_id else ""
 
     def _farmer_of(self, ref) -> str:
-        fid, _, sig = str(ref or "").strip().rpartition(".")
-        return fid if fid and hmac.compare_digest(sig.encode(), self._sign(fid).encode()) else ""
+        said, _, sig = str(ref or "").strip().rpartition(".")
+        if not said or not hmac.compare_digest(sig.encode(), self._sign(said).encode()):
+            return ""
+        fid, _, day = said.rpartition(".")                   # signed, so it is ours
+        age = self.now().astimezone(IST).date() - datetime.strptime(day, "%Y%m%d").date()
+        return fid if timedelta(0) <= age < timedelta(days=REF_DAYS) else ""
 
     # -- a question during a call ----------------------------------------------------------------------------------------------
-    def agent_tool(self, token: str, body: dict) -> tuple[int, dict]:
-        """POST /api/agent/consultation: (HTTP code, answer). The agent says "say"."""
+    def agent_tool(self, body: dict) -> tuple[int, dict]:
+        """POST /api/agent/consultation: (HTTP code, answer). The agent says "say". The signed reference is the key."""
         if not self.token:
             return 503, {"error": "the consultation tool is not set up"}
-        if not token or not hmac.compare_digest(token.strip().encode(), self.token.encode()):
-            return 401, {"error": "unauthorized"}
         fid = self._farmer_of(body.get("consult_ref"))
         if not fid:
             return 404, {"error": "farmer not found"}
@@ -437,6 +443,8 @@ class Consultations:
         ids = [f["farmer_id"] for f in person]
         with self.lock:
             cid = self._this_call(me, ids, call_id, lang)
+            if self._one("SELECT COUNT(*) AS n FROM consult_questions WHERE consultation_id=?", (cid,))["n"] >= MAX_QUESTIONS:
+                return {"status": "unavailable", "say": say["unavailable"], "language": lang, "consultation_id": cid}
             qid = hashlib.sha256(f"{cid}|{question.lower()}".encode()).hexdigest()[:24]
             mine = self._do("INSERT OR IGNORE INTO consult_questions(question_id, consultation_id, at, question, said, draft, reason, status, "
                             "summary, model, input_tokens, output_tokens, cost_usd) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
