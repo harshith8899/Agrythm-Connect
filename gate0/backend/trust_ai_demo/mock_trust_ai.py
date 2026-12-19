@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS mock_advisory_meta(farmer_id TEXT PRIMARY KEY, diagno
 CREATE TABLE IF NOT EXISTS mock_fpo_orders(prescription_id TEXT PRIMARY KEY, farmer_id TEXT, at TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS mock_fpo_contacts(operator TEXT PRIMARY KEY, email TEXT, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS mock_settings(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS mock_agronomists(name TEXT PRIMARY KEY, added_at TEXT);
 """
 _PHONE_IN_TEXT = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)")
 
@@ -458,7 +459,7 @@ class MockTrustAI:
         return [c for c in cases if not added or str(c.get("created_at") or c.get("call_date") or added)[:10] >= added]
 
     def add_farmer(self, name: str, village: str, district: str = "", phone: str = "", language: str = "kn",
-                   consent: bool = True, fpo_available: bool = True, fpo_operator: str = "") -> dict:
+                   consent: bool = True, fpo_available: bool = True, fpo_operator: str = "", agronomist: str | None = None) -> dict:
         """A farmer typed in the form. Their farm, crop and advisory start as a copy of the first demo farmer's; the advisory
         starts as a draft, so it must be approved before it is ever read out."""
         name, village, district = (str(x or "").strip()[:60] for x in (name, village, district))
@@ -480,6 +481,8 @@ class MockTrustAI:
             self._seed(base, farmer_id=fid, name=name, ids=(f"TA-P{n:03d}", f"TA-C{n:03d}", f"RX-{n:03d}"), phone=digits,
                        language=language, consent=consent, advisory_status="draft", is_demo=False,
                        place={"village": village, "district": district or base["location"]["district"], "taluk": ""}, gps=gps)
+            if agronomist is not None:                  # else the copied demo farmer's, as before
+                self._upsert("farmers", {"farmer_id": fid, "agronomist": self._known_agronomist(agronomist) or agronomist.strip()[:60]})
             if not fpo_available:
                 self._upsert("farmers", {"farmer_id": fid, "fpo_operator": ""})
             elif str(fpo_operator or "").strip():
@@ -718,25 +721,85 @@ class MockTrustAI:
         return (self._now().date() - planted).days
 
     def role_options(self) -> dict:
-        agros = {"Kavya Hegde", "Vikram Kulkarni"}
         fpos = {"Basavaraj K"}
-        for r in self._rows("SELECT DISTINCT agronomist, fpo_operator FROM farmers"):
-            if (r.get("agronomist") or "").strip():
-                agros.add(r["agronomist"].strip())
+        for r in self._rows("SELECT DISTINCT fpo_operator FROM farmers"):
             if (r.get("fpo_operator") or "").strip():
                 fpos.add(r["fpo_operator"].strip())
-        if self.connect_base:
-            try:
-                for o in (self._connect_req("GET", "/api/cases/owners") or []):
-                    if (o.get("role") or "") in ("agronomist", "") and (o.get("owner") or "").strip():
-                        agros.add(o["owner"].strip())
-            except ConnectApiError:
-                pass
         return {
             "roles": ["admin", "agronomist", "fpo"],
-            "agronomists": sorted(agros),
+            "agronomists": [a["name"] for a in self.agronomists()],
             "fpo_operators": sorted(fpos),
         }
+
+    # -- the agronomists (user, 19 Dec 2026): added and deleted by the admin. Whoever looks after a farmer is always one --------
+    def agronomists(self) -> list[dict]:
+        """[{name, farmers}], by name: the ones added, and everyone on a farmer's record."""
+        count: dict[str, int] = {}
+        for r in self._rows("SELECT agronomist FROM farmers"):
+            name = str(r.get("agronomist") or "").strip()
+            if name:
+                count[name] = count.get(name, 0) + 1
+        names = {r["name"] for r in self._rows("SELECT name FROM mock_agronomists")} | set(count)
+        return [{"name": n, "farmers": count.get(n, 0)} for n in sorted(names, key=str.lower)]
+
+    def _known_agronomist(self, name: str) -> str:
+        """The name as it is kept ('chetan dabke' finds 'Chetan Dabke'), or ''."""
+        want = " ".join(str(name or "").split()).lower()
+        return next((a["name"] for a in self.agronomists() if a["name"].lower() == want), "") if want else ""
+
+    def _keep_agronomist(self, *names: str) -> None:
+        for n in names:
+            if n:
+                self._exec("INSERT OR IGNORE INTO mock_agronomists(name, added_at) VALUES(?,?)", (n, self._now().isoformat(timespec="seconds")))
+
+    @staticmethod
+    def _admin_only(role: str) -> None:
+        if str(role or "").strip().lower() not in ("", "admin"):
+            raise PermissionError("Only Admin can add, delete or change agronomists")
+
+    def add_agronomist(self, name: str, *, role: str = "") -> dict:
+        self._admin_only(role)
+        name = " ".join(str(name or "").split())
+        if not name:
+            raise ValueError("type the agronomist's name")
+        if len(name) > 60 or re.search(r"[\d<>@]", name):
+            raise ValueError("a name has no digits or signs, and at most 60 letters")
+        with self.lock:
+            if self._known_agronomist(name):
+                raise ValueError(f"{self._known_agronomist(name)} is already on the list")
+            self._keep_agronomist(name)
+        return {"added": name, "agronomists": self.agronomists()}
+
+    def delete_agronomist(self, name: str, move_to: str = "", *, role: str = "", actor: str = "") -> dict:
+        """Takes an agronomist off the list. Their farmers must go to another one first: a farmer is never left with nobody.
+        Visits and advisories they did keep their name."""
+        self._admin_only(role)
+        kept = self._known_agronomist(name)
+        if not kept:
+            raise KeyError(name)
+        theirs = [r["farmer_id"] for r in self._rows("SELECT farmer_id, agronomist FROM farmers") if (r["agronomist"] or "").strip() == kept]
+        if theirs:
+            target = self._known_agronomist(move_to)
+            if not target or target == kept:
+                raise ValueError(f"{kept} looks after {len(theirs)} farmer{'' if len(theirs) == 1 else 's'}: choose another agronomist for them first")
+            self.reassign_farmers(theirs, target, f"{kept} was deleted", role="admin", actor=actor)
+        self._exec("DELETE FROM mock_agronomists WHERE name=?", (kept,))
+        return {"deleted": kept, "moved": len(theirs), "agronomists": self.agronomists()}
+
+    def reassign_farmers(self, fids: list, agronomist: str, reason: str = "", *, role: str = "", actor: str = "") -> dict:
+        """Several farmers to one agronomist of the list. One that is gone already is left out."""
+        self._admin_only(role)
+        target = self._known_agronomist(agronomist)
+        if not target:
+            raise ValueError("choose an agronomist from the list")
+        done = []
+        for fid in dict.fromkeys(str(f or "").strip() for f in fids):
+            try:
+                self.reassign_farmer_agronomist(fid, target, reason, role="admin", actor=actor)
+                done.append(fid)
+            except KeyError:
+                pass
+        return {"moved": done, "count": len(done), "agronomist": target}
 
     def _authorize(self, fid: str, *, role: str = "", actor: str = "", write_kind: str = "", rec: dict | None = None) -> dict:
         rec = rec if rec is not None else self._record(fid)
@@ -1501,6 +1564,7 @@ class MockTrustAI:
         if not target:
             raise ValueError("agronomist is required")
         prev = str((rec.get("team") or {}).get("agronomist") or "").strip()
+        self._keep_agronomist(prev, target)              # one whose last farmer moved away stays on the list
         self._upsert("farmers", {"farmer_id": fid, "agronomist": target})
         self.bills.reassign_farmer(fid, target)
         reassigned_cases = 0

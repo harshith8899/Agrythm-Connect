@@ -91,6 +91,8 @@ def route_get(app: MockTrustAI, path: str, auth: str = "", headers: dict | None 
             return (200, File(p.read_bytes(), "field_notes.js", "application/javascript")) if p.is_file() else (404, {"error": "not found"})
         if path == "/api/roles":
             return (200, app.role_options())
+        if path == "/api/agronomists":                       # {name, farmers} of each (user, 19 Dec 2026)
+            return (200, {"agronomists": app.agronomists()})
         if path == "/api/admin/overview":
             return (200, app.admin_overview(role=role, actor=actor))
         if path == "/api/farmers":
@@ -155,7 +157,17 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
                 bool(body.get("consent", True)),          # added only after the farmer agreed (MoM 13 Dec 2026)
                 fpo_available=True if body.get("fpo_available") is None else bool(body.get("fpo_available")),
                 fpo_operator=str(body.get("fpo_operator") or ""),
+                agronomist=None if body.get("agronomist") is None else str(body["agronomist"]),
             ))
+        if path == "/api/agronomists":
+            return (201, app.add_agronomist(str(body.get("name") or ""), role=role))
+        if path == "/api/agronomists/delete":
+            return (200, app.delete_agronomist(str(body.get("name") or ""), str(body.get("move_to") or ""), role=role, actor=actor))
+        if path == "/api/farmers/reassign":
+            ids = body.get("farmer_ids")
+            if not isinstance(ids, list) or not ids or len(ids) > 500:
+                raise ValueError("choose at least one farmer")
+            return (200, app.reassign_farmers(ids, str(body.get("agronomist") or ""), str(body.get("reason") or ""), role=role, actor=actor))
         if path in ("/api/farmers/remove", "/api/calls/delete"):      # (user, 18 Dec 2026)
             if role != "admin":
                 raise PermissionError("Only Admin can delete farmers or call logs")

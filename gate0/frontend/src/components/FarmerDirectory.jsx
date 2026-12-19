@@ -1,4 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { AgronomistsPanel, FarmerAgronomist } from './AgronomistsPanel';
+import { useAgronomists } from '../hooks/useAgronomists';
 import { Search, MapPin, Phone, PhoneCall, Upload, Users, Plus, Pencil, Trash2, X, Phone as PhoneIcon, Loader2, ChevronDown, Check, UserCheck } from 'lucide-react';
 import { isCallToday, didFarmerPickUpAndTalk, getCallTimestamp, showPhoneNumber, normalizeLanguage, importFarmersCsv, addFarmer, updateFarmer, deleteFarmer, batchDeleteFarmers, callFarmer, getCallOptions, callTrustAI, confirmDialog, INDIAN_STATES, getDistrictsForState, ALL_INDIAN_DISTRICTS, getStateForDistrict, getHeadPincodeForDistrict, fetchPincodeForLocation } from '../utils';
 import { MOCK_TRUST_AI_URL } from '../utils/constants';
@@ -719,6 +721,8 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
   const [districtFilter, setDistrictFilter] = useState('all');
   const [stateFilter, setStateFilter] = useState('all');
   const [languageFilter, setLanguageFilter] = useState('all');
+  const { list: agronomists, reload: reloadAgronomists } = useAgronomists();
+  const agronomistsChanged = async () => { await reloadAgronomists(); if (onImported) onImported(); };
 
   const placeCall = async (farmer, action) => {
     const max = action.max || 3;
@@ -859,7 +863,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
     const phone = f.phone_number || f.phone || '';
     return plain([
       f.farmer_name, f.farmer_id, f.village, f.district, f.state, f.primary_language, f.preferred_language,
-      normalizeLanguage(f.primary_language || f.preferred_language), phone, showPhoneNumber(phone),
+      normalizeLanguage(f.primary_language || f.preferred_language), phone, showPhoneNumber(phone), f.agronomist,
       f.active === 'No' ? 'inactive' : 'active', f.call_consent === 'No' ? 'no consent' : 'consent',
       f.talkedToday ? 'talked today' : '',
     ].join(' '));
@@ -1043,6 +1047,8 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
 
   if (farmers.length === 0) {
     return (
+      <div className="space-y-6">
+      <AgronomistsPanel list={agronomists} onChanged={agronomistsChanged} />
       <div className="bg-white rounded-2xl border border-slate-200/80 p-12 text-center space-y-4">
         <div className="w-14 h-14 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-center text-slate-400 mx-auto">
           <Users className="w-7 h-7 text-trust-navy" />
@@ -1060,6 +1066,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
           <AddFarmerButton onClick={() => setEditing('new')} />
         </div>
         {editing && <FarmerFormModal farmer={editing === 'new' ? null : editing} farmers={farmers} onClose={() => setEditing(null)} onSaved={(saved) => { if (onImported) onImported(); if (saved && saved.located === false) setSaveWarning(saved); }} />}
+      </div>
       </div>
     );
   }
@@ -1110,6 +1117,8 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
         </div>
       )}
       {editing && <FarmerFormModal farmer={editing === 'new' ? null : editing} farmers={farmers} onClose={() => setEditing(null)} onSaved={(saved) => { if (onImported) onImported(); if (saved && saved.located === false) setSaveWarning(saved); }} />}
+
+      <AgronomistsPanel list={agronomists} onChanged={agronomistsChanged} />
 
       {/* Regional Filters & Select All Toolbar */}
       <div className="bg-white rounded-2xl border border-slate-200/80 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
@@ -1379,6 +1388,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
                   {farmer.advisory_status ? <> · Advisory: <strong className="text-slate-700">{farmer.advisory_status}</strong></> : null}
                 </p>
               )}
+              {fromTrustAI(farmer) && <FarmerAgronomist farmer={farmer} list={agronomists} onChanged={agronomistsChanged} />}
               {farmer.located === false && (
                 <p className="text-[11px] font-semibold text-amber-700">No weather location found for this place, so no call. Edit the village or district.</p>
               )}
