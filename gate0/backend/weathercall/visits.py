@@ -522,7 +522,12 @@ class VisitCalls:
             if new != 1:
                 return 200, {"status": "duplicate", "event_id": fields["event_id"]}
             return 202, {"status": STORED, "event_id": fields["event_id"]}
-        with self.lock:
+        if etype == "prescription_approved":                 # the version, to tell the same advisory sent again from a changed one
+            details = json.dumps({"version": str(ev.get("prescription_version") or "").strip()[:20]})
+        with self.lock:                                      # looked up and added in one go: two at the same moment make one call
+            same = self._already_called_for(etype, fields, details)
+            if same:
+                return 200, {"status": "duplicate", "event_id": fields["event_id"], "duplicate_of": same}
             new = self.db.execute(
                 "INSERT OR IGNORE INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, agronomist, "
                 "status, call_state, updated_at, source, occurred_at, details) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -559,6 +564,33 @@ class VisitCalls:
             self.process(fields["event_id"])
         return 202, {"status": "accepted", "event_id": fields["event_id"]}
 
+    def _already_called_for(self, etype: str, fields: dict, details: str) -> str:
+        """The call that already covers this event, or '' (user, 19 Dec 2026: pressing twice must not ring twice).
+        - A visit: one observation call per farmer, crop cycle and day, whether still to come, ringing or answered.
+        - An advisory: one call while it is still to come (it reads the newest approved text when it rings), and one per
+          version once it rang. A changed advisory is a new call.
+        A call that never reached the farmer (not answered, failed, skipped, cancelled) does not stand in the way.
+        The caller holds the lock."""
+        if etype not in ("visit_completed", "prescription_approved"):
+            return ""
+        day = fields["occurred_at"][:10] or self._now().date().isoformat()
+        for eid, ref, at, status, was, text in self.db.execute(
+                "SELECT event_id, visit_id, COALESCE(NULLIF(occurred_at, ''), received_at), status, details, next_action FROM visit_calls "
+                "WHERE farmer_id=? AND cycle_id=? AND event_type=? AND event_id<>? ORDER BY received_at DESC",
+                (fields["farmer_id"], fields["cycle_id"], etype, fields["event_id"])).fetchall():
+            to_come = status in ("received", WAITING, RETRYING)
+            if etype == "visit_completed":
+                told = status in ("calling", "completed") or (status == "skipped" and (text or "").startswith(ADVISORY_FIRST))
+                if (ref == fields["visit_id"] or (at or "")[:10] == day) and (to_come or told):
+                    if to_come and fields["visit_id"] and ref != fields["visit_id"]:    # written down again: the call tells the newest
+                        self.db.execute("UPDATE visit_calls SET visit_id=? WHERE event_id=?", (fields["visit_id"], eid))
+                        self.db.commit()
+                    return eid
+            elif ref == fields["visit_id"]:
+                if to_come or (status in ("calling", "completed") and was == details and json.loads(details)["version"]):
+                    return eid
+        return ""
+
     # -- placed by hand from the Farmer Directory ----------------------------------------------------------------------
     def last_completed(self, farmer_id: str, call_type: str, ref_id: str) -> str:
         """When a call of this kind was last completed for this visit (or prescription) of the farmer; "" if never."""
@@ -581,13 +613,12 @@ class VisitCalls:
         with self.lock:
             busy = self.db.execute("SELECT 1 FROM visit_calls WHERE farmer_id=? AND status IN ('received','calling','waiting','retrying')",
                                    (farmer_id,)).fetchone()
-        if busy:
-            raise ValueError("a call to this farmer is already in progress")
-        etype = {v: k for k, v in EVENT_CALLS.items()}[call_type]
-        # no calling-hours check: a call placed by hand can be made at any time, as for the weather call (team, 15 Nov)
-        event_id = "AC-" + uuid.uuid4().hex[:12].upper()            # AC: placed from Agrythm Connect, not sent by Trust AI
-        now = self._now().isoformat(timespec="seconds")
-        with self.lock:
+            if busy:
+                raise ValueError("a call to this farmer is already in progress")
+            etype = {v: k for k, v in EVENT_CALLS.items()}[call_type]
+            # no calling-hours check: a call placed by hand can be made at any time, as for the weather call (team, 15 Nov)
+            event_id = "AC-" + uuid.uuid4().hex[:12].upper()        # AC: placed from Agrythm Connect, not sent by Trust AI
+            now = self._now().isoformat(timespec="seconds")
             self.db.execute("INSERT INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, agronomist, "
                             "status, note, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
                             (event_id, now, etype, farmer_id, cycle_id, ref_id, agronomist[:80], "received", "placed by hand", now))

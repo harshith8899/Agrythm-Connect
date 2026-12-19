@@ -6,7 +6,6 @@ export * from './KpiMetrics';
 export * from './CallHistoryTable';
 export * from './CallDetailDrawer';
 export * from './FarmerDirectory';
-export * from './PeopleView';
 export * from './ConsultationView';
 export * from './ConfirmHost';
 export * from './MobileNav';

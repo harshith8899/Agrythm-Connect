@@ -94,7 +94,7 @@ const Review = ({ call, onDone }) => {
   return (
     <div className="space-y-3">
       <p className="text-sm text-slate-600">
-        Waiting for {call.agronomist || 'an agronomist. This farmer has none yet: choose one in Farmer Directory'}.{' '}
+        Waiting for {call.agronomist || 'an agronomist. This farmer has none yet: choose one in Mock Trust AI'}.{' '}
         {call.team_told ? `An email goes to ${call.team_told} ${call.team_told === 1 ? 'person' : 'people'} on the escalation list.` : 'No email went out: escalation emails are off in Settings, or nobody is on the list.'}
       </p>
       <label className="block text-xs font-semibold text-slate-600 space-y-1"><span>Answer for the farmer</span>

@@ -1119,7 +1119,13 @@ class MockTrustAI:
                        visit_date: str = "") -> dict:
         rec = self._authorize(fid, role=role, actor=actor, write_kind="visit")
         now = self._visit_time(visit_date)
-        visit = {"visit_id": "V-" + uuid.uuid4().hex[:8].upper(), "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"],
+        with self.lock:                                      # pressed twice: the same visit, with the newest observations
+            before = self._one("SELECT visit_id FROM visits WHERE farmer_id=? AND cycle_id=? AND visited_on=? AND status='done' ORDER BY done_at DESC",
+                               (fid, rec["crop_cycle"]["cycle_id"], now[:10]))
+            return self._save_visit(fid, rec, now, agronomist, observations, (before or {}).get("visit_id") or "")
+
+    def _save_visit(self, fid: str, rec: dict, now: str, agronomist: str, observations: str, known: str) -> dict:
+        visit = {"visit_id": known or "V-" + uuid.uuid4().hex[:8].upper(), "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"],
                  "agronomist": (agronomist or rec["team"]["agronomist"]).strip()[:60], "observations": observations.strip()[:2000],
                  "completed_at": now}
         self._upsert("visits", {"visit_id": visit["visit_id"], "farmer_id": fid, "farm_id": rec["farm"]["plot_id"],
@@ -1135,7 +1141,7 @@ class MockTrustAI:
                  "agronomist_name": visit["agronomist"], "delivery": "pending", "delivery_note": ""}
         self._log_event(event)
         self._deliver_later(event["event_id"])
-        return {"visit": visit, "event": event}
+        return {"visit": visit, "event": event, "again": bool(known)}
 
     def save_advisory(self, fid: str, items: list, notes: str = "", *, diagnosis: str | None = None,
                       observation: str | None = None, role: str = "", actor: str = "", kind: str = "product") -> dict:
@@ -1339,6 +1345,7 @@ class MockTrustAI:
         event = {"event_id": "EV-" + uuid.uuid4().hex[:12].upper(), "type": "prescription_approved", "occurred_at": now,
                  "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"], "prescription_id": rx["prescription_id"],
                  "visit_id": "", "agronomist_name": rx.get("approved_by") or rec["team"]["agronomist"],
+                 "prescription_version": rx.get("version"),
                  "delivery": "pending", "delivery_note": ""}
         self._log_event(event)
         self._deliver_later(event["event_id"])
@@ -1364,7 +1371,7 @@ class MockTrustAI:
         ev = found[0]
         payload = {k: ev.get(k, "") for k in ("event_id", "type", "occurred_at", "farmer_id", "cycle_id", "visit_id",
                                               "prescription_id", "agronomist_name")}
-        payload.update({k: ev[k] for k in ("bill_amount", "fulfilment", "ready_on", "fpo_name") if k in ev})   # bill_ready
+        payload.update({k: ev[k] for k in ("bill_amount", "fulfilment", "ready_on", "fpo_name", "prescription_version") if k in ev})
         if not self.events_url:
             status, note = "not sent", "CONNECT_EVENTS_URL is not set"
         elif not self.secret:
@@ -1378,6 +1385,13 @@ class MockTrustAI:
                 opener = urllib.request.build_opener(urllib.request.ProxyHandler({})).open if (self._open is urllib.request.urlopen and host in ("127.0.0.1", "localhost")) else self._open
                 with opener(req, timeout=20) as r:
                     status, note = "delivered", f"HTTP {r.status}"
+                    try:
+                        answer = json.loads(r.read() or b"{}")
+                    except (AttributeError, TypeError, ValueError):
+                        answer = {}
+                if isinstance(answer, dict) and answer.get("duplicate_of"):      # another call tells this: no second line for it
+                    self._exec("DELETE FROM mock_trust_ai_events WHERE event_id=?", (event_id,))
+                    return "duplicate"
             except urllib.error.HTTPError as exc:
                 status, note = "failed", f"HTTP {exc.code}"
             except Exception as exc:

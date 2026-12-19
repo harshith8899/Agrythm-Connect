@@ -243,28 +243,6 @@ export const updateFarmer = (farmerId, fields) => sendJson('PUT', `/api/farmers/
 /** Deletes one farmer from the database. */
 export const deleteFarmer = (farmerId) => sendJson('DELETE', `/api/farmers/${encodeURIComponent(farmerId)}`);
 
-// The agronomists, kept in Trust AI and shown in both dashboards (user, 19 Dec 2026)
-const trustAi = async (path, payload) => {
-  const response = await fetch(`${API_BASE}/api/mock-trust-ai${path}`, {
-    method: payload ? 'POST' : 'GET',
-    headers: authHeaders({ 'Content-Type': 'application/json', 'X-Mock-Role': 'admin' }),
-    cache: 'no-store',
-    ...(payload ? { body: JSON.stringify(payload) } : {}),
-  });
-  checkAuthResponse(response);
-  const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error((body && body.error) || `HTTP ${response.status}`);
-  return body;
-};
-export const getAgronomists = () => trustAi('/api/agronomists');
-export const addAgronomist = (name) => trustAi('/api/agronomists', { name });
-export const deleteAgronomist = (name, moveTo = '') => trustAi('/api/agronomists/delete', { name, move_to: moveTo });
-export const getFpos = () => trustAi('/api/fpos');
-export const addFpo = (name, email = '') => trustAi('/api/fpos', { name, email });
-export const deleteFpo = (name, moveTo = '') => trustAi('/api/fpos/delete', { name, move_to: moveTo, no_fpo: moveTo === '' });
-export const setFarmersFpo = (farmerIds, fpo) => trustAi('/api/farmers/set-fpo', { farmer_ids: farmerIds, fpo });
-export const reassignFarmers = (farmerIds, agronomist) => trustAi('/api/farmers/reassign', { farmer_ids: farmerIds, agronomist });
-
 // Farmer consultation (user, 19 Dec 2026): plans, what farmers asked on calls, and the agronomist's answers
 export const getConsultations = async () => {
   const [overview, { calls }, { plans, farmers }] = await Promise.all(
