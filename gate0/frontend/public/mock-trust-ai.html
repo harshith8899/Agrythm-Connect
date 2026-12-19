@@ -42,6 +42,8 @@
   .lb input, .lb select, .lb textarea { width:100%; }
   .tick { display:inline-flex; gap:8px; align-items:center; font-size:13px; color:var(--ink); }
   .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  input.fillin:not([type=file]), select.fillin { width:100%; min-width:130px; max-width:190px; border-color:var(--red-d); background:var(--red-l); }
+  input.fillin.ok:not([type=file]), select.fillin.ok { border-color:var(--green); background:#fff; }
   .two { display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:10px; }
   .mt { margin-top:12px; } .sp { margin-left:auto; }
   .soft, .muted { color:var(--muted); }
@@ -325,11 +327,13 @@
       <label class="lb">District<input name="district" maxlength="60" placeholder="District"></label>
       <label class="lb">Phone, 10 digits<input name="phone" inputmode="tel" maxlength="16" placeholder="Leave empty for a demo farmer"></label>
       <label class="lb">Language<select name="language"><option value="kn">Kannada</option><option value="hi">Hindi</option><option value="te">Telugu</option><option value="en">English</option></select></label>
+      <label class="lb">Agronomist<select name="agronomist_choice" id="addAgroSel"></select></label>
+      <label class="lb" id="addAgroNewWrap" hidden>New agronomist<input id="addAgroNew" maxlength="60" placeholder="Name"></label>
       <!-- a real dropdown of every FPO operator, plus Other for a new one (user, 13 Dec 2026) -->
-      <label class="lb">FPO operator<select name="fpo_choice" id="addFpoSel"><option value="Basavaraj K">Basavaraj K</option><option value="__custom__">Other FPO operator…</option></select></label>
-      <label class="lb" id="addFpoNewWrap" hidden>New FPO operator<input name="fpo_operator_new" id="addFpoNew" maxlength="60" placeholder="Name"></label>
+      <label class="lb">FPO<select name="fpo_choice" id="addFpoSel"></select></label>
+      <label class="lb" id="addFpoNewWrap" hidden>New FPO<input name="fpo_operator_new" id="addFpoNew" maxlength="60" placeholder="Name"></label>
     </div>
-    <datalist id="fpoOperatorsList"><option value="Basavaraj K"></datalist>
+    <datalist id="fpoOperatorsList"></datalist>
     <div class="row mt"><label class="tick"><input type="checkbox" name="fpo_available" id="addFpoChk" checked> FPO available for this farmer</label>
       <span class="sp"></span><span id="addmsg" class="msg"></span><button type="submit">Add farmer</button></div>
   </form>
@@ -337,12 +341,14 @@
 
 <section class="addcard" id="importcard" aria-label="Import farmers from Excel" hidden>
   <div class="row" style="justify-content:space-between;margin-bottom:12px"><h2>Import farmers from Excel</h2><button type="button" class="ghost" id="importclose">Close</button></div>
-  <p class="sm-t" style="margin-bottom:10px">The agronomist's workbook: the INDEX sheet and one sheet per plot. The pink rows of INDEX are imported, or the Sl No. you type. A farmer with two plots gets one record per plot (survey/hissa) and one call for both.</p>
+  <p class="sm-t" style="margin-bottom:10px">The agronomist's workbook: the INDEX sheet and one sheet per plot. Every farmer in INDEX is imported, whatever the row's colour. A farmer with two plots gets one record per plot (survey/hissa) and one call for both.</p>
   <div class="two">
     <label class="lb">Workbook (.xlsx)<input type="file" id="importfile" accept=".xlsx,.xlsm"></label>
-    <label class="lb">Only these Sl No. (optional)<input id="importrows" placeholder="e.g. 3, 8, 9 (empty: the pink rows)"></label>
+    <label class="lb">Only these Sl No. (optional)<input id="importrows" placeholder="e.g. 3, 8, 9 (empty: every farmer)"></label>
     <label class="lb">Agronomist<select id="importagro"></select></label>
-    <label class="lb">FPO operator<select id="importfpo"></select></label>
+    <label class="lb" id="importagroNewWrap" hidden>New agronomist<input id="importagroNew" maxlength="60" placeholder="Name"></label>
+    <label class="lb">FPO<select id="importfpo"></select></label>
+    <label class="lb" id="importfpoNewWrap" hidden>New FPO<input id="importfpoNew" maxlength="60" placeholder="Name"></label>
   </div>
   <div class="row mt"><span class="msg" id="importmsg"></span><span class="sp"></span><button type="button" id="importcheck">Check the sheet</button></div>
   <div id="importpreview"></div>
@@ -501,6 +507,9 @@ function listDot(f) {
   if (f.last_visit) return ['d-wait', 'Visited: advisory to write'];
   return ['d-call', 'Visit to do'];
 }
+// the details every farmer must have; what is missing is flagged where it belongs (user, 19 Dec 2026)
+const NEEDED = { name: 'name', phone: 'phone number', language: 'language', village: 'village' };
+const missingText = (m) => 'Missing: ' + (m || []).map((k) => NEEDED[k] || k).join(', ');
 async function loadList() {
   let list;
   try { list = await api('/api/farmers'); } catch (e) {
@@ -513,8 +522,8 @@ async function loadList() {
     const [dot, why] = listDot(f);
     return `<li><button type="button" class="fi ${f.farmer_id === current ? 'cur' : ''}" data-id="${esc(f.farmer_id)}" ${f.farmer_id === current ? 'aria-current="true"' : ''}
       data-q="${esc((f.name + ' ' + f.village + ' ' + f.crop + ' ' + f.farmer_id).toLowerCase())}">
-      <b>${esc(f.name)}</b><span class="dt ${dot}" title="${esc(why)}"></span>
-      <small>${esc(f.village)}${f.crop ? ' · ' + esc(f.crop) : ''}${f.plot ? ' · Sy ' + esc(f.plot) : ''}</small></button></li>`;
+      <b>${esc(f.name || 'No name')}</b><span class="dt ${dot}" title="${esc(why)}"></span>
+      <small>${esc(f.village)}${f.crop ? ' · ' + esc(f.crop) : ''}${f.plot ? ' · Sy ' + esc(f.plot) : ''}</small>${(f.missing || []).length ? `<small style="color:var(--red-d)">${esc(missingText(f.missing))}</small>` : ''}</button></li>`;
   }).join('') : `<li class="empty-l">${role === 'fpo' ? 'No farmers with an approved advisory for this FPO yet.' : 'No farmers assigned in this panel yet.'}</li>`;
   document.querySelectorAll('.fi').forEach((el) => el.onclick = () => openFarmer(el.dataset.id));
   filterList();
@@ -633,14 +642,15 @@ function farmerView(f, obsInitial) {
   return `
     <div class="head">
       ${role === 'admin' ? '<button type="button" class="ghost hp" id="toAdmin">&lt; All farmers</button>' : ''}
-      <h1>${esc(f.name)}</h1><p class="sub">${esc(sub)}</p>
+      <h1>${esc(f.name || 'No name')}</h1><p class="sub">${esc(sub)}</p>
       <span class="sp"></span>
       <button type="button" class="ghost" id="edittoggle">Edit farmer</button>
       ${role === 'fpo' ? '' : '<button type="button" class="danger" id="remove">Delete farmer</button>'}
     </div>
-    <section class="sec mt" id="editpanel" hidden><h2>Edit ${esc(f.name)}</h2>
+    ${(f.missing || []).length ? `<p class="alert" id="missingnote">${esc(missingText(f.missing))}. Add ${f.missing.length > 1 ? 'them' : 'it'} in Edit farmer.${f.missing.includes('phone') ? ' No phone number: this farmer is not called.' : ''}${f.missing.includes('language') ? ' Until a language is set, calls use Kannada.' : ''}</p>` : ''}
+    <section class="sec mt" id="editpanel" hidden><h2>Edit ${esc(f.name || 'farmer')}</h2>
       <div class="two">${f.is_demo ? '' : `<label class="lb">Mobile number<input data-path="phone" inputmode="tel" value="${esc(f.phone || '')}" data-was="${esc(f.phone || '')}" placeholder="10 digits"></label>`}${f.edit_fields.map((x) => `<label class="lb">${esc(x.label)}${x.kind === 'language'
-        ? `<select data-path="${esc(x.path)}">${Object.entries(LANG).map(([k, v]) => `<option value="${k}" ${x.value === k ? 'selected' : ''}>${v}</option>`).join('')}</select>`
+        ? `<select data-path="${esc(x.path)}">${(f.missing || []).includes('language') ? '<option value="" selected>Not set (calls use Kannada)</option>' : ''}${Object.entries(LANG).map(([k, v]) => `<option value="${k}" ${x.value === k && !(f.missing || []).includes('language') ? 'selected' : ''}>${v}</option>`).join('')}</select>`
         : x.kind === 'bool'
         ? `<select data-path="${esc(x.path)}"><option value="1" ${x.value ? 'selected' : ''}>Yes</option><option value="0" ${x.value ? '' : 'selected'}>No</option></select>`
         : `<input data-path="${esc(x.path)}" ${x.kind === 'date' ? 'type="date"' : ''} ${x.path === 'farmers.fpo_operator' ? 'list="fpoOperatorsList"' : ''} value="${esc(x.value)}">`}</label>`).join('')}</div>
@@ -796,7 +806,7 @@ function advisoryCard(f) {
         <label class="lb" style="flex:1;min-width:180px">Also<input id="rxnotes" placeholder="Anything else to tell the farmer" value="${esc(custom ? '' : rx.notes)}"></label></div>
       <div class="fporow row" id="advFpoRow">
         <label class="tick"><input type="checkbox" id="fpoAvailChk" ${hasFpo ? 'checked' : ''}> <b>FPO</b> available for this farmer</label>
-        <select id="fpoOpSel" aria-label="FPO operator" ${hasFpo ? '' : 'disabled'}><option value="${esc(fpoOp || 'Basavaraj K')}">${esc(fpoOp || 'Basavaraj K')}</option></select>
+        <select id="fpoOpSel" aria-label="FPO operator" ${hasFpo ? '' : 'disabled'}><option value="${esc(fpoOp)}">${esc(fpoOp || 'Choose the FPO')}</option></select>
         <input id="fpoEmail" type="email" placeholder="FPO email, for bill reminders" value="${esc((f.team && f.team.fpo_email) || '')}" style="flex:1;min-width:180px" ${hasFpo ? '' : 'disabled'} aria-label="FPO email for bill reminders">
         <span id="fpoAvailHint" class="msg"></span>
       </div>
@@ -984,12 +994,38 @@ function syncAddFpo() {
 }
 window.fillAddFpo = (ops) => {
   const sel = $('#addFpoSel'), keep = sel.value, list = Array.from(new Set((ops || []).filter(Boolean)));
-  if (!list.length) list.push('Basavaraj K');
-  sel.innerHTML = list.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join('') +
-    '<option value="__custom__">Other FPO operator…</option>';
+  sel.innerHTML = '<option value="">Choose the FPO</option>' + list.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join('') +
+    '<option value="__custom__">Add a new FPO…</option>';
   if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
   syncAddFpo();
 };
+// ---- the agronomist: one from the list, or a new one typed right there (user, 19 Dec 2026) ----
+const NEW_AGRO = '__new__';
+function fillAgro(id, names) {
+  const sel = $('#' + id), keep = sel.value;
+  sel.innerHTML = '<option value="">Choose the agronomist</option>' + (names || []).map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('')
+    + `<option value="${NEW_AGRO}">Add a new agronomist…</option>`;
+  if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  syncAgro(id);
+}
+function syncAgro(id) { $('#' + (id === 'addAgroSel' ? 'addAgroNewWrap' : 'importagroNewWrap')).hidden = $('#' + id).value !== NEW_AGRO; }
+// the name to use; a new one is put on the list first. Throws what to do when none is chosen
+async function pickAgro(id) {
+  const value = $('#' + id).value, box = $(id === 'addAgroSel' ? '#addAgroNew' : '#importagroNew');
+  if (value !== NEW_AGRO) {
+    if (!value) { $('#' + id).focus(); throw new Error('Choose the agronomist first.'); }
+    return value;
+  }
+  if (!box.value.trim()) { box.focus(); throw new Error("Type the new agronomist's name."); }
+  const { added } = await api('/api/agronomists', { name: box.value });
+  box.value = '';
+  if (window.Panels) await window.Panels.loadRolesMeta(true);
+  fillAgro(id, window.Panels ? window.Panels.getState().rolesMeta.agronomists : [added]);
+  $('#' + id).value = added; syncAgro(id);
+  return added;
+}
+['addAgroSel', 'importagro'].forEach((id) => { $('#' + id).onchange = () => syncAgro(id); });
+window.fillAgros = (names) => { fillAgro('addAgroSel', names); fillAgro('importagro', names); };
 // ---- import farmers and plots from the agronomist's workbook (user, 17 Dec 2026) ----
 let importBody = null;
 function openImport(open = true) {
@@ -998,14 +1034,23 @@ function openImport(open = true) {
   openAdd(false);
   const meta = window.Panels ? window.Panels.getState().rolesMeta : {};
   const opts = (list) => (list || []).map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
-  $('#importagro').innerHTML = opts(meta.agronomists);
-  $('#importfpo').innerHTML = '<option value="">No FPO</option>' + opts(meta.fpo_operators);
+  fillAgro('importagro', meta.agronomists);
+  $('#importfpo').innerHTML = '<option value="">No FPO</option>' + opts(meta.fpo_operators) + '<option value="__new__">Add a new FPO…</option>';
   if ((meta.fpo_operators || []).length) $('#importfpo').value = meta.fpo_operators[0];
+  $('#importfpoNewWrap').hidden = true;
   $('#importpreview').innerHTML = ''; $('#importmsg').textContent = ''; importBody = null;
   window.scrollTo(0, 0);
 }
 window.openImport = openImport;
 $('#importclose').onclick = () => openImport(false);
+$('#importfpo').onchange = () => { $('#importfpoNewWrap').hidden = $('#importfpo').value !== '__new__'; };
+// a new FPO typed in a form is put on the list first
+async function newFpo(box) {
+  if (!box.value.trim()) { box.focus(); throw new Error("Type the new FPO's name."); }
+  const { added } = await api('/api/fpos', { name: box.value });
+  box.value = '';
+  return added;
+}
 $('#importfile').onchange = $('#importrows').oninput = () => { $('#importpreview').innerHTML = ''; importBody = null; };
 $('#importcheck').onclick = async () => {
   const file = $('#importfile').files[0];
@@ -1014,20 +1059,41 @@ $('#importcheck').onclick = async () => {
   try {
     importBody = { file: await base64(file), rows: $('#importrows').value };
     const r = await api('/api/import/preview', importBody);
-    const ok = r.plots.filter((p) => !p.problems.some((x) => x.startsWith('no plot sheet')));
+    const n = r.plots.length, gaps = r.plots.filter((p) => p.missing.length).length, gone = (p, k) => p.missing.includes(k);
+    const notes = (p) => p.problems.filter((x) => !/^no (mobile number|language)/.test(x));     // the boxes say these
+    const box = (p, k) => k === 'language'          // what the sheet does not have is typed right here (user, 19 Dec 2026)
+      ? `<select class="fillin" data-row="${esc(p.row)}" data-k="language" aria-label="Language of Sl No. ${esc(p.sl_no)}"><option value="">Missing: choose</option>${Object.entries(LANG).map(([c, t]) => `<option value="${c}">${esc(t)}</option>`).join('')}</select>`
+      : `<input class="fillin" data-row="${esc(p.row)}" data-k="${k}" ${k === 'phone' ? 'inputmode="tel" maxlength="16"' : 'maxlength="60"'} autocomplete="off" aria-label="${{ name: 'Name', phone: 'Phone number', village: 'Village' }[k]} of Sl No. ${esc(p.sl_no)}" placeholder="${k === 'phone' ? 'Missing: 10 digits' : 'Missing: type here'}">`;
     $('#importmsg').textContent = '';
-    $('#importpreview').innerHTML = r.plots.length ? `<div class="tw mt"><table class="at"><thead><tr><th>Sl No.</th><th>Farmer</th><th>Plot</th><th>Village</th><th>Language</th><th>Phone</th><th>Crop</th><th>Planted</th><th>Notes</th></tr></thead><tbody>
-      ${r.plots.map((p) => `<tr><td data-l="Sl No.">${esc(p.sl_no)}</td><td data-l="Farmer"><b>${esc(p.name)}</b>${p.plots_of_farmer > 1 ? ` <span class="pill info">${p.plots_of_farmer} plots, one call</span>` : ''}</td>
-        <td data-l="Plot">${esc(p.plot ? 'Sy ' + p.plot : '-')}</td><td data-l="Village"><span>${esc(p.village)}${p.district ? `<br><small class="muted">${esc([p.district, p.state].filter(Boolean).join(', '))}</small>` : ''}</span></td><td data-l="Language">${esc(LANG[p.language] || p.language)}</td>
-        <td data-l="Phone">${p.phone ? esc(p.phone) : '<span class="pill bad">none</span>'}</td><td data-l="Crop">${esc(p.crop)}${p.variety ? ' · ' + esc(p.variety) : ''}</td>
-        <td data-l="Planted">${esc(p.planted || '-')}</td><td data-l="Notes">${p.problems.length ? `<span class="msg" style="color:var(--amber-d)">${p.problems.map(esc).join('; ')}</span>` : '<span class="pill ok">Ready</span>'}</td></tr>`).join('')}
+    $('#importpreview').innerHTML = r.plots.length ? `${gaps ? `<p class="alert mt">${gaps} of ${n} rows have missing details, marked in red. Type them in the boxes before you import. A row left empty is imported too, and stays flagged.</p>` : ''}${r.plots.some((p) => p.known) ? `<p class="sm-t mt">${r.plots.filter((p) => p.known).length} of ${n} rows are already in the dashboard: they are updated, not added again.</p>` : ''}<div class="tw mt"><table class="at"><thead><tr><th>Sl No.</th><th>Farmer</th><th>Plot</th><th>Village</th><th>Language</th><th>Phone</th><th>Crop</th><th>Planted</th><th>Notes</th></tr></thead><tbody>
+      ${r.plots.map((p) => `<tr><td data-l="Sl No.">${esc(p.sl_no)}</td><td data-l="Farmer">${p.name ? `<b>${esc(p.name)}</b>` : box(p, 'name')}${p.plots_of_farmer > 1 ? ` <span class="pill info">${p.plots_of_farmer} plots, one call</span>` : ''}</td>
+        <td data-l="Plot">${esc(p.plot ? 'Sy ' + p.plot : '-')}</td><td data-l="Village"><span>${p.village ? esc(p.village) : box(p, 'village')}${p.district ? `<br><small class="muted">${esc([p.district, p.state].filter(Boolean).join(', '))}</small>` : ''}</span></td><td data-l="Language">${gone(p, 'language') ? box(p, 'language') : esc(LANG[p.language] || p.language)}</td>
+        <td data-l="Phone">${p.phone ? esc(p.phone) : box(p, 'phone')}</td><td data-l="Crop">${esc(p.crop)}${p.variety ? ' · ' + esc(p.variety) : ''}</td>
+        <td data-l="Planted">${esc(p.planted || '-')}</td><td data-l="Notes">${p.known ? '<span class="pill info">Already here: updated</span> ' : ''}${notes(p).length ? `<span class="msg" style="color:var(--amber-d)">${notes(p).map(esc).join('; ')}</span>` : p.missing.length ? '-' : '<span class="pill ok">Ready</span>'}</td></tr>`).join('')}
       </tbody></table></div>
-      <div class="row mt"><span class="msg" id="importdone"></span><span class="sp"></span><button type="button" id="importgo" ${ok.length ? '' : 'disabled'}>Import ${ok.length} plot${ok.length === 1 ? '' : 's'}</button></div>`
-      : '<p class="alert">No rows found: no pink rows in INDEX, or none of the Sl No. typed.</p>';
+      <div class="row mt"><span class="msg" id="importdone"></span><span class="sp"></span><button type="button" id="importgo">Import ${n} plot${n === 1 ? '' : 's'}</button></div>`
+      : '<p class="alert">No farmers found: INDEX has no farmer names, or none of the Sl No. typed.</p>';
+    const fills = [...document.querySelectorAll('#importpreview .fillin')];
+    const digits = (v) => v.replace(/\D/g, '').replace(/^(?:91(?=\d{10}$)|0(?=\d{10}$))/, '');
+    const wrong = (el) => Boolean(el.value.trim()) && el.dataset.k === 'phone' && !/^[6-9]\d{9}$/.test(digits(el.value));
+    const who = (row) => { const p = r.plots.find((x) => String(x.row) === row); return p && p.name ? `${p.name}|${p.village}`.toLowerCase() : row; };
+    fills.forEach((el) => el.onchange = () => {
+      // the same farmer's other plots get the same phone number and language, unless something is typed there
+      if (el.value && !wrong(el) && ['phone', 'language'].includes(el.dataset.k))
+        fills.forEach((o) => { if (o !== el && !o.value && o.dataset.k === el.dataset.k && who(o.dataset.row) === who(el.dataset.row)) { o.value = el.value; o.classList.add('ok'); } });
+      el.classList.toggle('ok', Boolean(el.value.trim()) && !wrong(el));
+      $('#importdone').textContent = wrong(el) ? 'A phone number has 10 digits and starts with 6, 7, 8 or 9.' : '';
+    });
     if ($('#importgo')) $('#importgo').onclick = async () => {
+      const bad = fills.find(wrong);
+      if (bad) { $('#importdone').textContent = 'A phone number has 10 digits and starts with 6, 7, 8 or 9.'; bad.focus(); return; }
+      importBody.typed = {};
+      fills.forEach((el) => { if (el.value.trim()) (importBody.typed[el.dataset.row] ||= {})[el.dataset.k] = el.value.trim(); });
       $('#importgo').disabled = true; $('#importdone').textContent = 'Importing…';
       try {
-        const out = await api('/api/import', { ...importBody, agronomist: $('#importagro').value, fpo_operator: $('#importfpo').value });
+        const agronomist = await pickAgro('importagro');
+        const fpo_operator = $('#importfpo').value === '__new__' ? await newFpo($('#importfpoNew')) : $('#importfpo').value;
+        const out = await api('/api/import', { ...importBody, agronomist, fpo_operator });
         if (window.Panels) { await window.Panels.loadRolesMeta(true); window.Panels.invalidateOverview(); }
         openImport(false);
         toast(`Imported: ${out.added} new, ${out.updated} updated.`);
@@ -1045,10 +1111,16 @@ async function addFarmer(ev) {
   const fd = new FormData(ev.target);
   $('#addmsg').textContent = 'Adding…';
   try {
-    const r = await api('/api/farmers', { name: fd.get('name'), village: fd.get('village'), district: fd.get('district'),
+    const agronomist = await pickAgro('addAgroSel');
+    let fpo_operator = addFpoOperator(fd);
+    if (fd.get('fpo_available') === 'on') {
+      if (fd.get('fpo_choice') === '__custom__') fpo_operator = await newFpo($('#addFpoNew'));
+      else if (!fpo_operator) { $('#addFpoSel').focus(); throw new Error('Choose the FPO, or untick "FPO available".'); }
+    }
+    const r = await api('/api/farmers', { agronomist, name: fd.get('name'), village: fd.get('village'), district: fd.get('district'),
       phone: fd.get('phone'), language: fd.get('language'), consent: true,   // farmers are added only after they agreed (MoM 13 Dec 2026)
-      fpo_available: fd.get('fpo_available') === 'on', fpo_operator: addFpoOperator(fd) });
-    ev.target.reset(); syncAddFpo(); $('#addmsg').textContent = ''; openAdd(false);
+      fpo_available: fd.get('fpo_available') === 'on', fpo_operator });
+    ev.target.reset(); syncAddFpo(); syncAgro('addAgroSel'); $('#addmsg').textContent = ''; openAdd(false);
     if (window.Panels) { await window.Panels.loadRolesMeta(true); window.Panels.invalidateOverview(); }
     toast('Farmer added. It shows in the list marked "added".');
     current = r.farmer_id; setPage('farmer', isPhone() ? 'visit' : undefined); await loadList(); show(r.farmer_id);

@@ -1,4 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { FarmerPerson } from './PeopleView';
+import { usePeople } from '../hooks/usePeople';
 import { Search, MapPin, Phone, PhoneCall, Upload, Users, Plus, Pencil, Trash2, X, Phone as PhoneIcon, Loader2, ChevronDown, Check, UserCheck } from 'lucide-react';
 import { isCallToday, didFarmerPickUpAndTalk, getCallTimestamp, showPhoneNumber, normalizeLanguage, importFarmersCsv, addFarmer, updateFarmer, deleteFarmer, batchDeleteFarmers, callFarmer, getCallOptions, callTrustAI, confirmDialog, INDIAN_STATES, getDistrictsForState, ALL_INDIAN_DISTRICTS, getStateForDistrict, getHeadPincodeForDistrict, fetchPincodeForLocation } from '../utils';
 import { MOCK_TRUST_AI_URL } from '../utils/constants';
@@ -705,7 +707,14 @@ const AddFarmerButton = ({ onClick }) => (
   </button>
 );
 
-export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, onImported, isLive = false }) => {
+const PeopleButton = ({ onClick }) => (
+  <button type="button" onClick={onClick} className="h-9 px-3.5 rounded-xl justify-center whitespace-nowrap inline-flex items-center gap-1.5 bg-white border border-slate-200 text-trust-navy text-xs font-semibold hover:bg-slate-50 transition-colors cursor-pointer">
+    <UserCheck className="w-3.5 h-3.5" />
+    <span>Agronomists &amp; FPOs</span>
+  </button>
+);
+
+export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, onImported, isLive = false, onPeople }) => {
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState(null); // null: closed, 'new': add form, or the farmer being edited
   const [toggleError, setToggleError] = useState('');
@@ -719,6 +728,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
   const [districtFilter, setDistrictFilter] = useState('all');
   const [stateFilter, setStateFilter] = useState('all');
   const [languageFilter, setLanguageFilter] = useState('all');
+  const { people } = usePeople();
 
   const placeCall = async (farmer, action) => {
     const max = action.max || 3;
@@ -859,7 +869,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
     const phone = f.phone_number || f.phone || '';
     return plain([
       f.farmer_name, f.farmer_id, f.village, f.district, f.state, f.primary_language, f.preferred_language,
-      normalizeLanguage(f.primary_language || f.preferred_language), phone, showPhoneNumber(phone),
+      normalizeLanguage(f.primary_language || f.preferred_language), phone, showPhoneNumber(phone), f.agronomist, f.fpo,
       f.active === 'No' ? 'inactive' : 'active', f.call_consent === 'No' ? 'no consent' : 'consent',
       f.talkedToday ? 'talked today' : '',
     ].join(' '));
@@ -1058,6 +1068,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
         <div className="pt-2 flex items-center justify-center gap-3">
           <ImportCsvButton onImported={onImported} />
           <AddFarmerButton onClick={() => setEditing('new')} />
+          <PeopleButton onClick={onPeople} />
         </div>
         {editing && <FarmerFormModal farmer={editing === 'new' ? null : editing} farmers={farmers} onClose={() => setEditing(null)} onSaved={(saved) => { if (onImported) onImported(); if (saved && saved.located === false) setSaveWarning(saved); }} />}
       </div>
@@ -1083,6 +1094,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
         <div className="flex flex-col sm:flex-row sm:items-center gap-3">
           <ImportCsvButton onImported={onImported} />
           <AddFarmerButton onClick={() => setEditing('new')} />
+          <PeopleButton onClick={onPeople} />
         <div className="relative w-full sm:min-w-[280px]">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
           <input
@@ -1379,6 +1391,8 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
                   {farmer.advisory_status ? <> · Advisory: <strong className="text-slate-700">{farmer.advisory_status}</strong></> : null}
                 </p>
               )}
+              {fromTrustAI(farmer) && <FarmerPerson kind="agronomist" farmer={farmer} list={people.agronomist} onChanged={onImported} />}
+              {fromTrustAI(farmer) && <FarmerPerson kind="fpo" farmer={farmer} list={people.fpo} onChanged={onImported} />}
               {farmer.located === false && (
                 <p className="text-[11px] font-semibold text-amber-700">No weather location found for this place, so no call. Edit the village or district.</p>
               )}

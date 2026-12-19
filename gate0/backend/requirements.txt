@@ -1,5 +1,6 @@
 pytest>=8.0
 openpyxl>=3.1   # only for Excel farmer sheets
+cryptography>=42   # signs in to Google to read the agronomist's sheet (trust_ai_demo/sheet_notes.py)
 
 psycopg[binary]>=3.2   # only used when GATE0_DATABASE_URL points at Postgres (Supabase)
 Pillow>=10.0   # FPO bill images: the bill-check tests, and the Tesseract OCR fallback

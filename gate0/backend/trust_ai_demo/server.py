@@ -91,6 +91,17 @@ def route_get(app: MockTrustAI, path: str, auth: str = "", headers: dict | None 
             return (200, File(p.read_bytes(), "field_notes.js", "application/javascript")) if p.is_file() else (404, {"error": "not found"})
         if path == "/api/roles":
             return (200, app.role_options())
+        if path == "/api/agronomists":                       # {name, farmers} of each (user, 19 Dec 2026)
+            return (200, {"agronomists": app.agronomists()})
+        if path == "/api/fpos":
+            return (200, {"fpos": app.fpos()})
+        if path == "/api/field-notes":                       # the agronomist's visits in the Google Sheet (user, 19 Dec 2026)
+            from sheet_notes import SheetError
+            raw = q.get("date", "")
+            try:
+                return (200, app.field_notes(str(raw[0] if isinstance(raw, list) and raw else raw or ""), role=role))
+            except SheetError as exc:
+                return (503, {"error": str(exc)})
         if path == "/api/admin/overview":
             return (200, app.admin_overview(role=role, actor=actor))
         if path == "/api/farmers":
@@ -155,7 +166,26 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
                 bool(body.get("consent", True)),          # added only after the farmer agreed (MoM 13 Dec 2026)
                 fpo_available=True if body.get("fpo_available") is None else bool(body.get("fpo_available")),
                 fpo_operator=str(body.get("fpo_operator") or ""),
+                agronomist=None if body.get("agronomist") is None else str(body["agronomist"]),
             ))
+        if path == "/api/agronomists":
+            return (201, app.add_agronomist(str(body.get("name") or ""), role=role))
+        if path == "/api/agronomists/delete":
+            return (200, app.delete_agronomist(str(body.get("name") or ""), str(body.get("move_to") or ""), role=role, actor=actor))
+        if path == "/api/fpos":
+            return (201, app.add_fpo(str(body.get("name") or ""), str(body.get("email") or ""), role=role))
+        if path == "/api/fpos/delete":
+            return (200, app.delete_fpo(str(body.get("name") or ""), str(body.get("move_to") or ""), body.get("no_fpo") is True, role=role, actor=actor))
+        if path == "/api/farmers/set-fpo":
+            ids = body.get("farmer_ids")
+            if not isinstance(ids, list) or not ids or len(ids) > 500 or not isinstance(body.get("fpo"), str):
+                raise ValueError("choose at least one farmer, and an FPO or none")
+            return (200, app.set_fpo_for(ids, body["fpo"], role=role, actor=actor))
+        if path == "/api/farmers/reassign":
+            ids = body.get("farmer_ids")
+            if not isinstance(ids, list) or not ids or len(ids) > 500:
+                raise ValueError("choose at least one farmer")
+            return (200, app.reassign_farmers(ids, str(body.get("agronomist") or ""), str(body.get("reason") or ""), role=role, actor=actor))
         if path in ("/api/farmers/remove", "/api/calls/delete"):      # (user, 18 Dec 2026)
             if role != "admin":
                 raise PermissionError("Only Admin can delete farmers or call logs")
@@ -167,13 +197,14 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
             if role != "admin":
                 raise PermissionError("Only Admin can import farmers")
             import base64
-            from sheet_import import preview_rows, read_workbook
+            from sheet_import import fill_in, preview_rows, read_workbook
             try:
                 data = base64.b64decode(str(body.get("file") or ""), validate=False)
             except ValueError:
                 return (400, {"error": "the file could not be read"})
             rows = [int(x) for x in re.findall(r"\d+", str(body.get("rows") or ""))] or None
-            plots = app.fill_districts(read_workbook(data, rows))
+            everyone = app.find_imported(read_workbook(data))        # all rows: a plot is told by what the others are not
+            plots = app.fill_districts(fill_in([p for p in everyone if not rows or p["sl_no"] in rows], body.get("typed")))
             if path == "/api/import/preview":
                 return (200, {"plots": preview_rows(plots)})
             return (201, app.import_plots(plots, str(body.get("agronomist") or ""), str(body.get("fpo_operator") or "")))
@@ -236,7 +267,8 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
             return (200, app.set_phone(parts[2], str(body.get("phone") or "")))
         if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "visits":
             return (201, app.complete_visit(parts[2], str(body.get("agronomist") or ""),
-                                              str(body.get("observations") or ""), role=role, actor=actor))
+                                              str(body.get("observations") or ""), role=role, actor=actor,
+                                              visit_date=str(body.get("visit_date") or "")))
         if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "advisory":
             return (201, app.send_advisory(parts[2], role=role, actor=actor))
         if path == "/api/demo-mode":                         # Real: real calls, emails and WhatsApp; Simulated: none

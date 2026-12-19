@@ -112,7 +112,7 @@ def trust_ai_directory_rows(summaries: list[dict], own_ids: set[str]) -> list[di
              "preferred_language": s["language"], "village": s["village"], "district": s["district"],
              "state": s.get("state", ""), "located": bool(s.get("located")),
              "call_consent": "Yes" if s["consent"] else "No", "active": "Yes" if s["active"] else "No", "email": "",
-             "source": "Trust AI", "is_demo": bool(s["is_demo"]), "crop": s.get("crop", ""),
+             "source": "Trust AI", "is_demo": bool(s["is_demo"]), "crop": s.get("crop", ""), "agronomist": s.get("agronomist", ""), "fpo": s.get("fpo", ""),
              "advisory_status": s.get("advisory_status", "")}
             for s in summaries if s["farmer_id"] not in own_ids]
 
@@ -280,6 +280,7 @@ def start_mock(db_target: str, env, port: int, dialler):
             "GATE0_VISIT_TEST_PHONE": env.get("GATE0_VISIT_TEST_PHONE", ""),
             "GEMINI_API_KEY": env.get("GEMINI_API_KEY", ""),
             "GOOGLE_API_KEY": env.get("GOOGLE_API_KEY", ""),
+            "GOOGLE_SHEETS_KEY": env.get("GOOGLE_SHEETS_KEY", ""), "FIELD_SHEET": env.get("FIELD_SHEET", ""),
             "GEMINI_OCR_MODEL": env.get("GEMINI_OCR_MODEL", ""),
             "GEMINI_NOTES_MODEL": env.get("GEMINI_NOTES_MODEL", ""),
             "FPO_OCR_PROVIDER": env.get("FPO_OCR_PROVIDER", ""),
@@ -549,6 +550,12 @@ def make_handler(
                 if not isinstance(body, dict) or not isinstance(body.get("real"), bool):
                     return self._send(400, {"error": "real must be true or false"})
                 return self._send(200, mock.demo_mode.set(body["real"], user[0]))
+            if sub.startswith(("/api/agronomists", "/api/fpos")) or sub.endswith(("/reassign", "/set-fpo")):      # who looks after whom: administrators
+                user = self._settings_user()
+                if not user:
+                    return None
+                if not user[1]:
+                    return self._send(403, {"error": "Only an administrator can add, delete or change agronomists and FPOs"})
             return self._send(*route_post(mock, sub, body if isinstance(body, dict) else {}, auth, hdrs))
 
         def do_GET(self):

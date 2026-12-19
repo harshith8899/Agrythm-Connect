@@ -690,6 +690,15 @@ class VisitCalls:
                     and packet.advisory_kind != "custom"):    # a custom advisory has no products: no FPO, call directly
                 window = self.fpo_window(self._received(event_id))         # ACK-118: the FPO gets a chance first
                 until = window[1] if window else None
+                if until is not None and not packet.has_fpo:    # no FPO to wait for: called now (user, 19 Dec 2026)
+                    until = None
+                    if not self._in_plan_window(self._now()):   # but never at night, which the FPO wait used to prevent
+                        at = self._window_fit(self._now())
+                        self._queue(event_id, 1, at, IN_WINDOW)
+                        self._update(event_id, status=WAITING, outcome=UNRESOLVED, next_try_at=at.isoformat(timespec="seconds"),
+                                     next_action=f"No FPO for this farmer: calling at {at:%d %b %H:%M} "
+                                                 f"(calls {self.plan_from:%H:%M} to {self.plan_to:%H:%M})")
+                        return WAITING
                 if until is not None and self._now() < until:
                     self._queue(event_id, 1, until, WAIT_FPO)
                     self._update(event_id, status=WAITING, outcome=UNRESOLVED, next_try_at=until.isoformat(timespec="seconds"),

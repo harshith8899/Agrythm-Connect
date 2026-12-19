@@ -91,6 +91,7 @@ class CallPacket:
     prescription_status: str = ""
     prescription_text: str = ""
     advisory_kind: str = "product"  # custom: advice only, no products: no FPO, no products check, no spray check
+    has_fpo: bool = True            # False: this farmer has no FPO, so the advisory does not wait for one (19 Dec 2026)
     advice_only: str = ""           # the evening call: the advice without what was seen, for the message (not spoken)
     # FPO products-ready call only (ACK-118): from the FPO's bill_ready event
     bill_amount: str = ""           # rupees, digits only
@@ -175,7 +176,8 @@ def from_trust_ai(ctx: dict, call_type: str, recent: tuple = ()) -> CallPacket:
         recent_calls=tuple(recent), prescription_id=str(ctx.get("prescription_id") or ""),
         prescription_status=str(ctx.get("prescription_status") or ""),
         prescription_text=str(ctx.get("prescription_text") or ""), phone=str(ctx.get("phone") or ""),
-        advisory_kind="custom" if ctx.get("advisory_kind") == "custom" else "product", plot=str(ctx.get("plot") or ""))
+        advisory_kind="custom" if ctx.get("advisory_kind") == "custom" else "product", plot=str(ctx.get("plot") or ""),
+        has_fpo=bool(ctx.get("has_fpo", True)))
 
 
 def from_profile(p: FarmerProfile, call_type: str, recent: tuple = (), prescription_text: str = "") -> CallPacket:
@@ -188,7 +190,7 @@ def from_profile(p: FarmerProfile, call_type: str, recent: tuple = (), prescript
         agronomist=(v.visited_by if v else "") or p.agronomist, visit_id=v.visit_id if v else "",
         visit_date=(v.done_at if v else "")[:10], observations=(v.observation if v else "").strip(), is_demo=p.is_demo, source="farmer_tables", recent_calls=tuple(recent),
         prescription_id=rx.advisory_id if rx else "", prescription_status=rx.status if rx else "",
-        prescription_text=prescription_text, phone=p.phone)
+        prescription_text=prescription_text, phone=p.phone, has_fpo=bool(p.fpo_operator.strip()))
 
 
 def with_event(packet: CallPacket, agronomist: str = "") -> CallPacket:

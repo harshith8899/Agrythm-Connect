@@ -142,6 +142,7 @@
         dlEl.innerHTML = (meta.fpo_operators || []).map((o) => `<option value="${esc(o)}">`).join('');
       }
       if (typeof window.fillAddFpo === 'function') window.fillAddFpo(meta.fpo_operators || []);
+      if (typeof window.fillAgros === 'function') window.fillAgros(meta.agronomists || []);
       syncRoleControls();
     } catch (_) {
       // keep defaults if endpoint not ready
@@ -405,6 +406,7 @@
   const ovChosen = new Set();
   function wireOverviewDelete(slot, farmers) {
     const btn = document.getElementById('ovDelete'), all = document.getElementById('ovAll');
+    const to = document.getElementById('ovAgro'), move = document.getElementById('ovMove');
     const picks = [...slot.querySelectorAll('.ov-pick')];
     const there = new Set(farmers.map((f) => f.farmer_id));
     [...ovChosen].forEach((id) => { if (!there.has(id)) ovChosen.delete(id); });
@@ -412,9 +414,22 @@
       btn.disabled = !ovChosen.size;
       btn.textContent = ovChosen.size ? `Delete ${ovChosen.size} farmer${ovChosen.size === 1 ? '' : 's'}` : 'Delete farmers';
       all.checked = picks.length > 0 && ovChosen.size === picks.length;
+      move.disabled = !ovChosen.size || !to.value;
     };
     picks.forEach((p) => { p.onchange = () => { if (p.checked) ovChosen.add(p.dataset.fid); else ovChosen.delete(p.dataset.fid); show(); }; });
     all.onchange = () => { picks.forEach((p) => { p.checked = all.checked; if (all.checked) ovChosen.add(p.dataset.fid); else ovChosen.delete(p.dataset.fid); }); show(); };
+    to.onchange = show;
+    move.onclick = async () => {
+      const ids = [...ovChosen], fpo = to.value.startsWith('f:'), name = to.value.slice(2), many = `${ids.length} farmer${ids.length === 1 ? '' : 's'}`;
+      if (!ids.length || !to.value) return;
+      if (!confirm(fpo ? (name ? `Set ${name} as the FPO of ${many}? Their unfinished bills go there too.` : `No FPO for ${many}? They are then called without waiting for an FPO's bill.`)
+        : `Give ${many} to ${name}? Their open cases and bills waiting for review go there too.`)) return;
+      move.disabled = true;
+      document.getElementById('ovMsg').textContent = 'Changing…';
+      await changePeople(slot, fpo ? '/api/farmers/set-fpo' : '/api/farmers/reassign', { farmer_ids: ids, [fpo ? 'fpo' : 'agronomist']: name }, 'ovMsg',
+        (o) => { ovChosen.clear(); return `${o.count} farmer${o.count === 1 ? '' : 's'} now with ${fpo ? o.fpo || 'no FPO' : o.agronomist}.`; });
+      show();
+    };
     btn.onclick = async () => {
       const ids = [...ovChosen], names = farmers.filter((f) => ovChosen.has(f.farmer_id)).map((f) => f.name);
       if (!ids.length || !confirm(`Delete ${names.slice(0, 5).join(', ')}${names.length > 5 ? ` and ${names.length - 5} more` : ''}? Their farm details and advisories are deleted for good, and their waiting calls are cancelled. Calls already made stay in Call Logs.`)) return;
@@ -433,6 +448,64 @@
       }
     };
     show();
+  }
+
+  // adds, deletes or changes agronomists and FPOs, then draws the page again with what happened (user, 19 Dec 2026)
+  async function changePeople(slot, path, body, msgId, said) {
+    const tell = (t) => { const m = document.getElementById(msgId); if (m) m.textContent = t; };
+    try {
+      const text = said(await roleApi(path, body));
+      await loadRolesMeta(true);
+      invalidateOverview();
+      if (typeof window.loadList === 'function') window.loadList();
+      await renderAdminOverview(slot, true);
+      tell(text);
+      return true;
+    } catch (e) {
+      tell(e.message);
+      return false;
+    }
+  }
+
+  // the two lists of people (user, 19 Dec 2026)
+  const PEOPLE = {
+    agro: { title: 'Agronomists', one: 'agronomist', field: 'agronomist', path: '/api/agronomists', does: 'looks after',
+      text: "The farmer hears the agronomist's name on the call." },
+    fpo: { title: 'FPOs', one: 'FPO', field: 'fpo_operator', path: '/api/fpos', does: 'serves',
+      text: 'The FPO gets the products ready and uploads the bill. A farmer can also have no FPO.' },
+  };
+  function peopleBox(kind, names, farmers) {
+    const p = PEOPLE[kind];
+    return `<div class="sec"><h2>${p.title}</h2><p class="sm-t" style="margin-bottom:10px">${p.text}</p>
+      <form id="${kind}Add" class="row" autocomplete="off"><input name="name" maxlength="60" required placeholder="New ${p.one}'s name" aria-label="New ${p.one}'s name" style="flex:1;min-width:150px">
+        ${kind === 'fpo' ? '<input name="email" type="email" maxlength="120" placeholder="Email (optional)" aria-label="New FPO\'s email, optional" style="flex:1;min-width:150px">' : ''}
+        <button type="submit">Add ${p.one}</button></form>
+      <div id="${kind}Msg" class="msg" role="status" style="margin-top:6px"></div>
+      <div class="tw mt"><table class="at"><thead><tr><th>Name</th><th>Farmers</th><th></th></tr></thead><tbody>${names.length ? '' : `<tr><td colspan="3" class="muted">None yet. Add the first one above.</td></tr>`}${names.map((name) => {
+        const n = farmers.filter((f) => f[p.field] === name).length, others = names.filter((x) => x !== name);
+        return `<tr><td data-l="Name"><b>${esc(name)}</b></td><td data-l="Farmers">${n}</td><td><span class="row" style="justify-content:flex-end">${n && (others.length || kind === 'fpo')
+          ? `<select hidden aria-label="Who takes over the farmers of ${esc(name)}" style="width:auto"><option value="">Who takes them over?</option>${others.map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('')}${kind === 'fpo' ? '<option value="__none__">No FPO</option>' : ''}</select>` : ''}<button type="button" class="ghost ${kind}-del" data-name="${esc(name)}">Delete</button></span></td></tr>`;
+      }).join('')}</tbody></table></div></div>`;
+  }
+  function wirePeople(slot, kind, farmers) {
+    const p = PEOPLE[kind], tell = (t) => { document.getElementById(`${kind}Msg`).textContent = t; };
+    document.getElementById(`${kind}Add`).onsubmit = (e) => {
+      e.preventDefault();
+      changePeople(slot, p.path, Object.fromEntries(new FormData(e.target)), `${kind}Msg`, (o) => `${o.added} added.`);
+    };
+    slot.querySelectorAll(`.${kind}-del`).forEach((b) => {
+      b.onclick = () => {
+        const name = b.dataset.name, n = farmers.filter((f) => f[p.field] === name).length, sel = b.closest('tr').querySelector('select');
+        const many = `${n} farmer${n === 1 ? '' : 's'}`;
+        if (n && !sel) { tell(`${name} ${p.does} ${many}. Add another ${p.one} first.`); return; }
+        if (n && sel.hidden) { sel.hidden = false; sel.focus(); tell(`${name} ${p.does} ${many}. Choose who takes them over, then press Delete again.`); return; }
+        if (n && !sel.value) { sel.focus(); return; }
+        const none = n && sel.value === '__none__';
+        if (!confirm(`Delete ${name}?${n ? ` ${many} ${n === 1 ? 'goes' : 'go'} to ${none ? 'no FPO' : sel.value}.` : ''} What is already recorded keeps the name.`)) return;
+        changePeople(slot, `${p.path}/delete`, { name, move_to: n && !none ? sel.value : '', ...(none ? { no_fpo: true } : {}) }, `${kind}Msg`,
+          (o) => `${o.deleted} deleted${o.moved ? `, ${o.moved} farmer${o.moved === 1 ? '' : 's'} moved` : ''}.`);
+      };
+    });
   }
 
   async function renderAdminOverview(slot, force = false) {
@@ -460,7 +533,7 @@
       const callsToday = state.overviewCache.calls_today ?? '–';
       const pendingCount = bills.filter((b) => b.status === 'Needs Agronomist Review').length;
       const offline = Object.values(casesByFarmer).some((v) => v === null);
-      const agros = state.rolesMeta.agronomists || [];
+      const agros = state.rolesMeta.agronomists || [], fpos = state.rolesMeta.fpo_operators || [];
       slot.innerHTML = `<div class="head"><h1>All farmers, cases and FPO bills</h1><span class="sp"></span>
           <button type="button" class="ghost" id="adminImportBtn">Import from Excel</button><button type="button" id="adminAddBtn">+ Add farmer</button></div>
         <div class="tiles">
@@ -469,7 +542,10 @@
           <div class="tile"><b>${offline ? '–' : openCases}</b><span>Need follow-up${offline ? ' (Connect offline)' : ''}</span></div>
           <div class="tile"><b>${pendingCount}</b><span>Bill${pendingCount === 1 ? '' : 's'} to review</span></div>
         </div>
+        <section id="peopleBoxes" aria-label="Agronomists and FPOs" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px;margin-bottom:12px">${peopleBox('agro', agros, farmers)}${peopleBox('fpo', fpos, farmers)}</section>
         <section class="sec"><div class="row"><h2 style="margin:0">Overview</h2><span class="sp"></span>
+            <select id="ovAgro" aria-label="Agronomist or FPO for the chosen farmers" style="width:auto"><option value="">Give chosen farmers to…</option><optgroup label="Agronomist">${agros.map((a) => `<option value="a:${esc(a)}">${esc(a)}</option>`).join('')}</optgroup><optgroup label="FPO">${fpos.map((a) => `<option value="f:${esc(a)}">${esc(a)}</option>`).join('')}<option value="f:">No FPO</option></optgroup></select>
+            <button type="button" class="ghost" id="ovMove" disabled>Change</button>
             <button type="button" class="danger" id="ovDelete" disabled>Delete farmers</button><span id="ovMsg" class="msg"></span></div>
           <div class="tw"><table class="at"><thead><tr><th><input type="checkbox" id="ovAll" aria-label="Choose all farmers"></th><th>Farmer</th><th>Agronomist</th><th>FPO</th><th>Cases</th><th>FPO bill</th><th></th></tr></thead>
           <tbody>${farmers.length ? '' : '<tr><td colspan="7" class="muted">No farmers yet. Use + Add farmer to add one.</td></tr>'}${farmers.map((f) => {
@@ -485,7 +561,7 @@
               : '<span class="pill n">None</span>';
             return `<tr>
               <td data-l="Choose"><input type="checkbox" class="ov-pick" data-fid="${esc(f.farmer_id)}" aria-label="Choose ${esc(f.name)}" ${ovChosen.has(f.farmer_id) ? 'checked' : ''}></td>
-              <td data-l="Farmer"><span><b>${esc(f.name)}</b><br><span class="msg">${esc(f.village)} · ${esc(f.crop)} · ${esc(f.farmer_id)}</span></span></td>
+              <td data-l="Farmer"><span><b>${esc(f.name || 'No name')}</b><br><span class="msg">${esc([f.village, f.crop, f.farmer_id].filter(Boolean).join(' · '))}</span>${(f.missing || []).length ? `<br><span class="pill bad">Missing: ${esc(f.missing.map((k) => (k === 'phone' ? 'phone number' : k)).join(', '))}</span>` : ''}</span></td>
               <td data-l="Agronomist">${esc(f.agronomist || 'Unassigned')}</td>
               <td data-l="FPO">${esc(f.fpo_operator || 'No FPO')}</td>
               <td data-l="Cases">${caseSummary}</td>
@@ -495,14 +571,7 @@
           }).join('')}</tbody>
           </table></div>
         </section>
-        <section class="sec mt"><h2>Move a farmer to another agronomist</h2>
-          <div class="two">
-            <label class="lb">Farmer<select id="adminReassignFarmer">${farmers.map((f) => `<option value="${esc(f.farmer_id)}">${esc(f.name)} · ${esc(f.agronomist || 'Unassigned')}</option>`).join('')}</select></label>
-            <label class="lb">New agronomist<select id="adminReassignAgro">${agros.map((a) => `<option value="${esc(a)}">${esc(a)}</option>`).join('')}</select></label>
-            <label class="lb">Reason, optional<input id="adminReassignReason" placeholder="Why"></label>
-          </div>
-          <div class="row mt"><button type="button" id="adminReassignBtn">Reassign Agronomist</button>
-            <button type="button" class="ghost" id="adminPreBtn">Pre-onboarding · Soil tests</button><span id="adminReassignMsg" class="msg"></span></div>
+        <section class="mt"><div class="row"><button type="button" class="ghost" id="adminPreBtn">Pre-onboarding · Soil tests</button></div>
         </section>`;
       document.getElementById('adminPreBtn').onclick = () => { if (typeof window.showPre === 'function') window.showPre(); };
       document.getElementById('adminImportBtn').onclick = () => { if (typeof window.openImport === 'function') window.openImport(true); };
@@ -511,23 +580,8 @@
       slot.querySelectorAll('.overview-open').forEach((btn) => {
         btn.onclick = () => { if (typeof window.openFarmer === 'function') window.openFarmer(btn.dataset.fid); };
       });
-      document.getElementById('adminReassignBtn').onclick = async () => {
-        const msg = document.getElementById('adminReassignMsg');
-        const fid = document.getElementById('adminReassignFarmer').value;
-        msg.textContent = 'Reassigning…';
-        try {
-          await roleApi(`/api/farmers/${encodeURIComponent(fid)}/reassign`, {
-            agronomist: document.getElementById('adminReassignAgro').value,
-            reason: document.getElementById('adminReassignReason').value || 'Reassigned by Admin',
-          });
-          invalidateOverview();
-          await renderAdminOverview(slot, true);
-          const m2 = document.getElementById('adminReassignMsg');
-          if (m2) m2.textContent = 'Agronomist reassigned.';
-        } catch (e) {
-          msg.textContent = e.message;
-        }
-      };
+      wirePeople(slot, 'agro', farmers);
+      wirePeople(slot, 'fpo', farmers);
     } catch (e) {
       slot.innerHTML = `<div class="empty">The admin overview is not available: ${esc(e.message)}</div>`;
     }
@@ -843,8 +897,8 @@
       const fpoSel = document.getElementById('fpoOpSel');
       const fpoHint = document.getElementById('fpoAvailHint');
       if (fpoSel) {
-        const ops = Array.from(new Set([...(state.rolesMeta.fpo_operators || ['Basavaraj K']), (f.team && f.team.fpo_operator) || ''].filter(Boolean)));
-        const curOp = (f.team && f.team.fpo_operator) || ops[0] || 'Basavaraj K';
+        const ops = Array.from(new Set([...(state.rolesMeta.fpo_operators || []), (f.team && f.team.fpo_operator) || ''].filter(Boolean)));
+        const curOp = (f.team && f.team.fpo_operator) || ops[0] || '';
         fpoSel.innerHTML = ops.map((op) => `<option value="${esc(op)}" ${op === curOp ? 'selected' : ''}>${esc(op)}</option>`).join('')
           + '<option value="__custom__">+ New FPO operator…</option>';
       }
