@@ -87,7 +87,7 @@ def wire(a, calls=None, connect=None):
                 raise urllib.error.HTTPError(req.full_url, code, "no", {}, io.BytesIO(json.dumps(out).encode()))
             return Resp(out if isinstance(out, bytes) else json.dumps(out).encode(), kind)
         if req.get_method() == "GET":
-            code, out = route_get(a, u.path, "", hdrs, {})
+            code, out = route_get(a, u.path, "", hdrs, urllib.parse.parse_qs(u.query))
         else:
             code, out = route_post(a, u.path, body, "", hdrs)
         if code >= 400:

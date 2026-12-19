@@ -93,6 +93,13 @@ def route_get(app: MockTrustAI, path: str, auth: str = "", headers: dict | None 
             return (200, app.role_options())
         if path == "/api/agronomists":                       # {name, farmers} of each (user, 19 Dec 2026)
             return (200, {"agronomists": app.agronomists()})
+        if path == "/api/field-notes":                       # the agronomist's visits in the Google Sheet (user, 19 Dec 2026)
+            from sheet_notes import SheetError
+            raw = q.get("date", "")
+            try:
+                return (200, app.field_notes(str(raw[0] if isinstance(raw, list) and raw else raw or ""), role=role))
+            except SheetError as exc:
+                return (503, {"error": str(exc)})
         if path == "/api/admin/overview":
             return (200, app.admin_overview(role=role, actor=actor))
         if path == "/api/farmers":
@@ -248,7 +255,8 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
             return (200, app.set_phone(parts[2], str(body.get("phone") or "")))
         if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "visits":
             return (201, app.complete_visit(parts[2], str(body.get("agronomist") or ""),
-                                              str(body.get("observations") or ""), role=role, actor=actor))
+                                              str(body.get("observations") or ""), role=role, actor=actor,
+                                              visit_date=str(body.get("visit_date") or "")))
         if len(parts) == 4 and parts[:2] == ["api", "farmers"] and parts[3] == "advisory":
             return (201, app.send_advisory(parts[2], role=role, actor=actor))
         if path == "/api/demo-mode":                         # Real: real calls, emails and WhatsApp; Simulated: none
