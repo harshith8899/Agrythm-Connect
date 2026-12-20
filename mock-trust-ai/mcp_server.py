@@ -324,6 +324,10 @@ class Field:
                 t = self._m("POST", f"/api/farmers/{urllib.parse.quote(rec['farmer_id'])}/advisory/translate", {"save": True})
                 if t.get("needed"):
                     heard = f" The farmer speaks {t['language']} and will hear exactly this: \"{t['spoken']}\"."
+            words = (full.get("prescription") or {}).get("day_words") or []
+            if words:
+                heard += (f" Note: it says {', '.join(words)}, which is only right if he is called on that day. Should the date "
+                          "be written instead?")
             return confirm(f"Approve the saved advisory for {label(rec)}?{heard} This starts the farmer's advisory call.")
         return self._m("POST", f"/api/farmers/{urllib.parse.quote(rec['farmer_id'])}/advisory/approve",
                        # the plot's own agronomist approves, not the tool's name: the call says who approved

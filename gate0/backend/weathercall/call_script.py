@@ -190,8 +190,9 @@ What must be true
 7. Every finding and every reason is in the notes. Do not add a reason the notes do not give, such as the soil being wet when only less watering was advised. Never turn "not confirmed" or "suspected" into a fact, and never name a disease or a cause the notes do not name. "No damage" is said as no damage.
 8. What to do comes from the notes or the approved advice. When the notes only tell a finding, you may add only the plain step it already means: traps missing -> install them; too much water given -> the soil is wet enough, so give less water for now; fertilizer late -> follow the schedule he was given; spots, insects or wilting -> keep an eye on them and send a photo if they spread. Never invent a spray, a product, an amount, a number of days or a date.
 9. An amount of a product (grams, ml, litres, kilos) is said only when it is in <approved_advice>, and exactly as written there.
-10. When the notes tell him to use or apply something, name each product, and keep product names, numbers and plot numbers exactly as written. Do not say how it is given (spray, drip, soil) unless the notes say it.
-11. More than one plot: say the plot at the start of the point.
+10. Never say today, yesterday or tomorrow for the visit, even when the notes do: the farmer may be called on another day, and the date of the visit is said before your points.
+11. When the notes tell him to use or apply something, name each product, and keep product names, numbers and plot numbers exactly as written. Do not say how it is given (spray, drip, soil) unless the notes say it.
+12. More than one plot: say the plot at the start of the point.
 
 Return JSON: {{"points_en": ["..."], "points": ["..."]}}
 "points" are the same points, in the same order, in {name}{", the same text as points_en" if lang == "en" else f", in {name} script, the way farmers speak it at home, not a word-for-word translation. Write digits as digits. Only product names and short forms such as EPN may stay in English letters, every other word is in {name} script"}.
@@ -322,6 +323,21 @@ def write_script(notes: str, *, language: str, crop: str = "", advice: str = "",
             continue
         return Script(lang, tuple(points), tuple(points_en), model)
     raise ScriptError("; then ".join(whys))
+
+
+# ---- words that are only true on one day (20 Dec 2026) ----------------------------------------------------------------------
+# "observations done today", written on the 19th, was read to the farmer on the 20th, exactly as approved
+_DAY_WORDS = re.compile(
+    r"\b(?:today|yesterday|tomorrow|tonight|this (?:morning|afternoon|evening)|\d+[ -]days?[ -]old)\b"
+    r"|(?<![\u0C80-\u0CFF])(?:ಇಂದು|ಇಂದಿನ|ಇವತ್ತು|ಇವತ್ತಿನ|ಇವತ್ತೇ|ನಿನ್ನೆ|ನಾಳೆ)"
+    r"|(?<![\u0C00-\u0C7F])(?:ఈ ?రోజు|ఇవాళ|నేడు|నిన్న(?!ు)|రేపు)"
+    r"|(?<![\u0900-\u097F])(?:आज|कल)(?![\u0900-\u097F])", re.I)
+
+
+def day_words(text: str) -> list[str]:
+    """Words such as 'today' or '43 days old', which are wrong when the farmer is called on another day. For a warning only:
+    'spray today evening' can be right."""
+    return list(dict.fromkeys(m.group(0).lower() for m in _DAY_WORDS.finditer(str(text or ""))))
 
 
 # ---- an approved advisory in another language (20 Dec 2026) ----------------------------------------------------------------

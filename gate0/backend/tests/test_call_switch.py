@@ -194,3 +194,45 @@ def test_todays_simulated_weather_is_told_again_for_real(tmp_path):
     sw.set(True)
     s.fire(D)
     assert len(d.calls) == 1
+
+
+def test_a_simulated_call_needs_no_phone_number_but_a_real_one_does(tmp_path):
+    v, dial, sw, _ = advised(tmp_path)
+    v.trust_ai.ctx["phone"] = ""
+    sw.set(False)
+    v.handle_event(*rx_event(1))
+    assert v.calls()[0]["status"] == "completed" and dial.placed == []
+    sw.set(True)
+    v.handle_event(*rx_event(2))
+    real = next(c for c in v.calls() if c["event_id"] == "EV-2")
+    assert real["status"] == "waiting" and "No phone number" in real["next_action"] and dial.placed == []
+
+
+def test_one_waiting_for_a_number_goes_on_when_it_is_looked_at_again(tmp_path):
+    from datetime import timedelta
+    v, dial, sw, clock = advised(tmp_path)
+    v.trust_ai.ctx["phone"] = ""
+    v.handle_event(*rx_event(1))                             # real: waits for the number
+    v.db.execute("UPDATE visit_calls SET simulated=1")       # as the four of 20 Dec, made before this was fixed
+    v.db.commit()
+    sw.set(False)
+    clock.at += timedelta(minutes=31)
+    v.run_due_retries()
+    assert v.calls()[0]["status"] == "completed" and dial.placed == []
+
+
+def test_without_a_number_it_still_joins_the_calls_at_the_set_time(tmp_path):
+    """All the day's calls at 14:00: the ones that waited for a number go with the others (user, 20 Dec 2026)."""
+    from datetime import timedelta
+    v, dial, sw, clock = advised(tmp_path)
+    v.trust_ai.ctx["phone"] = ""
+    sw.set(False)
+    v.evening_at = (clock.at + timedelta(minutes=33)).time()
+    v.db.execute("INSERT INTO visit_retries VALUES('EV-1',1,?,'pending','','waiting_for_data')", ((clock.at + timedelta(minutes=30)).isoformat(),))
+    v.db.commit()
+    v.handle_event(*rx_event(1))
+    assert v.calls()[0]["status"] == "waiting" and "every plot" in v.calls()[0]["next_action"]
+    clock.at += timedelta(minutes=34)
+    v.run_due_retries()
+    assert v.calls()[0]["status"] == "completed"
+    assert "\n\n".join(ADVICE.split("\n\n")) in "\n\n".join(t["text"] for t in v.calls()[0]["transcript"])      # the approved words
