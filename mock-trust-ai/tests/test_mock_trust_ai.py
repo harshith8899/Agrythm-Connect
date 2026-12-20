@@ -669,3 +669,12 @@ def test_an_amount_of_a_product_is_not_approved_one_way(tmp_path):
         a.approve_advisory("TA-F001", "Chetan Dabke")
     a.save_advisory("TA-F001", [], dose, kind="custom")
     assert a.approve_advisory("TA-F001", "Chetan Dabke")["status"] == "approved"
+
+
+def test_a_one_way_text_is_never_translated(tmp_path):
+    a = app(tmp_path)
+    a.translate_fn = lambda *x, **k: pytest.fail("a one-way text is played as typed")
+    rx = a.save_advisory("TA-F001", [], EN_ADVICE, kind="custom", spoken=KN_ADVICE, one_way=True)
+    assert rx["spoken"] == "" and a.translate_advisory("TA-F001", save=True)["needed"] is False
+    assert a.approve_advisory("TA-F001", "Chetan Dabke")["status"] == "approved"
+    assert a.context("TA-F001")["prescription"]["notes"] == EN_ADVICE

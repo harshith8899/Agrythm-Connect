@@ -11,7 +11,7 @@ Mock Trust AI, Custom advisory: a choice above the text box, for that advisory o
 Every other call is two-way. The old switch in Settings, "Conversation on calls", is gone.
 
 ## What to know
-- Text in another language is translated first, and you read it before approving.
+- The text is never polished or translated. It is played in the language it was written in, also when the farmer speaks another.
 - An advisory with an amount of a product or the name of a pesticide cannot be approved one-way (safety). Choose Two-way.
 - With one time set for all the day's calls, a one-way advisory is its own call. It is never joined with another plot.
 - The result says "the whole message was played. Whether the farmer understood it is not known".

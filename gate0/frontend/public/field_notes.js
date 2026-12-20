@@ -676,7 +676,11 @@
       if (typeof window.keepDraft === 'function') window.keepDraft(); };
   }
 
+  // a one-way call plays the text exactly as it was typed or pasted: nothing may rewrite it (user, 20 Dec 2026)
+  const isOneWay = () => isCustom() && typeof window.oneWay === 'function' && window.oneWay();
+
   async function polishNotes() {
+    if (isOneWay()) return;
     const custom = isCustom();
     const box = document.getElementById(custom ? 'rxadvice' : 'fieldNotesInput');
     const btn = document.getElementById('polishNotesBtn');
@@ -698,6 +702,10 @@
     try {
       const data = await requestPolishNotes(raw, custom ? 'advice' : '');
       if (custom) {
+        if (isOneWay() || box.value.trim() !== raw) {      // switched to one-way, or typed on, while it was polishing
+          if (msg) msg.textContent = '';
+          return;
+        }
         const before = { advice: box.value, diag: diagEl ? diagEl.value : '' };
         box.value = String((data && (data.notes || data.observation)) || raw).trim();   // advice mode: in notes
         if (data && data.diagnosis && diagEl) diagEl.value = data.diagnosis;
@@ -794,7 +802,7 @@
       inputEl.onchange = polishNotes;
       document.getElementById('polishNotesBtn').onclick = polishNotes;
       const adviceBox = document.getElementById('rxadvice');
-      if (adviceBox) adviceBox.onchange = polishNotes;
+      if (adviceBox) adviceBox.onchange = null;            // a pasted or typed custom script is never polished by itself
       renderPreview(state.previewByFarmer[state.farmerId] || null);
     }
 
@@ -808,6 +816,8 @@
     const adv = document.getElementById('advTools');
     const into = document.getElementById(custom ? 'adviceComposer' : 'productComposer');
     if (adv && into && adv.parentElement !== into) into.appendChild(adv);
+    const polish = document.getElementById('polishNotesBtn');
+    if (polish) polish.style.display = isOneWay() ? 'none' : '';
     const pc = document.getElementById('productComposer');
     if (pc) pc.style.display = custom ? 'none' : '';
     const vt = document.getElementById('visitTools');

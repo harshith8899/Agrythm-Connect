@@ -822,6 +822,7 @@ class VisitCalls:
             self._update(event_id, one_way=1 if message else 0)
             if message:                                     # the approved text is the whole call (one_way.py)
                 self._update(event_id, script=json.dumps({"text": message}, ensure_ascii=False))
+                language = ow.language(message)
                 variables.update(_opening=message, _one_way=True)
             elif self.call_scripts and call_type == CALL_TYPE:
                 variables.update(self._script_variables(event_id, packet))

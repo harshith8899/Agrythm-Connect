@@ -44,11 +44,15 @@ def test_two_way_is_the_default(tmp_path):
 
 @pytest.mark.parametrize("over", [
     {"prescription_text": "Advice: ನೀರಿಗೆ 2 ml per litre ಸಿಂಪಡಿಸಿ."},                                  # an amount of a product
-    {"prescription_text": "Advice: Water less for now."},                                             # not his language
     {"advisory_kind": "product", "prescription_text": "1. Neem oil; 2 ml per litre; spray."}])
 def test_what_is_never_played_one_way(tmp_path, over):
     row, sent, _ = call(tmp_path, **over)
     assert "_one_way" not in sent and row["packet"]["one_way"] is False
+
+
+def test_it_is_played_in_the_language_it_was_written_in(tmp_path):
+    _, sent, v = call(tmp_path, prescription_text="Advice: Hello. Water less for now.")
+    assert sent["_opening"] == "Hello. Water less for now." and v.dialler.placed[0][1] == "English"      # the farmer speaks Kannada
 
 
 def test_without_the_agent_version_it_goes_two_way(tmp_path):
