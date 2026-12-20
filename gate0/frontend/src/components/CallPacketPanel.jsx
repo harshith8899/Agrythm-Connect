@@ -28,7 +28,7 @@ export default function CallPacketPanel({ packet }) {
   return (
     <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
       <span className="text-[10px] font-bold tracking-wider text-slate-400 uppercase">
-        Call details used{packet.is_demo ? ' · demo farmer' : ''}
+        Call details used{packet.one_way ? ' · one-way call' : ''}{packet.is_demo ? ' · demo farmer' : ''}
       </span>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 mt-2 text-xs">
         {rows.map(([k, v]) => (

@@ -892,7 +892,8 @@ class DashboardService:
             try:
                 n += self.db.execute(
                     "SELECT COUNT(*) FROM visit_calls WHERE farmer_id=? AND event_id<>? AND status='completed' "
-                    "AND (LOWER(COALESCE(acknowledged,'')) IN ('yes','no') OR outcome='Completed') AND COALESCE(simulated, 0)=?",
+                    "AND (LOWER(COALESCE(acknowledged,'')) IN ('yes','no') OR outcome='Completed') AND COALESCE(simulated, 0)=? "
+                    "AND COALESCE(one_way, 0)=0",           # a one-way call never asked who picked up
                     (fid, exclude_event, int(bool(getattr(self.dialler, "simulate", False))))).fetchone()[0]
             except Exception:
                 pass                                        # no visit calls table yet: nothing to add
