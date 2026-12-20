@@ -358,3 +358,14 @@ opening; without it a farmer we call would hear the incoming greeting.
   on 19 Dec 2026.
 - Chat-tested in Kannada: the whole script, "you stopped halfway, say it again", a dose question (refused), the goodbye.
 - Switched on with `SARVAM_VISIT_APP_VERSION=38` and `SARVAM_CALL_SCRIPT=on`. To go back: 36, and the second one empty.
+
+## Versions 39 and 40 (20 Dec 2026): the agent listens, also at the goodbye
+- **39 is for calls we make** (before: 38), **40 is for the incoming line** (before: 37).
+- Found on real calls: the goodbye (8 to 10 seconds) was said by `end_interaction` itself, and while that speaks the farmer is
+  not heard any more. Most farmers say something just then.
+- Now the goodbye is a normal, short turn. The line closes, with one word, only after the farmer's own last "okay" or "bye".
+  Anything else he says reopens the talk. Before the goodbye the agent asks once whether there is anything else.
+- New section LISTENING: his words come first at every moment; an unclear sound is never taken as yes or goodbye.
+- Silence: "Can you hear me? If there is anything you want to say or ask, please tell me." after 7 s, and the call ends after 16 s.
+- Chat-tested in Kannada. Stopping in the middle of a sentence can only be checked on a real call.
+- To go back: `SARVAM_VISIT_APP_VERSION=38`, deployment to 37.

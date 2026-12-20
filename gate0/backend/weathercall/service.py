@@ -2257,6 +2257,41 @@ class DashboardService:
             return "missed", "We called this farmer today to give the weather and could not reach them."
         return "not_called", "We have not called this farmer yet today; they are calling us first."
 
+    def _one_per_number(self, ids: list[str], number: dict[str, str], day: date) -> dict[str, str]:
+        """{number: the farmer the line greets on it}. A number can be saved more than once (two plots, an old inactive
+        record): an active farmer with consent always wins over one without, then the one with an advisory to hear, then the
+        one we called last (20 Dec 2026: an active farmer was told he is not registered)."""
+        line, out = getattr(self, "advisory_line", None), {}
+        rank = {}
+        for fid in ids:
+            state = self._caller_state(fid, day)[0]
+            known = state != "unregistered"
+            rx = bool(known and state != "stopped" and line is not None and line.advisory_for(fid))
+            last = ""
+            if known:
+                with self.lock:
+                    try:
+                        last = self.db.execute("SELECT MAX(received_at) FROM visit_calls WHERE farmer_id=? AND COALESCE(simulated, 0)=0",
+                                               (fid,)).fetchone()[0] or ""
+                    except Exception:
+                        last = ""                           # no visit calls table
+            rank[fid] = (known, rx, last)
+        for fid in ids:
+            n = number.get(fid)
+            if n and (n not in out or rank[fid] > rank[out[n]]):
+                out[n] = fid
+        return out
+
+    def _same_person(self, fid: str, winner: str) -> bool:
+        """The other record on this number is the same farmer, or is not a registered farmer at all."""
+        with self.lock:
+            rows = dict((r[0], r[1:]) for r in self.db.execute(
+                "SELECT farmer_id, name, consent, active FROM dash_farmers WHERE farmer_id IN (?,?)", (fid, winner)).fetchall())
+        a, b = rows.get(fid), rows.get(winner)
+        if not a or not b:
+            return False
+        return not (a[1] and a[2]) or " ".join(str(a[0]).lower().split()) == " ".join(str(b[0]).lower().split())
+
     def _refresh_inbound(self, fids: list[str] | None = None, force: bool = False, ports: Ports | None = None) -> int:
         """Tells the inbound line which numbers may ring and what happened today for each: every registered farmer (consent
         and active) with their name, place, weather and a sentence about today; a farmer who is no longer registered is sent
@@ -2266,8 +2301,21 @@ class DashboardService:
             if not self._inbound_ready():
                 return 0
             day = self._now().date()
+            copies = getattr(self, "line_copies", None)     # Trust AI's farmers get our calls, so the line must know them too
+            if copies is not None:
+                try:
+                    copies(fids)
+                except Exception:
+                    pass
             with self.lock:
-                ids = fids if fids is not None else [r[0] for r in self.db.execute("SELECT farmer_id FROM dash_farmers ORDER BY farmer_id")]
+                every = self.db.execute("SELECT farmer_id, phone FROM dash_farmers ORDER BY farmer_id").fetchall()
+            number = {f: re.sub(r"\D", "", p or "")[-10:] for f, p in every}
+            if fids is None:
+                ids = list(number)
+            else:                                           # everyone on the same number is looked at together
+                numbers = {number.get(f) for f in fids} - {None, ""}
+                ids = [f for f in number if f in fids or number[f] in numbers]
+            best = self._one_per_number(ids, number, day)
             entries: list[dict] = []
             line = getattr(self, "advisory_line", None)     # ACK-114: the advisory agent answers the line
             for fid in ids:
@@ -2280,6 +2328,12 @@ class DashboardService:
                     r = self.db.execute("SELECT name,phone,language,village,district,lat,lon FROM dash_farmers WHERE farmer_id=?",
                                         (fid,)).fetchone()
                 if not r or not r[1] or (prev and prev[0] == key and prev[1] != "failed" and not force):
+                    continue
+                winner = best.get(number[fid], fid)
+                if winner != fid and self._same_person(fid, winner):     # his other plot, or an old inactive record
+                    with self.lock:
+                        self.db.execute("DELETE FROM dash_inbound WHERE farmer_id=? AND call_date=?", (fid, day.isoformat()))
+                        self.db.commit()
                     continue
                 blank = {"farmer_name": "", "place_name": "", "temp_min_c": "", "temp_max_c": "", "wind_kmh": "",
                          "rain_chance_pct": "", "humidity_pct": "", "callback_context": ""}
@@ -2323,7 +2377,8 @@ class DashboardService:
                 return 0
             status, note = "waiting", ""
             try:
-                self.dialler.push_inbound_many(entries, f"roster-{self._now():%Y%m%d-%H%M%S}")
+                self.dialler.push_inbound_many([e for e in entries if best.get(number[e["fid"]], e["fid"]) == e["fid"]] or entries,
+                                               f"roster-{self._now():%Y%m%d-%H%M%S}")
             except Exception as exc:                        # type only: an error text could quote a number
                 status, note = "failed", _error_detail(exc)
                 self._alert("inbound_push_failed", "", f"The call-back line could not be updated ({note}).")
