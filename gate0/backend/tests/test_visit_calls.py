@@ -4,7 +4,7 @@ import json
 import threading
 import urllib.error
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timedelta
 from http.server import ThreadingHTTPServer
 
 import pytest
@@ -394,3 +394,49 @@ def test_a_call_cancelled_while_another_rings_is_not_dialled_afterwards(tmp_path
 
 def next_try(v, event_id):
     return datetime.fromisoformat(next(c for c in v.calls() if c["event_id"] == event_id)["next_try_at"])
+
+
+# ---- a server restart in the middle of a call (20 Dec 2026) -----------------------------------------------------------
+class Restarted(Dial):
+    """What Sarvam says about the call that was ringing when the server stopped."""
+    found = None
+
+    def find_placed(self, ref, since):
+        self.asked = ref
+        return self.found
+
+
+def cut_off(tmp_path, dial, minutes):
+    clock = Clock()
+    v = make(tmp_path, dial, FakeTrustAI(context()), now=clock)
+    v.db.execute("INSERT INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, agronomist, status, "
+                 "call_state, updated_at, occurred_at, attempts) VALUES('EV-X',?,'visit_completed','TA-F001','TA-C001','V-1','Chetan Dabke',"
+                 "'calling','S02',?,?,1)", (T0.isoformat(),) * 3)
+    v.db.commit()
+    v.state_store.ensure_case("EV-X", source_table="visit_calls", farmer_id="TA-F001", call_date=T0.isoformat()[:10],
+                              record_kind="visit_completed", initial_state="S02", reason="t")
+    clock.at = T0 + timedelta(minutes=minutes)
+    v.run_due_retries()
+    return v
+
+
+def test_a_call_cut_off_by_a_restart_is_finished_from_sarvams_record_and_not_rung_again(tmp_path):
+    d = Restarted()
+    d.found = ProviderCallResult(AttemptStatus.ANSWERED, provider_call_id="ATT-9", duration_s=75)
+    v = cut_off(tmp_path, d, 11)
+    row = v.calls()[0]
+    assert d.asked == "EV-X" and d.placed == []
+    assert row["status"] == "completed" and row["call_id"] == "ATT-9" and row["duration_s"] == 75
+
+
+def test_a_call_still_on_the_phone_or_just_started_is_left_alone(tmp_path):
+    d = Restarted()
+    assert cut_off(tmp_path, d, 5).calls()[0]["status"] == "calling" and not hasattr(d, "asked")
+
+
+def test_a_cut_off_call_sarvam_does_not_know_is_closed_so_the_farmer_can_be_called_again(tmp_path):
+    d = Restarted()
+    v = cut_off(tmp_path, d, 25)
+    assert v.calls()[0]["status"] == "failed" and d.placed == []
+    v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1", "Chetan Dabke")      # no longer "in progress"
+    assert len(d.placed) == 1
