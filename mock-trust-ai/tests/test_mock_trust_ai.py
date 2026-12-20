@@ -662,12 +662,9 @@ def test_one_way_is_chosen_per_advisory_and_must_be_approved_again_when_changed(
     assert a.context("TA-F001")["prescription"]["one_way"] is True
 
 
-def test_an_amount_of_a_product_is_not_approved_one_way(tmp_path):
-    a, dose = app(tmp_path), "ನೀರಿಗೆ 2 ml per litre ಸಿಂಪಡಿಸಿ."
-    a.save_advisory("TA-F001", [], dose, kind="custom", one_way=True)
-    with pytest.raises(ValueError, match="Choose Two-way"):
-        a.approve_advisory("TA-F001", "Chetan Dabke")
-    a.save_advisory("TA-F001", [], dose, kind="custom")
+def test_one_way_is_approved_whatever_the_script_says(tmp_path):
+    a = app(tmp_path)
+    a.save_advisory("TA-F001", [], "Mancozeb 75% WP, ನೀರಿಗೆ 2 ml per litre ಸಿಂಪಡಿಸಿ.", kind="custom", one_way=True)
     assert a.approve_advisory("TA-F001", "Chetan Dabke")["status"] == "approved"
 
 

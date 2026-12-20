@@ -43,11 +43,17 @@ def test_two_way_is_the_default(tmp_path):
 
 
 @pytest.mark.parametrize("over", [
-    {"prescription_text": "Advice: ನೀರಿಗೆ 2 ml per litre ಸಿಂಪಡಿಸಿ."},                                  # an amount of a product
     {"advisory_kind": "product", "prescription_text": "1. Neem oil; 2 ml per litre; spray."}])
 def test_what_is_never_played_one_way(tmp_path, over):
     row, sent, _ = call(tmp_path, **over)
     assert "_one_way" not in sent and row["packet"]["one_way"] is False
+
+
+def test_products_and_amounts_are_played_as_approved(tmp_path):
+    text = "ನಮಸ್ಕಾರ. Mancozeb 75% WP 2.5 ml per litre ಸಿಂಪಡಿಸಿ. ಧನ್ಯವಾದಗಳು."
+    row, sent, _ = call(tmp_path, prescription_text="Advice: " + text)
+    assert sent["_opening"] == text and sent["_one_way"] is True and row["packet"]["one_way"] is True
+    assert parts(text) == [text]
 
 
 def test_it_is_played_in_the_language_it_was_written_in(tmp_path):
@@ -68,9 +74,11 @@ def test_hanging_up_early_is_called_again(tmp_path):
     assert row["status"] == "retrying" and row["next_try_at"]
 
 
-def test_a_problem_the_farmer_still_tells_reaches_a_person(tmp_path):
-    row, _, _ = call(tmp_path, out={"call_summary": "s", "acknowledged": "yes", "farmer_issue": "Worms in the fruit"})
-    assert row["outcome"] == "Human Escalation"
+def test_what_the_farmer_says_is_not_kept(tmp_path):
+    row, _, v = call(tmp_path, out={"call_summary": "s", "acknowledged": "no", "farmer_issue": "Worms in the fruit", "callback_time": "17:00",
+                                    "transcript": [{"speaker": "Agent", "text": KN_ADVICE}, {"speaker": "Farmer", "text": "Worms!"}]})
+    assert row["outcome"] == "Completed" and row["farmer_issue"] == "" and not row["next_try_at"]     # no escalation, no call back
+    assert [t["speaker"] for t in row["transcript"]] == ["Agent"]
 
 
 class TwoPlots:
@@ -182,27 +190,14 @@ def test_how_much_was_heard_and_the_simulated_call():
     assert len(turns) == 1 and turns[0]["text"].endswith("The message.")
 
 
-def looked_up(turns, **said):
-    """outputs() of a finished call, and how many times Sarvam was asked."""
-    import datetime
-    d, looks = SarvamVisitDialler.__new__(SarvamVisitDialler), []
-    d.org = d.ws = d.app = d.inbound_app = "x"
-    d._now = lambda: datetime.datetime(2026, 12, 20, 15, 12)
-    d._sleep, d.poll_every = (lambda s: None), (lambda s: 0)
-    d._request = lambda url, body=None: looks.append(1) or {"items": [
-        {"attempt_id": "A1", "interaction_id": "20261220/x", "agent_variables": {"call_summary": "", **said}}]}
-    d._transcript = lambda iid, app="": turns
-    return d.outputs("A1"), len(looks)
-
-
 def test_an_ended_one_way_call_is_read_at_once():
     """It has no summary, and waiting a minute for one kept the call 'In Call' on the dashboard (20 Dec 2026)."""
-    agent, farmer = {"speaker": "Agent", "text": "The message."}, {"speaker": "Farmer", "text": "There are worms"}
-    out, looks = looked_up([agent], call_style="one_way")
-    assert looks == 1 and out["transcript"] == [agent]
-    out, looks = looked_up([agent, farmer], call_style="one_way", farmer_issue="Worms")      # a note may still come: a short wait
-    assert looks == 5 and out["farmer_issue"] == "Worms" and out["transcript"][1] == farmer
-    assert looked_up([agent])[1] == 20                                                         # two-way: as before
+    d = SarvamVisitDialler(env=ENV)
+    s, waits = Sarvam(d), []
+    res = d.place("9876543210", "Kannada", {"_opening": "Hello.", "_one_way": True})
+    d.player._sleep = waits.append
+    assert d.outputs(res.provider_call_id) == {"transcript": [{"speaker": "Agent", "text": "said by player"}]} and waits == []
+    assert len(s.sent) == 1
 
 
 def test_the_log_says_the_call_ended_while_the_notes_are_read(tmp_path):

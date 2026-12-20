@@ -91,9 +91,6 @@ class MockDialler:
         return None
 
 
-ONE_WAY_LOOKS = 5           # a one-way call the farmer spoke in: looks at Sarvam for a note of it, 3 s apart
-
-
 class SarvamDialler(SarvamAgentTelephony):
     mode = "Sarvam"
     live = True
@@ -107,7 +104,7 @@ class SarvamDialler(SarvamAgentTelephony):
         app, versions = (e.get("SARVAM_ONE_WAY_APP_ID") or "").strip(), _numbers(e.get("SARVAM_ONE_WAY_APP_VERSIONS"))
         if app and app != self.app and len(versions) == MAX_PARTS - 1:
             self.player = SarvamPlayer(env={**e, "SARVAM_APP_ID": app}, **kw)
-            self.player.versions, self.player.output_vars = versions, ("call_summary", "farmer_issue")
+            self.player.versions = versions
         self._played: set[str] = set()                       # the calls it placed or found again
         self.inbound_deployment = (e.get("SARVAM_INBOUND_DEPLOYMENT_ID") or "").strip()   # the inbound deployment farmers call back on
         # ACK-114: the agent that answers the line (the advisory agent once the line is moved to it); its calls, notes
@@ -266,7 +263,7 @@ class SarvamDialler(SarvamAgentTelephony):
         names = tuple(dict.fromkeys((*self.output_vars, *VISIT_OUTPUT_VARS))) if app != self.app else self.output_vars
         filters = json.dumps([{"field": key, "operator": "equals", "value": attempt_id}])
         seen: dict = {}
-        for look in range(20):                              # up to a minute, looking every 3 s so the notes show as soon as they are in
+        for _ in range(20):                              # up to a minute, looking every 3 s so the notes show as soon as they are in
             q = urllib.parse.urlencode({
                 "start_datetime": (self._now() - timedelta(hours=24)).isoformat(timespec="seconds"),     # a call found again after a restart too
                 "end_datetime": (self._now() + timedelta(minutes=5)).isoformat(timespec="seconds"),
@@ -284,12 +281,6 @@ class SarvamDialler(SarvamAgentTelephony):
             if got.get("call_summary"):
                 got["transcript"] = self._transcript(item.get("interaction_id"), app)
                 return got
-            if (item.get("agent_variables") or {}).get("call_style") == "one_way":
-                # a one-way call has no notes to wait for, only what the farmer may still have said (20 Dec 2026: each one
-                # stayed 'In Call' for over a minute after it had ended)
-                turns = self._transcript(item.get("interaction_id"), app)
-                if (turns and all(t["speaker"] == "Agent" for t in turns)) or look >= ONE_WAY_LOOKS - 1:
-                    return {**got, "transcript": turns}
             self._sleep(self.poll_every(3))
         if seen.get("interaction_id"):                      # a short call with no summary still has what was said (13 Dec 2026)
             got = {k: scrub((seen.get("agent_variables") or {}).get(k)) for k in names}
@@ -385,6 +376,18 @@ class SarvamPlayer(SarvamDialler):
             "user_config": {"user_phone_number": to_e164(phone)},
         })
         return self._wait_for_outcome(created["attempt_id"], started)
+
+    def outputs(self, attempt_id: str) -> dict:
+        """Only what we said. There are no notes, and what the farmer said is not kept (user, 20 Dec 2026): nothing to wait for."""
+        for _ in range(3):                                  # the transcript can be a moment later than the result
+            said = self.transcript(attempt_id)
+            if said:
+                return {"transcript": said}
+            self._sleep(self.poll_every(3))
+        return {}
+
+    def transcript(self, attempt_id: str) -> list[dict]:
+        return [t for t in super().transcript(attempt_id) if t["speaker"] == "Agent"]
 
 
 def _numbers(text) -> tuple:

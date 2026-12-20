@@ -58,7 +58,7 @@ from weathercall.adapters import farm_data as fd  # noqa: E402
 from fpo_bills import FpoBillStore, normalize_unit  # noqa: E402
 from field_notes_ai import polish_notes_with_gemini, validate_structured_notes  # noqa: E402
 from weathercall.call_script import ScriptError, day_words, text_language, translate_advice, translation_problem  # noqa: E402
-from weathercall.consultation_text import LANGUAGE_NAMES, unsafe_answer  # noqa: E402
+from weathercall.consultation_text import LANGUAGE_NAMES  # noqa: E402
 from sheet_notes import GoogleSheet  # noqa: E402
 
 ADVICE_MAX = 2000                # a whole call script fits (20 Dec 2026)
@@ -1285,12 +1285,8 @@ class MockTrustAI:
         by = str(approved_by or rec["team"]["agronomist"] or "").strip()[:60]
         if not by:
             raise ValueError("who approves it? (the agronomist)")
-        if custom:
-            if not rx.get("one_way"):
-                self._check_language(rec)
-            why = unsafe_answer(f"{rx['notes']}\n{rx.get('spoken') or ''}") if rx.get("one_way") else ""
-            if why:                                     # we must hear that he understood a dose (one_way.py)
-                raise ValueError(f"This cannot be played one-way: {why}. Choose Two-way, then approve. The farmer still hears your exact words.")
+        if custom and not rx.get("one_way"):                # one-way: the script is played as it is, whatever is in it
+            self._check_language(rec)
         if fpo_available is not None and not custom:
             self.set_farmer_fpo(fid, fpo_available=bool(fpo_available), fpo_operator=fpo_operator, role=role, actor=actor)
         self._upsert("advisories", {"advisory_id": rx["prescription_id"], "status": "approved", "approved_by": by,

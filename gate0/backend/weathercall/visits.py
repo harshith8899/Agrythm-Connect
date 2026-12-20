@@ -871,7 +871,9 @@ class VisitCalls:
                     out = dialler.outputs(res.provider_call_id) or {}
                 except Exception:
                     out = {}
-                if consult is not None:                     # a farming question asked on this call
+                if message:                                 # one-way: what the farmer says is not listened to (user, 20 Dec 2026)
+                    out = {"transcript": [t for t in out.get("transcript") or [] if t.get("speaker") == "Agent"]}
+                elif consult is not None:                   # a farming question asked on this call
                     consult.call_ended([ev["farmer_id"]], res.provider_call_id, self._now(), res.duration_s, out)
             if (res.status is AttemptStatus.ANSWERED and call_type == PRESCRIPTION and packet.advisory_kind != "custom"
                     and str(out.get("procured") or "").strip().lower() == "no"):

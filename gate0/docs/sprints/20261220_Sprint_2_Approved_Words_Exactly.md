@@ -17,7 +17,7 @@ left out: the moth noted for the next spray review, and the FPO preparing the ad
 - **Words for one day only**: "today", "yesterday", "tomorrow" or "43 days old" are pointed out before approving, in all four
   languages, because the call may be on another day (a real call on 20 Dec said "today" for a visit on the 19th).
 
-Not changed: rough observation notes still become points, and advice with a product dose is never one-way.
+Not changed: rough observation notes still become points.
 
 ## Still open
 - All the day's calls at one time: several plots in one call are told in the agent's own words, always two-way.
