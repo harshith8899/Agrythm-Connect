@@ -371,8 +371,8 @@ opening; without it a farmer we call would hear the incoming greeting.
 - To go back: `SARVAM_VISIT_APP_VERSION=38`, deployment to 37.
 
 ## Version 41 (20 Dec 2026): one-way calls only
-- Used only when Settings, "Conversation on calls" is One-way: `SARVAM_ONE_WAY_APP_VERSION=41`. Never for the incoming line.
-- The greeting (`call_opening`) is the whole message, written by our server (`weathercall/one_way.py`). It cannot be
+- Used only for a custom advisory marked One-way in Mock Trust AI: `SARVAM_ONE_WAY_APP_VERSION=41`. Never for the incoming line.
+- The greeting (`call_opening`) is the approved text and nothing else (`weathercall/one_way.py`). It cannot be
   interrupted. After it the agent only closes the call; a question or problem he still tells is noted for the team.
 - Silence: "Thank you." after 4 s, then the call ends. New input `call_style` (one_way), only in this version.
 - Chat-tested in Kannada, 6 of 6 closed at once, no dose given when asked. Not yet checked on a real call.

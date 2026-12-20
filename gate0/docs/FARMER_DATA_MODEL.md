@@ -165,7 +165,7 @@ The advice for a farmer after a visit. The agent reads out only an `approved` ad
 | `status` | `draft`, `approved` or `withdrawn`. Only `approved` is ever spoken. |
 | `version` | Goes up by one each time the advisory changes; a call planned for an older version is cancelled. |
 | `spoken` | Custom advisory only: the translation the agronomist approved, when the farmer speaks another language than the advice was typed in. |
-| `full_script` | Custom advisory only: 1 when the text is the complete call, with its own greeting and goodbye. |
+| `one_way` | Custom advisory only: 1 when the text is the whole call, played once with nothing added or asked. |
 | `approved_by` | Who approved it (the agronomist). |
 | `approved_on` | Date it was approved. |
 | `source` | See above. |

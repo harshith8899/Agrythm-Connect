@@ -58,7 +58,7 @@ from weathercall.adapters import farm_data as fd  # noqa: E402
 from fpo_bills import FpoBillStore, normalize_unit  # noqa: E402
 from field_notes_ai import polish_notes_with_gemini, validate_structured_notes  # noqa: E402
 from weathercall.call_script import ScriptError, day_words, text_language, translate_advice, translation_problem  # noqa: E402
-from weathercall.consultation_text import LANGUAGE_NAMES  # noqa: E402
+from weathercall.consultation_text import LANGUAGE_NAMES, unsafe_answer  # noqa: E402
 from sheet_notes import GoogleSheet  # noqa: E402
 
 ADVICE_MAX = 2000                # a whole call script fits (20 Dec 2026)
@@ -421,7 +421,7 @@ class MockTrustAI:
                 "kind": "custom" if (rx.get("kind") or "") == "custom" else "product",
                 # said to the farmer on the day of the call: 'today' may be wrong by then (a warning before approving)
                 "day_words": day_words(f"{rx['notes'] or ''}\n{rx.get('spoken') or ''}") if (rx.get("kind") or "") == "custom" else [],
-                "spoken": rx.get("spoken") or "", "full_script": bool(rx.get("full_script")),
+                "spoken": rx.get("spoken") or "", "one_way": bool(rx.get("one_way")),
                 "diagnosis": meta.get("diagnosis") or "",
                 "status": rx["status"], "version": rx["version"], "approved_by": rx["approved_by"] or "",
                 "approved_on": rx["approved_on"] or ""},
@@ -1157,11 +1157,11 @@ class MockTrustAI:
 
     def save_advisory(self, fid: str, items: list, notes: str = "", *, diagnosis: str | None = None,
                       observation: str | None = None, role: str = "", actor: str = "", kind: str = "product",
-                      spoken: str = "", full_script: bool = False) -> dict:
+                      spoken: str = "", one_way: bool = False) -> dict:
         """The advisory as typed. A change makes it a new draft version: it must be approved again before a call.
         kind 'product': steps with products, bought at the FPO; 'custom': advice in plain words in notes, no products,
         no FPO (harvest in time, irrigation, fertigation; MoM 13 Dec 2026). spoken: its translation, when the farmer speaks
-        another language; full_script: the text is the whole call, greeting and goodbye included (20 Dec 2026)."""
+        another language; one_way: the text is the whole call, only played (20 Dec 2026)."""
         rec = self._authorize(fid, role=role, actor=actor, write_kind="advisory")
         kind = "custom" if str(kind or "").strip().lower() == "custom" else "product"
         if kind == "custom":
@@ -1195,7 +1195,7 @@ class MockTrustAI:
         if _PHONE_IN_TEXT.search(notes):
             raise ValueError("no phone numbers in an advisory")
         spoken = str(spoken or "").strip()[:2 * ADVICE_MAX] if kind == "custom" else ""
-        full_script = bool(full_script) and kind == "custom"
+        one_way = bool(one_way) and kind == "custom"
         if _PHONE_IN_TEXT.search(spoken):
             raise ValueError("no phone numbers in an advisory")
         was = rec["prescription"] or {}
@@ -1216,13 +1216,13 @@ class MockTrustAI:
             )
         cur = rec["prescription"]
         if (cur and cur["items"] == clean and cur["notes"] == notes and cur.get("diagnosis", "") == diag
-                and cur.get("kind", "product") == kind and cur.get("spoken", "") == spoken and cur.get("full_script", False) == full_script):
+                and cur.get("kind", "product") == kind and cur.get("spoken", "") == spoken and cur.get("one_way", False) == one_way):
             return self._record(fid)["prescription"]
         rx_id = cur["prescription_id"] if cur else "RX-" + fid.rsplit("-F", 1)[-1]
         new_ver = (cur["version"] + 1) if cur else 1
         self._upsert("advisories", {"advisory_id": rx_id, "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"],
                                     "items": json.dumps(clean, ensure_ascii=False), "notes": notes, "status": "draft",
-                                    "kind": kind, "spoken": spoken, "full_script": int(full_script),
+                                    "kind": kind, "spoken": spoken, "one_way": int(one_way),
                                     "version": new_ver, "approved_by": "", "approved_on": "",
                                     "source": "connect"})
         self.bills.mark_advisory_version_changed(fid, rx_id, new_ver)
@@ -1285,6 +1285,9 @@ class MockTrustAI:
             raise ValueError("who approves it? (the agronomist)")
         if custom:
             self._check_language(rec)
+            why = unsafe_answer(f"{rx['notes']}\n{rx.get('spoken') or ''}") if rx.get("one_way") else ""
+            if why:                                     # we must hear that he understood a dose (one_way.py)
+                raise ValueError(f"This cannot be played one-way: {why}. Choose Two-way, then approve. The farmer still hears your exact words.")
         if fpo_available is not None and not custom:
             self.set_farmer_fpo(fid, fpo_available=bool(fpo_available), fpo_operator=fpo_operator, role=role, actor=actor)
         self._upsert("advisories", {"advisory_id": rx["prescription_id"], "status": "approved", "approved_by": by,
@@ -1329,7 +1332,7 @@ class MockTrustAI:
         except ScriptError as exc:
             raise ValueError(f"It could not be translated ({exc}). Try again, or type the advice in {LANGUAGE_NAMES.get(lang, 'his language')}.") from None
         if save and rx.get("kind") == "custom":
-            self.save_advisory(fid, [], rx["notes"], kind="custom", spoken=spoken, full_script=rx.get("full_script", False), role=role, actor=actor)
+            self.save_advisory(fid, [], rx["notes"], kind="custom", spoken=spoken, one_way=rx.get("one_way", False), role=role, actor=actor)
         return {"needed": True, "language": LANGUAGE_NAMES.get(lang, ""), "spoken": spoken}
 
     def _calls_simulated(self) -> bool | None:

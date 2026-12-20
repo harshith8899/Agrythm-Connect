@@ -38,9 +38,8 @@ LABELS = {**{k: v[0] for k, v in HOURS.items()}, "weather_time": "Daily weather 
           "advisory_messages": "Advisory messages",
           "message_channel": "Messages to farmers", "notify_on": "Escalation emails", "notify_level": "Escalations to email",
           "contacts": "People told about escalations", "evening_call": "All the day's calls at one time",
-          "conversation": "Conversation on calls",
+          "conversation": "Conversation on calls",      # gone since 20 Dec 2026 (chosen per custom advisory); names old history rows
           "calls_real": "Calls (Real or Simulated, in Mock Trust AI)"}
-CONVERSATIONS = ("two_way", "one_way")       # one_way.py: the message only, the farmer is not asked anything
 CHANNELS = ("whatsapp_email", "whatsapp", "email")
 CALL_MODES = ("testing", "immediate", "production")
 MODE_PRESETS = {
@@ -141,7 +140,6 @@ class AppSettings:
             advisory_delay_min=adv_delay,
             spray_delay_min=spray_min,
             fast_retries_3m=fast_3m,
-            conversation="two_way",
             evening_call=visits.evening_at.strftime("%H:%M") if getattr(visits, "evening_at", None) else "",
             **{f"{k}_{x}": True for k in ("visit", "advisory") for x in ("calls", "messages")},
         )
@@ -229,10 +227,6 @@ class AppSettings:
             if v not in CALL_MODES:
                 raise ValueError(f"{label}: choose testing, immediate, or production")
             return v
-        if name == "conversation":
-            if v not in CONVERSATIONS:
-                raise ValueError(f"{label}: choose two-way or one-way")
-            return v
         if name in ("message_channel", "notify_level"):
             if v not in (CHANNELS if name == "message_channel" else LEVELS):
                 raise ValueError(f"{label}: not one of the choices")
@@ -277,8 +271,6 @@ class AppSettings:
                 raise ValueError("The daily weather call time must be inside the weather call hours")
             if new["notify_on"] and not new["contacts"]:
                 raise ValueError("Add at least one person before switching escalation emails on")
-            if clean.get("conversation") == "one_way" and not self.visits.one_way_ready:
-                raise ValueError("One-way calls are not set up on this server yet (SARVAM_ONE_WAY_APP_VERSION)")
             changed = [n for n in clean if clean[n] != old[n]]
             if "weather_time" in changed:
                 self._skip_today(old["weather_time"], new["weather_time"])
@@ -326,7 +318,7 @@ class AppSettings:
             return {"testing": "Testing (3 min flow)", "immediate": "Immediate flow", "production": "Production (original flow)"}.get(v, str(v))
         if isinstance(v, bool):
             return "on" if v else "off"
-        return {"two_way": "Two-way", "one_way": "One-way", "whatsapp_email": "WhatsApp, then email", "whatsapp": "WhatsApp only", "email": "Email only",
+        return {"whatsapp_email": "WhatsApp, then email", "whatsapp": "WhatsApp only", "email": "Email only",
                 "farmer": "Farmer needs help", "all": "Also technical problems"}.get(v, str(v))
 
     def history(self, limit: int = 20) -> list[dict]:
@@ -364,7 +356,6 @@ class AppSettings:
                 c.retry_gaps = tuple(v["retry_gaps"])
                 c.failure_retry_gaps = FAILURE_RETRY_GAPS_MIN
             c.max_attempts = s.settings.max_attempts
-            c.one_way = v.get("conversation") == "one_way"
             if s._get_setting("cfg:evening_call") is not None:   # else what GATE0_EVENING_CALL_AT says
                 c.evening_at = _clock(v["evening_call"]) if v.get("evening_call") else None
             c.calls_off = {k for k in TRUST_AI if not v[k.rstrip("s") + "_calls"]}
@@ -411,8 +402,7 @@ class AppSettings:
                 "limits": {**{k: list(h[1:]) for k, h in HOURS.items()}, "gap": [MIN_GAP, MAX_GAP], "delay": [MIN_DELAY_MIN, MAX_DELAY_MIN], "spray_delay": [MIN_SPRAY_MIN, MAX_DELAY_MIN]},
                 "email_ready": bool(getattr(s.mailer, "live", False)), "email_test_mode": bool(s.mail_test_to),
                 "whatsapp_ready": bool(getattr(s.whatsapp, "live", False)), "soil_ready": bool(self.pre and self.pre.sender),
-                "notices": self._notices(), "modes_skip_hours": self.modes_skip_hours,
-                "one_way_ready": bool(self.visits is not None and self.visits.one_way_ready)}
+                "notices": self._notices(), "modes_skip_hours": self.modes_skip_hours}
 
     def _notices(self) -> dict:
         with self.service.lock:

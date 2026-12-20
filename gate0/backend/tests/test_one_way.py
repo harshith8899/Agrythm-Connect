@@ -1,15 +1,12 @@
-"""One-way calls (CEO and user, 20 Dec 2026): the message only, chosen on the Settings page. Made-up names only."""
+"""One-way calls (user, 20 Dec 2026): a custom advisory that is only played, exactly as written. Made-up names only."""
 import pytest
-from test_visit_calls import Dial, FakeTrustAI, context, make
+from test_evening_call import MORNING, SEVEN, send
+from test_visit_calls import Clock, Dial, FakeTrustAI, context, make
 from weathercall.adapters.dialers import SarvamVisitDialler, simulated_transcript
-from weathercall.call_script import Script
 from weathercall.contracts import AttemptStatus, ProviderCallResult
 from weathercall.one_way import heard_to_the_end
 
-EN = ("The vines are growing well.", "The soil is wet, so give less water for now.")
-KN = ("ಬಳ್ಳಿಗಳು ಚೆನ್ನಾಗಿ ಬೆಳೆಯುತ್ತಿವೆ.", "ಮಣ್ಣು ತೇವವಾಗಿದೆ, ಸದ್ಯಕ್ಕೆ ನೀರು ಕಡಿಮೆ ಕೊಡಿ.")
-
-KN_ADVICE = "ಮೂರು ವಿಷಯಗಳಿವೆ.\n1. ಯಾವುದೇ ಹಾನಿ ಇಲ್ಲ.\n3. ವೇಳಾಪಟ್ಟಿ ಪಾಲಿಸಿ.\n4. ಸಲಹೆ ಸಿದ್ಧವಾಗ್ತಿದೆ."
+KN_ADVICE = "ನಮಸ್ಕಾರ ರವಿ.\n1. ಯಾವುದೇ ಹಾನಿ ಇಲ್ಲ.\n3. ವೇಳಾಪಟ್ಟಿ ಪಾಲಿಸಿ.\nಶುಭ ದಿನ."
 
 
 class Phone(Dial):
@@ -20,100 +17,100 @@ class Phone(Dial):
         return ProviderCallResult(self.status, provider_call_id=f"ATT-{len(self.placed)}", duration_s=self.secs)
 
 
-def ready(tmp_path, dial=None, one_way=True, out=None, **ctx):
-    dial = dial or Phone()
-    dial.out = out if out is not None else {"call_summary": "Played.", "acknowledged": "yes", "understood": "yes"}
-    v = make(tmp_path, dial, FakeTrustAI({**context(), **ctx}), env={"SARVAM_CALL_SCRIPT": "on", "SARVAM_VISIT_IDENTITY": "on"})
-    v.write_script = lambda notes, **kw: Script("kn" if kw["language"] == "kn" else "en", KN if kw["language"] == "kn" else EN, EN, "m")
-    if one_way:
-        v._service.app_settings.save({"conversation": "one_way"}, by="tester")
-    return v, dial
+def call(tmp_path, dial=None, out=None, **over):
+    d = dial or Phone()
+    d.out = out if out is not None else {"call_summary": "Played.", "acknowledged": "yes", "understood": "yes"}
+    ctx = {**context(), "language": "kn", "prescription_id": "RX-1", "prescription_status": "approved",
+           "advisory_kind": "custom", "one_way": True, "prescription_text": "Advice: " + KN_ADVICE, **over}
+    v = make(tmp_path, d, FakeTrustAI(ctx), env={"SARVAM_CALL_SCRIPT": "on", "SARVAM_VISIT_IDENTITY": "on"})
+    v.place_by_hand("TA-F001", "prescription", "TA-C001", "RX-1", "Chetan Dabke")
+    return next(c for c in v.calls() if c["event_id"].startswith("AC-")), d.placed[0][2], v
 
 
-def visit(v):
-    return v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1", "Chetan Dabke")
-
-
-def advisory(**over):
-    return {"prescription_id": "RX-1", "prescription_status": "approved", "advisory_kind": "custom",
-            "prescription_text": "Advice: " + KN_ADVICE, **over}
-
-
-def test_two_way_is_the_default_and_nothing_changes(tmp_path):
-    v, d = ready(tmp_path, one_way=False)
-    visit(v)
-    assert v._service.app_settings.values()["conversation"] == "two_way"
-    assert "_one_way" not in d.placed[0][2] and d.placed[0][2]["_opening"].endswith("?")
-
-
-def test_an_observation_call_one_way_is_one_whole_message_without_a_question(tmp_path):
-    v, d = ready(tmp_path)
-    visit(v)
-    sent = d.placed[0][2]
-    said = sent["_opening"]
-    assert sent["_one_way"] is True and "?" not in said and "call_script" not in sent
-    for part in KN if d.placed[0][1] == "Kannada" else [EN[0][1:], EN[1][1:]]:
-        assert part in said
-    row = v.calls()[0]
+def test_one_way_plays_the_text_and_nothing_else(tmp_path):
+    row, sent, v = call(tmp_path)
+    assert sent["_opening"] == KN_ADVICE and sent["_one_way"] is True            # no greeting, name or goodbye of ours
+    assert row["packet"]["one_way"] is True and row["packet"]["script"]["text"] == KN_ADVICE
     assert row["outcome"] == "Completed" and "not known" in row["next_action"]
     assert row["acknowledged"] == "" and row["understood"] == ""                 # never claimed: he was not asked
-    assert row["packet"]["one_way"] is True
     assert v._service.confirmed_calls("TA-F001") == 0                             # nobody was asked who picked up
+
+
+def test_two_way_is_the_default(tmp_path):
+    row, sent, v = call(tmp_path, one_way=False)
+    assert "_one_way" not in sent and sent["_opening"].endswith("?") and row["packet"]["one_way"] is False
+    assert "conversation" not in v._service.app_settings.values()                 # no switch for every call any more
+
+
+@pytest.mark.parametrize("over", [
+    {"prescription_text": "Advice: ನೀರಿಗೆ 2 ml per litre ಸಿಂಪಡಿಸಿ."},                                  # an amount of a product
+    {"prescription_text": "Advice: Water less for now."},                                             # not his language
+    {"advisory_kind": "product", "prescription_text": "1. Neem oil; 2 ml per litre; spray."}])
+def test_what_is_never_played_one_way(tmp_path, over):
+    row, sent, _ = call(tmp_path, **over)
+    assert "_one_way" not in sent and row["packet"]["one_way"] is False
+
+
+def test_without_the_agent_version_it_goes_two_way(tmp_path):
+    d = Phone()
+    d.one_way_version = 0
+    assert "_one_way" not in call(tmp_path, d)[1]
 
 
 def test_hanging_up_early_is_called_again(tmp_path):
     d = Phone()
-    d.secs = 4
-    v, _ = ready(tmp_path, d)
-    visit(v)
-    row = v.calls()[0]
+    d.secs = 1
+    row, _, _ = call(tmp_path, d)
     assert row["status"] == "retrying" and row["next_try_at"]
 
 
 def test_a_problem_the_farmer_still_tells_reaches_a_person(tmp_path):
-    v, _ = ready(tmp_path, out={"call_summary": "s", "acknowledged": "yes", "farmer_issue": "Worms in the fruit"})
-    visit(v)
-    assert v.calls()[0]["outcome"] == "Human Escalation"
+    row, _, _ = call(tmp_path, out={"call_summary": "s", "acknowledged": "yes", "farmer_issue": "Worms in the fruit"})
+    assert row["outcome"] == "Human Escalation"
 
 
-@pytest.mark.parametrize("ctx, goes_one_way", [
-    (advisory(), True),
-    (advisory(prescription_text="Advice: Spray 2 ml per litre today."), False),                     # a dose in plain words
-    (advisory(advisory_kind="product", prescription_text="1. Neem oil; 2 ml per litre; spray."), False)])
-def test_an_advisory_with_a_dose_stays_two_way(tmp_path, ctx, goes_one_way):
-    v, d = ready(tmp_path, **ctx)
-    v.place_by_hand("TA-F001", "prescription", "TA-C001", "RX-1", "Chetan Dabke")
-    assert bool(d.placed[0][2].get("_one_way")) is goes_one_way
-    row = next(c for c in v.calls() if c["event_id"].startswith("AC-"))         # not the after-spray check planned with it
-    assert row["packet"]["one_way"] is goes_one_way
+class TwoPlots:
+    """Two plots of one farmer (same phone): one advisory one-way, the other as usual."""
+    def __init__(self, second_one_way=False):
+        rx = {"language": "kn", "prescription_id": "RX-1", "prescription_status": "approved", "advisory_kind": "custom"}
+        self.ctx = {"TA-F010": context(farmer_id="TA-F010", cycle_id="C10", plot="190/8", observations="Leaf spots", one_way=True,
+                                       prescription_text="Advice: " + KN_ADVICE, **rx),
+                    "TA-F011": context(farmer_id="TA-F011", cycle_id="C11", plot="190/7", observations="", one_way=second_one_way,
+                                       prescription_text="Advice: ನೀರು ಕಡಿಮೆ ಕೊಡಿ.", **rx)}
+
+    def context(self, farmer_id):
+        return self.ctx[farmer_id]
+
+    def post_outcome(self, outcome):
+        pass
 
 
-def test_without_a_script_the_farmer_is_called_two_way(tmp_path):
-    v, d = ready(tmp_path)
-
-    def boom(notes, **kw):
-        raise RuntimeError("x")
-    v.write_script = boom
-    visit(v)
-    assert "_one_way" not in d.placed[0][2] and v.calls()[0]["packet"]["one_way"] is False
-
-
-def test_it_cannot_be_chosen_before_the_agent_version_is_set(tmp_path):
-    d = Phone()
-    d.one_way_version = 0
-    v, _ = ready(tmp_path, d, one_way=False)
-    cfg = v._service.app_settings
-    assert cfg.page(True)["one_way_ready"] is False
-    with pytest.raises(ValueError, match="not set up"):
-        cfg.save({"conversation": "one_way"})
-    with pytest.raises(ValueError):
-        cfg.save({"conversation": "three_way"})
+def at_the_set_time(tmp_path, trust, *events):
+    d, clock = Phone(), Clock(MORNING)
+    v = make(tmp_path, d, trust, now=clock, env={"GATE0_EVENING_CALL_AT": "19:00"})
+    for n, (kind, fid) in enumerate(events):
+        send(v, f"EV-{n}", kind, fid, "C" + fid[-2:])
+    clock.at = SEVEN
+    v.run_due_retries()
+    return v, [p[2] for p in d.placed]
 
 
-def test_the_history_names_the_change(tmp_path):
-    v, _ = ready(tmp_path)
-    h = v._service.app_settings.history()[0]
-    assert (h["what"], h["old"], h["new"]) == ("Conversation on calls", "Two-way", "One-way")
+def test_at_the_set_time_it_is_exact_too_and_covers_the_visit(tmp_path):
+    v, sent = at_the_set_time(tmp_path, TwoPlots(), ("visit_completed", "TA-F010"), ("prescription_approved", "TA-F010"))
+    assert [s["_opening"] for s in sent] == [KN_ADVICE]                          # what was seen is not joined to it
+    rows = {c["event_id"]: c for c in v.calls()}
+    assert rows["EV-0"]["status"] == "skipped" and rows["EV-1"]["status"] == "completed"
+
+
+def test_another_plot_gets_its_own_call_one_after_the_other(tmp_path):
+    v, sent = at_the_set_time(tmp_path, TwoPlots(), ("prescription_approved", "TA-F010"), ("prescription_approved", "TA-F011"))
+    assert len(sent) == 2 and "_one_way" not in sent[0] and sent[1]["_opening"] == KN_ADVICE
+    assert {c["status"] for c in v.calls()} == {"completed"}
+
+
+def test_two_one_way_plots_are_two_calls(tmp_path):
+    _, sent = at_the_set_time(tmp_path, TwoPlots(True), ("prescription_approved", "TA-F010"), ("prescription_approved", "TA-F011"))
+    assert sorted(s["_opening"] for s in sent) == sorted([KN_ADVICE, "ನೀರು ಕಡಿಮೆ ಕೊಡಿ."])
 
 
 def test_sarvam_gets_the_one_way_version_and_only_then_call_style():
@@ -136,26 +133,3 @@ def test_how_much_was_heard_and_the_simulated_call():
     assert heard_to_the_end(text, 80) and not heard_to_the_end(text, 40)
     turns = simulated_transcript({"_one_way": True, "_opening": "The message."})
     assert len(turns) == 1 and turns[0]["text"].endswith("The message.")
-
-
-def rx_call(tmp_path, **ctx):
-    v, d = ready(tmp_path, language="kn", **advisory(**ctx))
-    v.write_script = lambda *a, **kw: pytest.fail("approved advice is never rewritten")
-    v.place_by_hand("TA-F001", "prescription", "TA-C001", "RX-1", "Chetan Dabke")
-    return v, d.placed[0][2]
-
-
-def test_a_plain_advisory_is_said_exactly_with_our_greeting_around_it(tmp_path):
-    v, sent = rx_call(tmp_path)
-    assert sent["_opening"].split("\n\n")[1] == KN_ADVICE                      # its own numbering, 1, 3, 4, too
-    assert v.calls()[0]["packet"]["script"]["text"] == KN_ADVICE                # what the dashboard shows
-
-
-def test_a_complete_call_script_gets_no_second_greeting(tmp_path):
-    _, sent = rx_call(tmp_path, full_script=True)
-    assert sent["_opening"] == KN_ADVICE
-
-
-def test_advice_in_another_language_without_a_translation_is_not_played_one_way(tmp_path):
-    _, sent = rx_call(tmp_path, prescription_text="Advice: Water less for now.")
-    assert "_one_way" not in sent

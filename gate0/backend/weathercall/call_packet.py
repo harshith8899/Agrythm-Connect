@@ -91,7 +91,7 @@ class CallPacket:
     prescription_status: str = ""
     prescription_text: str = ""
     advisory_kind: str = "product"  # custom: advice only, no products: no FPO, no products check, no spray check
-    full_script: bool = False       # custom: the approved text is the whole call, with its own greeting and goodbye
+    one_way: bool = False           # custom: the approved text is the whole call, played once and nothing asked (one_way.py)
     has_fpo: bool = True            # False: this farmer has no FPO, so the advisory does not wait for one (19 Dec 2026)
     advice_only: str = ""           # the evening call: the advice without what was seen, for the message (not spoken)
     # FPO products-ready call only (ACK-118): from the FPO's bill_ready event
@@ -178,7 +178,7 @@ def from_trust_ai(ctx: dict, call_type: str, recent: tuple = ()) -> CallPacket:
         prescription_status=str(ctx.get("prescription_status") or ""),
         prescription_text=str(ctx.get("prescription_text") or ""), phone=str(ctx.get("phone") or ""),
         advisory_kind="custom" if ctx.get("advisory_kind") == "custom" else "product", plot=str(ctx.get("plot") or ""),
-        full_script=bool(ctx.get("full_script")),
+        one_way=bool(ctx.get("one_way")),
         has_fpo=bool(ctx.get("has_fpo", True)))
 
 

@@ -64,8 +64,7 @@ from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F4
 from .advisory_guardrail import evaluate_advisory_reply
 from .call_openings import call_opening
 from . import one_way as ow
-from .call_script import Script, ScriptError, goodbye, text_language, write_script
-from .consultation_text import unsafe_answer
+from .call_script import Script, ScriptError, goodbye, write_script
 def _farmer_time(out: dict) -> str:
     """When to call the farmer back about the products: when he said he will have them, as before, unless that is only a
     date and an agreed call-back time has a clock time: a date alone loses to a time (Ganesh, 13 Dec 2026: procure_date
@@ -417,7 +416,6 @@ class VisitCalls:
         # declares call_script and call_goodbye: it refuses a call with a variable it does not know
         self.call_scripts = str(e.get("SARVAM_CALL_SCRIPT") or "").strip().lower() in ("1", "on", "true", "yes")
         self.write_script = lambda notes, **kw: write_script(notes, env=e, **kw)
-        self.one_way = False                                # the Settings page's "Conversation on calls" (one_way.py)
         # ask 'am I speaking with ...' only on a farmer's first calls (user, 8 Dec 2026): after this many answered calls
         # of any kind the call opens with 'do you have a few minutes to talk about ...'. Sent to the Sarvam agent only
         # once it declares identity_check and call_topic (SARVAM_VISIT_IDENTITY=on); simulated calls always get them.
@@ -505,24 +503,6 @@ class VisitCalls:
         """One-way calls need their own agent version (SARVAM_ONE_WAY_APP_VERSION), unless calls are only simulated here."""
         real = getattr(self.dialler, "real", self.dialler)
         return not getattr(real, "live", False) or bool(getattr(real, "one_way_version", 0))
-
-    def _one_way_message(self, event_id: str, packet: CallPacket, call_type: str) -> str:
-        """The whole message when this call goes one-way, else '' (then it is a two-way call)."""
-        if call_type == CALL_TYPE:
-            body = self._script_variables(event_id, packet)["call_script"]
-        elif call_type == PRESCRIPTION and packet.advisory_kind == "custom":
-            body = packet.prescription_text.removeprefix("Advice: ")       # the approved words, exactly
-            if (packet.advice_only or not body.strip() or unsafe_answer(body)      # plots told together; an amount of a product
-                    or text_language(body) != packet.language.value):       # no approved translation: the agent must translate it
-                return ""
-            self._update(event_id, script=json.dumps({"text": body}, ensure_ascii=False))
-            if packet.full_script:
-                return body
-        elif call_type == FPO_READY:
-            body = ""
-        else:
-            return ""
-        return ow.message(packet, call_type, _LANG_NAMES[packet.language], body, self._now().hour)
 
     def drop_simulated(self, by: str = "") -> int:
         """Back to Real: every simulated call still to come is cancelled, so none of them rings a farmer."""
@@ -829,7 +809,9 @@ class VisitCalls:
             identity = None
             if self.send_identity or isinstance(dialler, MockVisitDialler):   # simulated calls script both openings
                 identity = self._confirmed_calls(ev["farmer_id"], event_id) < self.identity_calls
-            if evening:                                     # the one evening call: every plot, the advice read out at once
+            goes_one_way = self._was_one_way(event_id) if resumed is not None else self.one_way_ready   # found again: as placed
+            message = ow.message(packet) if goes_one_way else ""
+            if evening and not message:                     # the one evening call: every plot, the advice read out at once
                 packet = self._evening_packet(event_id, packet)
                 call_type = packet.call_type
             variables = packet.variables(format_now(self._now()), self.send_observations, identity)   # only the packet's values
@@ -837,11 +819,9 @@ class VisitCalls:
             # 9 Dec 2026). Always sent: since agent v27 the agent's greeting is this opening (13 Dec 2026)
             variables["_opening"] = call_opening(
                 call_type, _LANG_NAMES[language], packet.name, packet.agronomist_spoken, packet.crop, bool(identity))
-            rung_one_way = resumed is not None and self._was_one_way(event_id)      # found again after a restart: as it was placed
-            message = self._one_way_message(event_id, packet, call_type) if (
-                rung_one_way or (resumed is None and self.one_way and self.one_way_ready)) else ""
             self._update(event_id, one_way=1 if message else 0)
-            if message:
+            if message:                                     # the approved text is the whole call (one_way.py)
+                self._update(event_id, script=json.dumps({"text": message}, ensure_ascii=False))
                 variables.update(_opening=message, _one_way=True)
             elif self.call_scripts and call_type == CALL_TYPE:
                 variables.update(self._script_variables(event_id, packet))
@@ -2109,7 +2089,8 @@ class VisitCalls:
     # -- the one call at the set time (CEO, 17 Dec 2026) ----------------------------------------------------------------
     def _run_evening(self, rows: list) -> int:
         """The calls held for the set time: grouped by the farmer's phone (all their plots, visit and advisory), one call
-        per group, every group rung at the same time. The call is led by an advisory when there is one."""
+        per group, every group rung at the same time. The call is led by an advisory when there is one. An advisory to be
+        played one-way is said exactly as written, so it is never joined: it is its own call, after the farmer's other one."""
         from concurrent.futures import ThreadPoolExecutor
         groups: dict[str, list] = {}
         for event_id, attempt_no, _, _ in rows:
@@ -2138,12 +2119,26 @@ class VisitCalls:
 
         jobs = []
         for items in groups.values():
-            lead = lead_of(items)
+            alone = [it for it in items if it[3] is not None and self.one_way_ready and ow.message(it[3])]
+            told = {(it[2]["farmer_id"], it[2]["cycle_id"]) for it in alone}
+            rest = []
+            for it in items:
+                if it in alone:
+                    continue
+                if EVENT_CALLS.get(it[2]["event_type"]) == CALL_TYPE and (it[2]["farmer_id"], it[2]["cycle_id"]) in told:
+                    self._safe_state(it[0], CallState.CLOSED, "precheck_skipped: advisory ready")      # as for every advisory
+                    self._update(it[0], status="skipped", outcome=UNRESOLVED, next_try_at="", next_action=ADVISORY_FIRST)
+                    continue
+                rest.append(it)
+            if not rest:
+                jobs.append(alone)
+                continue
+            items, lead = rest, lead_of(rest)
             self._merged[lead[0]] = [(it[0], it[3]) for it in items if it[3] is not None]
             for it in items:
                 if it[0] != lead[0]:
                     self._update(it[0], status=WAITING, next_action=f"In the evening call with the farmer's other plots ({lead[0]})")
-            jobs.append(lead)
+            jobs.append([lead] + alone)                     # one after the other: it is one phone
 
         def ring(lead) -> int:
             try:
@@ -2156,7 +2151,7 @@ class VisitCalls:
         if not jobs:
             return 0
         with ThreadPoolExecutor(max_workers=min(self.call_lines, len(jobs))) as pool:
-            return sum(pool.map(ring, jobs))
+            return sum(pool.map(lambda calls: sum(ring(c) for c in calls), jobs))
 
     def _group_of(self, lead_id: str) -> list:
         """The plots told in this lead call: kept in memory, and found again from the records after a restart, so a
