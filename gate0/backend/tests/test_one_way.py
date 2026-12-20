@@ -157,7 +157,7 @@ def test_one_way_goes_to_its_own_agent_in_parts_and_is_read_from_there():
     said = s.sent[0]["agent_variables"]
     assert (s.sent[0]["app_id"], s.sent[0]["app_version"]) == ("player", 12)
     assert set(said) == {"call_opening", "part_2", "call_ref", "call_style"}       # it knows no other variable
-    assert said["call_opening"] == " ".join(text.split()) and said["part_2"] == ""                    # one go, no pause
+    assert said["call_opening"] + " " + said["part_2"] == " ".join(text.split()) and said["part_2"]       # never empty
     assert res.provider_call_id == "A1" and d.outputs("A1")["transcript"][0]["text"] == "said by player"
     again = SarvamVisitDialler(env=ENV)                                                               # after a restart
     s2 = Sarvam(again)
@@ -217,5 +217,9 @@ def test_the_log_says_the_call_ended_while_the_notes_are_read(tmp_path):
     assert "ended" not in seen[0] and seen[1].startswith("Call ended")
 
 
-def test_the_text_is_one_line_and_nothing_else_changes():
-    assert in_one_go("Hello.\n1. Give 2.5 ml.\n\nThank you.") == "Hello. 1. Give 2.5 ml. Thank you."
+@pytest.mark.parametrize("text, last", [
+    ("Hello.\n1. Give 2.5 ml.\n\nThank you.", "Thank you."), ("Hello. 1. Spray. 2. Wait 3. days", "2. Wait 3. days"),
+    ("no full stop here", "here"), ("Hello.", "")])
+def test_the_last_sentence_is_said_last_and_ends_the_call(text, last):
+    said, end = in_one_go(text)
+    assert end == last and " ".join(f"{said} {end}".split()) == " ".join(text.split())
