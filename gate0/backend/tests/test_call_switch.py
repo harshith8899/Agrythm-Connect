@@ -105,3 +105,92 @@ def test_only_a_signed_in_administrator_can_switch(api):
     assert post({"real": False}, role=None)[0] == 401 and post({"real": False}, role="agronomist")[0] == 403
     assert post({})[0] == 400 and sw.status()["real"] is True
     assert post({"real": False})[1]["real"] is False
+
+
+# ---- simulated and real calls are kept apart (user, 20 Dec 2026) -----------------------------------------------------
+ADVICE = "Water less for now.\n\nGive fertilizer through the drip as per the schedule."
+
+
+def advised(tmp_path, env=None):
+    from test_visit_calls import FakeTrustAI, context
+    dial = LiveDial()
+    ctx = {**context(), "prescription_id": "RX-1", "prescription_status": "approved", "advisory_kind": "custom",
+           "prescription_text": "Advice: " + ADVICE}
+    clock = Clock()
+    v = make_visits(tmp_path, dial, FakeTrustAI(ctx), env=env, now=clock)
+    return v, dial, CallSwitch(v._service, v), clock
+
+
+def rx_event(n):
+    return event(event_id=f"EV-{n}", type="prescription_approved", visit_id="", prescription_id="RX-1", prescription_version=2)
+
+
+def test_an_advisory_simulated_first_still_rings_for_real_and_only_once(tmp_path):
+    v, dial, sw, _ = advised(tmp_path)
+    sw.set(False)
+    assert v.handle_event(*rx_event(1))[0] == 202 and dial.placed == []
+    assert v.handle_event(*rx_event(2))[1]["status"] == "duplicate"           # twice while simulated: still one
+    sw.set(True)
+    assert v.handle_event(*rx_event(3))[0] == 202 and len(dial.placed) == 1   # nobody had told the farmer
+    assert v.handle_event(*rx_event(4))[1]["status"] == "duplicate" and len(dial.placed) == 1
+
+
+def test_a_simulated_custom_advisory_says_the_whole_advice(tmp_path):
+    v, _, sw, _ = advised(tmp_path)
+    sw.set(False)
+    v.handle_event(*rx_event(1))
+    said = [t["text"] for t in v.calls()[0]["transcript"]]
+    for part in ADVICE.split("\n\n"):
+        assert part in said
+    assert "visited your" not in " ".join(said) and "preparing your advisory" not in " ".join(said)
+
+
+def test_a_waiting_simulated_call_never_rings_after_switching_back(tmp_path):
+    from datetime import timedelta
+    v, dial, sw, clock = advised(tmp_path, env={"GATE0_VISIT_CALL_DELAY_HOURS": "1"})
+    sw.set(False)
+    v.handle_event(*event())
+    assert v.calls()[0]["status"] == "waiting"
+    sw.set(True)
+    assert v.calls()[0]["status"] == "cancelled"
+    clock.at += timedelta(hours=1, minutes=1)
+    v.run_due_retries()
+    assert dial.placed == []
+
+
+def test_a_waiting_real_call_is_kept_while_simulated_and_rings_after(tmp_path):
+    from datetime import timedelta
+    v, dial, sw, clock = advised(tmp_path, env={"GATE0_VISIT_CALL_DELAY_HOURS": "1"})
+    v.handle_event(*event())
+    sw.set(False)
+    clock.at += timedelta(hours=1, minutes=1)
+    v.run_due_retries()
+    assert dial.placed == [] and v.calls()[0]["status"] == "waiting"
+    sw.set(True)
+    v.run_due_retries()
+    assert len(dial.placed) == 1
+
+
+def test_simulated_calls_do_not_count_as_the_farmers_first_calls(tmp_path):
+    v, dial, sw, _ = advised(tmp_path)
+    sw.set(False)
+    v.handle_event(*rx_event(1))
+    assert v._service.confirmed_calls("TA-F001") == 1
+    sw.set(True)
+    assert v._service.confirmed_calls("TA-F001") == 0
+
+
+def test_todays_simulated_weather_is_told_again_for_real(tmp_path):
+    d = Scripted((A.ANSWERED,))
+    s, _ = timed(tmp_path, d)
+    s.import_csv(ONE)
+    from test_visit_calls import FakeTrustAI
+    from weathercall.visits import VisitCalls
+    v = VisitCalls(s, env={}, dialler=LiveDial(), trust_ai=FakeTrustAI(), background=False)
+    sw = CallSwitch(s, v)
+    sw.set(False)
+    s.fire(D)
+    assert d.calls == [] and len(s.calls()) == 1
+    sw.set(True)
+    s.fire(D)
+    assert len(d.calls) == 1

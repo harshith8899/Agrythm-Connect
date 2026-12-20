@@ -4,6 +4,10 @@ Simulated: no phone rings for any call Agrythm Connect makes (weather, observati
 are made up. Emails and WhatsApp still go out, as on the laptop demo. Farmers can still ring us: the incoming line keeps
 knowing them, and their calls are read as usual.
 
+Each side starts clean (user, 20 Dec 2026): what was told in a simulated call was never told to the farmer, so after
+switching back to Real the same visit or advisory rings him, today's weather too, and no simulated call still waiting
+ever rings. Real calls that were waiting stay waiting while calls are simulated, and go out once it is Real again.
+
 The choice is saved, so a restart or the server waking up keeps it. It starts as Real: what the server is set up for."""
 from __future__ import annotations
 
@@ -49,7 +53,7 @@ class SwitchedDialler:
 
 class CallSwitch:
     def __init__(self, service, visits):
-        self.service = service
+        self.service, self.visits = service, visits
         self._lock = threading.Lock()
         self._weather = service.dialler = SwitchedDialler(service.dialler, MockDialler())
         self._visits = visits.dialler = SwitchedDialler(visits.dialler, MockVisitDialler())
@@ -64,6 +68,12 @@ class CallSwitch:
             was = not self._weather.simulate
             self.service._set_setting(KEY, "0" if real else "1")       # saved first: a restart must never undo it
             self._apply(bool(real))
+            if real and not was:
+                for clean in (lambda: self.visits.drop_simulated(by), self.service.forget_simulated_today):
+                    try:
+                        clean()
+                    except Exception as exc:                        # the switch itself always works; a simulated call still
+                        print(f"call switch: {type(exc).__name__} while clearing simulated calls")    # waiting is stopped when due
             if was != bool(real):
                 self.service.app_settings.log("calls_real", "Real" if was else "Simulated", "Real" if real else "Simulated", by)
         return self.status()

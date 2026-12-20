@@ -12,7 +12,8 @@ from weathercall.adapters.msg91_whatsapp import NullWhatsApp  # noqa: E402
 
 
 def parts():
-    return SimpleNamespace(dialler="start"), SimpleNamespace(dialler="start", mailer="start", whatsapp="start"), \
+    return SimpleNamespace(dialler="start", drop_simulated=lambda: 0), \
+        SimpleNamespace(dialler="start", mailer="start", whatsapp="start", forget_simulated_today=lambda: 0), \
         SimpleNamespace(pre=SimpleNamespace(sender="start"))
 
 

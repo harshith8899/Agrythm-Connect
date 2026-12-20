@@ -1,6 +1,6 @@
 # Observation calls told point by point
 
-**Sprint 2 · 20 Dec 2026 · Asked by the user and the agronomist · Status: built and tested, not on real calls yet**
+**Sprint 2 · 20 Dec 2026 · Asked by the user and the agronomist · Status: switched on for real calls on 20 Dec 2026**
 
 ## What it is
 The agronomist writes what he saw in any way he likes. The farmer hears it as clear points: "I have three quick points ...
@@ -15,7 +15,7 @@ First ... Second ... Third ...", then who to contact, then a goodbye (good night
 Call Logs, open an observation call: "Script read to the farmer", in English and in the farmer's language.
 
 ## Still open
-- Switching it on for real calls (needs the user's yes).
+- A check with the first real call.
 - Advisory, weather and consultation calls in the same shape.
 - A native speaker reads the fixed sentences. Hindi has no script from the agronomist yet.
 
