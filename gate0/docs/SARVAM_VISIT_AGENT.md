@@ -394,3 +394,15 @@ opening; without it a farmer we call would hear the incoming greeting.
 - The goodbye of a custom advisory promises a call back only when something was noted.
 - Chat-tested in Kannada with the same dispute. Pressed a second time it once said "my information shows today", and noted it.
 - To go back: `SARVAM_VISIT_APP_VERSION=42`, deployment to 40.
+
+## One-way player (20 Dec 2026): an agent of its own, replaces version 41
+- Agent `Agrythm-one-9bd024b7-da42`. Render: `SARVAM_ONE_WAY_APP_ID=Agrythm-one-9bd024b7-da42`,
+  `SARVAM_ONE_WAY_APP_VERSIONS=4,5,6,9,8` (texts of 2, 3, 4, 5 and 6 parts). Both are needed, else one-way goes two-way.
+- Why: version 41 said the whole text as one greeting. In recordings of 20 Dec the voice mixed up and skipped sentences of
+  texts of about 550 letters and more. The transcript did not show it: it holds what was sent, not what was said.
+- The server cuts the text between sentences (`one_way.parts`). Part 1 is the greeting, the others are silence messages
+  (`part_2` to `part_6`) after 3 s each, the shortest Sarvam allows. When the farmer speaks, it says all parts that are left as
+  the end message. No language switching, no advice, voice at normal speed.
+- Real test call: 4 parts, word for word, gaps of 4 s. Farmer speaking in between: only chat-tested so far.
+- Versions 1, 2 and 3 are tests (2 and 3 have a made-up text inside): never use them. Version 7 is replaced by 9.
+- The one-way agent copy "One-way parts test" (`One-way-par-ea28c1ad-533d`) is not used and can be deleted.

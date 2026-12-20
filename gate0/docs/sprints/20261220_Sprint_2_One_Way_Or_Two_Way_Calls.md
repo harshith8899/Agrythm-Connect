@@ -14,7 +14,8 @@ Every other call is two-way. The old switch in Settings, "Conversation on calls"
 - The text is never polished or translated. It is played in the language it was written in, also when the farmer speaks another.
 - An advisory with an amount of a product or the name of a pesticide cannot be approved one-way (safety). Choose Two-way.
 - With one time set for all the day's calls, a one-way advisory is its own call. It is never joined with another plot.
-- The result says "the whole message was played. Whether the farmer understood it is not known".
+- The text is said in short parts, with 3 to 4 seconds between them.
+- The result says "it lasted long enough to play the whole message. Whether the farmer understood it is not known".
 - If the farmer hangs up early, they are called again as usual.
 
 ## How to check
@@ -22,5 +23,5 @@ Switch to Simulated, write a custom advisory, choose One-way, approve: Call Logs
 
 ## For developers
 `weathercall/one_way.py`, `visits.py` (`process`, `_run_evening`), `mock_trust_ai.py` (`approve_advisory`), column
-`advisories.one_way` (replaces `full_script`), `mock-trust-ai.html`, tests `test_one_way.py`, setting
-`SARVAM_ONE_WAY_APP_VERSION`, agent version 41.
+`advisories.one_way` (replaces `full_script`), `mock-trust-ai.html`, tests `test_one_way.py`, settings
+`SARVAM_ONE_WAY_APP_ID` and `SARVAM_ONE_WAY_APP_VERSIONS` (the one-way player, see SARVAM_VISIT_AGENT.md).
