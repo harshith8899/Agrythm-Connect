@@ -64,7 +64,7 @@ from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F4
 from .advisory_guardrail import evaluate_advisory_reply
 from .call_openings import call_opening
 from . import one_way as ow
-from .call_script import Script, ScriptError, goodbye, write_script
+from .call_script import Script, ScriptError, goodbye, text_language, write_script
 from .consultation_text import unsafe_answer
 def _farmer_time(out: dict) -> str:
     """When to call the farmer back about the products: when he said he will have them, as before, unless that is only a
@@ -511,7 +511,13 @@ class VisitCalls:
         if call_type == CALL_TYPE:
             body = self._script_variables(event_id, packet)["call_script"]
         elif call_type == PRESCRIPTION and packet.advisory_kind == "custom":
-            body = re.sub(r"^\s*Advice:\s*", "", self._advice_in_points(event_id, packet))     # '' with an amount of a product
+            body = packet.prescription_text.removeprefix("Advice: ")       # the approved words, exactly
+            if (packet.advice_only or not body.strip() or unsafe_answer(body)      # plots told together; an amount of a product
+                    or text_language(body) != packet.language.value):       # no approved translation: the agent must translate it
+                return ""
+            self._update(event_id, script=json.dumps({"text": body}, ensure_ascii=False))
+            if packet.full_script:
+                return body
         elif call_type == FPO_READY:
             body = ""
         else:
@@ -839,8 +845,6 @@ class VisitCalls:
                 variables.update(_opening=message, _one_way=True)
             elif self.call_scripts and call_type == CALL_TYPE:
                 variables.update(self._script_variables(event_id, packet))
-            elif self.call_scripts and call_type == PRESCRIPTION and packet.advisory_kind == "custom" and not evening:
-                variables["prescription_text"] = self._advice_in_points(event_id, packet) or variables["prescription_text"]
             if self.send_call_ref and not demo:
                 variables["call_ref"] = event_id            # for the weather tool; never a name or a number
             consult = getattr(self._service, "consult", None)
@@ -1241,24 +1245,6 @@ class VisitCalls:
             r = self.db.execute("SELECT waited FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()
         return str(r[0] or "") if r else ""
 
-    def _advice_in_points(self, event_id: str, packet: CallPacket) -> str:
-        """A custom advisory as points in the farmer's own language (20 Dec 2026: advice typed in Kannada was translated by
-        the agent while it spoke to a Telugu farmer, with letters of both in one word). '' keeps the advice as it was typed:
-        when it has an amount of a product, which is read exactly as approved, or when no good script came out."""
-        advice = re.sub(r"^\s*Advice:\s*", "", packet.prescription_text).strip()
-        if not advice or unsafe_answer(advice):
-            return ""
-        try:
-            script = self.write_script("", language=packet.language.value, crop=packet.crop, advice=advice)
-            self._update(event_id, script=json.dumps({"points": script.points, "points_en": script.points_en, "model": script.model,
-                                                      "text": script.numbered(), "text_en": script.numbered(english=True)},
-                                                     ensure_ascii=False))
-            return "Advice: " + script.numbered()
-        except Exception as exc:
-            why = str(exc) if isinstance(exc, ScriptError) else type(exc).__name__
-            self._update(event_id, script=json.dumps({"error": why[:200]}))
-            return ""
-
     def _script_variables(self, event_id: str, packet: CallPacket) -> dict:
         """What the agent reads out on an observation call: the agronomist's notes as a script of points. Written once per
         call and kept, so a retry says the same. Without a usable script both are empty and the agent sums the notes up, as
@@ -1307,16 +1293,19 @@ class VisitCalls:
                 cur["obs"] = p.observations.strip()
             if (p.call_type in (PRESCRIPTION, FPO_READY) and p.prescription_status == "approved"
                     and p.prescription_text.strip()):
-                cur["rx"] = p.prescription_text.strip()
+                cur["rx"], cur["custom"] = p.prescription_text.strip(), p.advisory_kind == "custom"
                 if p.advisory_kind != "custom":       # the advice is read anyway; the products can be bought (user, 18 Dec)
                     cur["buy"] = BUY_AT_FPO
             if p.call_type == FPO_READY and str(p.bill_amount or "").strip():     # the FPO's bill came in the day
                 where = " ".join(str(p.fulfilment_text or "").split()).rstrip(".")
                 cur["bill"] = f"The products are ready at the FPO, bill Rs {p.bill_amount}" + (f": {where}." if where else ".")
         many = len(plots) > 1
+        only = next(iter(plots.values()))
+        if not many and only.get("custom") and not only["obs"] and not only["bill"]:
+            return next(p for _, p in group if p.prescription_text.strip() == only["rx"])     # nothing to join: the approved words as they are
         tag = lambda x: (f"Plot {x['plot']}: " if many and x["plot"] else "")
         obs = " ".join(f"{tag(x)}{x['obs'].rstrip('.')}." for x in plots.values() if x["obs"])
-        do = lambda x: _spoken_advice(x["rx"]) + (f" {x['bill']}" if x["bill"] else f" {x['buy']}" if x.get("buy") else "")
+        do = lambda x: (x["rx"].removeprefix("Advice: ") if x.get("custom") else _spoken_advice(x["rx"])) + (f" {x['bill']}" if x["bill"] else f" {x['buy']}" if x.get("buy") else "")
         rx = " ".join(f"{tag(x)}{do(x)}" for x in plots.values() if x["rx"])
         if rx:
             # One plain 'Advice:' text, plot by plot: what was seen, then what to do. The agent reads an 'Advice:' text
@@ -1327,7 +1316,7 @@ class VisitCalls:
                 + (f"What to do: {do(x)}" if x["rx"] else "The advice for this plot is being prepared.")
                 for x in plots.values() if x["obs"] or x["rx"])
             return replace(packet, call_type=PRESCRIPTION, advisory_kind="custom", observations=obs or packet.observations,
-                           prescription_text=spoken[:1500], advice_only=rx, prescription_status="approved")
+                           prescription_text=spoken[:6000], advice_only=rx, prescription_status="approved")
         return replace(packet, observations=obs or packet.observations)
 
     def _waited(self, event_id: str) -> bool:

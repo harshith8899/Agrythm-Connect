@@ -7,7 +7,7 @@ from datetime import date
 import pytest
 from test_visit_calls import Dial, FakeTrustAI, context, make
 from weathercall.adapters.dialers import simulated_transcript
-from weathercall.call_script import Script, ScriptError, goodbye, problem, write_script
+from weathercall.call_script import Script, ScriptError, goodbye, problem, translate_advice, translation_problem, write_script
 
 NOTES = "leaf spots, too much water poured, no damage by ants, apply 19:19:19 as per schedule"
 EN = ["There is no damage from ants, so there is no need to worry.", "There are spots on the leaves. Send a photo if they spread."]
@@ -101,18 +101,32 @@ def test_off_by_default(tmp_path):
     assert "call_script" not in sent                        # an agent that does not know it would refuse the call
 
 
-@pytest.mark.parametrize("advice, pointed", [("Namaste. Water less for now. Follow the schedule.", True),
-                                              ("Spray 2 ml per litre today.", False)])          # an amount: exactly as approved
-def test_a_custom_advisory_is_told_in_points_in_his_language(tmp_path, advice, pointed):
+# ---- an approved advisory is said exactly as approved (20 Dec 2026, after Dot's patch) --------------------------------
+KN_ADVICE = "ಮೂರು ವಿಷಯಗಳಿವೆ.\n1. ಯಾವುದೇ ಹಾನಿ ಇಲ್ಲ.\n3. ವೇಳಾಪಟ್ಟಿ ಪಾಲಿಸಿ.\n4. 5 ದಿನದೊಳಗೆ ಕೊಯ್ಲು ಮಾಡಿ."
+
+
+@pytest.mark.parametrize("advice", [KN_ADVICE, "Spray 2 ml per litre today.", KN_ADVICE * 30])
+def test_two_way_gets_the_approved_advisory_unchanged(tmp_path, advice):
     ctx = {**context(), "prescription_id": "RX-1", "prescription_status": "approved", "advisory_kind": "custom",
            "prescription_text": "Advice: " + advice}
-    dial, asked = Dial(), []
+    dial = Dial()
     v = make(tmp_path, dial, FakeTrustAI(ctx), env={"SARVAM_CALL_SCRIPT": "on"})
-    v.write_script = lambda notes, **kw: asked.append(kw["advice"]) or Script("kn", tuple(KN), tuple(EN), "m")
+    v.write_script = lambda *a, **kw: pytest.fail("approved advice is never rewritten")
     v.place_by_hand("TA-F001", "prescription", "TA-C001", "RX-1", "Chetan Dabke")
-    sent = dial.placed[0][2]["prescription_text"]
-    if pointed:
-        assert asked == [advice] and sent.startswith("Advice: ಮೊದಲನೆಯದು, ") and KN[1] in sent
-        assert v.calls()[0]["packet"]["script"]["text_en"].startswith("First, there is no damage")
-    else:
-        assert asked == [] and sent == "Advice: " + advice
+    assert dial.placed[0][2]["prescription_text"] == "Advice: " + advice
+
+
+def test_a_translation_is_checked_line_by_line():
+    en = "Three points.\n1. No damage.\n3. Follow the schedule.\n4. Harvest within 5 days."
+    assert translation_problem(en, KN_ADVICE, "kn") == ""
+    assert "lines" in translation_problem(en, KN_ADVICE.replace("\n3.", " 3."), "kn")
+    assert "number" in translation_problem(en, KN_ADVICE.replace("5", "6"), "kn")
+    assert "number" in translation_problem("Give 2 kg.\nGive 5 kg.", "5 ಕೆಜಿ ಕೊಡಿ.\n2 ಕೆಜಿ ಕೊಡಿ.", "kn")       # swapped
+    assert "language" in translation_problem(en, en, "kn")
+
+
+def test_a_refused_translation_is_asked_for_again():
+    g = gemini({"translation": "8 ದಿನ."}, {"translation": "5 ದಿನ."})
+    assert translate_advice("5 days.", language="kn", env=KEY, opener=g) == "5 ದಿನ." and "refused" in g.asked[1]
+    with pytest.raises(ScriptError):
+        translate_advice("5 days.", language="kn", env=KEY, opener=gemini(*[{"translation": "5 days."}] * 6))

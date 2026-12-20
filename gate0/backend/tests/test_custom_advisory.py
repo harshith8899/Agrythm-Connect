@@ -51,3 +51,9 @@ def test_trust_ais_kind_reaches_the_call():
     assert ctx["advisory_kind"] == "custom" and ctx["prescription_text"] == "Advice: Harvest within 5 days."
     raw["prescription"].pop("kind")                                  # an older Trust AI without the field: a product one
     assert to_context(raw)["advisory_kind"] == "product"
+
+
+def test_the_approved_translation_is_what_is_said_and_nothing_is_cut():
+    long = "Keep the words. " * 200
+    assert prescription_text([], long, "custom") == "Advice: " + long.strip()
+    assert prescription_text([], "Water less.", "custom", "ನೀರು ಕಡಿಮೆ ಕೊಡಿ.") == "Advice: ನೀರು ಕಡಿಮೆ ಕೊಡಿ."

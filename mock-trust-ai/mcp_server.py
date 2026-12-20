@@ -318,7 +318,13 @@ class Field:
         if question:
             return question
         if not confirmed:
-            return confirm(f"Approve the saved advisory for {label(rec)}? This starts the farmer's advisory call.")
+            heard = ""                                      # the farmer hears the approved words exactly: show a translation first
+            full = self._m("GET", f"/api/farmers/{urllib.parse.quote(rec['farmer_id'])}")
+            if ((full.get("prescription") or {}).get("kind")) == "custom":
+                t = self._m("POST", f"/api/farmers/{urllib.parse.quote(rec['farmer_id'])}/advisory/translate", {"save": True})
+                if t.get("needed"):
+                    heard = f" The farmer speaks {t['language']} and will hear exactly this: \"{t['spoken']}\"."
+            return confirm(f"Approve the saved advisory for {label(rec)}?{heard} This starts the farmer's advisory call.")
         return self._m("POST", f"/api/farmers/{urllib.parse.quote(rec['farmer_id'])}/advisory/approve",
                        # the plot's own agronomist approves, not the tool's name: the call says who approved
                        # ("Chetan Dabke has approved...") and escalations go to them (field test, 18 Dec 2026)

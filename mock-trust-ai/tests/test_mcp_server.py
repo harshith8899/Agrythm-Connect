@@ -134,7 +134,7 @@ def test_read_and_write_through_the_demo_with_phones_masked(tmp_path):
     assert first["status"] == "needs_confirmation" and "Leaf spots" in first["ask_the_person"]
     assert sc(call(f, "record_visit", farmer=fid, observations="Leaf spots on a few plants", confirmed=True)).get("status") \
         not in ("needs_answer", "needs_confirmation")
-    assert "isError" not in call(f, "save_advisory", farmer=fid, kind="custom", advice="Stop watering for two days.",
+    assert "isError" not in call(f, "save_advisory", farmer=fid, kind="custom", advice="ಎರಡು ದಿನ ನೀರು ಕೊಡಬೇಡಿ.",
                                  confirmed=True)
     assert "isError" not in call(f, "approve_advisory", farmer=fid, confirmed=True)
     calls = sc(call(f, "list_calls", farmer_id="x"))["calls"]
@@ -176,7 +176,7 @@ def test_approval_is_in_the_name_of_the_plots_agronomist_not_the_tool(tmp_path):
     f = wire(a)
     rec = sc(call(f, "list_farmers"))["farmers"][0]
     fid = rec["farmer_id"]
-    call(f, "save_advisory", farmer=fid, kind="custom", advice="Drain the standing water today.", confirmed=True)
+    call(f, "save_advisory", farmer=fid, kind="custom", advice="ಎರಡು ದಿನ ನೀರು ಕೊಡಬೇಡಿ.", confirmed=True)
     call(f, "approve_advisory", farmer=fid, confirmed=True)
     adv = sc(call(f, "get_farmer", farmer_id=fid))
     assert "Field assistant" not in json.dumps(adv)
@@ -400,3 +400,14 @@ def test_visit_and_observation_both_find_the_observation_calls(tmp_path):
                                    {"call_id": "B", "farmer_id": "F", "call_type": "Advisory call"}])
     for said in ("visit", "observation", "Visit acknowledgement"):
         assert [c["call_id"] for c in sc(call(f, "list_calls", call_type=said))["calls"]] == ["A"]
+
+
+def test_before_approving_the_person_reads_what_the_farmer_will_hear(tmp_path):
+    a = app(tmp_path)
+    a.translate_fn = lambda text, language: "ಎರಡು ದಿನ ನೀರು ಕೊಡಬೇಡಿ."
+    f = wire(a)
+    fid = sc(call(f, "list_farmers"))["farmers"][0]["farmer_id"]
+    call(f, "save_advisory", farmer=fid, kind="custom", advice="Do not water for two days.", confirmed=True)
+    q = sc(call(f, "approve_advisory", farmer=fid))
+    assert q["status"] == "needs_confirmation" and "ಎರಡು ದಿನ ನೀರು ಕೊಡಬೇಡಿ." in q["ask_the_person"]
+    assert "isError" not in call(f, "approve_advisory", farmer=fid, confirmed=True)
