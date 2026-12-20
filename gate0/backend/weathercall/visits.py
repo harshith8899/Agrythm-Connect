@@ -474,15 +474,38 @@ class VisitCalls:
             for col in ("source TEXT", "packet TEXT", "attempts INT", "next_try_at TEXT", "occurred_at TEXT",
                         "details TEXT", "procure_checks INT", "waited TEXT", "understood TEXT", "callbacks INT", "spray TEXT",
                         "fpo_deadline TEXT", "fpo_reminders INT", "fpo_reminded_at TEXT",
-                        "weather TEXT", "script TEXT"):
+                        "weather TEXT", "script TEXT", "simulated INT"):
                 if col.split()[0] not in have:             # source: where the event came from; the rest: ACK-79
                     self.db.execute(f"ALTER TABLE visit_calls ADD COLUMN {col}")
+            self.db.execute("UPDATE visit_calls SET simulated=1 WHERE simulated IS NULL AND (call_id LIKE ? OR call_id LIKE ?)",
+                            ("mock-%", "SIM-%"))             # calls from before they were marked (20 Dec 2026)
             self.db.commit()
             migrate_call_outcomes(self.db)
             self.state_store = getattr(service, "state_store", None) or CallStateStore(self.db, self.lock, now_fn=self._now)
             migrate_call_states(self.db, now=self._now())
         if getattr(service, "app_settings", None) is not None:
             service.app_settings.bind_visits(self)
+
+    # -- real and simulated calls are kept apart (user, 20 Dec 2026) ------------------------------------------------------
+    def _sim(self) -> int:
+        """1 while the Real / Simulated switch is on Simulated. A call is marked with it when it comes in. What was told in a
+        simulated call was never told to the farmer, so it never stands in the way of a real one, and the other way round."""
+        return int(bool(getattr(self.dialler, "simulate", False)))
+
+    def drop_simulated(self, by: str = "") -> int:
+        """Back to Real: every simulated call still to come is cancelled, so none of them rings a farmer."""
+        with self.lock:
+            ids = [r[0] for r in self.db.execute(
+                "SELECT DISTINCT r.event_id FROM visit_retries r JOIN visit_calls c ON c.event_id=r.event_id "
+                "WHERE c.simulated=1 AND r.status IN ('pending','paused')").fetchall()]
+        n = 0
+        for eid in ids:
+            try:
+                self.cancel(eid, by, "calls were switched back to real")
+                n += 1
+            except (KeyError, ValueError):
+                pass
+        return n
 
     # -- the webhook --------------------------------------------------------------------------------------------------
     def handle_event(self, body: bytes, signature: str) -> tuple[int, dict]:
@@ -535,10 +558,10 @@ class VisitCalls:
                 return 200, {"status": "duplicate", "event_id": fields["event_id"], "duplicate_of": same}
             new = self.db.execute(
                 "INSERT OR IGNORE INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, agronomist, "
-                "status, call_state, updated_at, source, occurred_at, details) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "status, call_state, updated_at, source, occurred_at, details, simulated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (fields["event_id"], now, etype, fields["farmer_id"], fields["cycle_id"], fields["visit_id"],
                  fields["agronomist_name"], "received", CallState.SCHEDULED.value, now, "trust_ai",
-                 fields["occurred_at"], details)).rowcount
+                 fields["occurred_at"], details, self._sim())).rowcount
             self.db.commit()
         if new != 1:
             self.state_store.record_ignored_event(
@@ -581,8 +604,8 @@ class VisitCalls:
         day = fields["occurred_at"][:10] or self._now().date().isoformat()
         for eid, ref, at, status, was, text in self.db.execute(
                 "SELECT event_id, visit_id, COALESCE(NULLIF(occurred_at, ''), received_at), status, details, next_action FROM visit_calls "
-                "WHERE farmer_id=? AND cycle_id=? AND event_type=? AND event_id<>? ORDER BY received_at DESC",
-                (fields["farmer_id"], fields["cycle_id"], etype, fields["event_id"])).fetchall():
+                "WHERE farmer_id=? AND cycle_id=? AND event_type=? AND event_id<>? AND COALESCE(simulated, 0)=? ORDER BY received_at DESC",
+                (fields["farmer_id"], fields["cycle_id"], etype, fields["event_id"], self._sim())).fetchall():
             to_come = status in ("received", WAITING, RETRYING)
             if etype == "visit_completed":
                 told = status in ("calling", "completed") or (status == "skipped" and (text or "").startswith(ADVISORY_FIRST))
@@ -602,7 +625,7 @@ class VisitCalls:
         etype = {v: k for k, v in EVENT_CALLS.items()}[call_type]
         with self.lock:
             r = self.db.execute("SELECT MAX(updated_at) FROM visit_calls WHERE farmer_id=? AND event_type=? AND visit_id=? "
-                                "AND status='completed'", (farmer_id, etype, ref_id)).fetchone()
+                                "AND status='completed' AND COALESCE(simulated, 0)=?", (farmer_id, etype, ref_id, self._sim())).fetchone()
         return (r[0] or "") if r else ""
 
     def place_by_hand(self, farmer_id: str, call_type: str, cycle_id: str, ref_id: str, agronomist: str = "",
@@ -616,8 +639,8 @@ class VisitCalls:
         if not again and self.last_completed(farmer_id, call_type, ref_id):
             raise ValueError("this call is already done; confirm to call again")
         with self.lock:
-            busy = self.db.execute("SELECT 1 FROM visit_calls WHERE farmer_id=? AND status IN ('received','calling','waiting','retrying')",
-                                   (farmer_id,)).fetchone()
+            busy = self.db.execute("SELECT 1 FROM visit_calls WHERE farmer_id=? AND status IN ('received','calling','waiting','retrying') "
+                                   "AND COALESCE(simulated, 0)=?", (farmer_id, self._sim())).fetchone()
             if busy:
                 raise ValueError("a call to this farmer is already in progress")
             etype = {v: k for k, v in EVENT_CALLS.items()}[call_type]
@@ -625,8 +648,8 @@ class VisitCalls:
             event_id = "AC-" + uuid.uuid4().hex[:12].upper()        # AC: placed from Agrythm Connect, not sent by Trust AI
             now = self._now().isoformat(timespec="seconds")
             self.db.execute("INSERT INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, agronomist, "
-                            "status, note, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                            (event_id, now, etype, farmer_id, cycle_id, ref_id, agronomist[:80], "received", "placed by hand", now))
+                            "status, note, updated_at, simulated) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                            (event_id, now, etype, farmer_id, cycle_id, ref_id, agronomist[:80], "received", "placed by hand", now, self._sim()))
             self.db.commit()
         if self.background:
             threading.Thread(target=self.process, args=(event_id,), daemon=True).start()
@@ -635,6 +658,11 @@ class VisitCalls:
         return {"started": True, "event_id": event_id, "call_type": call_type}
 
     # -- the call -----------------------------------------------------------------------------------------------------
+    def _was_simulated(self, event_id: str) -> bool:
+        with self.lock:
+            r = self.db.execute("SELECT simulated FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()
+        return bool(r and r[0])
+
     def _weather_told(self, event_id: str, transcript) -> str:
         """The weather the agent told on this call, as JSON; "" when it told none (user, 18 Dec 2026). Never raises."""
         try:
@@ -694,6 +722,9 @@ class VisitCalls:
             if reason:
                 self.state_store.transition(event_id, CallState.CLOSED, reason=f"precheck_skipped: {reason}", actor_id="system", actor_role="system")
                 return self._finish(ev, "skipped", UNRESOLVED, reason)
+            if self._was_simulated(event_id) and not self._sim():      # switched back to Real in between: it must not ring
+                self._safe_state(event_id, CallState.CLOSED, "cancelled: calls were switched back to real")
+                return self._finish(ev, "cancelled", UNRESOLVED, "Simulated call: calls were switched back to real")
             demo = packet.is_demo                           # a demo (test) farmer is never really called: simulated result
             by_hand = ev["event_id"].startswith("AC-") and attempt_no == 1   # the Call button: any time (team, 15 Nov)
             if (self.evening_at and attempt_no == 1 and not by_hand and not self._waited(event_id)
@@ -1045,7 +1076,8 @@ class VisitCalls:
             try:
                 for etype, when, outcome, status, who in self.db.execute(
                         "SELECT event_type, updated_at, outcome, status, farmer_name FROM visit_calls WHERE farmer_id=? AND event_id<>? "
-                        "AND status NOT IN ('received','calling','waiting','retrying')", (farmer_id, exclude_event)).fetchall():
+                        "AND status NOT IN ('received','calling','waiting','retrying') AND COALESCE(simulated, 0)=?",
+                        (farmer_id, exclude_event, self._sim())).fetchall():
                     if mine and who and " ".join(who.lower().split()) != mine:
                         continue
                     kind = "advisory" if EVENT_CALLS.get(etype) == PRESCRIPTION else "visit acknowledgement"
@@ -1130,8 +1162,8 @@ class VisitCalls:
                 row[0]
                 for row in self.db.execute(
                     "SELECT event_id FROM visit_calls WHERE farmer_id=? AND cycle_id=? "
-                    "AND event_type='visit_completed' AND status=? AND received_at<=? AND event_id<>?",
-                    (ev["farmer_id"], ev["cycle_id"], WAITING, cutoff, ev["event_id"]),
+                    "AND event_type='visit_completed' AND status=? AND received_at<=? AND event_id<>? AND COALESCE(simulated, 0)=?",
+                    (ev["farmer_id"], ev["cycle_id"], WAITING, cutoff, ev["event_id"], self._sim()),
                 ).fetchall()
             ]
             for vid in pending:
@@ -1149,7 +1181,8 @@ class VisitCalls:
             r = self.db.execute("SELECT received_at FROM visit_calls WHERE event_id=?", (ev["event_id"],)).fetchone()
             return bool(r and self.db.execute(
                 "SELECT 1 FROM visit_calls WHERE farmer_id=? AND cycle_id=? AND event_type='prescription_approved' "
-                "AND received_at>=? AND event_id<>?", (ev["farmer_id"], ev["cycle_id"], r[0], ev["event_id"])).fetchone())
+                "AND received_at>=? AND event_id<>? AND COALESCE(simulated, 0)=?",
+                (ev["farmer_id"], ev["cycle_id"], r[0], ev["event_id"], self._sim())).fetchone())
 
     # -- ACK-118: the FPO, and the procurement check -------------------------------------------------------------------
     def _waited_how(self, event_id: str) -> str:
@@ -1316,8 +1349,8 @@ class VisitCalls:
         with self.lock:
             r = self.db.execute("SELECT c.event_id FROM visit_calls c JOIN visit_retries r ON r.event_id=c.event_id "
                                 "WHERE c.farmer_id=? AND c.cycle_id=? AND c.visit_id=? AND c.event_type='prescription_approved' "
-                                "AND r.status='pending' AND r.error=? ORDER BY c.received_at DESC LIMIT 1",
-                                (ev["farmer_id"], ev["cycle_id"], ev["visit_id"], WAIT_FPO)).fetchone()
+                                "AND r.status='pending' AND r.error=? AND COALESCE(c.simulated, 0)=? ORDER BY c.received_at DESC LIMIT 1",
+                                (ev["farmer_id"], ev["cycle_id"], ev["visit_id"], WAIT_FPO, self._sim())).fetchone()
         if not r:
             return None
         at = self._when_farmer_said(said)
@@ -1458,9 +1491,10 @@ class VisitCalls:
         with self.lock:
             new = self.db.execute(
                 "INSERT OR IGNORE INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, agronomist, "
-                "status, call_state, updated_at, source, note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                "status, call_state, updated_at, source, note, simulated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (sc_id, stamp, "spray_check", ev["farmer_id"], ev["cycle_id"], ev["visit_id"], ev.get("agronomist") or "",
-                 WAITING, CallState.SCHEDULED.value, stamp, "agrythm_connect", f"after the advisory call {ev['event_id']}")).rowcount
+                 WAITING, CallState.SCHEDULED.value, stamp, "agrythm_connect", f"after the advisory call {ev['event_id']}",
+                 self._sim())).rowcount
             self.db.commit()
         if new != 1:
             return None
@@ -1480,7 +1514,7 @@ class VisitCalls:
         with self.lock:
             rows = self.db.execute(
                 f"SELECT event_id FROM visit_calls WHERE farmer_id=? AND event_type IN ({','.join('?' * len(types))}) "
-                "AND COALESCE(attempts, 0) > 0 AND received_at >= ? ORDER BY received_at DESC, rowid DESC",
+                "AND COALESCE(attempts, 0) > 0 AND received_at >= ? AND COALESCE(simulated, 0)=0 ORDER BY received_at DESC, rowid DESC",
                 (farmer_id, *types, since)).fetchall()
         return [r[0] for r in rows]
 
@@ -1865,8 +1899,8 @@ class VisitCalls:
             rows = self.db.execute(
                 "SELECT event_id, farmer_id, cycle_id, received_at, fpo_deadline, fpo_reminders, fpo_reminded_at "
                 "FROM visit_calls WHERE event_type='prescription_approved' AND waited='fpo' AND status=? "
-                "AND fpo_deadline IS NOT NULL AND fpo_deadline<>'' AND fpo_deadline>?",
-                (WAITING, now.isoformat(timespec="seconds"))).fetchall()
+                "AND fpo_deadline IS NOT NULL AND fpo_deadline<>'' AND fpo_deadline>? AND COALESCE(simulated, 0)=?",
+                (WAITING, now.isoformat(timespec="seconds"), self._sim())).fetchall()
         sent = 0
         for event_id, fid, cycle_id, received, deadline, count, last in rows:
             last_at = datetime.fromisoformat(last or received)
@@ -1874,7 +1908,7 @@ class VisitCalls:
                 continue
             with self.lock:                          # the bill came in: no more reminders
                 billed = self.db.execute("SELECT 1 FROM visit_calls WHERE farmer_id=? AND cycle_id=? AND event_type='bill_ready' "
-                                         "AND received_at>=?", (fid, cycle_id, received)).fetchone()
+                                         "AND received_at>=? AND COALESCE(simulated, 0)=?", (fid, cycle_id, received, self._sim())).fetchone()
             if billed:
                 continue
             note = self._remind_fpo(fid, datetime.fromisoformat(deadline))
@@ -1918,8 +1952,10 @@ class VisitCalls:
         first. Runs on every tick of the dashboard service. Returns how many calls were placed."""
         now = now or self._now()
         with self.lock:
-            due = self.db.execute("SELECT event_id, attempt_no, due_at, error FROM visit_retries WHERE status='pending' "
-                                  "AND due_at<=? ORDER BY due_at", (now.isoformat(timespec="seconds"),)).fetchall()
+            # only the calls of the mode the switch is on: a real call waits while calls are simulated, and rings after
+            due = self.db.execute("SELECT r.event_id, r.attempt_no, r.due_at, r.error FROM visit_retries r LEFT JOIN visit_calls c "
+                                  "ON c.event_id=r.event_id WHERE r.status='pending' AND r.due_at<=? AND COALESCE(c.simulated, 0)=? "
+                                  "ORDER BY r.due_at", (now.isoformat(timespec="seconds"), self._sim())).fetchall()
         placed = 0
         evening = [d for d in due if d[3] == EVENING]
         if evening:

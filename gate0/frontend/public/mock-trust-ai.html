@@ -491,12 +491,12 @@ $('#modeSwitch').onclick = async (e) => {
   if (Boolean(m.real) === real) return;
   if (real) {
     const off = Object.entries(m.ready || {}).filter(([, ok]) => !ok).map(([k]) => k);
-    const say = 'Switch to real calls? Farmers you added get real phone calls. Demo farmers stay simulated.'
+    const say = 'Switch to real calls? Farmers you added get real phone calls. Simulated calls still waiting are cancelled, and what was only simulated can be sent again for real. Demo farmers stay simulated.'
       + (off.includes('calls') ? '\n\nCalls are not set up on this server (GATE0_TELEPHONY=sarvam_agent and the Sarvam keys), so they stay simulated.' : '')
       + (m.test_phone ? `\n\nAll calls go to the test number ${m.test_phone} (GATE0_VISIT_TEST_PHONE).` : '');
     if (!confirm(say)) return;
   } else if (m.live_server && !confirm('Switch the LIVE system to simulated calls? No farmer gets a phone call from us until someone switches back to Real, also after a restart. '
-      + 'Calls due meanwhile are marked as made and do not ring later. Emails and WhatsApp still go out.')) return;
+      + 'Real calls already waiting are kept and ring once it is Real again. Emails and WhatsApp still go out.')) return;
   try { drawMode(await api('/api/demo-mode', { real })); toast(real ? 'Real calls: the phone rings.' : 'Simulated calls: no phone rings. Emails and WhatsApp still go out.'); }
   catch (err) { toast(err.message); }
 };

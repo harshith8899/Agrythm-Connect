@@ -437,6 +437,14 @@ def simulated_transcript(v: dict, scenario: str = "completed") -> list[dict]:
                   ("Farmer", "Yes, I understood.")]
         turns += [("Agent", "Very good. Is there anything you want to tell the team?")]
         turns += [("Farmer", "Yes, one more thing.")] + issue if scenario == "farmer_issue" else [("Farmer", "No, that is all.")]
+    elif ct == "custom_advisory":                          # the advice itself, all of it, as the real call reads it
+        advice = re.sub(r"^\s*Advice:\s*", "", str(v.get("prescription_text") or "")).strip()
+        turns += [("Agent", f"{agro} has some advice for your {crop} crop."), ("Farmer", "Okay, tell me.")]
+        turns += [("Agent", p.strip()) for p in re.split(r"\n\s*\n", advice) if p.strip()]
+        turns += [("Agent", "Is this clear?"), ("Farmer", "Yes, I understood."),
+                  ("Agent", "Is there anything you want to tell the team?")]
+        turns += [("Farmer", "Yes, one more thing.")] + issue if scenario == "farmer_issue" else [("Farmer", "No, that is all.")]
+        turns += [("Agent", "If you have any question, our team will get back to you.")]
     elif (v.get("call_script") or "").strip():              # read word for word, then the farmer's turn
         turns += [("Agent", v["call_script"].strip())]
         turns += issue if scenario == "farmer_issue" else [("Farmer", "Okay, I understood.")]

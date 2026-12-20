@@ -891,8 +891,8 @@ class DashboardService:
             try:
                 n += self.db.execute(
                     "SELECT COUNT(*) FROM visit_calls WHERE farmer_id=? AND event_id<>? AND status='completed' "
-                    "AND (LOWER(COALESCE(acknowledged,'')) IN ('yes','no') OR outcome='Completed')",
-                    (fid, exclude_event)).fetchone()[0]
+                    "AND (LOWER(COALESCE(acknowledged,'')) IN ('yes','no') OR outcome='Completed') AND COALESCE(simulated, 0)=?",
+                    (fid, exclude_event, int(bool(getattr(self.dialler, "simulate", False))))).fetchone()[0]
             except Exception:
                 pass                                        # no visit calls table yet: nothing to add
         return n
@@ -970,6 +970,21 @@ class DashboardService:
             p.ledger.record_day_result(FarmerDayResult(fid, day, final_result(res.status), 1))
         self._store_outcome(fid, day, farmer, w, 1, res, out)
         return "called"
+
+    def forget_simulated_today(self) -> int:
+        """Calls are real again: a farmer told today's weather in a simulated call was not told, so today starts again for
+        him. Only today, and never a demo farmer. Returns how many."""
+        day = self._now().date().isoformat()
+        with self.lock:
+            fids = [f for (f, a) in self.db.execute("SELECT farmer_id, attempt_id FROM dash_results WHERE call_date=?", (day,)).fetchall()
+                    if str(a or "").startswith(("mock-", "SIM-"))]
+        fids = [f for f in fids if not self._simulated(f)]
+        with self.lock:
+            for fid in fids:
+                for table in ("dash_results", "day_results", "attempts", "dash_retries"):
+                    self.db.execute(f"DELETE FROM {table} WHERE farmer_id=? AND call_date=?", (fid, day))
+            self.db.commit()
+        return len(fids)
 
     def _simulated(self, fid: str) -> bool:
         with self.lock:

@@ -578,3 +578,24 @@ def test_an_id_agrythm_connect_still_knows_is_never_given_again(tmp_path):
     after = f"TA-F{int(nxt[-3:]) + 1:03d}"
     a._exec("INSERT INTO visit_calls(event_id, farmer_id) VALUES('EV-OLD', ?)", (after,))
     assert a.add_farmer("Second", "Hokrana B")["farmer_id"] != after
+
+
+def test_approving_again_after_the_switch_sends_the_advisory_again(tmp_path):
+    """What was only told in a simulated call can be sent for real (user, 20 Dec 2026); twice in one mode is still one."""
+    class Switch:
+        real = False
+
+        def status(self):
+            return {"real": self.real}
+    a = app(tmp_path)
+    a.demo_mode, fid = Switch(), a.summaries()[0]["farmer_id"]
+    sent = lambda: [e for e in a._logged("mock_trust_ai_events", fid) if e["type"] == "prescription_approved"]
+    a.save_advisory(fid, [], "Water less for now.", kind="custom")
+    a.approve_advisory(fid, approved_by="Kavya Hegde")
+    a.approve_advisory(fid, approved_by="Kavya Hegde")
+    assert len(sent()) == 1
+    Switch.real = True
+    a.approve_advisory(fid, approved_by="Kavya Hegde")
+    a.approve_advisory(fid, approved_by="Kavya Hegde")
+    assert len(sent()) == 2
+    a.close()

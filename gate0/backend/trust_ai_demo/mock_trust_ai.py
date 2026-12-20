@@ -1277,12 +1277,26 @@ class MockTrustAI:
         else:                                           # a custom advisory has no products: nothing for the FPO
             self.bills.clear_fpo_notifications(fid)
         out = updated["prescription"]
-        if notify and was != "approved":
+        if notify and (was != "approved" or self._told_in_the_other_mode(fid, rx)):
             if not custom:
                 self._exec("INSERT OR REPLACE INTO mock_fpo_orders(prescription_id, farmer_id, at, data) VALUES(?,?,?,?)",
                            (rx["prescription_id"], fid, self._stamp(), json.dumps({"status": "new", "notified_at": self._stamp()})))
             out = {**out, "event": self.send_advisory(fid, role=role, actor=actor)["event"]}
         return out
+
+    def _calls_simulated(self) -> bool | None:
+        """What the page's Real / Simulated switch is on; None without a switch."""
+        return None if self.demo_mode is None else not self.demo_mode.status()["real"]
+
+    def _told_in_the_other_mode(self, fid: str, rx: dict) -> bool:
+        """This version was sent while calls were simulated and they are real now (or the other way round): approving it
+        again sends it again (user, 20 Dec 2026). Connect still refuses one that really rang already."""
+        now = self._calls_simulated()
+        if now is None:
+            return False
+        sent = [e for e in self._logged("mock_trust_ai_events", fid) if e.get("type") == "prescription_approved"
+                and e.get("prescription_id") == rx["prescription_id"] and e.get("prescription_version") == rx.get("version")]
+        return bool(sent) and all(e.get("simulated") is not now for e in sent)
 
     # -- the FPO (ACK-118) -----------------------------------------------------------------------------------------------
     # -- each FPO's email, for its bill reminders (T+1 rule, MoM 13 Dec 2026) --------------------------------------------
@@ -1350,7 +1364,7 @@ class MockTrustAI:
         event = {"event_id": "EV-" + uuid.uuid4().hex[:12].upper(), "type": "prescription_approved", "occurred_at": now,
                  "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"], "prescription_id": rx["prescription_id"],
                  "visit_id": "", "agronomist_name": rx.get("approved_by") or rec["team"]["agronomist"],
-                 "prescription_version": rx.get("version"),
+                 "prescription_version": rx.get("version"), "simulated": self._calls_simulated(),
                  "delivery": "pending", "delivery_note": ""}
         self._log_event(event)
         self._deliver_later(event["event_id"])

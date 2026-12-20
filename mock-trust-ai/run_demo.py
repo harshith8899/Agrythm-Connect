@@ -203,6 +203,10 @@ class DemoMode:
             ("whatsapp", service, "whatsapp", make_whatsapp(env), NullWhatsApp()),
             ("whatsapp", mock.pre, "sender", make_sender({**env, "PREONBOARDING_WHATSAPP": "on"}), None),
         ]
+        for name, _, _, _, sim_part in self._parts:
+            if name == "calls":
+                sim_part.simulate = True                  # Connect keeps simulated and real calls apart by this
+        self.service, self.visits = service, visits
         self.real = False
         self._lock = threading.Lock()
 
@@ -214,6 +218,9 @@ class DemoMode:
         with self._lock:
             for name, obj, attr, live, sim in self._parts:
                 setattr(obj, attr, live if real or name != "calls" else sim)   # messages go out in both modes
+            if real and not self.real:                       # as on the live server: what was simulated never happened
+                self.visits.drop_simulated()
+                self.service.forget_simulated_today()
             self.real = bool(real)
         print(f"Calls: {'REAL' if real else 'simulated (no phone rings)'}", flush=True)
         return self.status()
