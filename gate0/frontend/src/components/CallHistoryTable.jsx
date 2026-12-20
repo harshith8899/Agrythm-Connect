@@ -285,6 +285,14 @@ export const CallHistoryTable = ({
           </span>
         );
       case 'in call':
+        if (/Call ended/.test(disposition || '')) {      // off the phone, the result is being read
+          return (
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+              <Clock className="w-3 h-3 text-slate-500" />
+              <span>Call Ended</span>
+            </span>
+          );
+        }
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
             <span className="relative flex h-2 w-2">

@@ -133,3 +133,44 @@ def test_how_much_was_heard_and_the_simulated_call():
     assert heard_to_the_end(text, 80) and not heard_to_the_end(text, 40)
     turns = simulated_transcript({"_one_way": True, "_opening": "The message."})
     assert len(turns) == 1 and turns[0]["text"].endswith("The message.")
+
+
+def looked_up(turns, **said):
+    """outputs() of a finished call, and how many times Sarvam was asked."""
+    import datetime
+    d, looks = SarvamVisitDialler.__new__(SarvamVisitDialler), []
+    d.org = d.ws = d.app = d.inbound_app = "x"
+    d._now = lambda: datetime.datetime(2026, 12, 20, 15, 12)
+    d._sleep, d.poll_every = (lambda s: None), (lambda s: 0)
+    d._request = lambda url, body=None: looks.append(1) or {"items": [
+        {"attempt_id": "A1", "interaction_id": "20261220/x", "agent_variables": {"call_summary": "", **said}}]}
+    d._transcript = lambda iid, app="": turns
+    return d.outputs("A1"), len(looks)
+
+
+def test_an_ended_one_way_call_is_read_at_once():
+    """It has no summary, and waiting a minute for one kept the call 'In Call' on the dashboard (20 Dec 2026)."""
+    agent, farmer = {"speaker": "Agent", "text": "The message."}, {"speaker": "Farmer", "text": "There are worms"}
+    out, looks = looked_up([agent], call_style="one_way")
+    assert looks == 1 and out["transcript"] == [agent]
+    out, looks = looked_up([agent, farmer], call_style="one_way", farmer_issue="Worms")      # a note may still come: a short wait
+    assert looks == 5 and out["farmer_issue"] == "Worms" and out["transcript"][1] == farmer
+    assert looked_up([agent])[1] == 20                                                         # two-way: as before
+
+
+def test_the_log_says_the_call_ended_while_the_notes_are_read(tmp_path):
+    from weathercall.server import visit_call_rows
+    seen = []
+
+    class Reading(Phone):
+        def place(self, *a):
+            seen.append(shown())
+            return super().place(*a)
+
+        def outputs(self, attempt_id):
+            seen.append(shown())
+            return super().outputs(attempt_id)
+    v = make(tmp_path, Reading(), FakeTrustAI())
+    shown = lambda: next(r["disposition"] for r in visit_call_rows(v.calls(), []) if r["status"] == "In Call")
+    v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1", "Chetan Dabke")
+    assert "ended" not in seen[0] and seen[1].startswith("Call ended")
