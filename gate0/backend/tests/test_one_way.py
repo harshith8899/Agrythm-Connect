@@ -4,7 +4,7 @@ from test_evening_call import MORNING, SEVEN, send
 from test_visit_calls import Clock, Dial, FakeTrustAI, context, make
 from weathercall.adapters.dialers import SarvamVisitDialler, simulated_transcript
 from weathercall.contracts import AttemptStatus, ProviderCallResult
-from weathercall.one_way import GREETING_CHARS, heard_to_the_end, parts
+from weathercall.one_way import heard_to_the_end, in_one_go
 
 KN_ADVICE = "ನಮಸ್ಕಾರ ರವಿ.\n1. ಯಾವುದೇ ಹಾನಿ ಇಲ್ಲ.\n3. ವೇಳಾಪಟ್ಟಿ ಪಾಲಿಸಿ.\nಶುಭ ದಿನ."
 
@@ -53,7 +53,6 @@ def test_products_and_amounts_are_played_as_approved(tmp_path):
     text = "ನಮಸ್ಕಾರ. Mancozeb 75% WP 2.5 ml per litre ಸಿಂಪಡಿಸಿ. ಧನ್ಯವಾದಗಳು."
     row, sent, _ = call(tmp_path, prescription_text="Advice: " + text)
     assert sent["_opening"] == text and sent["_one_way"] is True and row["packet"]["one_way"] is True
-    assert parts(text) == ("ನಮಸ್ಕಾರ.", "Mancozeb 75% WP 2.5 ml per litre ಸಿಂಪಡಿಸಿ. ಧನ್ಯವಾದಗಳು.")
 
 
 def test_it_is_played_in_the_language_it_was_written_in(tmp_path):
@@ -158,8 +157,7 @@ def test_one_way_goes_to_its_own_agent_in_parts_and_is_read_from_there():
     said = s.sent[0]["agent_variables"]
     assert (s.sent[0]["app_id"], s.sent[0]["app_version"]) == ("player", 12)
     assert set(said) == {"call_opening", "part_2", "call_ref", "call_style"}       # it knows no other variable
-    assert "".join((said["call_opening"] + said["part_2"]).split()) == "".join(text.split())
-    assert said["call_opening"] == "Hello Ravi."                                                      # one pause, after the greeting
+    assert said["call_opening"] == " ".join(text.split()) and said["part_2"] == ""                    # one go, no pause
     assert res.provider_call_id == "A1" and d.outputs("A1")["transcript"][0]["text"] == "said by player"
     again = SarvamVisitDialler(env=ENV)                                                               # after a restart
     s2 = Sarvam(again)
@@ -219,10 +217,5 @@ def test_the_log_says_the_call_ended_while_the_notes_are_read(tmp_path):
     assert "ended" not in seen[0] and seen[1].startswith("Call ended")
 
 
-@pytest.mark.parametrize("text", [
-    "Hello.", KN_ADVICE, "No full stop at all " * 40, "x" * 900, "One line\nand the next",
-    "\n".join(f"{n}. ಹೊಲದಲ್ಲಿ ಬಲೆಗಳನ್ನು ಅಳವಡಿಸಿ. ವೇಳಾಪಟ್ಟಿ 19.19.19 ಪಾಲಿಸಿ, 2.5 ದಿನ ಕಾಯಿರಿ!" for n in range(1, 25))])
-def test_the_two_parts_are_the_text_and_nothing_else(text):
-    first, rest = parts(text)
-    assert 0 < len(first) <= GREETING_CHARS and "".join((first + rest).split()) == "".join(text.split())
-    assert not first.rstrip(".").isdigit()                  # "1." stays with its point
+def test_the_text_is_one_line_and_nothing_else_changes():
+    assert in_one_go("Hello.\n1. Give 2.5 ml.\n\nThank you.") == "Hello. 1. Give 2.5 ml. Thank you."
