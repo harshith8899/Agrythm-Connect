@@ -2,9 +2,10 @@
 custom advisory's text; everything else, and every advisory by default, is two-way.
 
 The approved text is the whole call: nothing is added before or after it and the farmer is not asked anything. An agent of its
-own (SARVAM_ONE_WAY_APP_ID) says it in short parts: sent as one long greeting, the voice mixed up and skipped sentences (real
-calls of 20 Dec 2026). The parts are its greeting and its silence messages, at least 3 s apart; the farmer is not
-listened to: whatever he says, the rest of the text is said and the call ends, and nothing of it is kept.
+own (SARVAM_ONE_WAY_APP_ID) says it: the first sentence is its greeting, and all the rest its one silence message, 3 to 4 s
+later. Sarvam gives a greeting to the voice in one piece, and the voice mixed up and skipped sentences of long ones; a silence
+message it cuts into sentences itself and says without a pause (traces of real calls, 20 Dec 2026). The farmer is not listened
+to: whatever he says, the rest of the text is said and the call ends, and nothing of it is kept.
 
 Any approved script is played, also one with products and amounts: the agronomist wrote and approved it (user, 20 Dec 2026).
 
@@ -37,22 +38,14 @@ def heard_to_the_end(text: str, duration_s) -> bool:
     return float(duration_s or 0) >= HEARD_SHARE * len(text) / CHARS_PER_S
 
 
-MAX_PARTS = 6               # the greeting and five silence messages: what the one-way agent can play by itself
-PART_CHARS = 220            # real calls of 20 Dec 2026: the voice mixed up and skipped sentences of texts of 550 letters and more
+GREETING_CHARS = 220        # longer ones risk being mixed up by the voice
 _SENTENCE_END = re.compile(r"(?<=[^\d\s][.!?।॥])\s+")       # not after the "1." of a numbered point
 
 
-def parts(text: str) -> list[str]:
-    """The text in at most MAX_PARTS short parts, cut only between sentences. No word, number or order is changed."""
-    lines = [x.strip() for x in text.splitlines() if x.strip()]
-    limit = PART_CHARS
-    while True:
-        out: list[str] = []                                 # a line (one point) stays whole unless it is too long by itself
-        for s in (s for x in lines for s in ([x] if len(x) <= limit else _SENTENCE_END.split(x))):
-            if out and len(out[-1]) + 1 + len(s) <= limit:
-                out[-1] += " " + s
-            else:
-                out.append(s)
-        if len(out) <= MAX_PARTS:
-            return out
-        limit += 20
+def parts(text: str) -> tuple[str, str]:
+    """(the greeting, everything after it): the first sentence, and the rest. No word, number or order is changed."""
+    first = _SENTENCE_END.split(text.strip().splitlines()[0].strip())[0]
+    if len(first) > GREETING_CHARS:                         # no full stop in time: the last comma or space before the limit
+        cut = first[:GREETING_CHARS]
+        first = cut[:max(cut.rfind(", ") + 1, 0) or max(cut.rfind(" "), 0) or GREETING_CHARS].rstrip()
+    return first, " ".join(text.strip()[len(first):].split())

@@ -4,7 +4,7 @@ from test_evening_call import MORNING, SEVEN, send
 from test_visit_calls import Clock, Dial, FakeTrustAI, context, make
 from weathercall.adapters.dialers import SarvamVisitDialler, simulated_transcript
 from weathercall.contracts import AttemptStatus, ProviderCallResult
-from weathercall.one_way import MAX_PARTS, heard_to_the_end, parts
+from weathercall.one_way import GREETING_CHARS, heard_to_the_end, parts
 
 KN_ADVICE = "ನಮಸ್ಕಾರ ರವಿ.\n1. ಯಾವುದೇ ಹಾನಿ ಇಲ್ಲ.\n3. ವೇಳಾಪಟ್ಟಿ ಪಾಲಿಸಿ.\nಶುಭ ದಿನ."
 
@@ -53,7 +53,7 @@ def test_products_and_amounts_are_played_as_approved(tmp_path):
     text = "ನಮಸ್ಕಾರ. Mancozeb 75% WP 2.5 ml per litre ಸಿಂಪಡಿಸಿ. ಧನ್ಯವಾದಗಳು."
     row, sent, _ = call(tmp_path, prescription_text="Advice: " + text)
     assert sent["_opening"] == text and sent["_one_way"] is True and row["packet"]["one_way"] is True
-    assert parts(text) == [text]
+    assert parts(text) == ("ನಮಸ್ಕಾರ.", "Mancozeb 75% WP 2.5 ml per litre ಸಿಂಪಡಿಸಿ. ಧನ್ಯವಾದಗಳು.")
 
 
 def test_it_is_played_in_the_language_it_was_written_in(tmp_path):
@@ -126,7 +126,7 @@ def test_two_one_way_plots_are_two_calls(tmp_path):
 
 
 ENV = {"SARVAM_ORG_ID": "o", "SARVAM_WORKSPACE_ID": "w", "SARVAM_APP_ID": "main", "SARVAM_APP_VERSION": "43", "SARVAM_CONNECTION_ID": "c",
-       "SARVAM_AGENT_PHONE": "+911", "SARVAM_AGENT_API_KEY": "k", "SARVAM_ONE_WAY_APP_ID": "player", "SARVAM_ONE_WAY_APP_VERSIONS": "4,5,6,9,8"}
+       "SARVAM_AGENT_PHONE": "+911", "SARVAM_AGENT_API_KEY": "k", "SARVAM_ONE_WAY_APP_ID": "player", "SARVAM_ONE_WAY_APP_VERSIONS": "12"}
 
 
 class Sarvam:
@@ -156,9 +156,10 @@ def test_one_way_goes_to_its_own_agent_in_parts_and_is_read_from_there():
     text = "\n".join(["Hello Ravi. " + "This is about your crop. " * 5] + [f"{n}. " + "Check the traps in the field. " * 5 for n in (1, 2, 3)])
     res = d.place("9876543210", "Kannada", {"_opening": text, "_one_way": True, "call_type": "prescription", "farmer_name": "Ravi", "call_ref": "EV-1"})
     said = s.sent[0]["agent_variables"]
-    assert (s.sent[0]["app_id"], s.sent[0]["app_version"]) == ("player", 6)                          # 4 parts
-    assert set(said) == {"call_opening", "part_2", "part_3", "part_4", "call_ref", "call_style"}       # it knows no other variable
-    assert "".join((said["call_opening"] + said["part_2"] + said["part_3"] + said["part_4"]).split()) == "".join(text.split())
+    assert (s.sent[0]["app_id"], s.sent[0]["app_version"]) == ("player", 12)
+    assert set(said) == {"call_opening", "part_2", "call_ref", "call_style"}       # it knows no other variable
+    assert "".join((said["call_opening"] + said["part_2"]).split()) == "".join(text.split())
+    assert said["call_opening"] == "Hello Ravi."                                                      # one pause, after the greeting
     assert res.provider_call_id == "A1" and d.outputs("A1")["transcript"][0]["text"] == "said by player"
     again = SarvamVisitDialler(env=ENV)                                                               # after a restart
     s2 = Sarvam(again)
@@ -174,11 +175,11 @@ def test_two_way_and_short_texts():
     s = Sarvam(d)
     d.place("9876543210", "Kannada", {"_opening": "Hello?", "call_type": "prescription"})
     d.place("9876543210", "Kannada", {"_opening": "Hello.", "_one_way": True})
-    assert [(c["app_id"], c["app_version"]) for c in s.sent] == [("main", 43), ("player", 4)]
+    assert [(c["app_id"], c["app_version"]) for c in s.sent] == [("main", 43), ("player", 12)]
     assert d.transcript("A1")[0]["text"] == "said by main" and d.one_way_version
 
 
-@pytest.mark.parametrize("over", [{"SARVAM_ONE_WAY_APP_ID": ""}, {"SARVAM_ONE_WAY_APP_VERSIONS": "4,5"}])
+@pytest.mark.parametrize("over", [{"SARVAM_ONE_WAY_APP_ID": ""}, {"SARVAM_ONE_WAY_APP_VERSIONS": ""}])
 def test_not_set_up_means_no_one_way_calls(over):
     assert SarvamVisitDialler(env={**ENV, **over}).one_way_version == 0
 
@@ -219,14 +220,9 @@ def test_the_log_says_the_call_ended_while_the_notes_are_read(tmp_path):
 
 
 @pytest.mark.parametrize("text", [
-    "Hello.", KN_ADVICE, "No full stop at all " * 40,
+    "Hello.", KN_ADVICE, "No full stop at all " * 40, "x" * 900, "One line\nand the next",
     "\n".join(f"{n}. ಹೊಲದಲ್ಲಿ ಬಲೆಗಳನ್ನು ಅಳವಡಿಸಿ. ವೇಳಾಪಟ್ಟಿ 19.19.19 ಪಾಲಿಸಿ, 2.5 ದಿನ ಕಾಯಿರಿ!" for n in range(1, 25))])
-def test_the_parts_are_the_text_and_nothing_else(text):
-    got = parts(text)
-    assert 1 <= len(got) <= MAX_PARTS and "".join("".join(got).split()) == "".join(text.split())
-    assert not any(p.rstrip(".").isdigit() or p.split()[-1].rstrip(".").isdigit() for p in got)      # "3." stays with its point
-
-
-def test_a_usual_script_is_cut_into_short_parts():
-    got = parts("\n".join(["ನಮಸ್ಕಾರ ರವಿ ಅವರೇ. ನಿಮ್ಮ ಬೆಳೆ ಬಗ್ಗೆ ಕರೆ ಮಾಡಿದ್ದೇನೆ."] + [f"{n}. " + "ಬಲೆಗಳನ್ನು ಅಳವಡಿಸಿ ಮತ್ತು " * 5 + "ನೋಡಿ." for n in (1, 2, 3, 4)]))
-    assert len(got) > 1 and all(len(p) <= 220 for p in got)
+def test_the_two_parts_are_the_text_and_nothing_else(text):
+    first, rest = parts(text)
+    assert 0 < len(first) <= GREETING_CHARS and "".join((first + rest).split()) == "".join(text.split())
+    assert not first.rstrip(".").isdigit()                  # "1." stays with its point

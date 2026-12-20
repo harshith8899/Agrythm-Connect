@@ -397,13 +397,14 @@ opening; without it a farmer we call would hear the incoming greeting.
 
 ## One-way player (20 Dec 2026): an agent of its own, replaces version 41
 - Agent `Agrythm-one-9bd024b7-da42`. Render: `SARVAM_ONE_WAY_APP_ID=Agrythm-one-9bd024b7-da42`,
-  `SARVAM_ONE_WAY_APP_VERSIONS=12,13,14,10,11` (texts of 2, 3, 4, 5 and 6 parts). Both are needed, else one-way goes two-way.
-- Why: version 41 said the whole text as one greeting. In recordings of 20 Dec the voice mixed up and skipped sentences of
-  texts of about 550 letters and more. The transcript did not show it: it holds what was sent, not what was said.
-- The server cuts the text between sentences (`one_way.parts`). Part 1 is the greeting, the others are silence messages
-  (`part_2` to `part_6`) after 3 s each, the shortest Sarvam allows. When the farmer speaks, it says all parts that are left as
-  the end message. No language switching, no advice, voice at normal speed.
-- Real test call (version 2): 4 parts, word for word, gaps of 4 s. Farmer speaking in between: only chat-tested so far.
-- Versions 1, 2 and 3 are tests (2 and 3 have a made-up text inside): never use them. Versions 4 to 9 (first live set: 4,5,6,9,8) still
-  listen to the farmer; 10 to 14 ignore all but loud sounds (volume threshold -20) and write no notes about him.
+  `SARVAM_ONE_WAY_APP_VERSIONS=12`. Both are needed, else one-way goes two-way.
+- Why: version 41 said the whole text as one greeting. Sarvam gives a greeting to the voice in one piece (584 and 622 letters in
+  the traces of 20 Dec), and the voice mixed up and skipped sentences. The transcript did not show it: it holds what was sent.
+- A silence message is cut into sentences by Sarvam (at about 200 letters) and said without a pause. So the greeting is only the
+  first sentence (`one_way.parts`) and the one silence message (`part_2`) is all the rest: one pause, of 3 to 4 s, the shortest
+  Sarvam allows. The call ends after another 3 s of silence.
+- If a loud sound counts as the farmer speaking, the rest is said at once as the end message. No language switching, no advice,
+  voice at normal speed.
+- First live set (one version per number of parts, up to 6 parts with 3 s between each): 4,5,6,9,8, then 12,13,14,10,11. The user
+  found the pauses too many. Versions 1, 2, 3, 15 and 16 are tests with a made-up text inside: never use them.
 - The one-way agent copy "One-way parts test" (`One-way-par-ea28c1ad-533d`) is not used and can be deleted.

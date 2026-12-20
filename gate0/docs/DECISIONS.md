@@ -203,3 +203,4 @@
 | 20 Dec 2026 | One-way texts are said in up to six short parts by an agent of their own, because the voice mixed up long texts. Heard and accepted by the user on a test call; the pause of 3 to 4 seconds between parts is the shortest Sarvam allows. |
 | 20 Dec 2026 | User: a one-way custom script is approved and played whatever it says, also products, amounts and pesticide names, because the agronomist wrote and approved it. This ends the safety refusal of earlier the same day. A product advisory (steps) and the after-spray check stay two-way. |
 | 20 Dec 2026 | User: on a one-way call the farmer is not listened to: ring, say the script, end. What he says changes nothing and is not kept, so a problem told on such a call reaches nobody. |
+| 20 Dec 2026 | User: too many pauses on a one-way call. It now has one, after the first sentence; all the rest is said without a pause (this replaces the six short parts of earlier the same day). |
