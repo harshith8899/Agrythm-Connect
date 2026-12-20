@@ -22,7 +22,7 @@ class SarvamUsage(SarvamCampaigns):
         e = env if env is not None else os.environ
         # every Agrythm agent costs credits: the weather agent, the visit/advisory agent and the call-back line's agent
         # (13 Dec 2026: the advisory calls were not counted, so the credits never went down)
-        extra = (e.get("SARVAM_VISIT_APP_ID"), e.get("SARVAM_INBOUND_APP_ID"))
+        extra = (e.get("SARVAM_VISIT_APP_ID"), e.get("SARVAM_INBOUND_APP_ID"), e.get("SARVAM_ONE_WAY_APP_ID"))
         self.apps = tuple(dict.fromkeys(a.strip() for a in (self.app, *extra) if a and a.strip()))
 
     def __repr__(self) -> str:

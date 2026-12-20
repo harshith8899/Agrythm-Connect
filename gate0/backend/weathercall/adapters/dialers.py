@@ -23,6 +23,7 @@ from datetime import datetime, timedelta, timezone
 
 from ..call_openings import call_opening
 from ..contracts import AttemptStatus, ProviderCallResult
+from ..one_way import MAX_PARTS, parts
 from .mock import MockTelephony
 from .sarvam_agent import BASE, OFFLINE, SarvamAgentTelephony, _result_from, is_test_call, to_e164
 from .sarvam_campaign import scrub
@@ -101,14 +102,24 @@ class SarvamDialler(SarvamAgentTelephony):
     def __init__(self, env: dict | None = None, **kw):
         super().__init__(env=env, **kw)
         e = env if env is not None else os.environ
-        one_way = (e.get("SARVAM_ONE_WAY_APP_VERSION") or "").strip()      # the agent version for one-way calls: it cannot be interrupted
-        self.one_way_version = int(one_way) if one_way.isdigit() else 0
+        # one-way calls have an agent of their own, which only plays the parts of the text (20 Dec 2026)
+        self.player = None
+        app, versions = (e.get("SARVAM_ONE_WAY_APP_ID") or "").strip(), _numbers(e.get("SARVAM_ONE_WAY_APP_VERSIONS"))
+        if app and app != self.app and len(versions) == MAX_PARTS - 1:
+            self.player = SarvamPlayer(env={**e, "SARVAM_APP_ID": app}, **kw)
+            self.player.versions, self.player.output_vars = versions, ("call_summary", "farmer_issue")
+        self._played: set[str] = set()                       # the calls it placed or found again
         self.inbound_deployment = (e.get("SARVAM_INBOUND_DEPLOYMENT_ID") or "").strip()   # the inbound deployment farmers call back on
         # ACK-114: the agent that answers the line (the advisory agent once the line is moved to it); its calls, notes
         # and recordings are read from that agent, with the advisory notes as well as the weather ones
         self.inbound_app = (e.get("SARVAM_INBOUND_APP_ID") or "").strip() or self.app
         # whose records a call to the line can be under: the line may have been moved from one agent to another since
         self.line_apps = tuple(dict.fromkeys(a for a in (self.inbound_app, (e.get("SARVAM_VISIT_APP_ID") or "").strip(), self.app) if a))
+
+    @property
+    def one_way_version(self) -> int:
+        """Not 0 when one-way calls can be placed."""
+        return getattr(getattr(self, "player", None), "versions", (0,))[0]
 
     @property
     def inbound_ready(self) -> bool:
@@ -216,15 +227,19 @@ class SarvamDialler(SarvamAgentTelephony):
             if call_ref and not is_test_call(item) and (said or {}).get("call_ref") == call_ref:
                 call_id = str(item.get("attempt_id") or item.get("job_id") or item.get("interaction_id") or "")
                 return _result_from(item, call_id)
-        return None
+        found = self.player.find_placed(call_ref, since) if getattr(self, "player", None) is not None else None
+        if found is not None:
+            self._played.add(found.provider_call_id)
+        return found
 
     def place(self, phone, language_name, variables) -> ProviderCallResult:
         started = self._now()
         variables = dict(variables)
         opening = str(variables.pop("_opening", "") or "").strip()      # not an agent variable: the call's own greeting
-        one_way = bool(variables.pop("_one_way", False))
-        if one_way:
-            variables["call_style"] = "one_way"             # declared by the one-way version only
+        if variables.pop("_one_way", False):
+            res = self.player.play(phone, language_name, opening, variables.get("call_ref") or "")
+            self._played.add(res.provider_call_id)
+            return res
         overrides = {"initial_language_name": language_name, **({"initial_bot_message": opening} if opening else {})}
         if opening:
             # Sarvam says the agent's own per-language greeting, not initial_bot_message, and the advisory agent's greeting
@@ -232,7 +247,7 @@ class SarvamDialler(SarvamAgentTelephony):
             variables["call_opening"] = opening
         created = self._request(f"{BASE}/outbounds/v1/orgs/{self.org}/workspaces/{self.ws}/outbounds", {
             "app_config": {
-                "app_id": self.app, "app_version": self.one_way_version if one_way else self.app_version,
+                "app_id": self.app, "app_version": self.app_version,
                 "connection_config": {"connection_id": self.connection_id, "agent_phone_number": self.agent_phone},
                 "agent_variables": variables,
                 "app_overrides": overrides,
@@ -243,6 +258,8 @@ class SarvamDialler(SarvamAgentTelephony):
 
     def outputs(self, attempt_id: str) -> dict:
         """The agent's output variables (Sarvam fills them a little after the call ends) and the transcript."""
+        if attempt_id in getattr(self, "_played", ()):
+            return self.player.outputs(attempt_id)
         incoming = "/" in attempt_id                         # a call to the line is known by its interaction id (YYYYMMDD/...)
         key = "interaction_id" if incoming else "attempt_id"
         app = self.inbound_app if incoming else self.app
@@ -295,6 +312,8 @@ class SarvamDialler(SarvamAgentTelephony):
         """What was said on one call, asked from Sarvam now. [] when Sarvam has nothing; an error is raised, so that the page
         can say why it failed (outputs() reads it once, right after the call, and hides errors)."""
         iid = self._interaction_id(attempt_id)
+        if not iid and getattr(self, "player", None) is not None:
+            return self.player.transcript(attempt_id)
         for app in (self.line_apps if "/" in str(attempt_id or "") else (self.app,)) if iid else ():
             try:
                 data = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{app}/transcripts/{urllib.parse.quote(iid, safe='')}")
@@ -334,7 +353,7 @@ class SarvamDialler(SarvamAgentTelephony):
         """Downloads raw WAV audio for one call from Sarvam's Analytics recordings endpoint, or None when absent."""
         iid = self._interaction_id(attempt_id)
         if not iid:
-            return None
+            return self.player.recording(attempt_id) if getattr(self, "player", None) is not None else None
         encoded = urllib.parse.quote(iid, safe="")
         for app in self.line_apps if "/" in str(attempt_id or "") else (self.app,):     # a call to the line: the line's agent
             try:
@@ -346,6 +365,30 @@ class SarvamDialler(SarvamAgentTelephony):
             if data:
                 return data
         return None
+
+
+class SarvamPlayer(SarvamDialler):
+    """The one-way agent (SARVAM_ONE_WAY_APP_ID): it says the parts of the text one after the other, word for word, and ends
+    the call. Nothing else is sent to it. One agent version per number of parts, so a short text does not end in a long silence."""
+    versions: tuple = ()
+
+    def play(self, phone: str, language_name: str, text: str, call_ref: str = "") -> ProviderCallResult:
+        started, said = self._now(), parts(text)
+        created = self._request(f"{BASE}/outbounds/v1/orgs/{self.org}/workspaces/{self.ws}/outbounds", {
+            "app_config": {
+                "app_id": self.app, "app_version": self.versions[max(len(said), 2) - 2],
+                "connection_config": {"connection_id": self.connection_id, "agent_phone_number": self.agent_phone},
+                "agent_variables": {"call_opening": said[0], "call_ref": call_ref, "call_style": "one_way",
+                                    **{f"part_{n}": s for n, s in enumerate(said[1:], 2)}},
+                "app_overrides": {"initial_language_name": language_name, "initial_bot_message": said[0]},
+            },
+            "user_config": {"user_phone_number": to_e164(phone)},
+        })
+        return self._wait_for_outcome(created["attempt_id"], started)
+
+
+def _numbers(text) -> tuple:
+    return tuple(int(x) for x in str(text or "").replace(" ", "").split(",") if x.isdigit())
 
 
 def make_dialler(env: dict | None = None):

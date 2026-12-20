@@ -1,8 +1,10 @@
 """One-way calls: a custom advisory that is only played (user, 20 Dec 2026). Chosen per advisory in Mock Trust AI, next to the
 custom advisory's text; everything else, and every advisory by default, is two-way.
 
-The approved text is the whole call: nothing is added before or after it and the farmer is not asked anything. It is sent as
-the agent's greeting, so it is said word for word and cannot be interrupted.
+The approved text is the whole call: nothing is added before or after it and the farmer is not asked anything. An agent of its
+own (SARVAM_ONE_WAY_APP_ID) says it in short parts: sent as one long greeting, the voice mixed up and skipped sentences (real
+calls of 20 Dec 2026). The parts are its greeting and its silence messages, at least 3 s apart; when the farmer says something,
+it says all the parts that are left and ends the call.
 
 An amount of a product or the name of a pesticide is never played one-way: a wrong dose is dangerous, so we must hear that he
 understood. Approving such a text is refused; a call that still has one goes two-way.
@@ -17,8 +19,8 @@ from .call_script import text_language
 from .consultation_text import unsafe_answer
 from .contracts import Language
 
-CHARS_PER_S = 14            # how fast the voice speaks (real calls, 19 and 20 Dec 2026: 13 to 15 letters a second)
-HEARD_SHARE = 0.7           # less of the message than this: he hung up before the end, so he is called again
+CHARS_PER_S = 13            # how fast the voice speaks (real test call, 20 Dec 2026); the silence between two parts is not counted
+HEARD_SHARE = 0.8           # less of the message than this: he hung up before the end, so he is called again
 
 
 def message(packet) -> str:

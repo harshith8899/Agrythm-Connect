@@ -500,7 +500,7 @@ class VisitCalls:
 
     @property
     def one_way_ready(self) -> bool:
-        """One-way calls need their own agent version (SARVAM_ONE_WAY_APP_VERSION), unless calls are only simulated here."""
+        """One-way calls need their own agent (SARVAM_ONE_WAY_APP_ID and _VERSIONS), unless calls are only simulated here."""
         real = getattr(self.dialler, "real", self.dialler)
         return not getattr(real, "live", False) or bool(getattr(real, "one_way_version", 0))
 
@@ -893,7 +893,8 @@ class VisitCalls:
                     self._whatsapp_after(ev, packet, PRESCRIPTION)      # with the bill, the dosage in writing (MoM 13 Dec)
             outcome, next_action = classify(res.status, out, call_type)
             if told and outcome == COMPLETED:
-                next_action = "One-way call: the whole message was played. Whether the farmer understood it is not known"
+                next_action = ("One-way call: it lasted long enough to play the whole message. Whether the farmer "
+                               "understood it is not known")
             status = "completed" if res.status is AttemptStatus.ANSWERED else res.status.value
             transcript = out.get("transcript") or []
             self._update(event_id, call_id=res.provider_call_id or "", duration_s=int(res.duration_s or 0),
