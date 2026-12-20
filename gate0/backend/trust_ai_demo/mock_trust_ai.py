@@ -57,8 +57,11 @@ from weathercall import db  # noqa: E402
 from weathercall.adapters import farm_data as fd  # noqa: E402
 from fpo_bills import FpoBillStore, normalize_unit  # noqa: E402
 from field_notes_ai import polish_notes_with_gemini, validate_structured_notes  # noqa: E402
+from weathercall.call_script import ScriptError, text_language, translate_advice, translation_problem  # noqa: E402
+from weathercall.consultation_text import LANGUAGE_NAMES  # noqa: E402
 from sheet_notes import GoogleSheet  # noqa: E402
 
+ADVICE_MAX = 2000                # a whole call script fits (20 Dec 2026)
 IST = timezone(timedelta(hours=5, minutes=30))
 OPEN_METEO = "https://api.open-meteo.com/v1/forecast"
 GEOCODE = "https://geocoding-api.open-meteo.com/v1/search"
@@ -207,6 +210,7 @@ class MockTrustAI:
         self._sqlite = self._pg = None
         self._stop_event = threading.Event()
         self.pre = None                                 # the Pre-onboarding page (weathercall/preonboarding.py), when wired in
+        self.translate_fn = None                        # tests: (text, language) -> the translation, instead of Gemini
         self.demo_mode = None                           # the local demo's Real / Simulated switch (run_demo.py); none live
         self.sheet = GoogleSheet(e, opener=self._open)   # the agronomist's live Google Sheet, when connected
         self.visit_wait = None                          # () -> timedelta: Connect's wait before a visit call, for the page
@@ -415,6 +419,7 @@ class MockTrustAI:
             "prescription": None if not rx else {
                 "prescription_id": rx["advisory_id"], "items": json.loads(rx["items"] or "[]"), "notes": rx["notes"] or "",
                 "kind": "custom" if (rx.get("kind") or "") == "custom" else "product",
+                "spoken": rx.get("spoken") or "", "full_script": bool(rx.get("full_script")),
                 "diagnosis": meta.get("diagnosis") or "",
                 "status": rx["status"], "version": rx["version"], "approved_by": rx["approved_by"] or "",
                 "approved_on": rx["approved_on"] or ""},
@@ -1149,10 +1154,12 @@ class MockTrustAI:
         return {"visit": visit, "event": event, "again": bool(known)}
 
     def save_advisory(self, fid: str, items: list, notes: str = "", *, diagnosis: str | None = None,
-                      observation: str | None = None, role: str = "", actor: str = "", kind: str = "product") -> dict:
+                      observation: str | None = None, role: str = "", actor: str = "", kind: str = "product",
+                      spoken: str = "", full_script: bool = False) -> dict:
         """The advisory as typed. A change makes it a new draft version: it must be approved again before a call.
         kind 'product': steps with products, bought at the FPO; 'custom': advice in plain words in notes, no products,
-        no FPO (harvest in time, irrigation, fertigation; MoM 13 Dec 2026)."""
+        no FPO (harvest in time, irrigation, fertigation; MoM 13 Dec 2026). spoken: its translation, when the farmer speaks
+        another language; full_script: the text is the whole call, greeting and goodbye included (20 Dec 2026)."""
         rec = self._authorize(fid, role=role, actor=actor, write_kind="advisory")
         kind = "custom" if str(kind or "").strip().lower() == "custom" else "product"
         if kind == "custom":
@@ -1180,11 +1187,18 @@ class MockTrustAI:
                 clean.append(step)
         if kind == "product" and not clean:
             raise ValueError("an advisory needs at least one step with a product")
-        notes = str(notes or "").strip()[:1000 if kind == "custom" else 500]
+        notes = str(notes or "").strip()[:ADVICE_MAX if kind == "custom" else 500]
         if kind == "custom" and not notes:
             raise ValueError("write the advice for the farmer first")
         if _PHONE_IN_TEXT.search(notes):
             raise ValueError("no phone numbers in an advisory")
+        spoken = str(spoken or "").strip()[:2 * ADVICE_MAX] if kind == "custom" else ""
+        full_script = bool(full_script) and kind == "custom"
+        if _PHONE_IN_TEXT.search(spoken):
+            raise ValueError("no phone numbers in an advisory")
+        was = rec["prescription"] or {}
+        if spoken and spoken == was.get("spoken") and notes != was.get("notes"):
+            spoken = ""                                     # the advice changed: the old translation is not of these words
         diag = rec.get("draft_diagnosis") or "" if diagnosis is None else str(diagnosis).strip()[:250]
         if _PHONE_IN_TEXT.search(diag):
             raise ValueError("no phone numbers in an advisory diagnosis")
@@ -1200,13 +1214,13 @@ class MockTrustAI:
             )
         cur = rec["prescription"]
         if (cur and cur["items"] == clean and cur["notes"] == notes and cur.get("diagnosis", "") == diag
-                and cur.get("kind", "product") == kind):
+                and cur.get("kind", "product") == kind and cur.get("spoken", "") == spoken and cur.get("full_script", False) == full_script):
             return self._record(fid)["prescription"]
         rx_id = cur["prescription_id"] if cur else "RX-" + fid.rsplit("-F", 1)[-1]
         new_ver = (cur["version"] + 1) if cur else 1
         self._upsert("advisories", {"advisory_id": rx_id, "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"],
                                     "items": json.dumps(clean, ensure_ascii=False), "notes": notes, "status": "draft",
-                                    "kind": kind,
+                                    "kind": kind, "spoken": spoken, "full_script": int(full_script),
                                     "version": new_ver, "approved_by": "", "approved_on": "",
                                     "source": "connect"})
         self.bills.mark_advisory_version_changed(fid, rx_id, new_ver)
@@ -1267,6 +1281,8 @@ class MockTrustAI:
         by = str(approved_by or rec["team"]["agronomist"] or "").strip()[:60]
         if not by:
             raise ValueError("who approves it? (the agronomist)")
+        if custom:
+            self._check_language(rec)
         if fpo_available is not None and not custom:
             self.set_farmer_fpo(fid, fpo_available=bool(fpo_available), fpo_operator=fpo_operator, role=role, actor=actor)
         self._upsert("advisories", {"advisory_id": rx["prescription_id"], "status": "approved", "approved_by": by,
@@ -1283,6 +1299,36 @@ class MockTrustAI:
                            (rx["prescription_id"], fid, self._stamp(), json.dumps({"status": "new", "notified_at": self._stamp()})))
             out = {**out, "event": self.send_advisory(fid, role=role, actor=actor)["event"]}
         return out
+
+    def _check_language(self, rec: dict) -> None:
+        """The farmer hears the approved words exactly, so they must be in his language, or have a translation that the
+        agronomist has read (user, 20 Dec 2026)."""
+        rx, lang = rec["prescription"], rec["language"]
+        typed, name = text_language(rx["notes"]), LANGUAGE_NAMES.get(lang, "another language")
+        if typed != lang and text_language(rx.get("spoken") or "") != lang:
+            raise ValueError(f"The advice is in {LANGUAGE_NAMES[typed]}, but the farmer speaks {name}. Press Translate, read it, then approve.")
+        if typed != lang and translation_problem(rx["notes"], rx["spoken"], lang):
+            raise ValueError(f"The {name} text does not match the advice: {translation_problem(rx['notes'], rx['spoken'], lang)}. "
+                             "Correct it, or press Translate again.")
+
+    def translate_advisory(self, fid: str, notes: str = "", *, save: bool = False, role: str = "", actor: str = "") -> dict:
+        """The advice in the farmer's language, for the agronomist to read. Nothing is approved here. save: keep it with the
+        saved draft (the chat tool, which has no form)."""
+        rec = self._authorize(fid, role=role, actor=actor, write_kind="advisory")
+        rx = rec["prescription"] or {}
+        text = str(rx.get("notes") or "" if save else notes or "").strip()[:ADVICE_MAX]
+        if not text:
+            raise ValueError("write the advice first")
+        lang = rec["language"]
+        if text_language(text) == lang:
+            return {"needed": False, "language": LANGUAGE_NAMES.get(lang, ""), "spoken": ""}
+        try:
+            spoken = (self.translate_fn or (lambda t, language: translate_advice(t, language=language, env=self._env, opener=self._open)))(text, lang)
+        except ScriptError as exc:
+            raise ValueError(f"It could not be translated ({exc}). Try again, or type the advice in {LANGUAGE_NAMES.get(lang, 'his language')}.") from None
+        if save and rx.get("kind") == "custom":
+            self.save_advisory(fid, [], rx["notes"], kind="custom", spoken=spoken, full_script=rx.get("full_script", False), role=role, actor=actor)
+        return {"needed": True, "language": LANGUAGE_NAMES.get(lang, ""), "spoken": spoken}
 
     def _calls_simulated(self) -> bool | None:
         """What the page's Real / Simulated switch is on; None without a switch."""

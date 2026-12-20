@@ -9,6 +9,8 @@ from weathercall.one_way import heard_to_the_end
 EN = ("The vines are growing well.", "The soil is wet, so give less water for now.")
 KN = ("ಬಳ್ಳಿಗಳು ಚೆನ್ನಾಗಿ ಬೆಳೆಯುತ್ತಿವೆ.", "ಮಣ್ಣು ತೇವವಾಗಿದೆ, ಸದ್ಯಕ್ಕೆ ನೀರು ಕಡಿಮೆ ಕೊಡಿ.")
 
+KN_ADVICE = "ಮೂರು ವಿಷಯಗಳಿವೆ.\n1. ಯಾವುದೇ ಹಾನಿ ಇಲ್ಲ.\n3. ವೇಳಾಪಟ್ಟಿ ಪಾಲಿಸಿ.\n4. ಸಲಹೆ ಸಿದ್ಧವಾಗ್ತಿದೆ."
+
 
 class Phone(Dial):
     live, one_way_version, secs = True, 42, 90
@@ -34,7 +36,7 @@ def visit(v):
 
 def advisory(**over):
     return {"prescription_id": "RX-1", "prescription_status": "approved", "advisory_kind": "custom",
-            "prescription_text": "Advice: Water less for now.", **over}
+            "prescription_text": "Advice: " + KN_ADVICE, **over}
 
 
 def test_two_way_is_the_default_and_nothing_changes(tmp_path):
@@ -134,3 +136,26 @@ def test_how_much_was_heard_and_the_simulated_call():
     assert heard_to_the_end(text, 80) and not heard_to_the_end(text, 40)
     turns = simulated_transcript({"_one_way": True, "_opening": "The message."})
     assert len(turns) == 1 and turns[0]["text"].endswith("The message.")
+
+
+def rx_call(tmp_path, **ctx):
+    v, d = ready(tmp_path, language="kn", **advisory(**ctx))
+    v.write_script = lambda *a, **kw: pytest.fail("approved advice is never rewritten")
+    v.place_by_hand("TA-F001", "prescription", "TA-C001", "RX-1", "Chetan Dabke")
+    return v, d.placed[0][2]
+
+
+def test_a_plain_advisory_is_said_exactly_with_our_greeting_around_it(tmp_path):
+    v, sent = rx_call(tmp_path)
+    assert sent["_opening"].split("\n\n")[1] == KN_ADVICE                      # its own numbering, 1, 3, 4, too
+    assert v.calls()[0]["packet"]["script"]["text"] == KN_ADVICE                # what the dashboard shows
+
+
+def test_a_complete_call_script_gets_no_second_greeting(tmp_path):
+    _, sent = rx_call(tmp_path, full_script=True)
+    assert sent["_opening"] == KN_ADVICE
+
+
+def test_advice_in_another_language_without_a_translation_is_not_played_one_way(tmp_path):
+    _, sent = rx_call(tmp_path, prescription_text="Advice: Water less for now.")
+    assert "_one_way" not in sent

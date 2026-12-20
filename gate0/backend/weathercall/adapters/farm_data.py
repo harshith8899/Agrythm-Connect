@@ -57,6 +57,9 @@ COLUMNS: dict[str, dict[str, str]] = {
         "items": "TEXT", "notes": "TEXT", "status": "TEXT DEFAULT 'draft'", "version": "INT DEFAULT 1",
         # product: products and doses, bought at the FPO; custom: advice in plain words, no products (MoM 13 Dec 2026)
         "kind": "TEXT DEFAULT 'product'",
+        # custom only: the approved translation when the farmer speaks another language than the advice was typed in, and
+        # whether the text is the complete call, greeting and goodbye included (20 Dec 2026)
+        "spoken": "TEXT", "full_script": "INT DEFAULT 0",
         "approved_by": "TEXT", "approved_on": "TEXT", "source": "TEXT DEFAULT 'connect'", "source_id": "TEXT", **_STAMPS},
 }
 

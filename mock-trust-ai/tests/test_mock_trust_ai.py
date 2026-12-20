@@ -535,8 +535,8 @@ def test_a_custom_advisory_is_advice_only_and_never_goes_to_the_fpo(tmp_path):
     a = app(tmp_path, opener=op)
     with pytest.raises(ValueError):
         a.save_advisory("TA-F001", [], "", kind="custom")                     # the advice itself is needed
-    rx = a.save_advisory("TA-F001", STEPS, "Harvest within 5 days.", kind="custom")
-    assert rx["kind"] == "custom" and rx["items"] == [] and rx["notes"] == "Harvest within 5 days."
+    rx = a.save_advisory("TA-F001", STEPS, "5 ದಿನದೊಳಗೆ ಕೊಯ್ಲು ಮಾಡಿ.", kind="custom")
+    assert rx["kind"] == "custom" and rx["items"] == [] and rx["notes"] == "5 ದಿನದೊಳಗೆ ಕೊಯ್ಲು ಮಾಡಿ."
     out = a.approve_advisory("TA-F001", "Chetan Dabke", fpo_available=True, fpo_operator="Hanumanth")
     assert out["event"]["type"] == "prescription_approved" and len(op.requests) == 1
     assert a.fpo_orders() == []                                               # nothing for the FPO to prepare
@@ -590,7 +590,7 @@ def test_approving_again_after_the_switch_sends_the_advisory_again(tmp_path):
     a = app(tmp_path)
     a.demo_mode, fid = Switch(), a.summaries()[0]["farmer_id"]
     sent = lambda: [e for e in a._logged("mock_trust_ai_events", fid) if e["type"] == "prescription_approved"]
-    a.save_advisory(fid, [], "Water less for now.", kind="custom")
+    a.save_advisory(fid, [], "ಸದ್ಯಕ್ಕೆ ನೀರು ಕಡಿಮೆ ಕೊಡಿ.", kind="custom")
     a.approve_advisory(fid, approved_by="Kavya Hegde")
     a.approve_advisory(fid, approved_by="Kavya Hegde")
     assert len(sent()) == 1
@@ -599,3 +599,46 @@ def test_approving_again_after_the_switch_sends_the_advisory_again(tmp_path):
     a.approve_advisory(fid, approved_by="Kavya Hegde")
     assert len(sent()) == 2
     a.close()
+
+
+# ---- the farmer hears the approved words exactly (user, 20 Dec 2026) --------------------------------------------------
+EN_ADVICE, KN_ADVICE = "1. Water less.\n2. Harvest within 5 days.", "1. ನೀರು ಕಡಿಮೆ ಕೊಡಿ.\n2. 5 ದಿನದೊಳಗೆ ಕೊಯ್ಲು ಮಾಡಿ."
+
+
+def test_advice_in_another_language_needs_a_translation_that_was_read(tmp_path):
+    a = app(tmp_path)
+    a.translate_fn = lambda text, language: KN_ADVICE
+    a.save_advisory("TA-F001", [], EN_ADVICE, kind="custom")
+    with pytest.raises(ValueError, match="English, but the farmer speaks Kannada"):
+        a.approve_advisory("TA-F001", "Chetan Dabke")
+    t = a.translate_advisory("TA-F001", EN_ADVICE)
+    assert t == {"needed": True, "language": "Kannada", "spoken": KN_ADVICE}
+    assert a.context("TA-F001")["prescription"]["status"] != "approved"                # translating approves nothing
+    a.save_advisory("TA-F001", [], EN_ADVICE, kind="custom", spoken=KN_ADVICE)
+    a.approve_advisory("TA-F001", "Chetan Dabke")
+    rx = a.context("TA-F001")["prescription"]
+    assert rx["notes"] == EN_ADVICE and rx["spoken"] == KN_ADVICE and rx["status"] == "approved"
+
+
+def test_a_translation_with_another_number_is_not_approved(tmp_path):
+    a = app(tmp_path)
+    a.save_advisory("TA-F001", [], EN_ADVICE, kind="custom", spoken=KN_ADVICE.replace("5", "8"))
+    with pytest.raises(ValueError, match="number"):
+        a.approve_advisory("TA-F001", "Chetan Dabke")
+
+
+def test_changed_advice_drops_the_old_translation_and_the_approval(tmp_path):
+    a = app(tmp_path)
+    a.save_advisory("TA-F001", [], EN_ADVICE, kind="custom", spoken=KN_ADVICE)
+    a.approve_advisory("TA-F001", "Chetan Dabke")
+    rx = a.save_advisory("TA-F001", [], EN_ADVICE + " Today.", kind="custom", spoken=KN_ADVICE)
+    assert rx["spoken"] == "" and rx["status"] == "draft"
+    rx = a.save_advisory("TA-F001", [], KN_ADVICE, kind="custom", full_script=True)
+    assert rx["full_script"] is True and a.save_advisory("TA-F001", STEPS, "", kind="product")["full_script"] is False
+
+
+def test_his_own_language_needs_no_translation(tmp_path):
+    a = app(tmp_path)
+    assert a.translate_advisory("TA-F001", KN_ADVICE)["needed"] is False
+    a.save_advisory("TA-F001", [], KN_ADVICE, kind="custom")
+    assert a.approve_advisory("TA-F001", "Chetan Dabke")["status"] == "approved"

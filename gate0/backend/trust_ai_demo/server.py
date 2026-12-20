@@ -13,6 +13,7 @@
   POST /api/farmers/{id}/phone             {"phone": "98xxxxxxxx"}  a team test phone ('' removes it)
   POST /api/farmers/{id}/visits            {"agronomist": "...", "observations": "..."}  marks a visit complete -> event to Connect
   POST /api/farmers/{id}/advisory/save     {"items": [{"product", "dose", "method", "timing"}], "notes"}  saves a draft
+  POST /api/farmers/{id}/advisory/translate {"notes"}  the advice in the farmer's language, to read before approving
   POST /api/farmers/{id}/advisory/approve  {"approved_by": "..."}  approves the advisory; the first approval also tells
                                            the FPO and sends 'prescription_approved' to Agrythm Connect (ACK-118)
   GET  /api/fpo/orders                     the FPO page: approved prescriptions and whether the products are ready
@@ -249,7 +250,10 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
                 diagnosis=(None if "diagnosis" not in body else str(body.get("diagnosis") or "")),
                 observation=(None if "observation" not in body else str(body.get("observation") or "")),
                 role=role, actor=actor, kind=str(body.get("kind") or "product"),
+                spoken=str(body.get("spoken") or ""), full_script=body.get("full_script") is True,
             ))
+        if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "translate"]:
+            return (200, app.translate_advisory(parts[2], str(body.get("notes") or ""), save=body.get("save") is True, role=role, actor=actor))
         if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "polish-notes"]:
             return (200, app.polish_field_notes(
                 parts[2], notes=str(body.get("notes") or ""), plot_id=str(body.get("plot_id") or ""), role=role, actor=actor,

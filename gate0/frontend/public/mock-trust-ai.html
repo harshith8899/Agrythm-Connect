@@ -550,12 +550,13 @@ function openFarmers() { setPage('farmer', 'list'); if (!current && farmerList.l
 // what is typed or spoken but not saved is kept per farmer until Save, Approve or Visit done: it survives the page
 // looking again, switching Product/Custom and switching panels (user, 14 Dec 2026)
 const drafts = {};
-function keepDraft() { if (current && $('#advisoryWrap')) drafts[current] = formDraft(); }
+function keepDraft() { if (current && $('#advisoryWrap')) { drafts[current] = formDraft(); syncLanguage(); } }      // also after speaking
 window.keepDraft = keepDraft;
 function formDraft() {
   if (!$('#advisoryWrap')) return null;
   const val = (sel) => ($(sel) ? $(sel).value : undefined);
   return { kind: advKind(), advice: val('#rxadvice'), notes: val('#rxnotes'), obs: val('#obs'), said: val('#fieldNotesInput'),
+    spoken: val('#rxspoken'), spokenOf: $('#rxspoken') ? $('#rxspoken').dataset.of : undefined, full: $('#rxfull') ? $('#rxfull').checked : undefined,
     steps: $('#steps') ? stepsNow() : undefined };
 }
 function restoreDraft(d) {
@@ -564,6 +565,7 @@ function restoreDraft(d) {
   const radio = document.querySelector(`input[name=advkind][value=${d.kind}]`);
   if (radio) radio.checked = true;
   put('#rxadvice', d.advice); put('#rxnotes', d.notes); put('#obs', d.obs); put('#fieldNotesInput', d.said);
+  put('#rxspoken', d.spoken); if (d.spokenOf !== undefined && $('#rxspoken')) $('#rxspoken').dataset.of = d.spokenOf; if (d.full !== undefined && $('#rxfull')) $('#rxfull').checked = d.full;
   if (d.steps !== undefined && $('#steps')) $('#steps').innerHTML = (d.steps.length ? d.steps : [{}]).map(stepRow).join('');
   syncAdvKind();
 }
@@ -740,6 +742,7 @@ async function show(id, opts = {}) {
     $('#steps').onclick = (e) => { const d = e.target.closest('.delstep'); if (d && document.querySelectorAll('#steps .step').length > 1) { d.closest('.step').remove(); keepDraft(); } };
     $('#saverx').onclick = saveAdvisory;
     $('#approverx').onclick = approveAdvisory;
+    $('#rxTranslateBtn').onclick = translateAdvice;
     if ($('#fpoEmail')) $('#fpoEmail').onchange = async () => {     // where the FPO's bill reminders go (T+1 rule)
       const op = $('#fpoOpSel') ? $('#fpoOpSel').value : '';
       try { await api('/api/fpo/email', { operator: op, email: $('#fpoEmail').value }); $('#fpoAvailHint').textContent = 'Email saved'; }
@@ -751,6 +754,7 @@ async function show(id, opts = {}) {
     }; });
     $('#detail').oninput = (e) => {               // a change to an approved advisory is no longer the approved one
       if (e.target.closest('.advisory')) document.querySelector('.sec.advisory')?.classList.add('edited');
+      if (e.target.id === 'rxadvice') syncLanguage();     // the translation was of the old words
       keepDraft();
     };
     syncAdvKind();
@@ -796,8 +800,14 @@ function advisoryCard(f) {
     <div id="fieldNotesSlot"></div><!-- the advisory by voice, like the visit observation (user, 13 Dec 2026) -->
     <div id="advFpoNote" class="muted" hidden>FPO view: the approved advisory, to check the bill against.</div>
     <div id="advCustom" ${custom ? '' : 'hidden'}>
-      <div class="composer" id="adviceComposer"><textarea id="rxadvice" rows="3" maxlength="1000" aria-label="Advice for the farmer" placeholder="Advice for the farmer">${esc(custom ? rx.notes : '')}</textarea></div>
-      <p class="sm-t mt">The farmer is called directly. No FPO is told.</p>
+      <div class="composer" id="adviceComposer"><textarea id="rxadvice" rows="3" maxlength="2000" aria-label="Advice for the farmer" placeholder="Advice for the farmer">${esc(custom ? rx.notes : '')}</textarea></div>
+      <p class="sm-t mt">The farmer hears these words exactly as you approve them. The call is direct, no FPO is told.</p>
+      <label class="tick mt"><input type="checkbox" id="rxfull" ${rx.full_script ? 'checked' : ''}> This is the complete call script, with its own greeting and goodbye</label>
+      <div id="rxTranslate" class="mt" ${rx.spoken ? '' : 'hidden'}>
+        <label class="lb" for="rxspoken">What the farmer will hear in ${esc(langName(f.language))}. Read it, and correct it if needed.</label>
+        <div class="composer"><textarea id="rxspoken" rows="4" maxlength="4000" data-of="${esc(rx.notes || '')}">${esc(rx.spoken || '')}</textarea></div>
+      </div>
+      <div class="row mt" id="rxLangRow" hidden><span class="sm-t" id="rxLangNote"></span><button type="button" class="ghost" id="rxTranslateBtn">Translate</button></div>
     </div>
     <div id="advProduct" ${custom ? 'hidden' : ''}>
       <h3>Steps</h3>
@@ -838,7 +848,38 @@ const advKind = () => (document.querySelector('input[name=advkind]:checked') || 
 function advisoryBody() {
   const custom = advKind() === 'custom';
   return { kind: advKind(), items: custom ? [] : rxSteps(), notes: custom ? $('#rxadvice').value : $('#rxnotes').value,
+    spoken: custom && otherLanguage() ? spokenNow() : '', full_script: custom && $('#rxfull').checked,
     diagnosis: $('#rxdiagnosis') ? $('#rxdiagnosis').value : '', observation: $('#obs') ? $('#obs').value : '' };
+}
+// the farmer hears the approved words exactly: typed in another language, they need a translation that is read first (20 Dec 2026)
+const LANG_NAMES = { kn: 'Kannada', te: 'Telugu', hi: 'Hindi', en: 'English' };
+const langName = (l) => LANG_NAMES[l] || 'the farmer\'s language';
+function textLanguage(t) {                       // the Indian script with the most letters, else English (as the server does)
+  const count = (a, b) => [...t].filter((c) => { const n = c.codePointAt(0); return n >= a && n <= b && c !== '।' && c !== '॥'; }).length;
+  const [best, n] = [['hi', count(0x900, 0x97F)], ['te', count(0xC00, 0xC7F)], ['kn', count(0xC80, 0xCFF)]].sort((x, y) => y[1] - x[1])[0];
+  return n ? best : 'en';
+}
+const otherLanguage = () => { const t = ($('#rxadvice') || {}).value || ''; return Boolean(t.trim() && lastFarmer && lastFarmer.language && textLanguage(t) !== lastFarmer.language); };
+// the translation, or '' when the advice was changed after it (typed, spoken or cleaned up)
+const spokenNow = () => { const s = $('#rxspoken'); return s && s.dataset.of.trim() === $('#rxadvice').value.trim() ? s.value.trim() : ''; };
+function syncLanguage() {
+  if (!$('#rxLangRow')) return;
+  const other = otherLanguage();
+  $('#rxLangRow').hidden = !other;
+  $('#rxTranslate').hidden = !other || !spokenNow();
+  if (other) $('#rxLangNote').textContent = `Typed in ${langName(textLanguage($('#rxadvice').value))}, but the farmer speaks ${langName(lastFarmer.language)}.`;
+  $('#rxTranslateBtn').textContent = spokenNow() ? 'Translate again' : 'Translate';
+}
+async function translateAdvice() {
+  const id = current, text = $('#rxadvice').value, b = $('#rxTranslateBtn');
+  b.disabled = true; $('#advmsg').textContent = 'Translating…';
+  try {
+    const t = await api(`/api/farmers/${encodeURIComponent(id)}/advisory/translate`, { notes: text });
+    if (current !== id || $('#rxadvice').value !== text) return;      // another farmer, or the advice changed meanwhile
+    $('#rxspoken').value = t.spoken; $('#rxspoken').dataset.of = text; $('#advmsg').textContent = '';
+    syncLanguage(); keepDraft(); $('#rxspoken').focus();
+  } catch (e) { if (current === id) $('#advmsg').textContent = e.message; }
+  finally { if (current === id && $('#rxTranslateBtn')) $('#rxTranslateBtn').disabled = false; }
 }
 function syncAdvKind() {
   const custom = advKind() === 'custom';
@@ -846,6 +887,7 @@ function syncAdvKind() {
   if ($('#advProduct')) $('#advProduct').hidden = custom;
   document.querySelectorAll('.advkind').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
   if (window.FieldNotes && window.FieldNotes.placeTools) window.FieldNotes.placeTools();
+  syncLanguage();
 }
 window.advKind = advKind;
 
@@ -866,6 +908,12 @@ async function approveAdvisory() {
     const fpoChk = $('#fpoAvailChk');
     const fpoSel = $('#fpoOpSel');
     const custom = advKind() === 'custom';
+    if (custom && otherLanguage() && !spokenNow()) {      // nobody is called before the translation was read
+      await translateAdvice();
+      if ($('#rxspoken') && spokenNow()) $('#advmsg').textContent = `Read what the farmer will hear in ${langName(lastFarmer.language)}, then press Approve again.`;
+      if ($('#approverx')) $('#approverx').disabled = false;
+      return;
+    }
     await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, advisoryBody());
     await api(`/api/farmers/${encodeURIComponent(current)}/advisory/approve`, {
       approved_by: $('#approver').value,

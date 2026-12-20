@@ -59,11 +59,13 @@ class TrustAIHttp:
         return f"TrustAIHttp({self.base!r})"
 
 
-def prescription_text(items: list, notes: str = "", kind: str = "product") -> str:
+def prescription_text(items: list, notes: str = "", kind: str = "product", spoken: str = "") -> str:
     """The approved prescription as one plain English text the agent reads from (it speaks it in the farmer's language).
-    A custom advisory (no products) is the agronomist's advice itself (MoM 13 Dec 2026)."""
+    A custom advisory (no products) is the agronomist's advice itself (MoM 13 Dec 2026): his approved words, never shortened
+    or changed (20 Dec 2026). spoken: its approved translation, for a farmer who speaks another language."""
     if kind == "custom":
-        return ("Advice: " + str(notes or "").strip())[:1500] if str(notes or "").strip() else ""
+        advice = str(spoken or "").strip() or str(notes or "").strip()
+        return "Advice: " + advice if advice else ""
     parts = []
     for n, i in enumerate(items or [], 1):
         if not isinstance(i, dict) or not str(i.get("product") or "").strip():
@@ -141,7 +143,8 @@ def to_context(raw: dict) -> dict:
             "prescription_items": rx_items, "prescription_notes": rx_notes,
             "prescription_approved_by": str(rx.get("approved_by") or ""),
             "prescription_harvest_waiting_period": rx_phi,
-            "prescription_text": prescription_text(rx.get("items") or [], rx_notes, advisory_kind(rx)),
+            "prescription_text": prescription_text(rx.get("items") or [], rx_notes, advisory_kind(rx), str(rx.get("spoken") or "")),
+            "full_script": advisory_kind(rx) == "custom" and bool(rx.get("full_script")),
             "advisory_kind": advisory_kind(rx),
             # when the agronomist finished the last visit (ISO time), for the WhatsApp after a visit call
             "visit_date": str(last_visit.get("completed_at") or "")[:10],

@@ -2,6 +2,8 @@
 Chosen on the Settings page ("Conversation on calls"); two-way is the default.
 
 One-way: the observation call, an advisory in plain words, and products ready at the FPO.
+A plain advisory is said exactly as it was approved (20 Dec 2026): no word, number or order of it is changed.
+
 Always two-way, whatever the switch says: an advisory with an amount of a product (a wrong dose is dangerous, so we must hear
 that he has the products and understood the steps) and the after-spray check (it is a question). A call whose message could not
 be written is two-way too, so the farmer is still told.
@@ -12,7 +14,7 @@ Hindi, Kannada and Telugu wording is a draft until a native speaker has reviewed
 from __future__ import annotations
 
 from .call_openings import lead_text
-from .call_packet import FPO_READY
+from .call_packet import FPO_READY, PRESCRIPTION
 from .call_script import CONTACT, crop_name, goodbye
 from .consultation_text import language_code
 
@@ -59,7 +61,8 @@ def message(packet, call_type: str, language_name: str, body: str, hour: int) ->
     name = packet.name.strip()
     start = lead_text(call_type, language_name, packet.agronomist_spoken, packet.crop) + (" " + FOR[lang].format(n=name) if name else "")
     contact = CONTACT[lang].format(a=packet.agronomist_spoken)
-    body = body.replace(contact, "").strip()                # the observation script ends with it: said once, with the number
+    if call_type != PRESCRIPTION:                           # approved words are never touched
+        body = body.replace(contact, "").strip()            # the observation script ends with it: said once, with the number
     return "\n\n".join([start, body, f"{ASK_BACK[lang]} {goodbye(lang, hour)}"])
 
 

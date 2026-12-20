@@ -376,3 +376,11 @@ opening; without it a farmer we call would hear the incoming greeting.
   interrupted. After it the agent only closes the call; a question or problem he still tells is noted for the team.
 - Silence: "Thank you." after 4 s, then the call ends. New input `call_style` (one_way), only in this version.
 - Chat-tested in Kannada, 6 of 6 closed at once, no dose given when asked. Not yet checked on a real call.
+
+## Version 42 (20 Dec 2026): a custom advisory word for word
+- For calls we make, replaces 39. To go back: `SARVAM_VISIT_APP_VERSION=39`.
+- A custom advisory written in the language of the call is said exactly as the agronomist approved it: same words, order and
+  numbering. Only advice in another language, or the one call for several plots, is still told in the agent's words.
+- Chat-tested in Kannada: twice word for word, all of it again on request, a complete script with numbering 1, 3.
+- Connect never rewrites an approved advisory. Typed in another language than the farmer's, it needs a translation that the
+  agronomist reads before approving (Mock Trust AI); without one it is never played one-way.
