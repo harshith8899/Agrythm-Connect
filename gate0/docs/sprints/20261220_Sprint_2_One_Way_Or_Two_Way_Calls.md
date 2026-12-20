@@ -12,6 +12,7 @@ Every other call is two-way. The old switch in Settings, "Conversation on calls"
 
 ## What to know
 - The text is never polished or translated. It is played in the language it was written in, also when the farmer speaks another.
+- The farmer is not listened to. Whatever the farmer says, the script goes on and the call ends; nothing they say is kept.
 - Any script can be approved, also with products and amounts: the agronomist wrote and approved it.
 - With one time set for all the day's calls, a one-way advisory is its own call. It is never joined with another plot.
 - The text is said in short parts, with 3 to 4 seconds between them.

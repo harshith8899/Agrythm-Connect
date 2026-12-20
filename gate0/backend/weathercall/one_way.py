@@ -3,8 +3,8 @@ custom advisory's text; everything else, and every advisory by default, is two-w
 
 The approved text is the whole call: nothing is added before or after it and the farmer is not asked anything. An agent of its
 own (SARVAM_ONE_WAY_APP_ID) says it in short parts: sent as one long greeting, the voice mixed up and skipped sentences (real
-calls of 20 Dec 2026). The parts are its greeting and its silence messages, at least 3 s apart; when the farmer says something,
-it says all the parts that are left and ends the call.
+calls of 20 Dec 2026). The parts are its greeting and its silence messages, at least 3 s apart; the farmer is not
+listened to: whatever he says, the rest of the text is said and the call ends, and nothing of it is kept.
 
 Any approved script is played, also one with products and amounts: the agronomist wrote and approved it (user, 20 Dec 2026).
 
