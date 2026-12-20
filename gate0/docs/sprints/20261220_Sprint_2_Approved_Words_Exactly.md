@@ -14,6 +14,9 @@ left out: the moth noted for the next spray review, and the FPO preparing the ad
 - Changed advice needs a new translation and a new approval.
 - **Tick box "This is the complete call script"**: the text has its own greeting and goodbye, so none is added on a one-way call.
 
+- **Words for one day only**: "today", "yesterday", "tomorrow" or "43 days old" are pointed out before approving, in all four
+  languages, because the call may be on another day (a real call on 20 Dec said "today" for a visit on the 19th).
+
 Not changed: rough observation notes still become points, and advice with a product dose is never one-way.
 
 ## Still open

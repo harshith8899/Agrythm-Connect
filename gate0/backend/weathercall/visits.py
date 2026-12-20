@@ -1155,7 +1155,9 @@ class VisitCalls:
     def _why_not(self, ev: dict, packet: CallPacket | None) -> str:
         return check_packet(packet, event_farmer_id=ev["farmer_id"], event_cycle_id=ev["cycle_id"], event_ref=ev["visit_id"],
                             call_type=EVENT_CALLS.get(ev["event_type"], CALL_TYPE), today=self._now().date(),
-                            max_age_days=self.max_visit_age, test_phone=self.test_phone, clean_phone=self._clean_phone)
+                            max_age_days=self.max_visit_age,
+                            # a simulated call rings nobody, so it needs no number (20 Dec 2026: 4 of 7 stayed in the queue)
+                            test_phone=self.test_phone or ("simulated" if self._sim() else ""), clean_phone=self._clean_phone)
 
     # -- Gate 0 calling hours and retries, the same rules as the weather call (ACK-79) ----------------------------------
     def _in_hours(self, at: datetime) -> bool:

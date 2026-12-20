@@ -642,3 +642,11 @@ def test_his_own_language_needs_no_translation(tmp_path):
     assert a.translate_advisory("TA-F001", KN_ADVICE)["needed"] is False
     a.save_advisory("TA-F001", [], KN_ADVICE, kind="custom")
     assert a.approve_advisory("TA-F001", "Chetan Dabke")["status"] == "approved"
+
+
+def test_today_in_the_advice_is_pointed_out_before_approving(tmp_path):
+    """Written on the 19th, read to the farmer on the 20th as "today" (20 Dec 2026). A warning: it can still be approved."""
+    a = app(tmp_path)
+    rx = a.save_advisory("TA-F001", [], "ಇಂದು ಮಾಡಿದ ವೀಕ್ಷಣೆ.", kind="custom")
+    assert rx["day_words"] == ["ಇಂದು"] and a.approve_advisory("TA-F001", "Chetan Dabke")["status"] == "approved"
+    assert a.save_advisory("TA-F001", [], "ಡಿಸೆಂಬರ್ 19ರ ವೀಕ್ಷಣೆ.", kind="custom")["day_words"] == []

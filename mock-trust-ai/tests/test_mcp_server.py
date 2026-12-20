@@ -411,3 +411,11 @@ def test_before_approving_the_person_reads_what_the_farmer_will_hear(tmp_path):
     q = sc(call(f, "approve_advisory", farmer=fid))
     assert q["status"] == "needs_confirmation" and "ಎರಡು ದಿನ ನೀರು ಕೊಡಬೇಡಿ." in q["ask_the_person"]
     assert "isError" not in call(f, "approve_advisory", farmer=fid, confirmed=True)
+
+
+def test_the_chat_tool_points_out_today_before_approving(tmp_path):
+    f = wire(app(tmp_path))
+    fid = sc(call(f, "list_farmers"))["farmers"][0]["farmer_id"]
+    call(f, "save_advisory", farmer=fid, kind="custom", advice="ಇಂದು ನೀರು ಕೊಡಬೇಡಿ.", confirmed=True)
+    q = sc(call(f, "approve_advisory", farmer=fid))["ask_the_person"]
+    assert "ಇಂದು" in q and "date" in q

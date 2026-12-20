@@ -7,7 +7,7 @@ from datetime import date
 import pytest
 from test_visit_calls import Dial, FakeTrustAI, context, make
 from weathercall.adapters.dialers import simulated_transcript
-from weathercall.call_script import Script, ScriptError, goodbye, problem, translate_advice, translation_problem, write_script
+from weathercall.call_script import Script, ScriptError, day_words, goodbye, problem, translate_advice, translation_problem, write_script
 
 NOTES = "leaf spots, too much water poured, no damage by ants, apply 19:19:19 as per schedule"
 EN = ["There is no damage from ants, so there is no need to worry.", "There are spots on the leaves. Send a photo if they spread."]
@@ -130,3 +130,12 @@ def test_a_refused_translation_is_asked_for_again():
     assert translate_advice("5 days.", language="kn", env=KEY, opener=g) == "5 ದಿನ." and "refused" in g.asked[1]
     with pytest.raises(ScriptError):
         translate_advice("5 days.", language="kn", env=KEY, opener=gemini(*[{"translation": "5 days."}] * 6))
+
+
+def test_words_that_are_only_true_on_one_day_are_found_in_every_language():
+    assert day_words("Three observations done by the agronomist today. The crop is 43 days old.") == ["today", "43 days old"]
+    assert day_words("ಇಂದು ಮಾಡಿದ ಮೂರು ವೀಕ್ಷಣೆಗಳು.") == ["ಇಂದು"] and day_words("ఈరోజు చూశారు, రేపు నీరు వద్దు.") == ["ఈరోజు", "రేపు"]
+    assert day_words("आज पानी मत दीजिए।") == ["आज"]
+    for fine in ("On 19 December the vines were growing well. No water for 2 days.", "ಡಿಸೆಂಬರ್ 19ರಂದು ನೋಡಿದ್ರು. ಹೊಲದಿಂದ ನೀರು ತೆಗೆಯಿರಿ.",
+                 "నిన్ను చూశారు. డిసెంబర్ 19న.", "आजकल अच्छी बढ़त है।"):
+        assert day_words(fine) == []

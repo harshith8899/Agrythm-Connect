@@ -914,7 +914,18 @@ async function approveAdvisory() {
       if ($('#approverx')) $('#approverx').disabled = false;
       return;
     }
-    await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, advisoryBody());
+    const saved = await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, advisoryBody());
+    const words = custom ? (saved.day_words || []) : [];      // "today", written yesterday, was read out as today (20 Dec 2026)
+    if (words.length) {
+      const seen = lastFarmer && lastFarmer.visits && lastFarmer.visits[0] && String(lastFarmer.visits[0].completed_at || '').slice(0, 10);
+      const day = seen ? new Date(seen + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'long' }) : '';
+      if (!confirm(`This advice says: ${words.map((w) => `“${w}”`).join(', ')}.\n\nThe farmer hears exactly these words, and the call may be on another day. `
+        + `It is safer to write the date${day ? `, for example ${day} (the last visit)` : ''}.\n\nOK: approve it as it is.\nCancel: go back and change it.`)) {
+        $('#advmsg').textContent = 'Not approved, nobody is called. Change the words, then press Approve.';
+        $('#approverx').disabled = false;
+        return;
+      }
+    }
     await api(`/api/farmers/${encodeURIComponent(current)}/advisory/approve`, {
       approved_by: $('#approver').value,
       fpo_available: fpoChk && !custom ? fpoChk.checked : undefined,

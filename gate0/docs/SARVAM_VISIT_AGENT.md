@@ -384,3 +384,13 @@ opening; without it a farmer we call would hear the incoming greeting.
 - Chat-tested in Kannada: twice word for word, all of it again on request, a complete script with numbering 1, 3.
 - Connect never rewrites an approved advisory. Typed in another language than the farmer's, it needs a translation that the
   agronomist reads before approving (Mock Trust AI); without one it is never played one-way.
+
+## Versions 43 and 44 (20 Dec 2026): honest about what it knows
+- **43 is for calls we make** (before: 42), **44 is for the incoming line** (before: 40).
+- Found on a real call: the approved advice said "today" a day late. The farmer asked to check it, and the agent said "I
+  checked, it shows today". It had checked nothing.
+- Never "I checked" or "it shows" unless a tool said so in that turn. A farmer who says a date, crop or detail is wrong is not
+  contradicted: it is noted for the team. Asked again, the agent stays gentle.
+- The goodbye of a custom advisory promises a call back only when something was noted.
+- Chat-tested in Kannada with the same dispute. Pressed a second time it once said "my information shows today", and noted it.
+- To go back: `SARVAM_VISIT_APP_VERSION=42`, deployment to 40.

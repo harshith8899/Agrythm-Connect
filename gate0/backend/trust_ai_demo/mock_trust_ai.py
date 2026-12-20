@@ -57,7 +57,7 @@ from weathercall import db  # noqa: E402
 from weathercall.adapters import farm_data as fd  # noqa: E402
 from fpo_bills import FpoBillStore, normalize_unit  # noqa: E402
 from field_notes_ai import polish_notes_with_gemini, validate_structured_notes  # noqa: E402
-from weathercall.call_script import ScriptError, text_language, translate_advice, translation_problem  # noqa: E402
+from weathercall.call_script import ScriptError, day_words, text_language, translate_advice, translation_problem  # noqa: E402
 from weathercall.consultation_text import LANGUAGE_NAMES  # noqa: E402
 from sheet_notes import GoogleSheet  # noqa: E402
 
@@ -419,6 +419,8 @@ class MockTrustAI:
             "prescription": None if not rx else {
                 "prescription_id": rx["advisory_id"], "items": json.loads(rx["items"] or "[]"), "notes": rx["notes"] or "",
                 "kind": "custom" if (rx.get("kind") or "") == "custom" else "product",
+                # said to the farmer on the day of the call: 'today' may be wrong by then (a warning before approving)
+                "day_words": day_words(f"{rx['notes'] or ''}\n{rx.get('spoken') or ''}") if (rx.get("kind") or "") == "custom" else [],
                 "spoken": rx.get("spoken") or "", "full_script": bool(rx.get("full_script")),
                 "diagnosis": meta.get("diagnosis") or "",
                 "status": rx["status"], "version": rx["version"], "approved_by": rx["approved_by"] or "",
