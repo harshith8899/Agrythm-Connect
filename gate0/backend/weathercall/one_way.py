@@ -5,12 +5,15 @@ The approved text is the whole call: nothing is added before or after it and the
 the agent's greeting, so it is said word for word and cannot be interrupted.
 
 An amount of a product or the name of a pesticide is never played one-way: a wrong dose is dangerous, so we must hear that he
-understood. Approving such a text is refused; a call that still has one goes two-way."""
+understood. Approving such a text is refused; a call that still has one goes two-way.
+
+The text is never polished or translated: it is played in the language it was written in, whatever the farmer speaks."""
 from __future__ import annotations
 
 from .call_packet import PRESCRIPTION
 from .call_script import text_language
 from .consultation_text import unsafe_answer
+from .contracts import Language
 
 CHARS_PER_S = 14            # how fast the voice speaks (real calls, 19 and 20 Dec 2026: 13 to 15 letters a second)
 HEARD_SHARE = 0.7           # less of the message than this: he hung up before the end, so he is called again
@@ -21,9 +24,11 @@ def message(packet) -> str:
     if not packet.one_way or packet.call_type != PRESCRIPTION or packet.advisory_kind != "custom":
         return ""
     text = packet.prescription_text.removeprefix("Advice: ")
-    if not text.strip() or unsafe_answer(text) or text_language(text) != packet.language.value:    # the last: no approved translation
-        return ""
-    return text
+    return "" if not text.strip() or unsafe_answer(text) else text
+
+
+def language(text: str) -> Language:
+    return Language(text_language(text))
 
 
 def heard_to_the_end(text: str, duration_s) -> bool:

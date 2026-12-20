@@ -1196,6 +1196,8 @@ class MockTrustAI:
             raise ValueError("no phone numbers in an advisory")
         spoken = str(spoken or "").strip()[:2 * ADVICE_MAX] if kind == "custom" else ""
         one_way = bool(one_way) and kind == "custom"
+        if one_way:
+            spoken = ""                                     # played as typed, in the language it was typed in
         if _PHONE_IN_TEXT.search(spoken):
             raise ValueError("no phone numbers in an advisory")
         was = rec["prescription"] or {}
@@ -1284,7 +1286,8 @@ class MockTrustAI:
         if not by:
             raise ValueError("who approves it? (the agronomist)")
         if custom:
-            self._check_language(rec)
+            if not rx.get("one_way"):
+                self._check_language(rec)
             why = unsafe_answer(f"{rx['notes']}\n{rx.get('spoken') or ''}") if rx.get("one_way") else ""
             if why:                                     # we must hear that he understood a dose (one_way.py)
                 raise ValueError(f"This cannot be played one-way: {why}. Choose Two-way, then approve. The farmer still hears your exact words.")
@@ -1325,7 +1328,7 @@ class MockTrustAI:
         if not text:
             raise ValueError("write the advice first")
         lang = rec["language"]
-        if text_language(text) == lang:
+        if text_language(text) == lang or (save and rx.get("one_way")):
             return {"needed": False, "language": LANGUAGE_NAMES.get(lang, ""), "spoken": ""}
         try:
             spoken = (self.translate_fn or (lambda t, language: translate_advice(t, language=language, env=self._env, opener=self._open)))(text, lang)

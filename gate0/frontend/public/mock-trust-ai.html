@@ -852,11 +852,12 @@ const rxSteps = () => [...document.querySelectorAll('#steps .step')].map((el) =>
 
 // Product or Custom advisory (MoM 13 Dec 2026): what is saved for each
 const oneWay = () => (document.querySelector('input[name=rxway]:checked') || {}).value === 'one';      // a custom advisory that is only played
+window.oneWay = oneWay;
 const advKind = () => (document.querySelector('input[name=advkind]:checked') || {}).value || 'product';
 function advisoryBody() {
   const custom = advKind() === 'custom';
   return { kind: advKind(), items: custom ? [] : rxSteps(), notes: custom ? $('#rxadvice').value : $('#rxnotes').value,
-    spoken: custom && otherLanguage() ? spokenNow() : '', one_way: custom && oneWay(),
+    spoken: custom && !oneWay() && otherLanguage() ? spokenNow() : '', one_way: custom && oneWay(),
     diagnosis: $('#rxdiagnosis') ? $('#rxdiagnosis').value : '', observation: $('#obs') ? $('#obs').value : '' };
 }
 // the farmer hears the approved words exactly: typed in another language, they need a translation that is read first (20 Dec 2026)
@@ -874,8 +875,9 @@ function syncLanguage() {
   if (!$('#rxLangRow')) return;
   const other = otherLanguage();
   $('#rxLangRow').hidden = !other;
-  $('#rxTranslate').hidden = !other || !spokenNow();
-  if (other) $('#rxLangNote').textContent = `Typed in ${langName(textLanguage($('#rxadvice').value))}, but the farmer speaks ${langName(lastFarmer.language)}.`;
+  $('#rxTranslate').hidden = !other || oneWay() || !spokenNow();      // one-way: played as typed, never translated
+  $('#rxTranslateBtn').hidden = oneWay();
+  if (other) $('#rxLangNote').textContent = `Typed in ${langName(textLanguage($('#rxadvice').value))}, but the farmer speaks ${langName(lastFarmer.language)}.${oneWay() ? ` It will be played in ${langName(textLanguage($('#rxadvice').value))}, as it is.` : ''}`;
   $('#rxTranslateBtn').textContent = spokenNow() ? 'Translate again' : 'Translate';
 }
 async function translateAdvice() {
@@ -923,7 +925,7 @@ async function approveAdvisory() {
     const fpoChk = $('#fpoAvailChk');
     const fpoSel = $('#fpoOpSel');
     const custom = advKind() === 'custom';
-    if (custom && otherLanguage() && !spokenNow()) {      // nobody is called before the translation was read
+    if (custom && !oneWay() && otherLanguage() && !spokenNow()) {      // nobody is called before the translation was read
       await translateAdvice();
       if ($('#rxspoken') && spokenNow()) $('#advmsg').textContent = `Read what the farmer will hear in ${langName(lastFarmer.language)}, then press Approve again.`;
       if ($('#approverx')) $('#approverx').disabled = false;
