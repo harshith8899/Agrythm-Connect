@@ -98,6 +98,8 @@ class SarvamDialler(SarvamAgentTelephony):
     def __init__(self, env: dict | None = None, **kw):
         super().__init__(env=env, **kw)
         e = env if env is not None else os.environ
+        one_way = (e.get("SARVAM_ONE_WAY_APP_VERSION") or "").strip()      # the agent version for one-way calls: it cannot be interrupted
+        self.one_way_version = int(one_way) if one_way.isdigit() else 0
         self.inbound_deployment = (e.get("SARVAM_INBOUND_DEPLOYMENT_ID") or "").strip()   # the inbound deployment farmers call back on
         # ACK-114: the agent that answers the line (the advisory agent once the line is moved to it); its calls, notes
         # and recordings are read from that agent, with the advisory notes as well as the weather ones
@@ -217,6 +219,9 @@ class SarvamDialler(SarvamAgentTelephony):
         started = self._now()
         variables = dict(variables)
         opening = str(variables.pop("_opening", "") or "").strip()      # not an agent variable: the call's own greeting
+        one_way = bool(variables.pop("_one_way", False))
+        if one_way:
+            variables["call_style"] = "one_way"             # declared by the one-way version only
         overrides = {"initial_language_name": language_name, **({"initial_bot_message": opening} if opening else {})}
         if opening:
             # Sarvam says the agent's own per-language greeting, not initial_bot_message, and the advisory agent's greeting
@@ -224,7 +229,7 @@ class SarvamDialler(SarvamAgentTelephony):
             variables["call_opening"] = opening
         created = self._request(f"{BASE}/outbounds/v1/orgs/{self.org}/workspaces/{self.ws}/outbounds", {
             "app_config": {
-                "app_id": self.app, "app_version": self.app_version,
+                "app_id": self.app, "app_version": self.one_way_version if one_way else self.app_version,
                 "connection_config": {"connection_id": self.connection_id, "agent_phone_number": self.agent_phone},
                 "agent_variables": variables,
                 "app_overrides": overrides,
@@ -401,6 +406,8 @@ def simulated_transcript(v: dict, scenario: str = "completed") -> list[dict]:
     leads with a short summary of the observations. Marked as simulated in the first line. No answer: no transcript."""
     if scenario == "no_answer":
         return []
+    if v.get("_one_way"):                                   # the message and nothing else: the farmer is not asked anything
+        return [{"speaker": "Agent", "text": f"(simulated one-way call) {v.get('_opening') or ''}"}]
     name, crop = v.get("farmer_name") or "the farmer", (v.get("crop_name") or "crop").lower()
     agro = v.get("agronomist_name") or "our agronomist"
     ct = v.get("call_type") or "visit_acknowledgement"

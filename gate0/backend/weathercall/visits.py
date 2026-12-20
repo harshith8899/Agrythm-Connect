@@ -63,6 +63,7 @@ from .weather_said import weather_given
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .advisory_guardrail import evaluate_advisory_reply
 from .call_openings import call_opening
+from . import one_way as ow
 from .call_script import Script, ScriptError, goodbye, write_script
 from .consultation_text import unsafe_answer
 def _farmer_time(out: dict) -> str:
@@ -416,6 +417,7 @@ class VisitCalls:
         # declares call_script and call_goodbye: it refuses a call with a variable it does not know
         self.call_scripts = str(e.get("SARVAM_CALL_SCRIPT") or "").strip().lower() in ("1", "on", "true", "yes")
         self.write_script = lambda notes, **kw: write_script(notes, env=e, **kw)
+        self.one_way = False                                # the Settings page's "Conversation on calls" (one_way.py)
         # ask 'am I speaking with ...' only on a farmer's first calls (user, 8 Dec 2026): after this many answered calls
         # of any kind the call opens with 'do you have a few minutes to talk about ...'. Sent to the Sarvam agent only
         # once it declares identity_check and call_topic (SARVAM_VISIT_IDENTITY=on); simulated calls always get them.
@@ -480,7 +482,7 @@ class VisitCalls:
             for col in ("source TEXT", "packet TEXT", "attempts INT", "next_try_at TEXT", "occurred_at TEXT",
                         "details TEXT", "procure_checks INT", "waited TEXT", "understood TEXT", "callbacks INT", "spray TEXT",
                         "fpo_deadline TEXT", "fpo_reminders INT", "fpo_reminded_at TEXT",
-                        "weather TEXT", "script TEXT", "simulated INT"):
+                        "weather TEXT", "script TEXT", "simulated INT", "one_way INT"):
                 if col.split()[0] not in have:             # source: where the event came from; the rest: ACK-79
                     self.db.execute(f"ALTER TABLE visit_calls ADD COLUMN {col}")
             self.db.execute("UPDATE visit_calls SET simulated=1 WHERE simulated IS NULL AND (call_id LIKE ? OR call_id LIKE ?)",
@@ -497,6 +499,24 @@ class VisitCalls:
         """1 while the Real / Simulated switch is on Simulated. A call is marked with it when it comes in. What was told in a
         simulated call was never told to the farmer, so it never stands in the way of a real one, and the other way round."""
         return int(bool(getattr(self.dialler, "simulate", False)))
+
+    @property
+    def one_way_ready(self) -> bool:
+        """One-way calls need their own agent version (SARVAM_ONE_WAY_APP_VERSION), unless calls are only simulated here."""
+        real = getattr(self.dialler, "real", self.dialler)
+        return not getattr(real, "live", False) or bool(getattr(real, "one_way_version", 0))
+
+    def _one_way_message(self, event_id: str, packet: CallPacket, call_type: str) -> str:
+        """The whole message when this call goes one-way, else '' (then it is a two-way call)."""
+        if call_type == CALL_TYPE:
+            body = self._script_variables(event_id, packet)["call_script"]
+        elif call_type == PRESCRIPTION and packet.advisory_kind == "custom":
+            body = re.sub(r"^\s*Advice:\s*", "", self._advice_in_points(event_id, packet))     # '' with an amount of a product
+        elif call_type == FPO_READY:
+            body = ""
+        else:
+            return ""
+        return ow.message(packet, call_type, _LANG_NAMES[packet.language], body, self._now().hour)
 
     def drop_simulated(self, by: str = "") -> int:
         """Back to Real: every simulated call still to come is cancelled, so none of them rings a farmer."""
@@ -664,6 +684,11 @@ class VisitCalls:
         return {"started": True, "event_id": event_id, "call_type": call_type}
 
     # -- the call -----------------------------------------------------------------------------------------------------
+    def _was_one_way(self, event_id: str) -> bool:
+        with self.lock:
+            r = self.db.execute("SELECT one_way FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()
+        return bool(r and r[0])
+
     def _was_simulated(self, event_id: str) -> bool:
         with self.lock:
             r = self.db.execute("SELECT simulated FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()
@@ -806,7 +831,13 @@ class VisitCalls:
             # 9 Dec 2026). Always sent: since agent v27 the agent's greeting is this opening (13 Dec 2026)
             variables["_opening"] = call_opening(
                 call_type, _LANG_NAMES[language], packet.name, packet.agronomist_spoken, packet.crop, bool(identity))
-            if self.call_scripts and call_type == CALL_TYPE:
+            rung_one_way = resumed is not None and self._was_one_way(event_id)      # found again after a restart: as it was placed
+            message = self._one_way_message(event_id, packet, call_type) if (
+                rung_one_way or (resumed is None and self.one_way and self.one_way_ready)) else ""
+            self._update(event_id, one_way=1 if message else 0)
+            if message:
+                variables.update(_opening=message, _one_way=True)
+            elif self.call_scripts and call_type == CALL_TYPE:
                 variables.update(self._script_variables(event_id, packet))
             elif self.call_scripts and call_type == PRESCRIPTION and packet.advisory_kind == "custom" and not evening:
                 variables["prescription_text"] = self._advice_in_points(event_id, packet) or variables["prescription_text"]
@@ -862,6 +893,11 @@ class VisitCalls:
             if (res.status is AttemptStatus.ANSWERED and str(out.get("callback_time") or "").strip()
                     and not str(out.get("farmer_issue") or "").strip() and self._callbacks(event_id) < CALLBACK_MAX):
                 return self._call_back(ev, res, out)                          # the farmer asked to be called back
+            told = False                                    # a one-way call that was played to the end
+            if message and res.status is AttemptStatus.ANSWERED:
+                told = (str(res.provider_call_id or "").startswith(("mock-", "SIM-")) or demo
+                        or ow.heard_to_the_end(message, res.duration_s))
+                out = {**out, "acknowledged": "yes" if told else "no_response", "understood": ""}
             due = self._plan_retry(ev, attempt_no, res.status, out, res.error)   # Gate 0 retry rules
             if not demo and res.status is not AttemptStatus.FAILED and not due:
                 # the written copy: a real farmer only, answered or after the last attempt; none after a provider
@@ -870,10 +906,12 @@ class VisitCalls:
                 if call_type == FPO_READY and packet.prescription_text.strip():
                     self._whatsapp_after(ev, packet, PRESCRIPTION)      # with the bill, the dosage in writing (MoM 13 Dec)
             outcome, next_action = classify(res.status, out, call_type)
+            if told and outcome == COMPLETED:
+                next_action = "One-way call: the whole message was played. Whether the farmer understood it is not known"
             status = "completed" if res.status is AttemptStatus.ANSWERED else res.status.value
             transcript = out.get("transcript") or []
             self._update(event_id, call_id=res.provider_call_id or "", duration_s=int(res.duration_s or 0),
-                         acknowledged=str(out.get("acknowledged") or ""),
+                         acknowledged="" if told else str(out.get("acknowledged") or ""),       # he was not asked
                          understood=(lambda u: u if u in UNDERSTOOD else "")(str(out.get("understood") or "").strip().lower()),
                          farmer_issue=scrub(str(out.get("farmer_issue") or ""))[:500],
                          callback_time=str(out.get("callback_time") or "")[:20], summary=scrub(str(out.get("call_summary") or ""))[:1000],
@@ -2752,7 +2790,7 @@ class VisitCalls:
         cols = ("event_id", "received_at", "event_type", "farmer_id", "farmer_name", "cycle_id", "visit_id", "agronomist", "status", "outcome",
                 "call_state", "acknowledged", "farmer_issue", "callback_time", "summary", "next_action", "call_id", "duration_s", "note",
                 "written_back", "updated_at", "source", "packet", "attempts", "next_try_at", "transcript", "understood", "spray", "waited",
-                "weather", "script")
+                "weather", "script", "one_way")
         with self.lock:
             rows = self.db.execute(f"SELECT {', '.join(cols)} FROM visit_calls ORDER BY received_at DESC LIMIT ?", (limit,)).fetchall()
             dec_rows = self.db.execute(
@@ -2793,6 +2831,8 @@ class VisitCalls:
                 script = json.loads(item.pop("script") or "{}")
             except ValueError:
                 script = {}
+            if item["packet"]:
+                item["packet"]["one_way"] = bool(item["one_way"])
             if item["packet"] and (script.get("text") or script.get("error")):
                 item["packet"]["script"] = {k: script[k] for k in ("text", "text_en", "error") if script.get(k)}
             try:                                         # ACK-89: planned and actual spray time, deviation, barrier
