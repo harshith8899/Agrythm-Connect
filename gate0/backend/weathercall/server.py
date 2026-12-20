@@ -208,6 +208,8 @@ def visit_call_rows(calls: list[dict], summaries: list[dict], max_attempts: int 
         disposition = f"{outcome}: {c.get('next_action') or ''}".strip(": ") if outcome else (c.get("note") or st)
         if st in ("waiting", "retrying"):
             disposition = c.get("next_action") or disposition
+        if st == "calling" and c.get("duration_s"):
+            disposition = "Call ended, reading what the agent recorded"
         next_at = c.get("next_try_at") or ""
         day = (c.get("received_at") or "")[:10]
         w = c.get("weather") or {}

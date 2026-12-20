@@ -832,7 +832,7 @@ class VisitCalls:
                 variables["consult_ref"] = consult.ref(ev["farmer_id"])    # so the farmer can ask a farming question
             if self.send_weather:                           # today's weather goes with the call: if he asks, the agent knows
                 variables.update(self._weather_variables(packet))      # at once (18 Dec 2026: asking the server mid-call failed)
-            self._update(event_id, status="calling", attempts=attempt_no, next_try_at="",
+            self._update(event_id, status="calling", attempts=attempt_no, next_try_at="", duration_s=0,
                          note="simulated (demo farmer)" if demo else "test number" if self.test_phone else "")
             if resumed is None:
                 self.state_store.transition(event_id, CallState.CALLING, reason="dialling_begins (visit)", actor_id="system", actor_role="scheduler", event_source="visit_calls", attempt_no=1)
@@ -865,6 +865,7 @@ class VisitCalls:
                     attempt_no=1, is_provider_event=True,
                 )
             if res.status is AttemptStatus.ANSWERED and res.provider_call_id:
+                self._update(event_id, duration_s=int(res.duration_s or 0))      # the log says the call ended while the notes are read
                 try:
                     out = dialler.outputs(res.provider_call_id) or {}
                 except Exception:

@@ -90,6 +90,9 @@ class MockDialler:
         return None
 
 
+ONE_WAY_LOOKS = 5           # a one-way call the farmer spoke in: looks at Sarvam for a note of it, 3 s apart
+
+
 class SarvamDialler(SarvamAgentTelephony):
     mode = "Sarvam"
     live = True
@@ -246,7 +249,7 @@ class SarvamDialler(SarvamAgentTelephony):
         names = tuple(dict.fromkeys((*self.output_vars, *VISIT_OUTPUT_VARS))) if app != self.app else self.output_vars
         filters = json.dumps([{"field": key, "operator": "equals", "value": attempt_id}])
         seen: dict = {}
-        for _ in range(20):                                 # up to a minute, looking every 3 s so the notes show as soon as they are in
+        for look in range(20):                              # up to a minute, looking every 3 s so the notes show as soon as they are in
             q = urllib.parse.urlencode({
                 "start_datetime": (self._now() - timedelta(hours=24)).isoformat(timespec="seconds"),     # a call found again after a restart too
                 "end_datetime": (self._now() + timedelta(minutes=5)).isoformat(timespec="seconds"),
@@ -264,6 +267,12 @@ class SarvamDialler(SarvamAgentTelephony):
             if got.get("call_summary"):
                 got["transcript"] = self._transcript(item.get("interaction_id"), app)
                 return got
+            if (item.get("agent_variables") or {}).get("call_style") == "one_way":
+                # a one-way call has no notes to wait for, only what the farmer may still have said (20 Dec 2026: each one
+                # stayed 'In Call' for over a minute after it had ended)
+                turns = self._transcript(item.get("interaction_id"), app)
+                if (turns and all(t["speaker"] == "Agent" for t in turns)) or look >= ONE_WAY_LOOKS - 1:
+                    return {**got, "transcript": turns}
             self._sleep(self.poll_every(3))
         if seen.get("interaction_id"):                      # a short call with no summary still has what was said (13 Dec 2026)
             got = {k: scrub((seen.get("agent_variables") or {}).get(k)) for k in names}
