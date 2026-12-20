@@ -43,7 +43,7 @@ _TIME = {
 
 
 def lead_text(call_type: str, language_name: str, agronomist: str, crop: str) -> str:
-    """Who is calling and what about, without a question (also the start of a one-way call)."""
+    """Who is calling and what about, without a question."""
     lang = language_name if language_name in _LEAD else "English"
     kind = call_type if call_type in (PRESCRIPTION, FPO_READY, SPRAY_CHECK) else "visit"
     topic = _TOPIC[lang][kind].format(c=(crop or "crop").strip().lower())

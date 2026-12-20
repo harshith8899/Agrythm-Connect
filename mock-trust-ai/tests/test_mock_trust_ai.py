@@ -633,8 +633,8 @@ def test_changed_advice_drops_the_old_translation_and_the_approval(tmp_path):
     a.approve_advisory("TA-F001", "Chetan Dabke")
     rx = a.save_advisory("TA-F001", [], EN_ADVICE + " Today.", kind="custom", spoken=KN_ADVICE)
     assert rx["spoken"] == "" and rx["status"] == "draft"
-    rx = a.save_advisory("TA-F001", [], KN_ADVICE, kind="custom", full_script=True)
-    assert rx["full_script"] is True and a.save_advisory("TA-F001", STEPS, "", kind="product")["full_script"] is False
+    rx = a.save_advisory("TA-F001", [], KN_ADVICE, kind="custom", one_way=True)
+    assert rx["one_way"] is True and a.save_advisory("TA-F001", STEPS, "", kind="product")["one_way"] is False
 
 
 def test_his_own_language_needs_no_translation(tmp_path):
@@ -650,3 +650,22 @@ def test_today_in_the_advice_is_pointed_out_before_approving(tmp_path):
     rx = a.save_advisory("TA-F001", [], "ಇಂದು ಮಾಡಿದ ವೀಕ್ಷಣೆ.", kind="custom")
     assert rx["day_words"] == ["ಇಂದು"] and a.approve_advisory("TA-F001", "Chetan Dabke")["status"] == "approved"
     assert a.save_advisory("TA-F001", [], "ಡಿಸೆಂಬರ್ 19ರ ವೀಕ್ಷಣೆ.", kind="custom")["day_words"] == []
+
+
+def test_one_way_is_chosen_per_advisory_and_must_be_approved_again_when_changed(tmp_path):
+    a = app(tmp_path)
+    assert a.save_advisory("TA-F001", [], KN_ADVICE, kind="custom")["one_way"] is False       # two-way unless chosen
+    a.approve_advisory("TA-F001", "Chetan Dabke")
+    rx = a.save_advisory("TA-F001", [], KN_ADVICE, kind="custom", one_way=True)
+    assert rx["one_way"] is True and rx["status"] == "draft"
+    assert a.approve_advisory("TA-F001", "Chetan Dabke")["status"] == "approved"
+    assert a.context("TA-F001")["prescription"]["one_way"] is True
+
+
+def test_an_amount_of_a_product_is_not_approved_one_way(tmp_path):
+    a, dose = app(tmp_path), "ನೀರಿಗೆ 2 ml per litre ಸಿಂಪಡಿಸಿ."
+    a.save_advisory("TA-F001", [], dose, kind="custom", one_way=True)
+    with pytest.raises(ValueError, match="Choose Two-way"):
+        a.approve_advisory("TA-F001", "Chetan Dabke")
+    a.save_advisory("TA-F001", [], dose, kind="custom")
+    assert a.approve_advisory("TA-F001", "Chetan Dabke")["status"] == "approved"

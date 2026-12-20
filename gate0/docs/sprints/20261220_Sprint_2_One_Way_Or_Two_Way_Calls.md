@@ -1,27 +1,26 @@
 # One-way or two-way calls
 
-**Sprint 2 · 20 Dec 2026 · Asked by the CEO and the user · Status: built and tested, not checked on a real call yet**
+**Sprint 2 · 20 Dec 2026 · Asked by the CEO and the user · Status: built and tested, the new version not checked on a real call yet**
 
 ## What it is
-Settings, Calls: **Conversation on calls**.
-- **Two-way** (default): the agent talks with the farmer, as before.
-- **One-way**: the agent plays the whole message and ends the call. It says who the message is for and that he can ring the
-  same number to ask something. There the agent does listen.
+Mock Trust AI, Custom advisory: a choice above the text box, for that advisory only.
+- **Two-way** (default): the agent greets, says your words and answers questions.
+- **One-way**: exactly the text in the box is played and the call ends. Nothing is added, so write the greeting and the
+  goodbye too.
 
-| Call | One-way possible |
-|---|---|
-| Observation, plain advisory, products ready | Yes |
-| Advisory with a product dose, after-spray check | No, always two-way (safety) |
-| Weather, and farmers who ring us | Not changed by the switch |
+Every other call is two-way. The old switch in Settings, "Conversation on calls", is gone.
 
 ## What to know
+- Text in another language is translated first, and you read it before approving.
+- An advisory with an amount of a product or the name of a pesticide cannot be approved one-way (safety). Choose Two-way.
+- With one time set for all the day's calls, a one-way advisory is its own call. It is never joined with another plot.
 - The result says "the whole message was played. Whether the farmer understood it is not known".
-- If he hangs up early, he is called again as usual.
-- If the message cannot be written, that call goes two-way.
+- If the farmer hangs up early, they are called again as usual.
 
 ## How to check
-Switch to One-way, use Simulated in Mock Trust AI, mark a visit done: Call Logs shows the message, marked "one-way call".
+Switch to Simulated, write a custom advisory, choose One-way, approve: Call Logs shows only your text, marked "one-way call".
 
 ## For developers
-`weathercall/one_way.py`, `visits.py` (`_one_way_message`), `app_settings.py` (`conversation`), `SettingsView.jsx`, tests
-`test_one_way.py`, setting `SARVAM_ONE_WAY_APP_VERSION`, agent version 41.
+`weathercall/one_way.py`, `visits.py` (`process`, `_run_evening`), `mock_trust_ai.py` (`approve_advisory`), column
+`advisories.one_way` (replaces `full_script`), `mock-trust-ai.html`, tests `test_one_way.py`, setting
+`SARVAM_ONE_WAY_APP_VERSION`, agent version 41.

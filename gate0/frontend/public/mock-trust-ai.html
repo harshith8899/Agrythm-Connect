@@ -556,7 +556,7 @@ function formDraft() {
   if (!$('#advisoryWrap')) return null;
   const val = (sel) => ($(sel) ? $(sel).value : undefined);
   return { kind: advKind(), advice: val('#rxadvice'), notes: val('#rxnotes'), obs: val('#obs'), said: val('#fieldNotesInput'),
-    spoken: val('#rxspoken'), spokenOf: $('#rxspoken') ? $('#rxspoken').dataset.of : undefined, full: $('#rxfull') ? $('#rxfull').checked : undefined,
+    spoken: val('#rxspoken'), spokenOf: $('#rxspoken') ? $('#rxspoken').dataset.of : undefined, oneWay: $('input[name=rxway]') ? oneWay() : undefined,
     steps: $('#steps') ? stepsNow() : undefined };
 }
 function restoreDraft(d) {
@@ -565,7 +565,7 @@ function restoreDraft(d) {
   const radio = document.querySelector(`input[name=advkind][value=${d.kind}]`);
   if (radio) radio.checked = true;
   put('#rxadvice', d.advice); put('#rxnotes', d.notes); put('#obs', d.obs); put('#fieldNotesInput', d.said);
-  put('#rxspoken', d.spoken); if (d.spokenOf !== undefined && $('#rxspoken')) $('#rxspoken').dataset.of = d.spokenOf; if (d.full !== undefined && $('#rxfull')) $('#rxfull').checked = d.full;
+  put('#rxspoken', d.spoken); if (d.spokenOf !== undefined && $('#rxspoken')) $('#rxspoken').dataset.of = d.spokenOf; if (d.oneWay !== undefined && $('input[name=rxway]')) $(`input[name=rxway][value=${d.oneWay ? 'one' : 'two'}]`).checked = true;
   if (d.steps !== undefined && $('#steps')) $('#steps').innerHTML = (d.steps.length ? d.steps : [{}]).map(stepRow).join('');
   syncAdvKind();
 }
@@ -752,6 +752,7 @@ async function show(id, opts = {}) {
       if (window.FieldNotes && window.FieldNotes.stopMic) window.FieldNotes.stopMic();   // the words stay in their own box
       syncAdvKind(); keepDraft();
     }; });
+    document.querySelectorAll('input[name=rxway]').forEach((r) => { r.onchange = () => { syncAdvKind(); keepDraft(); }; });
     $('#detail').oninput = (e) => {               // a change to an approved advisory is no longer the approved one
       if (e.target.closest('.advisory')) document.querySelector('.sec.advisory')?.classList.add('edited');
       if (e.target.id === 'rxadvice') syncLanguage();     // the translation was of the old words
@@ -800,9 +801,15 @@ function advisoryCard(f) {
     <div id="fieldNotesSlot"></div><!-- the advisory by voice, like the visit observation (user, 13 Dec 2026) -->
     <div id="advFpoNote" class="muted" hidden>FPO view: the approved advisory, to check the bill against.</div>
     <div id="advCustom" ${custom ? '' : 'hidden'}>
+      <!-- one-way is chosen here, for this advisory only (user, 20 Dec 2026); everything else is two-way -->
+      <div class="kind way" role="radiogroup" aria-label="Kind of call">
+        <label><input type="radio" name="rxway" value="two" ${rx.one_way ? '' : 'checked'}>
+          <span><b>Two-way call</b><small>The agent greets, says your words and answers questions</small></span></label>
+        <label><input type="radio" name="rxway" value="one" ${rx.one_way ? 'checked' : ''}>
+          <span><b>One-way call</b><small>Only your text is played, then the call ends</small></span></label>
+      </div>
       <div class="composer" id="adviceComposer"><textarea id="rxadvice" rows="3" maxlength="2000" aria-label="Advice for the farmer" placeholder="Advice for the farmer">${esc(custom ? rx.notes : '')}</textarea></div>
-      <p class="sm-t mt">The farmer hears these words exactly as you approve them. The call is direct, no FPO is told.</p>
-      <label class="tick mt"><input type="checkbox" id="rxfull" ${rx.full_script ? 'checked' : ''}> This is the complete call script, with its own greeting and goodbye</label>
+      <p class="sm-t mt" id="rxWayNote"></p>
       <div id="rxTranslate" class="mt" ${rx.spoken ? '' : 'hidden'}>
         <label class="lb" for="rxspoken">What the farmer will hear in ${esc(langName(f.language))}. Read it, and correct it if needed.</label>
         <div class="composer"><textarea id="rxspoken" rows="4" maxlength="4000" data-of="${esc(rx.notes || '')}">${esc(rx.spoken || '')}</textarea></div>
@@ -844,11 +851,12 @@ const rxSteps = () => [...document.querySelectorAll('#steps .step')].map((el) =>
 });
 
 // Product or Custom advisory (MoM 13 Dec 2026): what is saved for each
+const oneWay = () => (document.querySelector('input[name=rxway]:checked') || {}).value === 'one';      // a custom advisory that is only played
 const advKind = () => (document.querySelector('input[name=advkind]:checked') || {}).value || 'product';
 function advisoryBody() {
   const custom = advKind() === 'custom';
   return { kind: advKind(), items: custom ? [] : rxSteps(), notes: custom ? $('#rxadvice').value : $('#rxnotes').value,
-    spoken: custom && otherLanguage() ? spokenNow() : '', full_script: custom && $('#rxfull').checked,
+    spoken: custom && otherLanguage() ? spokenNow() : '', one_way: custom && oneWay(),
     diagnosis: $('#rxdiagnosis') ? $('#rxdiagnosis').value : '', observation: $('#obs') ? $('#obs').value : '' };
 }
 // the farmer hears the approved words exactly: typed in another language, they need a translation that is read first (20 Dec 2026)
@@ -886,6 +894,13 @@ function syncAdvKind() {
   if ($('#advCustom')) $('#advCustom').hidden = !custom;
   if ($('#advProduct')) $('#advProduct').hidden = custom;
   document.querySelectorAll('.advkind').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+  document.querySelectorAll('.way label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+  if ($('#rxWayNote')) {
+    $('#rxWayNote').textContent = oneWay()
+      ? 'The call is exactly this text and nothing else, so write the greeting and the goodbye too. The farmer cannot ask anything.'
+      : 'The farmer hears these words exactly as you approve them. The call is direct, no FPO is told.';
+    $('#rxadvice').placeholder = oneWay() ? 'The whole call, from the greeting to the goodbye' : 'Advice for the farmer';
+  }
   if (window.FieldNotes && window.FieldNotes.placeTools) window.FieldNotes.placeTools();
   syncLanguage();
 }

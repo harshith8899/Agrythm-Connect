@@ -250,7 +250,7 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
                 diagnosis=(None if "diagnosis" not in body else str(body.get("diagnosis") or "")),
                 observation=(None if "observation" not in body else str(body.get("observation") or "")),
                 role=role, actor=actor, kind=str(body.get("kind") or "product"),
-                spoken=str(body.get("spoken") or ""), full_script=body.get("full_script") is True,
+                spoken=str(body.get("spoken") or ""), one_way=body.get("one_way") is True,
             ))
         if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "translate"]:
             return (200, app.translate_advisory(parts[2], str(body.get("notes") or ""), save=body.get("save") is True, role=role, actor=actor))

@@ -295,7 +295,7 @@ class Field:
                        {"agronomist": agronomist, "observations": observations.strip(), "visit_date": visit_date.strip()})
 
     def save_advisory(self, farmer: str = "", kind: str = "", advice: str = "", steps: list | None = None,
-                      confirmed: bool = False) -> dict:
+                      one_way: bool = False, confirmed: bool = False) -> dict:
         rec, question = self._find(farmer)
         if question:
             return question
@@ -309,9 +309,10 @@ class Field:
         if not confirmed:
             what = advice.strip() if kind == "custom" else "; ".join(
                 " ".join(str(st.get(k) or "") for k in ("product", "dose", "method", "timing")).strip() for st in steps)
-            return confirm(f"Save this {kind} advisory for {label(rec)} as a draft: \"{what}\"?")
+            how = " It is a one-way call: only these words are played, then the call ends." if one_way and kind == "custom" else ""
+            return confirm(f"Save this {kind} advisory for {label(rec)} as a draft: \"{what}\"?{how}")
         return self._m("POST", f"/api/farmers/{urllib.parse.quote(rec['farmer_id'])}/advisory/save",
-                       {"kind": kind, "notes": advice, "items": steps or []})
+                       {"kind": kind, "notes": advice, "items": steps or [], "one_way": bool(one_way) and kind == "custom"})
 
     def approve_advisory(self, farmer: str = "", approved_by: str = "", confirmed: bool = False) -> dict:
         rec, question = self._find(farmer)
@@ -684,11 +685,12 @@ TOOLS = [
     {"name": "save_advisory", "title": "Save an advisory draft",
      "description": "Saves an advisory draft for a farmer's plot (approve_advisory is needed before any call). kind "
                     "'custom': advice in words; 'product': steps with product, dose, method, timing. Ask the person for "
-                    "anything missing; confirmed=true only after they say yes.",
+                    "anything missing; confirmed=true only after they say yes. one_way=true only when the person asks for a "
+                    "one-way call (custom only): the advice is then the whole call, greeting and goodbye included.",
      "inputSchema": _schema({"farmer": S, "kind": {"type": "string", "enum": ["custom", "product"]}, "advice": S,
                              "steps": {"type": "array", "items": _schema(
                                  {"product": S, "dose": S, "method": S, "timing": S}, ["product"])},
-                             "confirmed": B}, []),
+                             "one_way": B, "confirmed": B}, []),
      "annotations": {"readOnlyHint": False, "destructiveHint": False}},
     {"name": "approve_advisory", "title": "Approve the advisory",
      "description": "Approves a plot's saved advisory, which starts the farmer's advisory call. confirmed=true only "

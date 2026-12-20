@@ -310,39 +310,6 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
             </div>
           </div>
         )}
-        {'conversation' in draft && (
-          <div className="py-4">
-            <div className="mb-3">
-              <div className="text-sm font-semibold text-slate-800">Conversation on calls</div>
-              <div className="text-xs text-slate-500 mt-0.5">For observation, advisory and products-ready calls. Weather calls and farmers who ring us are always two-way.</div>
-            </div>
-            <div role="radiogroup" aria-label="Conversation on calls" className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {[
-                { id: 'two_way', title: 'Two-way', desc: 'The agent talks with the farmer: it checks who picked up, answers questions and notes problems.' },
-                { id: 'one_way', title: 'One-way', desc: 'The agent plays the whole message and ends the call. The farmer can ring the same number to ask something.' },
-              ].map((opt) => {
-                const active = draft.conversation === opt.id;
-                return (
-                  <button key={opt.id} type="button" role="radio" aria-checked={active}
-                    disabled={locked || (opt.id === 'one_way' && !active && !page.one_way_ready)} onClick={() => set('conversation', opt.id)}
-                    className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
-                      active ? 'border-trust-green bg-emerald-50/80 ring-2 ring-trust-green/20 shadow-2xs' : 'border-slate-200 bg-slate-50/70 hover:bg-slate-100/80'
-                    }`}>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`text-xs font-bold ${active ? 'text-trust-green' : 'text-slate-800'}`}>{opt.title}</span>
-                      <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${active ? 'bg-trust-green' : 'bg-slate-300'}`} />
-                    </div>
-                    <p className="text-[11px] leading-relaxed text-slate-600 mt-1.5">{opt.desc}</p>
-                  </button>
-                );
-              })}
-            </div>
-            {draft.conversation === 'one_way' && (
-              <Note>We will not know whether the farmer understood, or whether the right person picked up. Advisories with a product dose and the after-spray check stay two-way, for safety.</Note>
-            )}
-            {!page.one_way_ready && <Note>One-way calls are not set up on this server yet.</Note>}
-          </div>
-        )}
         {'evening_call' in draft && (
           <Row
             label="All the day's calls at one time"

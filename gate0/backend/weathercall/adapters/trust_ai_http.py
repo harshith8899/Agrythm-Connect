@@ -144,7 +144,7 @@ def to_context(raw: dict) -> dict:
             "prescription_approved_by": str(rx.get("approved_by") or ""),
             "prescription_harvest_waiting_period": rx_phi,
             "prescription_text": prescription_text(rx.get("items") or [], rx_notes, advisory_kind(rx), str(rx.get("spoken") or "")),
-            "full_script": advisory_kind(rx) == "custom" and bool(rx.get("full_script")),
+            "one_way": advisory_kind(rx) == "custom" and bool(rx.get("one_way")),
             "advisory_kind": advisory_kind(rx),
             # when the agronomist finished the last visit (ISO time), for the WhatsApp after a visit call
             "visit_date": str(last_visit.get("completed_at") or "")[:10],
