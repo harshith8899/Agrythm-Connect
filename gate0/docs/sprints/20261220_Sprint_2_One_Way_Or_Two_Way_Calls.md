@@ -15,7 +15,7 @@ Every other call is two-way. The old switch in Settings, "Conversation on calls"
 - The farmer is not listened to. Whatever the farmer says, the script goes on and the call ends; nothing they say is kept.
 - Any script can be approved, also with products and amounts: the agronomist wrote and approved it.
 - With one time set for all the day's calls, a one-way advisory is its own call. It is never joined with another plot.
-- The text is said in short parts, with 3 to 4 seconds between them.
+- There is one pause of 3 to 4 seconds, after the first sentence. All the rest is said without a pause.
 - The result says "it lasted long enough to play the whole message. Whether the farmer understood it is not known".
 - If the farmer hangs up early, they are called again as usual.
 
