@@ -123,7 +123,7 @@ Sarvam: `SARVAM_API_KEY`, org/workspace/app ids, `SARVAM_VISIT_APP_ID`, `SARVAM_
 ACK-79: `GATE0_VISIT_MAX_AGE_DAYS` (7), `GATE0_VISIT_DATA_WAIT_HOURS` (4), `GATE0_VISIT_CALL_HOURS` (off),
 `GATE0_VISIT_CALL_DELAY_HOURS` (4, ACK-80), `SARVAM_VISIT_OBSERVATIONS` (off: turn on only after adding `observations_text` to the Sarvam advisory agent).
 ACK-118 (8 Dec): `GATE0_ADVISORY_FPO_WAIT` (12 hours since 9 Dec; "morning" still works), `GATE0_PROCURE_MAX_CHECKS` (3), `GATE0_CALL_WINDOW` (08:00-20:00),
-`GATE0_MAIL_TEST_TO` (test emails go only here; the Agrythm account). Who-is-it check: `GATE0_IDENTITY_CHECK_CALLS` (3),
+`GATE0_MAIL_TEST_TO` (test emails go only here; the Agrythm account). Who-is-it check: `GATE0_IDENTITY_CHECK_CALLS` (2),
 `SARVAM_VISIT_IDENTITY` (on with advisory agent version 9 or later), `SARVAM_WEATHER_IDENTITY` (on only with
 `SARVAM_APP_VERSION=24` or later). Agent versions now (9 Dec 2026): advisory 14 (`SARVAM_VISIT_APP_VERSION=14`: understanding check, products and FPO explained before asking, call-back time as a date and time, call-back hours 8 AM to 8 PM), weather 25 (v24 plus no "ji").
 

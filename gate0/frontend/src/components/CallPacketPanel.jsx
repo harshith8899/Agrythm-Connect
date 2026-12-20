@@ -23,6 +23,7 @@ export default function CallPacketPanel({ packet }) {
       : [['Visit', `${packet.visit_date || 'date missing'}${packet.visit_id ? ` · ${packet.visit_id}` : ''}`],
          ['Observations', packet.observations || 'None recorded yet (no call without them)']]),
   ];
+  const script = packet.script;
   const recent = Array.isArray(packet.recent_calls) ? packet.recent_calls : [];
   return (
     <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
@@ -37,6 +38,23 @@ export default function CallPacketPanel({ packet }) {
           </React.Fragment>
         ))}
       </dl>
+      {script?.error && (
+        <p className="mt-3 text-xs text-amber-800">
+          The point-by-point script could not be written ({script.error}). The agent summed up the observations instead.
+        </p>
+      )}
+      {script?.text && (
+        <div className="mt-3 text-xs">
+          <span className="text-slate-500">Script read to the farmer</span>
+          <p className="mt-1 whitespace-pre-line leading-relaxed text-slate-800">{script.text_en || script.text}</p>
+          {script.text_en && script.text_en !== script.text && (
+            <details className="mt-2">
+              <summary className="cursor-pointer font-semibold text-slate-600">In the farmer's language</summary>
+              <p className="mt-1 whitespace-pre-line leading-relaxed text-slate-800">{script.text}</p>
+            </details>
+          )}
+        </div>
+      )}
       <div className="mt-3 text-xs">
         <span className="text-slate-500">Last {recent.length || ''} calls: </span>
         {recent.length === 0 ? (

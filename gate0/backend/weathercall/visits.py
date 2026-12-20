@@ -61,6 +61,7 @@ from .weather_said import weather_given
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .advisory_guardrail import evaluate_advisory_reply
 from .call_openings import call_opening
+from .call_script import Script, ScriptError, goodbye, write_script
 def _farmer_time(out: dict) -> str:
     """When to call the farmer back about the products: when he said he will have them, as before, unless that is only a
     date and an agreed call-back time has a clock time: a date alone loses to a time (Ganesh, 13 Dec 2026: procure_date
@@ -249,7 +250,7 @@ SPRAY_FIELDS = ("planned_spray_at", "spray_time", "deviation", "spray_notes", "b
 def barrier_of(out: dict) -> str:
     b = str(out.get("barrier") or "").strip().lower().replace(" ", "_")
     return b if b in BARRIERS else ("other" if b else "")
-IDENTITY_CHECK_CALLS = 3               # ask 'am I speaking with ...' on the first 3 answered calls only
+IDENTITY_CHECK_CALLS = 2  # "Am I speaking with ..." on the first 2 answered calls only (user, 20 Dec 2026; was 3)
 DATA_WAIT = "waiting_for_data"     # visit_retries.error of a re-check (not an attempt: the attempt number does not move)
 
 _SCHEMA = """
@@ -407,6 +408,10 @@ class VisitCalls:
             self.procure_max = PROCURE_MAX_CHECKS
         # the observations are spoken only once the Sarvam visit agent declares observations_text (it refuses others)
         self.send_observations = str(e.get("SARVAM_VISIT_OBSERVATIONS") or "").strip().lower() in ("1", "on", "true", "yes")
+        # the observation call read point by point from a script (call_script.py, 20 Dec 2026). On only once the Sarvam agent
+        # declares call_script and call_goodbye: it refuses a call with a variable it does not know
+        self.call_scripts = str(e.get("SARVAM_CALL_SCRIPT") or "").strip().lower() in ("1", "on", "true", "yes")
+        self.write_script = lambda notes, **kw: write_script(notes, env=e, **kw)
         # ask 'am I speaking with ...' only on a farmer's first calls (user, 8 Dec 2026): after this many answered calls
         # of any kind the call opens with 'do you have a few minutes to talk about ...'. Sent to the Sarvam agent only
         # once it declares identity_check and call_topic (SARVAM_VISIT_IDENTITY=on); simulated calls always get them.
@@ -469,7 +474,7 @@ class VisitCalls:
             for col in ("source TEXT", "packet TEXT", "attempts INT", "next_try_at TEXT", "occurred_at TEXT",
                         "details TEXT", "procure_checks INT", "waited TEXT", "understood TEXT", "callbacks INT", "spray TEXT",
                         "fpo_deadline TEXT", "fpo_reminders INT", "fpo_reminded_at TEXT",
-                        "weather TEXT"):
+                        "weather TEXT", "script TEXT"):
                 if col.split()[0] not in have:             # source: where the event came from; the rest: ACK-79
                     self.db.execute(f"ALTER TABLE visit_calls ADD COLUMN {col}")
             self.db.commit()
@@ -763,6 +768,8 @@ class VisitCalls:
             # 9 Dec 2026). Always sent: since agent v27 the agent's greeting is this opening (13 Dec 2026)
             variables["_opening"] = call_opening(
                 call_type, _LANG_NAMES[language], packet.name, packet.agronomist_spoken, packet.crop, bool(identity))
+            if self.call_scripts and call_type == CALL_TYPE:
+                variables.update(self._script_variables(event_id, packet))
             if self.send_call_ref and not demo:
                 variables["call_ref"] = event_id            # for the weather tool; never a name or a number
             consult = getattr(self._service, "consult", None)
@@ -1149,6 +1156,35 @@ class VisitCalls:
         with self.lock:
             r = self.db.execute("SELECT waited FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()
         return str(r[0] or "") if r else ""
+
+    def _script_variables(self, event_id: str, packet: CallPacket) -> dict:
+        """What the agent reads out on an observation call: the agronomist's notes as a script of points. Written once per
+        call and kept, so a retry says the same. Without a usable script both are empty and the agent sums the notes up, as
+        before: a farmer's call never waits for the script or fails because of it."""
+        said = {"call_script": "", "call_goodbye": ""}
+        lang, key = packet.language.value, hashlib.sha256(packet.observations.encode()).hexdigest()[:16]
+        try:
+            with self.lock:
+                r = self.db.execute("SELECT script FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()
+            kept = json.loads(r[0]) if r and r[0] else {}
+            if kept.get("key") == key and kept.get("language") == lang and kept.get("points"):
+                script = Script(lang, tuple(kept["points"]), tuple(kept["points_en"]), kept.get("model") or "")
+            else:
+                script = self.write_script(packet.observations, language=lang, crop=packet.crop)
+            try:
+                day = date.fromisoformat(packet.visit_date[:10])
+            except ValueError:
+                day = self._now().date()
+            facts = dict(agronomist=packet.agronomist_spoken, crop=packet.crop, visit_day=day)
+            text = script.text(**facts)
+            self._update(event_id, script=json.dumps({
+                "key": key, "language": lang, "points": script.points, "points_en": script.points_en, "model": script.model,
+                "text": text, "text_en": script.text(english=True, **facts)}, ensure_ascii=False))
+            said = {"call_script": text, "call_goodbye": goodbye(lang, self._now().hour)}
+        except Exception as exc:                            # the reason is kept, never the notes
+            why = str(exc) if isinstance(exc, ScriptError) else type(exc).__name__
+            self._update(event_id, script=json.dumps({"error": why[:200]}))
+        return said
 
     def _evening_time(self, now: datetime) -> datetime:
         """Today at the set time, or tomorrow when it has passed."""
@@ -2608,7 +2644,7 @@ class VisitCalls:
         cols = ("event_id", "received_at", "event_type", "farmer_id", "farmer_name", "cycle_id", "visit_id", "agronomist", "status", "outcome",
                 "call_state", "acknowledged", "farmer_issue", "callback_time", "summary", "next_action", "call_id", "duration_s", "note",
                 "written_back", "updated_at", "source", "packet", "attempts", "next_try_at", "transcript", "understood", "spray", "waited",
-                "weather")
+                "weather", "script")
         with self.lock:
             rows = self.db.execute(f"SELECT {', '.join(cols)} FROM visit_calls ORDER BY received_at DESC LIMIT ?", (limit,)).fetchall()
             dec_rows = self.db.execute(
@@ -2645,6 +2681,12 @@ class VisitCalls:
                 item["packet"] = json.loads(item["packet"]) if item["packet"] else None   # ACK-79: what the call was based on
             except ValueError:
                 item["packet"] = None
+            try:                                         # the script read out on an observation call, with the packet
+                script = json.loads(item.pop("script") or "{}")
+            except ValueError:
+                script = {}
+            if item["packet"] and (script.get("text") or script.get("error")):
+                item["packet"]["script"] = {k: script[k] for k in ("text", "text_en", "error") if script.get(k)}
             try:                                         # ACK-89: planned and actual spray time, deviation, barrier
                 item["spray"] = json.loads(item["spray"]) if item.get("spray") else {}
             except ValueError:

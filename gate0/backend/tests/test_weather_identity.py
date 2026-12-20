@@ -38,7 +38,7 @@ def test_without_the_switch_the_weather_call_is_unchanged(tmp_path):
     assert "identity_check" not in v and "call_topic" not in v
 
 
-def test_the_first_three_weather_calls_ask_who_it_is(tmp_path):
+def test_the_first_two_weather_calls_ask_who_it_is(tmp_path):
     s = service(tmp_path, SARVAM_WEATHER_IDENTITY="on")
     seen = []
     for _ in range(5):
@@ -46,7 +46,7 @@ def test_the_first_three_weather_calls_ask_who_it_is(tmp_path):
         s.db.execute("INSERT INTO dash_results(farmer_id, call_date, status, understood_weather) VALUES(?,?,?,?)",
                      ("F1", f"2026-11-{10 + len(seen):02d}", "completed", "yes"))
         s.db.commit()
-    assert seen == ["yes", "yes", "yes", "no", "no"]
+    assert seen == ["yes", "yes", "no", "no", "no"]
     assert s._variables(farmer(), W())["call_topic"] == "today's weather for Halbarga"
 
 
