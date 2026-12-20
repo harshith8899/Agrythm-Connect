@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 
 from ..call_openings import call_opening
 from ..contracts import AttemptStatus, ProviderCallResult
-from ..one_way import parts
+from ..one_way import in_one_go
 from .mock import MockTelephony
 from .sarvam_agent import BASE, OFFLINE, SarvamAgentTelephony, _result_from, is_test_call, to_e164
 from .sarvam_campaign import scrub
@@ -358,17 +358,17 @@ class SarvamDialler(SarvamAgentTelephony):
 
 
 class SarvamPlayer(SarvamDialler):
-    """The one-way agent (SARVAM_ONE_WAY_APP_ID): it says the first sentence and then all the rest, word for word, and
+    """The one-way agent (SARVAM_ONE_WAY_APP_ID): it says the whole text in one go, word for word, and
     ends the call. Nothing else is sent to it."""
 
     def play(self, phone: str, language_name: str, text: str, call_ref: str = "") -> ProviderCallResult:
-        started, (first, rest) = self._now(), parts(text)
+        started, said = self._now(), in_one_go(text)
         created = self._request(f"{BASE}/outbounds/v1/orgs/{self.org}/workspaces/{self.ws}/outbounds", {
             "app_config": {
                 "app_id": self.app, "app_version": self.app_version,
                 "connection_config": {"connection_id": self.connection_id, "agent_phone_number": self.agent_phone},
-                "agent_variables": {"call_opening": first, "part_2": rest, "call_ref": call_ref, "call_style": "one_way"},
-                "app_overrides": {"initial_language_name": language_name, "initial_bot_message": first},
+                "agent_variables": {"call_opening": said, "part_2": "", "call_ref": call_ref, "call_style": "one_way"},
+                "app_overrides": {"initial_language_name": language_name, "initial_bot_message": said},
             },
             "user_config": {"user_phone_number": to_e164(phone)},
         })

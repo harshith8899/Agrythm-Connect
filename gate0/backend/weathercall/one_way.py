@@ -2,17 +2,15 @@
 custom advisory's text; everything else, and every advisory by default, is two-way.
 
 The approved text is the whole call: nothing is added before or after it and the farmer is not asked anything. An agent of its
-own (SARVAM_ONE_WAY_APP_ID) says it: the first sentence is its greeting, and all the rest its one silence message, 3 to 4 s
-later. Sarvam gives a greeting to the voice in one piece, and the voice mixed up and skipped sentences of long ones; a silence
-message it cuts into sentences itself and says without a pause (traces of real calls, 20 Dec 2026). The farmer is not listened
-to: whatever he says, the rest of the text is said and the call ends, and nothing of it is kept.
+own (SARVAM_ONE_WAY_APP_ID) says the whole text as its greeting, in one go and at normal speed: no pause anywhere (user, 20 Dec
+2026, heard on a real call). The text must be on one line: then Sarvam cuts it into sentences for the voice. With line breaks
+it went to the voice in one piece (traces of 20 Dec), which mixed up and skipped sentences.
+The farmer is not listened to, and nothing of what he says is kept.
 
 Any approved script is played, also one with products and amounts: the agronomist wrote and approved it (user, 20 Dec 2026).
 
 The text is never polished or translated: it is played in the language it was written in, whatever the farmer speaks."""
 from __future__ import annotations
-
-import re
 
 from .call_packet import PRESCRIPTION
 from .call_script import text_language
@@ -38,14 +36,6 @@ def heard_to_the_end(text: str, duration_s) -> bool:
     return float(duration_s or 0) >= HEARD_SHARE * len(text) / CHARS_PER_S
 
 
-GREETING_CHARS = 220        # longer ones risk being mixed up by the voice
-_SENTENCE_END = re.compile(r"(?<=[^\d\s][.!?।॥])\s+")       # not after the "1." of a numbered point
-
-
-def parts(text: str) -> tuple[str, str]:
-    """(the greeting, everything after it): the first sentence, and the rest. No word, number or order is changed."""
-    first = _SENTENCE_END.split(text.strip().splitlines()[0].strip())[0]
-    if len(first) > GREETING_CHARS:                         # no full stop in time: the last comma or space before the limit
-        cut = first[:GREETING_CHARS]
-        first = cut[:max(cut.rfind(", ") + 1, 0) or max(cut.rfind(" "), 0) or GREETING_CHARS].rstrip()
-    return first, " ".join(text.strip()[len(first):].split())
+def in_one_go(text: str) -> str:
+    """The whole text on one line, so that it is said without a break. No word, number or order is changed."""
+    return " ".join(text.split())
