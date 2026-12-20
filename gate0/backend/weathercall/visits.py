@@ -2117,8 +2117,9 @@ class VisitCalls:
         return status
 
     def _tell_line(self, ev: dict) -> None:
-        """ACK-114: after an advisory call (answered, missed or retrying), the incoming line learns what to offer."""
-        if self.inbound_line and EVENT_CALLS.get(ev.get("event_type")) == PRESCRIPTION:
+        """ACK-114: after an observation or advisory call (answered, missed or retrying) the farmer may ring back: the
+        incoming line learns who he is and what to offer."""
+        if self.inbound_line and EVENT_CALLS.get(ev.get("event_type")) in (PRESCRIPTION, CALL_TYPE):
             try:
                 self._service._refresh_inbound_later([ev["farmer_id"]])
             except Exception:

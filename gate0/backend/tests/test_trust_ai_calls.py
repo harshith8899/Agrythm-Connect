@@ -167,3 +167,22 @@ def test_visit_and_advisory_calls_show_in_call_logs_with_their_outcome(api):
     assert visit["disposition"].startswith("Completed: ") and visit["phone_number"] == "******0002"
     assert "9876543210" not in json.dumps(rows) and "9000000002" not in json.dumps(rows)
     assert call("GET", f"/api/calls/{visit['call_id']}")[1]["call_type"] == "Observation call"
+
+
+def test_trust_ai_farmers_are_known_to_the_incoming_line_but_never_in_the_daily_run(api):
+    """They get our observation and advisory calls, so they ring back (20 Dec 2026)."""
+    call, s, *_ = api
+    class Line:
+        inbound_ready, live, mode, sent = True, False, "x", []
+
+        def push_inbound_many(self, entries, name):
+            self.sent += entries
+    s.dialler = Line()
+    s._refresh_inbound(force=True)
+    assert {"F1"} <= {e["fid"] for e in Line.sent} and all(e["variables"]["farmer_name"] for e in Line.sent)
+    assert "F1" not in s._make_ports().farmers.list_callable_ids(date(2026, 12, 4))
+    assert "F1" not in [f["farmer_id"] for f in s.farmers()]
+    s.db.execute("INSERT INTO dash_farmers(farmer_id,name,phone,language,consent,active,source) VALUES('GONE','Gone','9000000009','kn',1,1,'trust_ai')")
+    s.db.commit()
+    s._refresh_inbound(force=True)
+    assert s.db.execute("SELECT active FROM dash_farmers WHERE farmer_id='GONE'").fetchone()[0] == 0     # deleted in Trust AI

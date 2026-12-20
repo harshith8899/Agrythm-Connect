@@ -455,3 +455,32 @@ def test_what_an_unknown_caller_asked_reaches_the_team_when_the_advisory_agent_a
     row = s.db.execute("SELECT outcome, note FROM dash_incoming").fetchone()
     assert row[0] == "unknown_number" and "Wants to register" in row[1] and heard == []
     assert "Wants to register" in s.db.execute("SELECT text FROM dash_alerts WHERE kind='incoming_unknown'").fetchone()[0]
+
+
+# ---- one number saved more than once, and Trust AI's farmers (20 Dec 2026) -------------------------------------------
+def test_an_active_farmer_wins_over_an_inactive_record_on_the_same_number(tmp_path):
+    """The live case: an old inactive record was sent last, so the active farmer was told he is not registered."""
+    d = Dial()
+    s, _ = make(tmp_path, d, import_csv=False)
+    for fid, name, active in (("A1", "Active Farmer", 1), ("Z9", "Old Record", 0)):
+        s.db.execute("INSERT INTO dash_farmers(farmer_id,name,phone,language,village,lat,lon,consent,active) VALUES(?,?,?,?,?,?,?,1,?)",
+                     (fid, name, "9876543210", "kn", "Testpur", 17.0, 77.0, active))
+    s.db.commit()
+    s._refresh_inbound(force=True)
+    sent = [e["fid"] for batch, _ in d.pushes for e in batch]
+    assert sent == ["A1"] and d.pushed("A1")["variables"]["farmer_name"] == "Active Farmer"
+    d.pushes.clear()
+    s._refresh_inbound(["Z9"], force=True)                  # the old record is edited: the active farmer still has the number
+    assert [e["fid"] for batch, _ in d.pushes for e in batch] == ["A1"]
+
+
+def test_two_plots_of_one_farmer_are_one_caller_and_his_call_is_his(tmp_path):
+    d = Dial()
+    s, _ = make(tmp_path, d, import_csv=False)
+    for fid in ("P1", "P2"):
+        s.db.execute("INSERT INTO dash_farmers(farmer_id,name,phone,language,village,lat,lon,consent,active) VALUES(?,?,?,?,?,?,?,1,1)",
+                     (fid, "Two Plots", "9876543210", "kn", "Testpur", 17.0, 77.0))
+    s.db.commit()
+    s._refresh_inbound(force=True)
+    assert len([e for batch, _ in d.pushes for e in batch]) == 1
+    assert s.db.execute("SELECT COUNT(*) FROM dash_inbound").fetchone()[0] == 1      # so his call is matched, not "shared"

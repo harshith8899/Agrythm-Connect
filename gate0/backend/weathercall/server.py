@@ -390,6 +390,28 @@ def make_handler(
         if p is not None and ctx is not None:
             service.keep_trust_ai_farmer(ctx, p.village, p.district, p.state, simulated=p.is_demo)
 
+    def line_copies(fids: list[str] | None) -> None:
+        """Real Trust AI farmers get a copy here before the incoming line is told who may ring: they get our observation and
+        advisory calls, so they ring back (20 Dec 2026). A copy is never in the daily weather run. One deleted in Trust AI
+        is switched off, so his number is not greeted by name any more."""
+        if farm_reader is None:
+            return
+        there = farm_reader.list_farmer_ids()
+        if getattr(farm_reader, "last_error", ""):
+            return                                           # the tables could not be read: nothing is changed
+        for fid in there:
+            if fids is None or fid in fids:
+                ctx = farm_reader.get_context(fid)
+                if ctx is not None and ctx.phone:
+                    keep_trust_ai_copy(fid)
+        if fids is None and there:
+            with service.lock:
+                for (fid,) in service.db.execute("SELECT farmer_id FROM dash_farmers WHERE source='trust_ai' AND active=1").fetchall():
+                    if fid not in there:
+                        service.db.execute("UPDATE dash_farmers SET active=0 WHERE farmer_id=?", (fid,))
+                service.db.commit()
+    service.line_copies = line_copies
+
     consult = getattr(service, "consult", None)
     if consult is not None:
         def line_knows(fid: str) -> None:                    # a farmer with a plan rings us: the line must know the number
