@@ -82,7 +82,8 @@ def test_an_advisory_with_a_dose_stays_two_way(tmp_path, ctx, goes_one_way):
     v, d = ready(tmp_path, **ctx)
     v.place_by_hand("TA-F001", "prescription", "TA-C001", "RX-1", "Chetan Dabke")
     assert bool(d.placed[0][2].get("_one_way")) is goes_one_way
-    assert v.calls()[0]["packet"]["one_way"] is goes_one_way
+    row = next(c for c in v.calls() if c["event_id"].startswith("AC-"))         # not the after-spray check planned with it
+    assert row["packet"]["one_way"] is goes_one_way
 
 
 def test_without_a_script_the_farmer_is_called_two_way(tmp_path):
