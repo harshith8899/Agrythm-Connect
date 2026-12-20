@@ -12,6 +12,8 @@ Any approved script is played, also one with products and amounts: the agronomis
 The text is never polished or translated: it is played in the language it was written in, whatever the farmer speaks."""
 from __future__ import annotations
 
+import re
+
 from .call_packet import PRESCRIPTION
 from .call_script import text_language
 from .contracts import Language
@@ -36,6 +38,10 @@ def heard_to_the_end(text: str, duration_s) -> bool:
     return float(duration_s or 0) >= HEARD_SHARE * len(text) / CHARS_PER_S
 
 
-def in_one_go(text: str) -> str:
-    """The whole text on one line, so that it is said without a break. No word, number or order is changed."""
-    return " ".join(text.split())
+def in_one_go(text: str) -> tuple[str, str]:
+    """(everything but the last sentence, the last sentence), each on one line, so that it is said without a break. The last
+    one is the agent's silence message: the call ends after it. Left empty, Sarvam asked "Hello, can you hear me?" instead and
+    the line stayed open (real call, 20 Dec 2026). No word, number or order is changed."""
+    line = " ".join(text.split())
+    cuts = [m.end() for m in re.finditer(r"[^\d\s][.!?।॥] ", line)] or [line.rfind(" ") + 1]
+    return line[:cuts[-1]].strip() or line, line[cuts[-1]:] if cuts[-1] else ""

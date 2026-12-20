@@ -362,12 +362,12 @@ class SarvamPlayer(SarvamDialler):
     ends the call. Nothing else is sent to it."""
 
     def play(self, phone: str, language_name: str, text: str, call_ref: str = "") -> ProviderCallResult:
-        started, said = self._now(), in_one_go(text)
+        started, (said, last) = self._now(), in_one_go(text)
         created = self._request(f"{BASE}/outbounds/v1/orgs/{self.org}/workspaces/{self.ws}/outbounds", {
             "app_config": {
                 "app_id": self.app, "app_version": self.app_version,
                 "connection_config": {"connection_id": self.connection_id, "agent_phone_number": self.agent_phone},
-                "agent_variables": {"call_opening": said, "part_2": "", "call_ref": call_ref, "call_style": "one_way"},
+                "agent_variables": {"call_opening": said, "part_2": last, "call_ref": call_ref, "call_style": "one_way"},
                 "app_overrides": {"initial_language_name": language_name, "initial_bot_message": said},
             },
             "user_config": {"user_phone_number": to_e164(phone)},

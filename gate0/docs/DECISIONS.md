@@ -205,3 +205,4 @@
 | 20 Dec 2026 | User: on a one-way call the farmer is not listened to: ring, say the script, end. What he says changes nothing and is not kept, so a problem told on such a call reaches nobody. |
 | 20 Dec 2026 | User: too many pauses on a one-way call. It now has one, after the first sentence; all the rest is said without a pause (this replaces the six short parts of earlier the same day). |
 | 20 Dec 2026 | User: no pause at all on a one-way call. The whole script is said in one go at normal speed, heard and accepted on a real test call (this replaces the one pause after the greeting). It is sent on one line, so Sarvam cuts it into sentences for the voice; with line breaks long texts were mixed up. |
+| 20 Dec 2026 | One-way: the last sentence of the script is said after a pause of 3 to 4 seconds and the call ends after it. Without it Sarvam asked "Hello, can you hear me?" and the line stayed open. |
