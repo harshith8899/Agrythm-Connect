@@ -43,11 +43,17 @@ def test_two_way_is_the_default(tmp_path):
 
 
 @pytest.mark.parametrize("over", [
-    {"prescription_text": "Advice: ನೀರಿಗೆ 2 ml per litre ಸಿಂಪಡಿಸಿ."},                                  # an amount of a product
     {"advisory_kind": "product", "prescription_text": "1. Neem oil; 2 ml per litre; spray."}])
 def test_what_is_never_played_one_way(tmp_path, over):
     row, sent, _ = call(tmp_path, **over)
     assert "_one_way" not in sent and row["packet"]["one_way"] is False
+
+
+def test_products_and_amounts_are_played_as_approved(tmp_path):
+    text = "ನಮಸ್ಕಾರ. Mancozeb 75% WP 2.5 ml per litre ಸಿಂಪಡಿಸಿ. ಧನ್ಯವಾದಗಳು."
+    row, sent, _ = call(tmp_path, prescription_text="Advice: " + text)
+    assert sent["_opening"] == text and sent["_one_way"] is True and row["packet"]["one_way"] is True
+    assert parts(text) == [text]
 
 
 def test_it_is_played_in_the_language_it_was_written_in(tmp_path):
