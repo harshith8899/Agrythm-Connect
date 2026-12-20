@@ -1,5 +1,5 @@
 """'Am I speaking with ...' only on a farmer's first calls (user, 8 Dec 2026): asking every time frustrates the farmer.
-After GATE0_IDENTITY_CHECK_CALLS (3) answered calls of any kind, the call opens with 'Namaste, we are calling from
+After GATE0_IDENTITY_CHECK_CALLS (2; 3 until 20 Dec 2026) answered calls of any kind, the call opens with 'Namaste, we are calling from
 Agrythm. Do you have a few minutes to talk about ...?' instead, so the farmer is engaged before the message starts."""
 from test_visit_calls import Dial, FakeTrustAI, context, make
 from weathercall.adapters.dialers import simulated_transcript
@@ -35,8 +35,8 @@ def next_call(tmp_path, earlier, env=None, **kw):
     return dial.placed[0][2]
 
 
-def test_the_first_three_calls_ask_who_it_is_and_later_ones_do_not(tmp_path):
-    for earlier, expected in ((0, "yes"), (2, "yes"), (3, "no"), (7, "no")):
+def test_the_first_two_calls_ask_who_it_is_and_later_ones_do_not(tmp_path):
+    for earlier, expected in ((0, "yes"), (1, "yes"), (2, "no"), (7, "no")):
         (tmp_path / str(earlier)).mkdir()
         sent = next_call(tmp_path / str(earlier), earlier)
         assert sent["identity_check"] == expected, earlier

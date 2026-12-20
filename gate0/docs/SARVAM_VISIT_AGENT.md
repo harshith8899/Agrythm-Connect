@@ -138,7 +138,7 @@ tested on a real phone call. `gate0/.env` now uses `SARVAM_VISIT_APP_VERSION=8` 
 - Intro (spoken by Sarvam, translated for every language): "Namaste, we are calling from Agrythm." The agent then
   waits for the farmer's hello.
 - New inputs `identity_check` (yes/no) and `call_topic` (for example "the advisory for your ginger crop"). Agrythm
-  Connect sends `identity_check=yes` until the farmer has answered `GATE0_IDENTITY_CHECK_CALLS` (3) calls of any kind,
+  Connect sends `identity_check=yes` until the farmer has answered `GATE0_IDENTITY_CHECK_CALLS` (2 since 20 Dec 2026) calls of any kind,
   then `no`, and sends both only with `SARVAM_VISIT_IDENTITY=on`.
 - yes: "Am I speaking with <farmer>?" (a second time only if the answer is unclear), then "Do you have a few minutes to
   talk about <call_topic>?". no: never asks who it is; the first question is "Do you have a few minutes to talk about
@@ -349,3 +349,12 @@ opening; without it a farmer we call would hear the incoming greeting.
   the right language asked for in Hindi, Telugu and English. Not yet with a real call.
 - To switch on: move the line's deployment to 37, set `SARVAM_VISIT_APP_VERSION=36` and `SARVAM_CONSULTATION_TOOL=on`. To go back: the
   flag off, then 35 and 34.
+
+## Draft 38 (20 Dec 2026): the observation call read point by point
+- Not committed and not used by any call yet. Versions 36 and 37 are unchanged.
+- New inputs `call_script` and `call_goodbye`. When the script is there, the agent says all of it word for word, says it all
+  again when asked, and ends with that goodbye. When it is empty it sums the observations up, as before.
+- The old instruction, "only the main finding in one or two short sentences", is why two farmers heard half of their points
+  on 19 Dec 2026.
+- Chat-tested in Kannada: the whole script, "you stopped halfway, say it again", a dose question (refused), the goodbye.
+- To switch on: commit the draft, set `SARVAM_VISIT_APP_VERSION` to it and `SARVAM_CALL_SCRIPT=on`.

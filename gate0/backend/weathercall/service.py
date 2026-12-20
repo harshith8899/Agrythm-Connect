@@ -55,7 +55,7 @@ from .messages import (KIND_CALLBACK_MISSED, KIND_CALLBACK_WEATHER, KIND_MISSED,
 from .script import format_now, weather_variables
 
 CALL_FROM, CALL_TO = dtime(5, 0), dtime(22, 0)   # callbacks only inside these hours (IST), set by the team on 5 Nov
-IDENTITY_CHECK_CALLS = 3  # 'Am I speaking with ...' on the first 3 answered calls only (user, 8 Dec 2026)
+IDENTITY_CHECK_CALLS = 2  # "Am I speaking with ..." on the first 2 answered calls only (user, 20 Dec 2026; was 3)
 GRACE_MINUTES = 30        # a callback not placed within this long after its time is marked missed, not called late
 MAX_RELATIVE_MINUTES = 12 * 60
 NETWORK_DROP = "network_drop"   # set by the Sarvam adapter when a connected call was cut by the network

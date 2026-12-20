@@ -437,6 +437,11 @@ def simulated_transcript(v: dict, scenario: str = "completed") -> list[dict]:
                   ("Farmer", "Yes, I understood.")]
         turns += [("Agent", "Very good. Is there anything you want to tell the team?")]
         turns += [("Farmer", "Yes, one more thing.")] + issue if scenario == "farmer_issue" else [("Farmer", "No, that is all.")]
+    elif (v.get("call_script") or "").strip():              # read word for word, then the farmer's turn
+        turns += [("Agent", v["call_script"].strip())]
+        turns += issue if scenario == "farmer_issue" else [("Farmer", "Okay, I understood.")]
+        turns += [("Agent", v.get("call_goodbye") or "Thank you, and have a good day.")]
+        return [{"speaker": s, "text": t} for s, t in turns]
     else:
         obs = (v.get("observations_text") or "").strip()
         seen = f" In short, {agro} saw {_summary(obs)}." if obs else ""     # the observations come first
