@@ -61,6 +61,7 @@ MAX_RELATIVE_MINUTES = 12 * 60
 NETWORK_DROP = "network_drop"   # set by the Sarvam adapter when a connected call was cut by the network
 LIVE_RECOVER_MINUTES = 6     # an In Queue or In Call row this old belongs to a process that stopped (a call is given up after 5 minutes)
 LIVE_STALE_MINUTES = 20      # an In Queue or In Call row older than this belongs to a process that stopped: it is dropped
+ROSTER_OF = "farmers and trust_ai"      # who the incoming line is told about
 INTERRUPTED_MINUTES = 10     # a retry or callback still 'calling' after this long means the process stopped mid-call
 MAX_FREE_RETRIES = 2        # a dropped call (network) is retried twice a day without counting as an attempt
 NETWORK_RETRY_MIN = 5
@@ -2416,13 +2417,14 @@ class DashboardService:
                 pass
         with self.lock:
             failed = self.db.execute("SELECT 1 FROM dash_inbound WHERE call_date=? AND status='failed' LIMIT 1", (today,)).fetchone()
-        if self._get_setting("inbound_roster_date") != today or failed:
+        listed = f"{today} {ROSTER_OF}"                     # who is on the list changed with an update: sent again at once
+        if self._get_setting("inbound_roster_date") != listed or failed:
             self._set_setting("inbound_roster_try", now.isoformat(timespec="seconds"))
             self._refresh_inbound(force=True)               # a failed push is tried again, not left for tomorrow
             with self.lock:
                 failed = self.db.execute("SELECT 1 FROM dash_inbound WHERE call_date=? AND status='failed' LIMIT 1", (today,)).fetchone()
             if not failed:
-                self._set_setting("inbound_roster_date", today)
+                self._set_setting("inbound_roster_date", listed)
 
     def sync_inbound(self, now: datetime | None = None) -> int:
         """Brings in the calls made to the inbound line. Each is logged (dash_incoming) so the dashboard shows every incoming

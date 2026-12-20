@@ -86,6 +86,11 @@ class Script:
     points_en: tuple[str, ...]          # the same points in English, for the dashboard
     model: str = ""
 
+    def numbered(self, english: bool = False) -> str:
+        """Only the points, with First, Second ...: for a custom advisory, which has its own words around it."""
+        lang, points = ("en", self.points_en) if english else (self.language, self.points)
+        return "\n\n".join(f"{ORDER[lang][i]}, {_after_comma(p)}" for i, p in enumerate(points))
+
     def text(self, *, agronomist: str, crop: str, visit_day: date, advice_given: bool = False,
              english: bool = False) -> str:
         """What is said after the opening, word for word. The goodbye is apart: the farmer may want to say something first."""
@@ -187,7 +192,7 @@ How to write the points
 6. No greeting, no names of people or villages, no words in brackets, no numbering, no "First", no goodbye: those are added later. Do not say that the advisory is being prepared.
 
 What must be true
-7. Every finding and every reason is in the notes. Do not add a reason the notes do not give, such as the soil being wet when only less watering was advised. Never turn "not confirmed" or "suspected" into a fact, and never name a disease or a cause the notes do not name. "No damage" is said as no damage.
+7. Every finding and every reason is in the notes or the approved advice. Greetings, names, "I am calling about", thanks and goodbyes that are typed in them are left out. Do not add a reason the notes do not give, such as the soil being wet when only less watering was advised. Never turn "not confirmed" or "suspected" into a fact, and never name a disease or a cause the notes do not name. "No damage" is said as no damage.
 8. What to do comes from the notes or the approved advice. When the notes only tell a finding, you may add only the plain step it already means: traps missing -> install them; too much water given -> the soil is wet enough, so give less water for now; fertilizer late -> follow the schedule he was given; spots, insects or wilting -> keep an eye on them and send a photo if they spread. Never invent a spray, a product, an amount, a number of days or a date.
 9. An amount of a product (grams, ml, litres, kilos) is said only when it is in <approved_advice>, and exactly as written there.
 10. When the notes tell him to use or apply something, name each product, and keep product names, numbers and plot numbers exactly as written. Do not say how it is given (spray, drip, soil) unless the notes say it.

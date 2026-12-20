@@ -37,8 +37,10 @@ once after 30 minutes; a network drop after 5 minutes without counting (twice a 
 22:00 (when calling hours are on), after a farmer's report, or once confirmed; a retry missed by more than 30 minutes is dropped, not placed late.
 The result goes back to Trust AI once, when the last attempt is done.
 
-Not built yet: the requested-time callback for visit calls (not wanted for the acknowledgement call), recovery of a visit
-call lost to a server restart, and calls 02 to 04.
+A call that was on the phone when the server restarted is looked up at Sarvam afterwards and finished from its record; the
+farmer is never rung again for it (recover_interrupted, 20 Dec 2026).
+
+Not built yet: the requested-time callback for visit calls (not wanted for the acknowledgement call) and calls 02 to 04.
 """
 from __future__ import annotations
 
@@ -62,6 +64,7 @@ from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F4
 from .advisory_guardrail import evaluate_advisory_reply
 from .call_openings import call_opening
 from .call_script import Script, ScriptError, goodbye, write_script
+from .consultation_text import unsafe_answer
 def _farmer_time(out: dict) -> str:
     """When to call the farmer back about the products: when he said he will have them, as before, unless that is only a
     date and an agreed call-back time has a clock time: a date alone loses to a time (Ganesh, 13 Dec 2026: procure_date
@@ -234,6 +237,7 @@ _IN_TIME = re.compile(r"\b(?:in|after)?\s*(\d{1,3})\s*(min|minute|minutes|mins|h
 EVENING = "evening_call_planned"         # visit_retries.error: held for the one call at the set time (17 Dec 2026)
 WEATHER_FROM_VERSION = 25                # the advisory agent has the weather variables from this version on
 BUY_AT_FPO = "If you do not have these products yet, you can buy them from your FPO."   # product advice, evening call
+INTERRUPTED = timedelta(minutes=10)      # still 'calling' after this long, and not by this process: lost to a restart
 EVENING_WORKERS = 2                      # calls ringing at the same time: our line took 2 (field test, 18 Dec 2026);
                                          # GATE0_CALL_LINES changes it once the provider confirms more
 SPRAY_WAIT = "spray_check_planned"     # visit_retries.error of the planned after-spray check call
@@ -454,6 +458,8 @@ class VisitCalls:
             self.call_lines = max(1, int(str(e.get("GATE0_CALL_LINES") or EVENING_WORKERS).strip()))
         except ValueError:
             self.call_lines = EVENING_WORKERS
+        self._on_phone: set[str] = set()       # calls this process is placing now
+        self._found: dict[str, object] = {}    # a call found again at Sarvam after a restart -> its result
         self._merged: dict[str, list] = {}     # the lead call's event -> [(event_id, packet)] told in the same call
         raw_spray = str(e.get("GATE0_SPRAY_DELAY_MIN") or "").strip().lower()
         if raw_spray in ("", "morning", "next_day", "-1"):
@@ -726,7 +732,8 @@ class VisitCalls:
                 self._safe_state(event_id, CallState.CLOSED, "cancelled: calls were switched back to real")
                 return self._finish(ev, "cancelled", UNRESOLVED, "Simulated call: calls were switched back to real")
             demo = packet.is_demo                           # a demo (test) farmer is never really called: simulated result
-            by_hand = ev["event_id"].startswith("AC-") and attempt_no == 1   # the Call button: any time (team, 15 Nov)
+            resumed = self._found.pop(event_id, None)       # it rang already, before a restart: only its result is still to come
+            by_hand = resumed is not None or (ev["event_id"].startswith("AC-") and attempt_no == 1)   # the Call button: any time (team, 15 Nov)
             if (self.evening_at and attempt_no == 1 and not by_hand and not self._waited(event_id)
                     and EVENT_CALLS.get(ev["event_type"]) in (CALL_TYPE, PRESCRIPTION, FPO_READY)):
                 at = self._evening_time(self._now())                  # held: one call per farmer at the set time
@@ -773,7 +780,7 @@ class VisitCalls:
                                  next_action=f"Waiting for the FPO's bill until {window[0]:%d %b %H:%M}; no bill by then: "
                                  f"the farmer is called at {until:%d %b %H:%M} to check the products")
                     return WAITING
-            if etype_call == FPO_READY and attempt_no == 1 and not self._in_plan_window(self._now()):
+            if etype_call == FPO_READY and attempt_no == 1 and resumed is None and not self._in_plan_window(self._now()):
                 at = self._window_fit(self._now())                           # products ready late: next morning
                 self._queue(event_id, 1, at, IN_WINDOW)
                 self._update(event_id, status=WAITING, outcome=UNRESOLVED, next_try_at=at.isoformat(timespec="seconds"),
@@ -801,6 +808,8 @@ class VisitCalls:
                 call_type, _LANG_NAMES[language], packet.name, packet.agronomist_spoken, packet.crop, bool(identity))
             if self.call_scripts and call_type == CALL_TYPE:
                 variables.update(self._script_variables(event_id, packet))
+            elif self.call_scripts and call_type == PRESCRIPTION and packet.advisory_kind == "custom" and not evening:
+                variables["prescription_text"] = self._advice_in_points(event_id, packet) or variables["prescription_text"]
             if self.send_call_ref and not demo:
                 variables["call_ref"] = event_id            # for the weather tool; never a name or a number
             consult = getattr(self._service, "consult", None)
@@ -810,9 +819,11 @@ class VisitCalls:
                 variables.update(self._weather_variables(packet))      # at once (18 Dec 2026: asking the server mid-call failed)
             self._update(event_id, status="calling", attempts=attempt_no, next_try_at="",
                          note="simulated (demo farmer)" if demo else "test number" if self.test_phone else "")
-            self.state_store.transition(event_id, CallState.CALLING, reason="dialling_begins (visit)", actor_id="system", actor_role="scheduler", event_source="visit_calls", attempt_no=1)
+            if resumed is None:
+                self.state_store.transition(event_id, CallState.CALLING, reason="dialling_begins (visit)", actor_id="system", actor_role="scheduler", event_source="visit_calls", attempt_no=1)
+            self._on_phone.add(event_id)
             try:
-                res = dialler.place(phone, _LANG_NAMES[language], variables)
+                res = resumed if resumed is not None else dialler.place(phone, _LANG_NAMES[language], variables)
             except Exception as exc:
                 offline = bool(getattr(exc, "not_sent", False))      # the call never left: again in 5 minutes, not counted
                 due = self._plan_retry(ev, attempt_no, AttemptStatus.FAILED, {}, NETWORK_DROP if offline else "")   # else once
@@ -987,6 +998,8 @@ class VisitCalls:
             except Exception:
                 pass
             return self._finish(ev, "failed", UNRESOLVED, f"Processing failed ({type(exc).__name__})", write_back=False)
+        finally:
+            self._on_phone.discard(event_id)
 
     def _whatsapp_after(self, ev: dict, packet: CallPacket, call_type: str, no_call: bool = False) -> str:
         """After a visit call: 'the agronomist visited, the advisory is coming'. After an advisory call: the approved
@@ -1189,6 +1202,24 @@ class VisitCalls:
         with self.lock:
             r = self.db.execute("SELECT waited FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()
         return str(r[0] or "") if r else ""
+
+    def _advice_in_points(self, event_id: str, packet: CallPacket) -> str:
+        """A custom advisory as points in the farmer's own language (20 Dec 2026: advice typed in Kannada was translated by
+        the agent while it spoke to a Telugu farmer, with letters of both in one word). '' keeps the advice as it was typed:
+        when it has an amount of a product, which is read exactly as approved, or when no good script came out."""
+        advice = re.sub(r"^\s*Advice:\s*", "", packet.prescription_text).strip()
+        if not advice or unsafe_answer(advice):
+            return ""
+        try:
+            script = self.write_script("", language=packet.language.value, crop=packet.crop, advice=advice)
+            self._update(event_id, script=json.dumps({"points": script.points, "points_en": script.points_en, "model": script.model,
+                                                      "text": script.numbered(), "text_en": script.numbered(english=True)},
+                                                     ensure_ascii=False))
+            return "Advice: " + script.numbered()
+        except Exception as exc:
+            why = str(exc) if isinstance(exc, ScriptError) else type(exc).__name__
+            self._update(event_id, script=json.dumps({"error": why[:200]}))
+            return ""
 
     def _script_variables(self, event_id: str, packet: CallPacket) -> dict:
         """What the agent reads out on an observation call: the agronomist's notes as a script of points. Written once per
@@ -1946,11 +1977,51 @@ class VisitCalls:
             return f"failed ({type(exc).__name__})"
         return "sent"
 
+    def recover_interrupted(self, now: datetime | None = None) -> int:
+        """A visit or advisory call still 'calling' after INTERRUPTED minutes, that this process is not placing, was on the
+        phone when the server restarted (20 Dec 2026: a deploy in the middle of a farmer's call; it stayed 'calling' and
+        blocked his next one). Sarvam is asked what happened: found, the call is finished from its record like any other. Not
+        found, it is closed as failed, so a person can call again; nobody is dialled twice on a guess."""
+        now = now or self._now()
+        with self.lock:
+            rows = self.db.execute("SELECT event_id, updated_at, attempts FROM visit_calls WHERE status='calling' AND event_type<>? "
+                                   "AND COALESCE(simulated, 0)=0", (INBOUND_EVENT,)).fetchall()
+        done = 0
+        for event_id, at, attempts in rows:
+            since = datetime.fromisoformat(at) if at else now
+            if event_id in self._on_phone or now - since < INTERRUPTED:
+                continue
+            with self.lock:                                 # a retry that was ringing: it is over, whatever it gave
+                self.db.execute("UPDATE visit_retries SET status='done', note='server restarted during the call' "
+                                "WHERE event_id=? AND status='calling'", (event_id,))
+                self.db.commit()
+            find = getattr(self.dialler, "find_placed", None)
+            try:
+                res = find(event_id, since) if find is not None else None
+            except Exception:
+                continue                                    # Sarvam cannot be asked now: looked at again on the next tick
+            if res is None and now - since < 2 * INTERRUPTED:
+                continue
+            if res is None:
+                ev = self._row(event_id)
+                self._safe_state(event_id, CallState.PROCESSING_FAILED, "interrupted: no call found at the provider")
+                self._finish(ev, "failed", UNRESOLVED, "The server restarted during this call and no record of it was found: call the farmer again")
+                continue
+            self._found[event_id] = res
+            self.process(event_id, int(attempts or 1))
+            self._settle_merged(event_id)
+            done += 1
+        return done
+
     def run_due_retries(self, now: datetime | None = None) -> int:
         """Places the visit and advisory attempts whose time has come (retries, and first calls held until 05:00). Like
         Gate 0: one missed by more than 30 minutes is dropped, not placed late; the farmer is read and checked again
         first. Runs on every tick of the dashboard service. Returns how many calls were placed."""
         now = now or self._now()
+        try:
+            self.recover_interrupted(now)
+        except Exception:
+            pass
         with self.lock:
             # only the calls of the mode the switch is on: a real call waits while calls are simulated, and rings after
             due = self.db.execute("SELECT r.event_id, r.attempt_no, r.due_at, r.error FROM visit_retries r LEFT JOIN visit_calls c "

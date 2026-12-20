@@ -99,3 +99,20 @@ def test_a_script_that_fails_never_stops_the_call(tmp_path):
 def test_off_by_default(tmp_path):
     _, sent = call(tmp_path, None, env={"SARVAM_CALL_SCRIPT": ""})
     assert "call_script" not in sent                        # an agent that does not know it would refuse the call
+
+
+@pytest.mark.parametrize("advice, pointed", [("Namaste. Water less for now. Follow the schedule.", True),
+                                              ("Spray 2 ml per litre today.", False)])          # an amount: exactly as approved
+def test_a_custom_advisory_is_told_in_points_in_his_language(tmp_path, advice, pointed):
+    ctx = {**context(), "prescription_id": "RX-1", "prescription_status": "approved", "advisory_kind": "custom",
+           "prescription_text": "Advice: " + advice}
+    dial, asked = Dial(), []
+    v = make(tmp_path, dial, FakeTrustAI(ctx), env={"SARVAM_CALL_SCRIPT": "on"})
+    v.write_script = lambda notes, **kw: asked.append(kw["advice"]) or Script("kn", tuple(KN), tuple(EN), "m")
+    v.place_by_hand("TA-F001", "prescription", "TA-C001", "RX-1", "Chetan Dabke")
+    sent = dial.placed[0][2]["prescription_text"]
+    if pointed:
+        assert asked == [advice] and sent.startswith("Advice: ಮೊದಲನೆಯದು, ") and KN[1] in sent
+        assert v.calls()[0]["packet"]["script"]["text_en"].startswith("First, there is no damage")
+    else:
+        assert asked == [] and sent == "Advice: " + advice

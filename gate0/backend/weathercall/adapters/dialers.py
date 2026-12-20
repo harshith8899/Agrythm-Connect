@@ -195,6 +195,24 @@ class SarvamDialler(SarvamAgentTelephony):
                 return found
             offset += 1000
 
+    def find_placed(self, call_ref: str, since) -> ProviderCallResult | None:
+        """The call we placed with this reference (the agent's variable call_ref) at about that time: for a call that was on
+        the phone when our server restarted. None: Sarvam has no such call, or it is not over yet."""
+        q = urllib.parse.urlencode({"start_datetime": (since - timedelta(minutes=2)).astimezone(timezone.utc).isoformat(timespec="seconds"),
+                                    "end_datetime": (since + timedelta(minutes=45)).astimezone(timezone.utc).isoformat(timespec="seconds"),
+                                    "limit": 500})
+        for item in self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.app}/attempts?{q}").get("items", []):
+            said = item.get("agent_variables")
+            if isinstance(said, str):
+                try:
+                    said = json.loads(said)
+                except ValueError:
+                    said = {}
+            if call_ref and not is_test_call(item) and (said or {}).get("call_ref") == call_ref:
+                call_id = str(item.get("attempt_id") or item.get("job_id") or item.get("interaction_id") or "")
+                return _result_from(item, call_id)
+        return None
+
     def place(self, phone, language_name, variables) -> ProviderCallResult:
         started = self._now()
         variables = dict(variables)
@@ -225,7 +243,7 @@ class SarvamDialler(SarvamAgentTelephony):
         seen: dict = {}
         for _ in range(20):                                 # up to a minute, looking every 3 s so the notes show as soon as they are in
             q = urllib.parse.urlencode({
-                "start_datetime": (self._now() - timedelta(hours=24 if incoming else 1)).isoformat(timespec="seconds"),
+                "start_datetime": (self._now() - timedelta(hours=24)).isoformat(timespec="seconds"),     # a call found again after a restart too
                 "end_datetime": (self._now() + timedelta(minutes=5)).isoformat(timespec="seconds"),
                 "filter_conditions": filters, "limit": 5})
             try:
