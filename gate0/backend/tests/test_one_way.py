@@ -4,7 +4,7 @@ from test_evening_call import MORNING, SEVEN, send
 from test_visit_calls import Clock, Dial, FakeTrustAI, context, make
 from weathercall.adapters.dialers import SarvamVisitDialler, simulated_transcript
 from weathercall.contracts import AttemptStatus, ProviderCallResult
-from weathercall.one_way import heard_to_the_end
+from weathercall.one_way import MAX_PARTS, heard_to_the_end, parts
 
 KN_ADVICE = "ನಮಸ್ಕಾರ ರವಿ.\n1. ಯಾವುದೇ ಹಾನಿ ಇಲ್ಲ.\n3. ವೇಳಾಪಟ್ಟಿ ಪಾಲಿಸಿ.\nಶುಭ ದಿನ."
 
@@ -178,3 +178,17 @@ def test_the_log_says_the_call_ended_while_the_notes_are_read(tmp_path):
     shown = lambda: next(r["disposition"] for r in visit_call_rows(v.calls(), []) if r["status"] == "In Call")
     v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1", "Chetan Dabke")
     assert "ended" not in seen[0] and seen[1].startswith("Call ended")
+
+
+@pytest.mark.parametrize("text", [
+    "Hello.", KN_ADVICE, "No full stop at all " * 40,
+    "\n".join(f"{n}. ಹೊಲದಲ್ಲಿ ಬಲೆಗಳನ್ನು ಅಳವಡಿಸಿ. ವೇಳಾಪಟ್ಟಿ 19.19.19 ಪಾಲಿಸಿ, 2.5 ದಿನ ಕಾಯಿರಿ!" for n in range(1, 25))])
+def test_the_parts_are_the_text_and_nothing_else(text):
+    got = parts(text)
+    assert 1 <= len(got) <= MAX_PARTS and "".join("".join(got).split()) == "".join(text.split())
+    assert not any(p.rstrip(".").isdigit() or p.split()[-1].rstrip(".").isdigit() for p in got)      # "3." stays with its point
+
+
+def test_a_usual_script_is_cut_into_short_parts():
+    got = parts("\n".join(["ನಮಸ್ಕಾರ ರವಿ ಅವರೇ. ನಿಮ್ಮ ಬೆಳೆ ಬಗ್ಗೆ ಕರೆ ಮಾಡಿದ್ದೇನೆ."] + [f"{n}. " + "ಬಲೆಗಳನ್ನು ಅಳವಡಿಸಿ ಮತ್ತು " * 5 + "ನೋಡಿ." for n in (1, 2, 3, 4)]))
+    assert len(got) > 1 and all(len(p) <= 220 for p in got)
