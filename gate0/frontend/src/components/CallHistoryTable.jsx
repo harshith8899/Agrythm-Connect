@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { 
   ChevronRight, 
   Clock, 
@@ -12,10 +12,14 @@ import {
   Calendar,
   RefreshCw,
   PhoneCall,
-  MessageSquare
+  MessageSquare,
+  Square,
+  SquareCheck,
+  Trash2
 } from 'lucide-react';
+import { askAndDeleteCallLogs, getAdminRole } from '../utils';
 import { API_CONFIG, getCallStateBadgeClass, getOutcomeBadgeClass } from '../utils/constants';
-import { maskPhoneNumber, isTodayDateStr, isCallToday, callDirections, clampShort, shortenDisposition } from '../utils';
+import { showPhoneNumber, isTodayDateStr, isCallToday, callDirections, clampShort, shortenDisposition } from '../utils';
 import { SliderLoader } from './SliderLoader';
 import { CallDirectionBadge } from './CallDirectionBadge';
 import { WeatherVisualBadge } from './WeatherVisualBadge';
@@ -24,6 +28,16 @@ const localTodayKey = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
+
+/** What the badge says: only a message that really went, and how (SMS, WhatsApp or email). */
+function messageSentLabel(call) {
+  const ch = String(call.message_sent || '').toLowerCase();
+  if (Number(call.messages_sent || 0) > 0 && !ch) return 'SMS sent';
+  if (ch.endsWith('email')) return 'Email sent';
+  if (ch.includes('whatsapp')) return 'WhatsApp sent';
+  if (ch.includes('sms')) return 'SMS sent';
+  return 'Message sent';
+}
 
 function getDateKey(call, todayKey) {
   if (!call) return '';
@@ -69,6 +83,9 @@ const REDUNDANT_DISPOSITIONS = new Set([
 function getDistinctOutcome(call) {
   const outcome = String(call.outcome || '').trim();
   if (!outcome) return '';
+  // a call still waiting (queued, retrying, on the phone) has no result yet: never show it as Unresolved
+  const st = String(call.status || '').trim().toLowerCase();
+  if (outcome === 'Unresolved' && ['in queue', 'queued', 'retrying', 'in call', 'scheduled', 'pending'].includes(st)) return '';
   if (call.call_state === 'S04' && outcome === 'Completed') return '';
   if (call.call_state === 'S11' && outcome === 'Human Escalation') return '';
   if (!call.call_state && String(call.status || '').trim().toLowerCase() === outcome.toLowerCase()) return '';
@@ -82,7 +99,10 @@ function getSecondaryReason(call, isToday, isPastMissedCb, hasCallback) {
     return { kind: 'callback', text: clampShort(cb, 24), full: cb };
   }
   if (call.next_attempt_at && isToday) {
-    return { kind: 'retry', text: `Retry: ${call.next_attempt_at}`, full: `Next retry: ${call.next_attempt_at}` };
+    // why the last try failed comes first (no answer, line busy...), then when the next one is (field test, 18 Dec 2026)
+    const why = (String(call.disposition || '').match(/^Not (?:reached|finished) \((.+?)\):/) || [])[1] || '';
+    const said = why ? `${clampShort(why[0].toUpperCase() + why.slice(1), 24)}. ` : '';
+    return { kind: 'retry', text: `${said}Retry: ${call.next_attempt_at}`, full: why ? call.disposition : `Next retry: ${call.next_attempt_at}` };
   }
   if (call.fallback_error) {
     return { kind: 'error', text: shortenDisposition(call.fallback_error), full: call.fallback_error };
@@ -111,6 +131,37 @@ export const CallHistoryTable = ({
   onRefresh,
   onCallBack,
 }) => {
+  // choosing logs to delete: a click on a call then ticks it instead of opening it (user, 18 Dec 2026)
+  const [choosing, setChoosing] = useState(false);
+  const [chosen, setChosen] = useState(() => new Set());
+  const [deleteState, setDeleteState] = useState({ busy: false, message: '' });
+  const canDelete = (getAdminRole() || 'ops_manager') === 'ops_manager';
+  const shownIds = useMemo(() => (callLogs || []).map((c) => c.call_id), [callLogs]);
+  const chosenIds = shownIds.filter((id) => chosen.has(id));   // only what is on the screen now is ever deleted
+  const stopChoosing = () => { setChoosing(false); setChosen(new Set()); setDeleteState({ busy: false, message: '' }); };
+  const openOrTick = (call) => {
+    if (!choosing) return onSelectCall(call);
+    return setChosen((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(call.call_id)) next.add(call.call_id);
+      return next;
+    });
+  };
+  const deleteChosen = async () => {
+    setDeleteState({ busy: true, message: '' });
+    try {
+      const out = await askAndDeleteCallLogs(chosenIds);
+      if (out?.deleted) onRefresh?.();
+      if (out && !out.message) stopChoosing();
+      else setDeleteState({ busy: false, message: out?.message || '' });
+    } catch (e) {
+      setDeleteState({ busy: false, message: e.message || 'Could not delete' });
+    }
+  };
+  const tick = (call) => (chosen.has(call.call_id)
+    ? <SquareCheck className="w-4 h-4 text-trust-navy shrink-0" aria-label="Chosen" />
+    : <Square className="w-4 h-4 text-slate-400 shrink-0" aria-label="Not chosen" />);
+
   // Group call logs separately by date: current date first, then older dates descending
   const todayKey = localTodayKey();
   const dateSections = useMemo(() => {
@@ -234,6 +285,14 @@ export const CallHistoryTable = ({
           </span>
         );
       case 'in call':
+        if (/Call ended/.test(disposition || '')) {      // off the phone, the result is being read
+          return (
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+              <Clock className="w-3 h-3 text-slate-500" />
+              <span>Call Ended</span>
+            </span>
+          );
+        }
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
             <span className="relative flex h-2 w-2">
@@ -410,26 +469,64 @@ export const CallHistoryTable = ({
               {incomingCount}
             </span>
           </span>
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={onRefresh}
+              disabled={refreshing}
+              title="Load the latest calls"
+              aria-label="Refresh call logs"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200/80 text-[11px] font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>Refresh</span>
+            </button>
+          )}
+          {canDelete && !choosing && (
+            <button
+              type="button"
+              onClick={() => setChoosing(true)}
+              title="Choose call logs to delete"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-[11px] font-semibold text-rose-700 shadow-2xs hover:bg-rose-50 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Delete logs</span>
+            </button>
+          )}
         </div>
       </div>
+      {choosing && (
+        <div className="px-4 sm:px-5 py-3 bg-rose-50/60 border-b border-rose-100 flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-semibold text-slate-800">
+            {chosenIds.length ? `${chosenIds.length} chosen` : 'Click the calls to delete'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setChosen(chosenIds.length === shownIds.length ? new Set() : new Set(shownIds))}
+            className="px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+          >
+            {chosenIds.length === shownIds.length ? 'Choose none' : `Choose all ${shownIds.length} shown`}
+          </button>
+          <button
+            type="button"
+            onClick={deleteChosen}
+            disabled={!chosenIds.length || deleteState.busy}
+            className="px-2.5 py-1 rounded-lg bg-rose-700 font-semibold text-white hover:bg-rose-800 disabled:opacity-40 cursor-pointer"
+          >
+            {deleteState.busy ? 'Deleting...' : `Delete${chosenIds.length ? ` ${chosenIds.length}` : ''}`}
+          </button>
+          <button type="button" onClick={stopChoosing} className="px-2.5 py-1 rounded-lg font-semibold text-slate-600 hover:bg-white cursor-pointer">
+            Cancel
+          </button>
+          {deleteState.message && <span className="font-semibold text-rose-700" role="alert">{deleteState.message}</span>}
+        </div>
+      )}
 
       {/* Mobile Cards (Separated by date: Today first, older dates below) */}
       <div className="md:hidden">
         {dateSections.map((section) => (
           <div key={`mob-${section.dateKey || 'unknown'}`}>
-            <div className={`px-4 py-2 border-y flex items-center justify-between text-[11px] font-bold ${
-              section.isTodayGroup
-                ? 'bg-emerald-50/70 border-emerald-200/80 text-emerald-900'
-                : 'bg-slate-50 border-slate-200/80 text-slate-600'
-            }`}>
-              <span className="inline-flex items-center gap-1.5">
-                <Calendar className={`w-3.5 h-3.5 ${section.isTodayGroup ? 'text-emerald-600' : 'text-slate-400'}`} />
-                <span>{section.heading}</span>
-              </span>
-              <span className="px-2 py-0.5 rounded-full bg-white/90 border border-slate-200/80 text-[10px] font-mono text-slate-700">
-                {section.calls.length} call{section.calls.length === 1 ? '' : 's'}
-              </span>
-            </div>
+            {/* no date heading row: the date is on each call (user, 13 Dec 2026) */}
             <div className="divide-y divide-slate-100">
               {section.calls.map((call) => {
                 const isToday = call.is_today ?? (isTodayDateStr(call.call_date) || isCallToday(call.call_date || call.created_at || call.call_timestamp));
@@ -440,20 +537,22 @@ export const CallHistoryTable = ({
                 const attemptLabel = call.is_test ? 'Test call' : `Attempt ${attemptNumber}/${call.max_attempts || 3}`;
                 const distinctOutcome = getDistinctOutcome(call);
                 const secondaryReason = getSecondaryReason(call, isToday, isPastMissedCb, hasCallback);
-                const showSmsSent = Number(call.messages_sent || 0) > 0 || call.status === 'Completed' || call.disposition === 'Weather Delivered' || call.understood_weather === 'yes';
+                const showSmsSent = Number(call.messages_sent || 0) > 0 || Boolean(call.message_sent);
+                const sentLabel = messageSentLabel(call);
                 return (
                   <button
                     key={call.call_id}
                     type="button"
-                    onClick={() => onSelectCall(call)}
+                    onClick={() => openOrTick(call)}
                     className={`w-full text-left p-4 space-y-2.5 cursor-pointer ${selectedCallId === call.call_id ? 'bg-blue-50/70' : 'active:bg-slate-50'}`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
+                        {choosing && tick(call)}
                         <CallDirectionBadge call={call} compact />
                         <div className="min-w-0">
                           <div className="font-bold text-sm text-slate-900 truncate" title={call.farmer_name}>{call.farmer_name}</div>
-                          <div className="text-[11px] text-slate-500 font-mono">{maskPhoneNumber(call.phone_number || call.phone)}</div>
+                          <div className="text-[11px] text-slate-500 font-mono">{showPhoneNumber(call.phone_number || call.phone)}</div>
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
@@ -471,7 +570,7 @@ export const CallHistoryTable = ({
                         {showSmsSent && (
                           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 shrink-0">
                             <MessageSquare className="w-2.5 h-2.5 text-sky-600 shrink-0" />
-                            <span>SMS Sent</span>
+                            <span>{sentLabel}</span>
                           </span>
                         )}
                         {call.is_test && (
@@ -528,7 +627,7 @@ export const CallHistoryTable = ({
             <tr>
               <th className="px-2.5 py-3 whitespace-nowrap min-w-[115px]">Call & Time</th>
               <th className="px-2.5 py-3 whitespace-nowrap min-w-[130px]">Farmer & Contact</th>
-              <th className="px-2.5 py-3 whitespace-nowrap min-w-[95px]">District / Village</th>
+              <th className="px-2.5 py-3 whitespace-nowrap min-w-[95px]">Village / District</th>
               <th className="px-2 py-3 whitespace-nowrap text-center min-w-[68px]">Language</th>
               <th className="px-2.5 py-3 whitespace-nowrap min-w-[165px]">Weather</th>
               <th className="px-2 py-3 whitespace-nowrap text-center min-w-[78px]">Attempts</th>
@@ -540,23 +639,6 @@ export const CallHistoryTable = ({
           <tbody className="divide-y divide-slate-100">
             {dateSections.map((section) => (
               <React.Fragment key={`desk-${section.dateKey || 'unknown'}`}>
-                <tr className={section.isTodayGroup ? 'bg-emerald-50/70' : 'bg-slate-50/95'}>
-                  <td colSpan={9} className={`px-3 py-2 border-y ${
-                    section.isTodayGroup ? 'border-emerald-200/80' : 'border-slate-200/80'
-                  }`}>
-                    <div className="sticky left-3 inline-flex items-center gap-2.5">
-                      <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold ${
-                        section.isTodayGroup ? 'text-emerald-900' : 'text-slate-600'
-                      }`}>
-                        <Calendar className={`w-3.5 h-3.5 ${section.isTodayGroup ? 'text-emerald-600' : 'text-slate-400'}`} />
-                        <span>{section.heading}</span>
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-white border border-slate-200/80 text-[10px] font-mono font-semibold text-slate-600">
-                        {section.calls.length} call{section.calls.length === 1 ? '' : 's'}
-                      </span>
-                    </div>
-                  </td>
-                </tr>
                 {section.calls.map((call) => {
                   const isSelected = selectedCallId === call.call_id;
                   const isToday = call.is_today ?? (isTodayDateStr(call.call_date) || isCallToday(call.call_date || call.created_at || call.call_timestamp));
@@ -569,7 +651,7 @@ export const CallHistoryTable = ({
                   return (
                     <tr
                       key={call.call_id}
-                      onClick={() => onSelectCall(call)}
+                      onClick={() => openOrTick(call)}
                       className={`cursor-pointer transition-all h-[62px] ${
                         isSelected ? 'bg-blue-50/70 hover:bg-blue-50' : 'hover:bg-slate-50/70'
                       }`}
@@ -577,6 +659,7 @@ export const CallHistoryTable = ({
                       {/* Direction Arrow Badge (Arrow Only) + Call ID & Timestamp */}
                       <td className="px-2.5 py-2.5 whitespace-nowrap align-middle">
                         <div className="flex items-center gap-1.5">
+                          {choosing && tick(call)}
                           <CallDirectionBadge call={call} compact />
                           <span className="font-bold text-slate-900 font-mono text-[11px]">{call.call_id}</span>
                         </div>
@@ -590,16 +673,16 @@ export const CallHistoryTable = ({
                       <td className="px-2.5 py-2.5 whitespace-nowrap align-middle">
                         <div className="font-bold text-slate-900">{call.farmer_name}</div>
                         <div className="text-[10px] text-slate-500 font-mono mt-0.5">
-                          {maskPhoneNumber(call.phone_number || call.phone)}
+                          {showPhoneNumber(call.phone_number || call.phone)}
                         </div>
                       </td>
 
-                      {/* District & Village */}
+                      {/* Village, then its district: never a made-up one (every farmer without a district showed Mandya, 18 Dec 2026) */}
                       <td className="px-2.5 py-2.5 whitespace-nowrap align-middle">
-                        <div className="font-medium text-slate-800">{call.district || 'Mandya'}</div>
+                        <div className="font-medium text-slate-800">{call.village || 'N/A'}</div>
                         <div className="text-[10px] text-slate-500 flex items-center gap-1 mt-0.5">
                           <MapPin className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-                          <span>{call.village || 'N/A'}</span>
+                          <span>{call.district || 'District not set'}</span>
                         </div>
                       </td>
 
@@ -634,7 +717,8 @@ export const CallHistoryTable = ({
                         {(() => {
                           const distinctOutcome = getDistinctOutcome(call);
                           const secondaryReason = getSecondaryReason(call, isToday, isPastMissedCb, hasCallback);
-                          const showSmsSent = Number(call.messages_sent || 0) > 0 || call.status === 'Completed' || call.disposition === 'Weather Delivered' || call.understood_weather === 'yes';
+                          const showSmsSent = Number(call.messages_sent || 0) > 0 || Boolean(call.message_sent);
+                          const sentLabel = messageSentLabel(call);
                           const hasSecondary = Boolean(distinctOutcome || secondaryReason);
                           return (
                             <div>
@@ -661,9 +745,9 @@ export const CallHistoryTable = ({
                                   )}
                                 </div>
                                 {showSmsSent && (
-                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 whitespace-nowrap shrink-0 ml-auto" title="Weather advisory SMS sent to farmer">
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200 whitespace-nowrap shrink-0 ml-auto" title={`${sentLabel} to the farmer`}>
                                     <MessageSquare className="w-2.5 h-2.5 text-sky-600 shrink-0" />
-                                    <span>SMS Sent</span>
+                                    <span>{sentLabel}</span>
                                   </span>
                                 )}
                               </div>

@@ -17,17 +17,31 @@ _FIELDS = ("attempted_at", "connectivity_status", "duration_in_seconds", "app_ve
 
 
 class SarvamUsage(SarvamCampaigns):
+    def __init__(self, env: dict | None = None, **kw):
+        super().__init__(env=env, **kw)
+        e = env if env is not None else os.environ
+        # every Agrythm agent costs credits: the weather agent, the visit/advisory agent and the call-back line's agent
+        # (13 Dec 2026: the advisory calls were not counted, so the credits never went down)
+        extra = (e.get("SARVAM_VISIT_APP_ID"), e.get("SARVAM_INBOUND_APP_ID"), e.get("SARVAM_ONE_WAY_APP_ID"))
+        self.apps = tuple(dict.fromkeys(a.strip() for a in (self.app, *extra) if a and a.strip()))
+
     def __repr__(self) -> str:
-        return f"SarvamUsage(app={self.app!r})"
+        return f"SarvamUsage(apps={self.apps!r})"
 
     def attempts_between(self, start: datetime, end: datetime) -> list[dict]:
-        """Every attempt in the window (timezone-aware datetimes), with only the fields we use."""
+        """Every attempt in the window (timezone-aware datetimes) of every Agrythm agent, with only the fields we use."""
+        out: list[dict] = []
+        for app in getattr(self, "apps", None) or (self.app,):
+            out.extend(self._app_attempts(app, start, end))
+        return out
+
+    def _app_attempts(self, app: str, start: datetime, end: datetime) -> list[dict]:
         out, offset = [], 0
         while True:
             q = urllib.parse.urlencode({"start_datetime": start.isoformat(timespec="seconds"),
                                         "end_datetime": end.isoformat(timespec="seconds"),
                                         "limit": 1000, "offset": offset, "sort_by": "attempted_at"})
-            page = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.app}/attempts?{q}")
+            page = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{app}/attempts?{q}")
             for i in page.get("items", []):
                 slim = {k: i.get(k) for k in _FIELDS}
                 reason = i.get("failure_reason")

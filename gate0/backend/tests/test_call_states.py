@@ -1,4 +1,5 @@
 """Comprehensive automated test suite for ACK-76 14-state machine, governance, callbacks, stop-calls, reliability, and migration."""
+import os
 import json
 import sqlite3
 import threading
@@ -121,6 +122,7 @@ class FakeTrustAI:
             "agronomist": "agro_chetan",
             "fpo_operator": "fpo_hanu",
             "context_version": "v1",
+            "observations": "Leaf spots on the lower leaves",   # ACK-79, 7 Dec: no observations, no acknowledgement call
         }
         self.outcomes = []
 
@@ -369,7 +371,7 @@ def test_human_escalation_resolution_verification_and_reopen_workflow(tmp_path):
     )
     visits = VisitCalls(
         svc,
-        env={"TRUST_AI_WEBHOOK_SECRET": SECRET},
+        env={"TRUST_AI_WEBHOOK_SECRET": SECRET, "GATE0_VISIT_CALL_DELAY_HOURS": "0"},   # ACK-80: call at once here
         dialler=dial,
         trust_ai=FakeTrustAI(),
         background=False,
@@ -692,6 +694,11 @@ def test_duplicate_out_of_order_concurrency_rollback_and_append_only_triggers(tm
     # Concurrency conflict
     with pytest.raises(ConcurrencyConflictError):
         store.transition("CASE-REL", CallState.COMPLETED, reason="done", expected_version=999)
+
+    # The rest is SQLite only: on Postgres every statement saves by itself (see db.py), so there is nothing to undo, and
+    # the append-only triggers are not installed there.
+    if os.environ.get("GATE0_TEST_DATABASE_URL"):
+        return
 
     # Atomic rollback if history insert fails
     orig_insert = store._insert_history_row

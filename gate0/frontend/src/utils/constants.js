@@ -19,9 +19,12 @@ export const TRUST_AI_THEME = {
 // For a hosted dashboard set VITE_API_URL (for example https://api.example.com) when building.
 export const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
+// The Mock Trust AI page (public/mock-trust-ai.html): same tab, so it shares this sign-in.
+export const MOCK_TRUST_AI_URL = '/mock-trust-ai.html';
+
 export const API_CONFIG = {
   farmersApiUrl: `${API_BASE}/api/farmers`,
-  callLogsApiUrl: `${API_BASE}/api/calls`,
+  callLogsApiUrl: `${API_BASE}/api/calls?with_deleted=1`,   // deleted logs come without details, for the cost page only
 };
 
 export const CALL_STATE_LIST = [

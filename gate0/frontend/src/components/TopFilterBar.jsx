@@ -46,7 +46,7 @@ export const TopFilterBar = ({
   availableDistricts = [],
   availableLanguages = [],
 }) => {
-  const isFiltered = searchQuery || dateFilter !== 'all' || districtFilter !== 'all' || languageFilter !== 'all' || statusFilter !== 'all';
+  const isFiltered = searchQuery || dateFilter !== 'today' || districtFilter !== 'all' || languageFilter !== 'all' || statusFilter !== 'all';
 
   const handleDatePresetClick = (presetId) => {
     if (presetId === 'today') {

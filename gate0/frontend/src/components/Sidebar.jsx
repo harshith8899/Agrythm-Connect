@@ -5,8 +5,12 @@ import {
   ShieldCheck,
   IndianRupee,
   X,
-  LogOut
+  LogOut,
+  Sprout,
+  Settings,
+  MessageCircleQuestionMark
 } from 'lucide-react';
+import { MOCK_TRUST_AI_URL } from '../utils/constants';
 
 export const Sidebar = ({
   activeTab,
@@ -28,6 +32,11 @@ export const Sidebar = ({
       icon: Users,
     },
     {
+      id: 'consultation',
+      label: 'Consultation',
+      icon: MessageCircleQuestionMark,
+    },
+    {
       id: 'cost',
       label: 'Cost Analytics',
       icon: IndianRupee,
@@ -36,6 +45,17 @@ export const Sidebar = ({
       id: 'system',
       label: 'System Status',
       icon: ShieldCheck,
+    },
+    {
+      id: 'settings',
+      label: 'Settings',
+      icon: Settings,
+    },
+    {
+      id: 'mock-trust-ai',
+      label: 'Mock Trust AI',
+      icon: Sprout,
+      href: MOCK_TRUST_AI_URL,
     },
   ];
 
@@ -98,6 +118,10 @@ export const Sidebar = ({
               <button
                 key={item.id}
                 onClick={() => {
+                  if (item.href) {
+                    window.open(item.href, '_blank', 'noopener');   // its own tab (user, 18 Dec 2026)
+                    return;
+                  }
                   setActiveTab(item.id);
                   setIsOpen(false);
                 }}

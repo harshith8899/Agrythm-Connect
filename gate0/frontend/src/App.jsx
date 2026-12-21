@@ -7,7 +7,9 @@ import {
   CallHistoryTable, 
   CallDetailDrawer, 
   FarmerDirectory, 
+  ConsultationView,
   SystemStatusView,
+  SettingsView,
   CostAnalyticsView,
   ConfirmHost,
   MobileNav,
@@ -26,6 +28,7 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
   const {
     farmers,
     callLogs,
+    deletedCallLogs,
     filteredCallLogs,
     refreshing,
     triggeringDemo,
@@ -63,7 +66,7 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
   } = useVoiceAgentData({ enabled: !signingIn });
 
   // Check if any filter is active
-  const isFiltered = Boolean(searchQuery || dateFilter !== 'all' || districtFilter !== 'all' || languageFilter !== 'all' || statusFilter !== 'all');
+  const isFiltered = Boolean(searchQuery || dateFilter !== 'today' || districtFilter !== 'all' || languageFilter !== 'all' || statusFilter !== 'all');
 
   // Handle clicking "View Call Logs" from Farmer Directory
   const handleSelectFarmerFromDirectory = (farmerName) => {
@@ -176,12 +179,22 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
             />
           )}
 
+          {activeTab === 'consultation' && !signingIn && <ConsultationView onFarmersChanged={() => fetchAllData(false)} />}
+
           {activeTab === 'cost' && (
-            <CostAnalyticsView isBackendOnline={isBackendOnline} callLogs={callLogs} />
+            <CostAnalyticsView isBackendOnline={isBackendOnline} callLogs={deletedCallLogs.length ? [...callLogs, ...deletedCallLogs] : callLogs} />
           )}
 
           {activeTab === 'system' && (
             <SystemStatusView isBackendOnline={isBackendOnline} />
+          )}
+
+          {activeTab === 'settings' && !signingIn && (
+            <SettingsView
+              autoDispatcher={autoDispatcher}
+              onToggleAutoDispatcher={toggleAutoDispatcher}
+              onSaved={() => fetchAllData(false)}
+            />
           )}
         </main>
       </div>
@@ -222,6 +235,12 @@ function App() {
       window.removeEventListener('gate0-unauthorized', handleAuth);
     };
   }, []);
+
+  // Mock Trust AI sent the person here to sign in: back to it afterwards. Only to that page of this site, never elsewhere.
+  useEffect(() => {
+    const next = new URLSearchParams(window.location.search).get('next') || '';
+    if (sessionToken && /^\/mock-trust-ai(\.html)?(#edit=[\w-]+)?$/.test(next)) window.location.replace(next);
+  }, [sessionToken]);
 
   // The one wake-up of the server: it starts when the sign-in page opens and goes on while the sign-in waits (never a second wake).
   const wake = useServerWake(!sessionToken);

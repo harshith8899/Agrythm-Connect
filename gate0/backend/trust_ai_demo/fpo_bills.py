@@ -141,48 +141,58 @@ CREATE INDEX IF NOT EXISTS idx_delivery_followups_due ON bill_delivery_followups
 
 def ensure_fpo_schema(conn) -> None:
     conn.executescript(FPO_SCHEMA)
-    # Migrate older fpo_bills tables that lacked 'Rejected' in the status CHECK constraint
-    row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='fpo_bills'").fetchone()
-    if row and row[0] and "'Rejected'" not in row[0]:
-        conn.executescript("""
-            DROP TABLE IF EXISTS fpo_bills_mig;
-            CREATE TABLE fpo_bills_mig(
-              bill_id TEXT PRIMARY KEY,
-              idempotency_key TEXT UNIQUE,
-              farmer_id TEXT NOT NULL,
-              farmer_name TEXT NOT NULL,
-              advisory_id TEXT NOT NULL,
-              advisory_version INT NOT NULL,
-              fpo_operator TEXT DEFAULT '',
-              assigned_agronomist TEXT DEFAULT '',
-              fulfilment_mode TEXT NOT NULL CHECK (fulfilment_mode IN ('pickup', 'delivery')),
-              delivery_date TEXT DEFAULT '',
-              bill_date TEXT DEFAULT '',
-              image_mime TEXT NOT NULL,
-              image_data_url TEXT NOT NULL,
-              image_sha256 TEXT NOT NULL,
-              raw_ocr_text TEXT DEFAULT '',
-              ocr_available INT NOT NULL DEFAULT 0,
-              extracted_json TEXT NOT NULL,
-              approved_items_json TEXT NOT NULL,
-              total_cost REAL,
-              status TEXT NOT NULL CHECK (status IN ('Needs Agronomist Review', 'Products Ready', 'Rejected')),
-              review_reasons TEXT NOT NULL,
-              version_changed INT NOT NULL DEFAULT 0,
-              approved_by TEXT DEFAULT '',
-              approved_at TEXT DEFAULT '',
-              approval_reason TEXT DEFAULT '',
-              review_history TEXT NOT NULL,
-              created_at TEXT NOT NULL,
-              updated_at TEXT NOT NULL
-            );
-            INSERT INTO fpo_bills_mig SELECT * FROM fpo_bills;
-            DROP TABLE fpo_bills;
-            ALTER TABLE fpo_bills_mig RENAME TO fpo_bills;
-            CREATE INDEX IF NOT EXISTS idx_fpo_bills_farmer ON fpo_bills(farmer_id);
-            CREATE INDEX IF NOT EXISTS idx_fpo_bills_agro ON fpo_bills(assigned_agronomist, status);
-        """)
-    call_cols = {r[1] for r in conn.execute("PRAGMA table_info(fpo_bill_calls)").fetchall()}
+    is_pg = hasattr(conn, "_run")
+    if not is_pg:
+        # Migrate older SQLite fpo_bills tables that lacked 'Rejected' in the status CHECK constraint
+        row = conn.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='fpo_bills'").fetchone()
+        if row and row[0] and "'Rejected'" not in row[0]:
+            conn.executescript("""
+                DROP TABLE IF EXISTS fpo_bills_mig;
+                CREATE TABLE fpo_bills_mig(
+                  bill_id TEXT PRIMARY KEY,
+                  idempotency_key TEXT UNIQUE,
+                  farmer_id TEXT NOT NULL,
+                  farmer_name TEXT NOT NULL,
+                  advisory_id TEXT NOT NULL,
+                  advisory_version INT NOT NULL,
+                  fpo_operator TEXT DEFAULT '',
+                  assigned_agronomist TEXT DEFAULT '',
+                  fulfilment_mode TEXT NOT NULL CHECK (fulfilment_mode IN ('pickup', 'delivery')),
+                  delivery_date TEXT DEFAULT '',
+                  bill_date TEXT DEFAULT '',
+                  image_mime TEXT NOT NULL,
+                  image_data_url TEXT NOT NULL,
+                  image_sha256 TEXT NOT NULL,
+                  raw_ocr_text TEXT DEFAULT '',
+                  ocr_available INT NOT NULL DEFAULT 0,
+                  extracted_json TEXT NOT NULL,
+                  approved_items_json TEXT NOT NULL,
+                  total_cost REAL,
+                  status TEXT NOT NULL CHECK (status IN ('Needs Agronomist Review', 'Products Ready', 'Rejected')),
+                  review_reasons TEXT NOT NULL,
+                  version_changed INT NOT NULL DEFAULT 0,
+                  approved_by TEXT DEFAULT '',
+                  approved_at TEXT DEFAULT '',
+                  approval_reason TEXT DEFAULT '',
+                  review_history TEXT NOT NULL,
+                  created_at TEXT NOT NULL,
+                  updated_at TEXT NOT NULL
+                );
+                INSERT INTO fpo_bills_mig SELECT * FROM fpo_bills;
+                DROP TABLE fpo_bills;
+                ALTER TABLE fpo_bills_mig RENAME TO fpo_bills;
+                CREATE INDEX IF NOT EXISTS idx_fpo_bills_farmer ON fpo_bills(farmer_id);
+                CREATE INDEX IF NOT EXISTS idx_fpo_bills_agro ON fpo_bills(assigned_agronomist, status);
+            """)
+        call_cols = {r[1] for r in conn.execute("PRAGMA table_info(fpo_bill_calls)").fetchall()}
+    else:
+        call_cols = {
+            r[0]
+            for r in conn._run(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=%s",
+                ("fpo_bill_calls",),
+            ).fetchall()
+        }
     if "informed" not in call_cols:
         conn.execute("ALTER TABLE fpo_bill_calls ADD COLUMN informed INT NOT NULL DEFAULT 1")
     if "acknowledged" not in call_cols:
@@ -706,18 +716,28 @@ def build_bill_call_transcript(farmer_name: str, script: str, *, outcome: str = 
     ]
 
 
+def _fmt_delay(minutes: int) -> str:
+    if minutes <= 0:
+        return "now"
+    if minutes % 60 == 0 and minutes >= 60:
+        h = minutes // 60
+        return "1 hour" if h == 1 else f"{h} hours"
+    return "1 minute" if minutes == 1 else f"{minutes} minutes"
+
+
 def build_delivery_advisory_script(
     farmer_name: str,
     advisory: dict | None,
     items: list[dict] | None = None,
     *,
     delivered: bool,
+    retry_minutes: int = 360,
 ) -> str:
-    """Spoken script for 12h/6h delivery check: explains usage instructions when delivered, or schedules +6h retry."""
+    """Spoken script for delivery follow-up check: explains usage instructions when delivered, or schedules retry."""
     if not delivered:
         return (
             f"Namaste {farmer_name}, calling from team Agrythm to check whether your FPO inputs have been delivered. "
-            "Since the products have not been delivered yet, we will call again after 6 hours to check delivery and share your advisory instructions."
+            f"Since the products have not been delivered yet, we will call again after {_fmt_delay(retry_minutes)} to check delivery and share your advisory instructions."
         )
     adv_items = list((advisory or {}).get("items") or items or [])
     steps = []
@@ -747,22 +767,63 @@ class FpoBillStore:
         self.env = env if env is not None else os.environ
         self.ocr_fn = ocr_fn
         self._open = opener
+        self.followup_delay_min = self._parse_min(self.env.get("FPO_DELIVERY_FOLLOWUP_MIN"), 720)
+        self.followup_retry_min = self._parse_min(self.env.get("FPO_DELIVERY_RETRY_MIN"), 360)
         with self.lock:
             ensure_fpo_schema(self.db)
+
+    @staticmethod
+    def _parse_min(val, default_min: int) -> int:
+        try:
+            n = int(float(str(val or "").strip()))
+            return max(0, min(1440, n))
+        except (TypeError, ValueError):
+            return default_min
+
+    def set_followup_delays(self, followup_min: int, retry_min: int) -> int:
+        """Update FPO delivery follow-up & retry delays and reschedule pending follow-up rows."""
+        self.followup_delay_min = max(0, min(1440, int(followup_min)))
+        self.followup_retry_min = max(0, min(1440, int(retry_min)))
+        updated = 0
+        with self.lock:
+            rows = self.db.execute(
+                "SELECT f.bill_id, f.status, f.last_called_at, f.created_at "
+                "FROM bill_delivery_followups f WHERE f.status IN ('scheduled', 'rescheduled')"
+            ).fetchall()
+            for bill_id, status, last_called_at, created_at in rows:
+                base_str = last_called_at if (status == "rescheduled" and last_called_at) else created_at
+                try:
+                    base_dt = datetime.fromisoformat(base_str) if base_str else self._now()
+                except (TypeError, ValueError):
+                    base_dt = self._now()
+                if base_dt.tzinfo is None:
+                    base_dt = base_dt.replace(tzinfo=IST)
+                mins = self.followup_delay_min if status == "scheduled" else self.followup_retry_min
+                new_due = (base_dt + timedelta(minutes=mins)).isoformat(timespec="seconds")
+                now_iso = self._stamp()
+                summary = f"Delivery & usage call rescheduled ({_fmt_delay(mins)}) for {new_due}"
+                self.db.execute(
+                    "UPDATE bill_delivery_followups SET due_at=?, last_summary=?, updated_at=? WHERE bill_id=?",
+                    (new_due, summary, now_iso, bill_id),
+                )
+                updated += 1
+            self.db.commit()
+        return updated
 
     def _stamp(self, dt: datetime | None = None) -> str:
         return (dt or self._now()).isoformat(timespec="seconds")
 
+    _BILL_COLS = (
+        "bill_id", "idempotency_key", "farmer_id", "farmer_name", "advisory_id", "advisory_version",
+        "fpo_operator", "assigned_agronomist", "fulfilment_mode", "delivery_date", "bill_date",
+        "image_mime", "image_data_url", "image_sha256", "raw_ocr_text", "ocr_available",
+        "extracted_json", "approved_items_json", "total_cost", "status", "review_reasons",
+        "version_changed", "approved_by", "approved_at", "approval_reason", "review_history",
+        "created_at", "updated_at",
+    )
+
     def _hydrate_bill(self, row: tuple) -> dict:
-        cols = (
-            "bill_id", "idempotency_key", "farmer_id", "farmer_name", "advisory_id", "advisory_version",
-            "fpo_operator", "assigned_agronomist", "fulfilment_mode", "delivery_date", "bill_date",
-            "image_mime", "image_data_url", "image_sha256", "raw_ocr_text", "ocr_available",
-            "extracted_json", "approved_items_json", "total_cost", "status", "review_reasons",
-            "version_changed", "approved_by", "approved_at", "approval_reason", "review_history",
-            "created_at", "updated_at",
-        )
-        b = dict(zip(cols, row))
+        b = dict(zip(self._BILL_COLS, row))
         b["ocr_available"] = bool(b["ocr_available"])
         b["version_changed"] = bool(b["version_changed"])
         for jcol, dest, default in (
@@ -840,7 +901,8 @@ class FpoBillStore:
             row = self.db.execute("SELECT * FROM fpo_bills WHERE bill_id=?", (bill_id,)).fetchone()
         return self._hydrate_bill(row) if row else None
 
-    def list_bills(self, *, farmer_id: str = "", agronomist: str = "", fpo_operator: str = "") -> list[dict]:
+    def list_bills(self, *, farmer_id: str = "", agronomist: str = "", fpo_operator: str = "", photos: bool = True) -> list[dict]:
+        """photos=False leaves the photos in the database: they are big, and a list of bills does not show them."""
         clauses, params = [], []
         if farmer_id:
             clauses.append("farmer_id=?")
@@ -852,9 +914,10 @@ class FpoBillStore:
             clauses.append("fpo_operator=?")
             params.append(fpo_operator)
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        cols = "*" if photos else ", ".join("''" if c == "image_data_url" else c for c in self._BILL_COLS)
         with self.lock:
             rows = self.db.execute(
-                f"SELECT * FROM fpo_bills{where} ORDER BY created_at DESC, bill_id DESC",
+                f"SELECT {cols} FROM fpo_bills{where} ORDER BY created_at DESC, bill_id DESC",
                 tuple(params),
             ).fetchall()
         return [self._hydrate_bill(r) for r in rows]
@@ -901,8 +964,9 @@ class FpoBillStore:
                     ),
                 )
                 if acknowledged:
-                    due_12h = (now_dt + TWELVE_HOURS).isoformat(timespec="seconds")
-                    init_hist = [{"at": now, "status": "scheduled", "due_at": due_12h, "note": "12h post-bill delivery check scheduled"}]
+                    f_min = getattr(self, "followup_delay_min", 720)
+                    due_followup = (now_dt + timedelta(minutes=f_min)).isoformat(timespec="seconds")
+                    init_hist = [{"at": now, "status": "scheduled", "due_at": due_followup, "note": f"{_fmt_delay(f_min)} post-bill delivery check scheduled"}]
                     self.db.execute(
                         "INSERT OR IGNORE INTO bill_delivery_followups("
                         "followup_id, bill_id, farmer_id, advisory_id, attempt_count, status, due_at, "
@@ -910,8 +974,8 @@ class FpoBillStore:
                         ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                         (
                             f"DLV-{bill['bill_id']}", bill["bill_id"], bill["farmer_id"], str(bill.get("advisory_id") or ""),
-                            0, "scheduled", due_12h, "", "", 0, 0,
-                            f"Delivery & usage call scheduled for {due_12h}",
+                            0, "scheduled", due_followup, "", "", 0, 0,
+                            f"Delivery & usage call scheduled for {due_followup}",
                             json.dumps(init_hist, ensure_ascii=False), now, now,
                         ),
                     )
@@ -1317,6 +1381,17 @@ class FpoBillStore:
             self.db.commit()
         return self.get_bill(bill_id)
 
+    def reassign_fpo(self, fid: str, fpo: str) -> None:
+        """A farmer's unfinished bills and unread notes go to the new FPO; with none they stay where they are."""
+        if not fpo:
+            return
+        now = self._stamp()
+        with self.lock:
+            self.db.execute("UPDATE fpo_bills SET fpo_operator=?, updated_at=? WHERE farmer_id=? AND status IN ('Needs Agronomist Review', 'Rejected')",
+                            (fpo, now, fid))
+            self.db.execute("UPDATE fpo_notifications SET fpo_operator=?, updated_at=? WHERE farmer_id=? AND status!='resolved'", (fpo, now, fid))
+            self.db.commit()
+
     def reassign_farmer(self, fid: str, new_agronomist: str) -> None:
         """Route pending bill reviews, unread notifications, and unsent WhatsApp reminders to the new agronomist."""
         agro = str(new_agronomist or "").strip()
@@ -1576,11 +1651,13 @@ class FpoBillStore:
             new_attempts = int(attempts or 0) + 1
             call_id = "DCALL-" + uuid.uuid4().hex[:10].upper()
             bill = self.get_bill(bill_id) or {"approved_items": []}
+            r_min = getattr(self, "followup_retry_min", 360)
             script = build_delivery_advisory_script(
                 farmer_name=str(farmer.get("name") or bill_id),
                 advisory=advisory,
                 items=bill.get("approved_items") or [],
                 delivered=is_deliv,
+                retry_minutes=r_min,
             )
             try:
                 hist = json.loads(hist_raw or "[]")
@@ -1595,10 +1672,10 @@ class FpoBillStore:
                 next_action = "Delivery confirmed and advisory usage explained"
             else:
                 new_status = "rescheduled"
-                new_due = (now_dt + SIX_HOURS).isoformat(timespec="seconds")
+                new_due = (now_dt + timedelta(minutes=r_min)).isoformat(timespec="seconds")
                 outcome = "Follow-up Required"
-                summary = f"Products not delivered yet · Retry #{new_attempts + 1} scheduled in 6 hours ({new_due})"
-                next_action = f"Retry delivery check in 6 hours ({new_due})"
+                summary = f"Products not delivered yet · Retry #{new_attempts + 1} scheduled in {_fmt_delay(r_min)} ({new_due})"
+                next_action = f"Retry delivery check in {_fmt_delay(r_min)} ({new_due})"
 
             hist.append({
                 "attempt": new_attempts,

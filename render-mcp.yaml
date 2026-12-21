@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: agrythm-field-mcp
+    runtime: python
+    region: singapore
+    plan: free
+    rootDir: mock-trust-ai
+    buildCommand: python -m compileall -q mcp_server.py mcp_auth.py
+    startCommand: python mcp_server.py --cloud
+    healthCheckPath: /.well-known/oauth-protected-resource/mcp
+    envVars:
+      - key: FIELD_MCP_SECRET
+        generateValue: true
+      - key: CONNECT_API_URL
+        value: https://agrythm-connect.onrender.com

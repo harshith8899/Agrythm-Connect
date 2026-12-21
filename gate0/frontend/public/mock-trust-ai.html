@@ -1,0 +1,1629 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trust AI (mock) · Agrythm</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  /* the field console look (redesign canvas "Mock Trust AI: final redesign", 17 Dec 2026) */
+  :root { --ink:#1B2A24; --muted:#5E6E66; --line:#D5DED7; --line2:#EDF1EE; --bg:#EEF2EC; --side:#F7F9F6; --card:#fff;
+          --green:#2E7D4F; --green-d:#1F5E38; --green-l:#E3F1E8; --amber:#C98A12; --amber-d:#7a5200; --amber-l:#FBF0D9;
+          --red:#B23A2E; --red-d:#8f2a20; --red-l:#F8E4E1; --blue:#3D6FA8; --blue-d:#25518a; --blue-l:#E6EEF8; --soft:#4a5a52; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; background:var(--bg); }
+  body { font:14px/1.45 'IBM Plex Sans', system-ui, -apple-system, sans-serif; color:var(--ink); }
+  h1, h2, h3, .brand { font-family:'Bricolage Grotesque', system-ui, sans-serif; margin:0; }
+  p { margin:0; }
+  button, input, textarea, select { font:inherit; color:inherit; }
+  :focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+  [hidden] { display:none !important; }
+
+  /* buttons and fields */
+  button { cursor:pointer; border:1px solid transparent; border-radius:6px; min-height:34px; padding:5px 16px; font-size:13px; font-weight:600;
+           background:var(--green); color:#fff; display:inline-flex; align-items:center; justify-content:center; gap:6px; white-space:nowrap; }
+  button:hover:not(:disabled) { filter:brightness(.95); }
+  button:disabled { opacity:.5; cursor:default; }
+  button.ghost { background:#fff; color:var(--ink); border-color:var(--line); font-weight:500; }
+  button.ghost:hover:not(:disabled) { background:var(--side); filter:none; }
+  button.danger, button.btn-danger { background:#fff; color:var(--red-d); border-color:var(--red); font-weight:500; }
+  button.btn-teal { background:var(--blue); }
+  button.btn-purple { background:var(--blue-d); }
+  button.btn-amber { background:var(--amber); color:#2a1c00; }
+  button.lnk { background:none; border:0; color:var(--blue-d); text-decoration:underline; padding:2px 4px; min-height:24px; font-weight:500; }
+  button.sm { min-height:28px; padding:3px 10px; font-size:12px; }
+  input:not([type=checkbox]):not([type=radio]):not([type=file]), select, textarea {
+    border:1px solid var(--line); border-radius:6px; padding:6px 10px; background:#fff; min-height:34px; font-size:13.5px; color:var(--ink); }
+  textarea { width:100%; min-height:60px; resize:vertical; line-height:1.45; }
+  input:focus, textarea:focus, select:focus { outline:none; border-color:var(--green); box-shadow:0 0 0 3px var(--green-l); }
+  input[type=checkbox], input[type=radio] { accent-color:var(--green); width:16px; height:16px; margin:0; }
+  .lb { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--muted); min-width:0; }
+  .lb input, .lb select, .lb textarea { width:100%; }
+  .tick { display:inline-flex; gap:8px; align-items:center; font-size:13px; color:var(--ink); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  input.fillin:not([type=file]), select.fillin { width:100%; min-width:130px; max-width:190px; border-color:var(--red-d); background:var(--red-l); }
+  input.fillin.ok:not([type=file]), select.fillin.ok { border-color:var(--green); background:#fff; }
+  .two { display:grid; grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:10px; }
+  .mt { margin-top:12px; } .sp { margin-left:auto; }
+  .soft, .muted { color:var(--muted); }
+  .sm-t { font-size:13px; color:var(--muted); }
+  .msg { font-size:12.5px; color:var(--muted); }
+  .note { font-size:12.5px; color:var(--green-d); margin-top:6px; }
+
+  /* pills */
+  .pill { display:inline-flex; align-items:center; padding:1px 9px; border-radius:999px; font-size:12px; font-weight:500; white-space:nowrap; line-height:1.5; }
+  .pill.ok { background:var(--green-l); color:var(--green-d); }
+  .pill.warn { background:var(--amber-l); color:var(--amber-d); }
+  .pill.bad { background:var(--red-l); color:var(--red-d); }
+  .pill.info { background:var(--blue-l); color:var(--blue-d); }
+  .pill.n { background:var(--bg); color:var(--soft); }
+
+  /* header */
+  .bar { position:sticky; top:0; z-index:30; display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:8px 24px; background:var(--ink); color:#fff; }
+  .back { color:#fff; font-weight:500; font-size:13px; white-space:nowrap; text-decoration:underline; text-underline-offset:3px; }
+  .back:hover { opacity:.85; }
+  .brand { font-size:18px; font-weight:700; white-space:nowrap; }
+  .brand small { font:500 12px 'IBM Plex Sans', sans-serif; opacity:.75; margin-left:6px; }
+  .roles { display:flex; background:rgba(255,255,255,.12); border-radius:999px; padding:3px; }
+  .roles button { border:0; background:none; color:#fff; padding:4px 14px; border-radius:999px; min-height:30px; font-size:13px; font-weight:500; }
+  .roles button.on { background:#fff; color:var(--ink); font-weight:600; }
+  .modesw { display:flex; background:rgba(255,255,255,.12); border-radius:999px; padding:3px; }
+  .modesw button { border:0; background:none; color:#fff; padding:4px 12px; border-radius:999px; min-height:30px; font-size:13px; font-weight:500; }
+  .modesw button.on[data-real="0"] { background:#fff; color:var(--ink); font-weight:600; }
+  .modesw button.on[data-real="1"] { background:var(--red); color:#fff; font-weight:600; }
+  .who { font-size:13px; display:flex; gap:8px; align-items:center; }
+  .who select { border:0; min-height:30px; padding:4px 8px; max-width:200px; }
+  .bar button.ghost { background:rgba(255,255,255,.1); border-color:rgba(255,255,255,.35); color:#fff; }
+  .notif-wrap { position:relative; }
+  .bell { position:relative; width:34px; height:34px; min-height:34px; border-radius:50%; border:1px solid rgba(255,255,255,.35); background:rgba(255,255,255,.1); color:#fff; padding:0; }
+  .bell svg { width:18px; height:18px; }
+  .bell i { position:absolute; top:-4px; right:-4px; background:var(--red); color:#fff; border-radius:999px; font:600 11px/1 'IBM Plex Sans', sans-serif; padding:3px 6px; font-style:normal; }
+  .notif-menu { position:absolute; right:0; top:calc(100% + 8px); width:360px; max-width:calc(100vw - 24px); max-height:420px; overflow-y:auto; background:#fff; color:var(--ink);
+                border:1px solid var(--line); border-radius:10px; box-shadow:0 12px 30px rgba(0,0,0,.18); z-index:40; padding:8px; display:grid; gap:6px; }
+  .notif-item { text-align:left; width:100%; height:auto; background:var(--side); color:var(--ink); border:1px solid var(--line); border-radius:8px; padding:9px 11px;
+                display:grid; gap:3px; font-weight:400; justify-content:stretch; white-space:normal; }
+  .notif-item:hover { background:var(--green-l); border-color:var(--green); filter:none; }
+
+  /* shell */
+  .shell { display:grid; grid-template-columns:256px minmax(0, 1fr); min-height:calc(100vh - 50px); }
+  .shell.noside { grid-template-columns:minmax(0, 1fr); }
+  .shell.noside .side { display:none; }
+  .side { border-right:1px solid var(--line); background:var(--side); padding:14px; }
+  .side h2 { font-size:14px; margin:0 0 10px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .side h2 button { min-height:30px; padding:3px 10px; font-size:12.5px; }
+  .side .fld { width:100%; }
+  .fl { list-style:none; margin:10px 0 0; padding:0; display:flex; flex-direction:column; gap:2px; }
+  .fi { display:grid; grid-template-columns:1fr auto; gap:0 8px; width:100%; text-align:left; border:0; background:none; border-radius:6px; padding:7px 10px;
+        min-height:44px; color:var(--ink); font-weight:400; justify-content:stretch; white-space:normal; }
+  .fi:hover { background:#fff; filter:none; }
+  .fi.cur { background:#fff; box-shadow:inset 3px 0 var(--green); }
+  .fi b { font-weight:600; }
+  .fi small { color:var(--muted); font-size:12.5px; grid-column:1; }
+  .dt { grid-row:1 / span 2; grid-column:2; align-self:center; width:10px; height:10px; border-radius:50%; background:var(--line); }
+  .d-wait { background:var(--amber); } .d-ok { background:var(--green); } .d-call { background:var(--blue); }
+  .side .empty-l { color:var(--muted); font-size:12.5px; padding:12px 4px; }
+  .main { padding:20px 28px 40px; min-width:0; }
+  .empty { color:var(--muted); padding:48px 24px; text-align:center; background:#fff; border:1px dashed var(--line); border-radius:10px; }
+  .addcard { margin:14px 28px 0; background:#fff; border:1px solid var(--line); border-radius:12px; padding:14px 18px; }
+  .addcard h2 { font-size:18px; }
+
+  /* the farmer */
+  .head { display:flex; align-items:center; gap:6px 14px; flex-wrap:wrap; }
+  .head h1 { font-size:26px; line-height:1.15; letter-spacing:-.02em; }
+  .head .sub { color:var(--muted); }
+  .rail { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); margin:16px 0 18px; position:relative; list-style:none; padding:0; }
+  .rail::before { content:""; position:absolute; left:15px; right:15px; top:14px; height:3px; background:var(--line); }
+  .rail .fill { position:absolute; left:15px; top:14px; height:3px; background:var(--green); }
+  .step { position:relative; padding-right:10px; }
+  .step .n { width:30px; height:30px; border-radius:50%; display:grid; place-items:center; font:700 13px 'Bricolage Grotesque', sans-serif; background:#fff;
+             border:3px solid var(--line); position:relative; }
+  .step.done .n { background:var(--green); border-color:var(--green); color:#fff; }
+  .step.skip .n { background:var(--bg); color:var(--muted); }
+  .step.now .n { border-color:var(--amber); color:var(--amber-d); }
+  .step h3 { font-size:14px; margin:8px 0 1px; }
+  .step p { font-size:12.5px; color:var(--muted); }
+  .step.now p { color:var(--amber-d); }
+  .dts { display:flex; gap:6px; margin-top:6px; min-height:10px; align-items:center; }
+  .dtt { display:inline-block; width:9px; height:9px; border-radius:50%; flex:none; }
+  .dtt.ok { background:var(--green); } .dtt.cb { border:2px solid var(--amber); background:#fff; }
+  .dtt.bad { background:var(--red); border-radius:2px; transform:rotate(45deg) scale(.85); }
+  .lgd { display:flex; flex-wrap:wrap; gap:4px 16px; font-size:12px; color:var(--muted); margin:-6px 0 14px; }
+  .lgd span { display:inline-flex; align-items:center; gap:6px; }
+  .nowline { display:none; font-size:14px; margin-bottom:16px; color:var(--amber-d); }
+  .grid { display:grid; grid-template-columns:minmax(0, 1.25fr) minmax(0, 1fr); gap:18px; align-items:start; }
+  .col { display:flex; flex-direction:column; gap:16px; min-width:0; }
+  .sec { background:#fff; border:1px solid var(--line); border-radius:10px; padding:16px 18px; min-width:0; }
+  .sec h2 { font-size:16px; margin-bottom:10px; }
+  .sec h3 { font-size:14px; margin:14px 0 6px; }
+  .sechead { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
+  .sechead h2 { margin:0; }
+  .sec.advisory.is-approved { border-color:var(--green); background:#F4FAF6; box-shadow:inset 4px 0 var(--green); }
+  .sec.advisory.is-approved.edited { background:#fff; box-shadow:none; border-color:var(--line); }
+
+  /* the chat-style box: type, or press the mic inside it and speak; the sparkle polishes (user, 14 Dec 2026) */
+  .composer { border:1px solid var(--line); border-radius:16px; background:#fff; padding:8px 8px 6px 14px; }
+  .composer:focus-within { border-color:var(--green); box-shadow:0 0 0 3px var(--green-l); }
+  .composer textarea { display:block; width:100%; border:0 !important; box-shadow:none !important; background:none; padding:4px 0 !important; min-height:44px; max-height:220px; }
+  .composer .tools { display:flex; justify-content:flex-end; align-items:center; gap:2px; margin-top:2px; }
+  .iconbtn, .iconbtn.ghost { width:30px; height:30px; min-height:30px; border-radius:50%; border:0; background:none; padding:0; color:var(--soft); }
+  .iconbtn:hover:not(:disabled) { background:var(--bg); filter:none; }
+  .iconbtn svg { width:16px; height:16px; }
+  .polishbtn { background:var(--blue-l); color:var(--blue-d); }
+  .polishbtn:hover:not(:disabled) { background:#d6e4f5; }
+  .iconbtn.listening { background:var(--red); color:#fff; animation:pulse 1.2s infinite; }
+  @keyframes pulse { 0%, 100% { box-shadow:0 0 0 0 rgba(178,58,46,.45); } 50% { box-shadow:0 0 0 6px rgba(178,58,46,0); } }
+  .kind { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:12px; }
+  .kind label { border:1.5px solid var(--line); border-radius:10px; padding:9px 12px; cursor:pointer; display:flex; gap:8px; align-items:flex-start; min-height:48px; font-size:13px; background:#fff; }
+  .kind label.on { border-color:var(--green); background:var(--green-l); }
+  .kind b { display:block; font-family:'Bricolage Grotesque', sans-serif; font-weight:600; }
+  .kind small { font-size:12.5px; color:var(--muted); }
+  .stepcard { border:1px solid var(--line); border-radius:10px; padding:10px; background:#FBFCFA; margin-top:8px; position:relative; }
+  .stepcard .delstep { position:absolute; top:4px; right:6px; }
+  .stepcard:only-child .delstep { display:none; }
+  .fporow { border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:var(--side); margin-top:12px; }
+
+  /* tables, records, calls */
+  .tw { overflow-x:auto; }
+  table { width:100%; border-collapse:collapse; font-size:13.5px; }
+  th { text-align:left; font-weight:500; color:var(--muted); font-size:12px; padding:5px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  td { padding:7px 8px; border-bottom:1px solid var(--line2); vertical-align:middle; }
+  tr:last-child td { border-bottom:0; }
+  dl { margin:0; display:grid; grid-template-columns:auto 1fr; gap:4px 14px; font-size:13px; }
+  dt { color:var(--muted); } dd { margin:0; }
+  details { border-top:1px solid var(--line2); }
+  summary { cursor:pointer; padding:6px 0; font-weight:500; min-height:34px; display:flex; align-items:center; font-size:13px; }
+  details > :not(summary) { margin-bottom:10px; }
+  .tl { list-style:none; margin:0; padding:0; }
+  .tl li { padding:2px 0 2px 16px; border-left:2px solid var(--line); position:relative; }
+  .tl li::before { content:""; position:absolute; left:-6px; top:13px; width:10px; height:10px; border-radius:50%; background:var(--blue); }
+  .tl details { border:0; }
+  .tl summary, .tl .callrow { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; min-height:34px; padding:2px 0; font-weight:400; }
+  .tl .callrow { padding-left:0; }
+  .tl summary time, .tl .callrow time { margin-left:auto; }
+  .tl details[open] { padding-bottom:6px; }
+  .tl li.bad::before { background:var(--red); } .tl li.ok::before { background:var(--green); }
+  .tl time { font-size:12.5px; color:var(--muted); }
+  .tl .ti { font-weight:600; }
+  .tl .ln { font-size:13.5px; margin-top:3px; }
+  .gov, .casebox, .subpanel { border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:var(--side); margin-top:10px; font-size:13px; }
+  .govbox { border:1px solid var(--amber); border-radius:10px; padding:10px 12px; background:var(--amber-l); margin-top:10px; font-size:13px; display:grid; gap:6px; }
+  .govbox.paused { background:var(--amber-l); }
+  .casehead { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin-bottom:4px; }
+  .actionrow { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; }
+  .actionrow input:not([type=checkbox]) { flex:1; min-width:160px; }
+  .ownerbar { display:flex; align-items:center; gap:6px; font-size:13px; color:var(--muted); }
+  .esc-summary { padding:8px 10px; border-radius:8px; background:var(--amber-l); font-size:13px; margin:6px 0; display:grid; gap:3px; }
+  details.cmeta, details.chistory { margin-top:8px; font-size:12.5px; color:var(--muted); }
+  .audit-list { max-height:180px; overflow-y:auto; display:grid; gap:5px; margin-top:6px; }
+  .audit-item { padding:6px 8px; border-radius:6px; border:1px solid var(--line); background:#fff; font-size:12px; display:flex; justify-content:space-between; gap:8px; }
+  .alert { background:var(--amber-l); border-radius:6px; padding:10px 12px; font-size:13.5px; color:#5b3d00; margin-top:10px; }
+
+  /* admin, FPO, pre-onboarding */
+  .tiles { display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:12px; margin:14px 0; }
+  .tile { background:#fff; border:1px solid var(--line); border-radius:10px; padding:10px 14px; }
+  .tile b { display:block; font:700 22px/1.1 'Bricolage Grotesque', sans-serif; }
+  .tile span { font-size:12.5px; color:var(--muted); }
+  .two-col { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.3fr); gap:20px; align-items:start; }
+  .fcard { display:block; width:100%; text-align:left; background:#fff; border:1px solid var(--line); border-radius:10px; padding:10px 14px; min-height:48px;
+           color:var(--ink); font-weight:400; white-space:normal; justify-content:stretch; }
+  .fcard:hover { filter:none; border-color:var(--green); }
+  .fcard.cur { border-color:var(--green); box-shadow:0 0 0 3px var(--green-l); }
+  .say { background:var(--green-l); border-radius:9px; padding:10px 12px; font-size:13px; white-space:pre-wrap; }
+  .chat { display:grid; gap:6px; padding:6px 0; }
+  .chat div { max-width:75%; padding:6px 10px; border-radius:9px; background:var(--bg); font-size:13px; }
+  .chat div.out { background:var(--green-l); justify-self:end; }
+  .bill-item { border:1px solid var(--line); border-radius:10px; padding:12px; margin-top:10px; background:#FBFCFA; }
+  .bill-item.highlight, .highlight .sec { outline:2px solid var(--blue); }
+  .bill-grid { display:grid; grid-template-columns:200px 1fr; gap:14px; align-items:start; margin-top:10px; }
+  .bill-img { width:100%; max-height:260px; object-fit:contain; border:1px solid var(--line); border-radius:8px; background:var(--side); }
+  .bill-preview { max-width:220px; max-height:160px; object-fit:contain; border:1px solid var(--line); border-radius:8px; margin-top:8px; display:block; }
+  .photo { min-height:96px; border:1.5px dashed var(--muted); border-radius:12px; display:grid; place-items:center; color:var(--muted); font-size:13px; background:#FBFCFA; padding:8px; }
+  .wa-badge { display:inline-block; font-size:12px; padding:2px 9px; border-radius:99px; background:var(--green-l); color:var(--green-d); }
+  .wa-badge.queued { background:var(--amber-l); color:var(--amber-d); font-weight:600; }
+  .call-transcript { background:var(--side); border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-top:8px; font-size:12.5px; line-height:1.5; }
+  .drift-warn { background:var(--red-l); color:var(--red-d); border-radius:8px; padding:9px 11px; font-size:12.5px; margin-top:8px; }
+  .seg-row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px; }
+
+  .toast { position:fixed; left:50%; bottom:20px; transform:translateX(-50%); max-width:560px; width:calc(100% - 32px); background:var(--ink); color:#fff; border-radius:8px;
+           padding:10px 14px; font-size:14px; display:flex; gap:12px; align-items:center; justify-content:space-between; z-index:50; }
+  .toast button { border:0; background:none; color:#fff; text-decoration:underline; min-height:32px; padding:0 4px; font-weight:500; }
+  .bnav { display:none; }
+
+  /* tablet: the farmer list runs across the top; bigger touch targets */
+  @media (max-width:1100px) {
+    .shell { grid-template-columns:minmax(0, 1fr); }
+    .side { border-right:0; border-bottom:1px solid var(--line); }
+    .fl { flex-direction:row; overflow-x:auto; gap:8px; padding-bottom:6px; }
+    .fi { background:#fff; border:1px solid var(--line); border-radius:12px; min-width:210px; min-height:48px; }
+    .main { padding:20px 24px 40px; }
+    .addcard { margin:14px 24px 0; }
+    .grid { grid-template-columns:minmax(0, 1.2fr) minmax(0, 1fr); gap:16px; }
+    .two-col { grid-template-columns:minmax(0, 1fr); }
+    button, input:not([type=checkbox]):not([type=radio]):not([type=file]), select, .roles button { min-height:44px; }
+    button.lnk, button.sm { min-height:32px; }
+    .iconbtn, .iconbtn.ghost { width:36px; height:36px; min-height:36px; }
+    .bell { width:44px; height:44px; }
+    summary { min-height:44px; }
+    body { font-size:15px; }
+  }
+  /* phone: one section at a time, picked from the bottom bar */
+  @media (max-width:720px) {
+    .bar { padding:10px 16px; gap:8px 10px; }
+    .roles { order:9; width:100%; }
+    .roles button { flex:1; }
+    .bar .hp { display:none; }
+    .fl { flex-direction:column; overflow:visible; }
+    .fi { min-width:0; }
+    .main { padding:16px 16px 90px; }
+    .addcard { margin:12px 16px 0; padding:16px; }
+    .head h1 { font-size:24px; }
+    .grid, .two-col { grid-template-columns:minmax(0, 1fr); }
+    .app[data-page=farmer] .grid, .app[data-page=farmer] .two-col { gap:0; }
+    .col { gap:14px; }
+    .sec { padding:16px; }
+    .rail { margin:12px 0 10px; }
+    .step p { display:none; }
+    .step h3 { font-size:13px; }
+    .step .n { width:26px; height:26px; font-size:12px; }
+    .rail::before, .rail .fill { top:12px; left:13px; }
+    .rail::before { right:13px; }
+    .lgd { margin:0 0 8px; }
+    .nowline { display:block; }
+    .kind { grid-template-columns:1fr; }
+    .tiles { grid-template-columns:repeat(2, minmax(0, 1fr)); }
+    .bill-grid { grid-template-columns:1fr; }
+    table.at thead { display:none; }
+    table.at tr { display:block; background:#fff; border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin-bottom:10px; }
+    table.at td { display:flex; justify-content:space-between; align-items:center; gap:10px; border:0; padding:3px 0; }
+    table.at td::before { content:attr(data-l); color:var(--muted); font-size:12.5px; }
+    .app[data-page=farmer][data-ptab=list] .main { display:none; }
+    .app[data-page=farmer]:not([data-ptab=list]) .side { display:none; }
+    .app[data-page=farmer] [data-tab] { display:none; }
+    .app[data-ptab=visit] [data-tab~=visit], .app[data-ptab=advisory] [data-tab~=advisory], .app[data-ptab=calls] [data-tab~=calls],
+    .app[data-ptab=farm] [data-tab~=farm], .app[data-ptab=fulfil] [data-tab~=fulfil], .app[data-ptab=bills] [data-tab~=bills] { display:flex; }
+    .app[data-ptab=visit] .sec[data-tab~=visit], .app[data-ptab=calls] .sec[data-tab~=calls], .app[data-ptab=farm] .sec[data-tab~=farm] { display:block; }
+    .bnav { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; position:fixed; left:0; right:0; bottom:0; z-index:30; background:#fff; border-top:1px solid var(--line); }
+    .bnav button { border:0; background:none; padding:6px 2px 8px; font-size:12px; color:var(--muted); display:flex; flex-direction:column; align-items:center; gap:2px; min-height:58px; font-weight:500; border-radius:0; }
+    .bnav button.on { color:var(--green-d); font-weight:600; box-shadow:inset 0 3px var(--green); }
+    .bnav svg { width:22px; height:22px; }
+    .toast { bottom:72px; }
+  }
+  @media (prefers-reduced-motion:reduce) { * { transition:none !important; animation:none !important; } }
+</style>
+</head>
+<body>
+<div class="app" id="app" data-page="farmer" data-ptab="list" data-role="admin">
+<header class="bar">
+  <span class="brand">Trust AI<small>field console</small></span>
+  <div id="roleBar" class="roles" role="group" aria-label="Role">
+    <button type="button" class="rtab on" data-role="admin" aria-pressed="true">Admin</button>
+    <button type="button" class="rtab" data-role="agronomist" aria-pressed="false">Agronomist</button>
+    <button type="button" class="rtab" data-role="fpo" aria-pressed="false">FPO</button>
+  </div>
+  <div class="modesw" id="modeSwitch" role="group" aria-label="Calls" hidden>
+    <button type="button" data-real="0" class="on" aria-pressed="true">Simulated</button>
+    <button type="button" data-real="1" aria-pressed="false">Real</button>
+  </div>
+  <label class="who" id="whoWrap" hidden>Acting as <select id="actorSelect" aria-label="Acting as"></select></label>
+  <span class="sp"></span>
+  <a id="back" class="back" href="/" target="_blank" rel="noopener">Agrythm Connect dashboard</a>
+  <button type="button" class="ghost hp" id="pretoggle">Pre-onboarding</button>
+  <div class="notif-wrap" id="notifWrap" hidden>
+    <button type="button" class="bell" id="notifBellBtn" aria-label="Notifications" title="Bills to review and other notices">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"/></svg>
+      <i id="notifBadge" hidden>0</i>
+    </button>
+    <div class="notif-menu" id="notifMenu" hidden></div>
+  </div>
+</header>
+
+<section class="addcard" id="addcard" aria-label="Add a farmer" hidden>
+  <form id="addform" autocomplete="off">
+    <div class="row" style="justify-content:space-between;margin-bottom:12px"><h2>Add a farmer</h2><button type="button" class="ghost" id="addclose">Close</button></div>
+    <div class="two">
+      <label class="lb">Farmer name<input name="name" required maxlength="60" placeholder="Full name"></label>
+      <label class="lb">Village<input name="village" required maxlength="60" placeholder="Village"></label>
+      <label class="lb">District<input name="district" maxlength="60" placeholder="District"></label>
+      <label class="lb">Phone, 10 digits<input name="phone" inputmode="tel" maxlength="16" placeholder="Leave empty for a demo farmer"></label>
+      <label class="lb">Language<select name="language"><option value="kn">Kannada</option><option value="hi">Hindi</option><option value="te">Telugu</option><option value="en">English</option></select></label>
+      <label class="lb">Agronomist<select name="agronomist_choice" id="addAgroSel"></select></label>
+      <label class="lb" id="addAgroNewWrap" hidden>New agronomist<input id="addAgroNew" maxlength="60" placeholder="Name"></label>
+      <!-- a real dropdown of every FPO operator, plus Other for a new one (user, 13 Dec 2026) -->
+      <label class="lb">FPO<select name="fpo_choice" id="addFpoSel"></select></label>
+      <label class="lb" id="addFpoNewWrap" hidden>New FPO<input name="fpo_operator_new" id="addFpoNew" maxlength="60" placeholder="Name"></label>
+    </div>
+    <datalist id="fpoOperatorsList"></datalist>
+    <div class="row mt"><label class="tick"><input type="checkbox" name="fpo_available" id="addFpoChk" checked> FPO available for this farmer</label>
+      <span class="sp"></span><span id="addmsg" class="msg"></span><button type="submit">Add farmer</button></div>
+  </form>
+</section>
+
+<section class="addcard" id="importcard" aria-label="Import farmers from Excel" hidden>
+  <div class="row" style="justify-content:space-between;margin-bottom:12px"><h2>Import farmers from Excel</h2><button type="button" class="ghost" id="importclose">Close</button></div>
+  <p class="sm-t" style="margin-bottom:10px">The agronomist's workbook: the INDEX sheet and one sheet per plot. Every farmer in INDEX is imported, whatever the row's colour. A farmer with two plots gets one record per plot (survey/hissa) and one call for both.</p>
+  <div class="two">
+    <label class="lb">Workbook (.xlsx)<input type="file" id="importfile" accept=".xlsx,.xlsm"></label>
+    <label class="lb">Only these Sl No. (optional)<input id="importrows" placeholder="e.g. 3, 8, 9 (empty: every farmer)"></label>
+    <label class="lb">Agronomist<select id="importagro"></select></label>
+    <label class="lb" id="importagroNewWrap" hidden>New agronomist<input id="importagroNew" maxlength="60" placeholder="Name"></label>
+    <label class="lb">FPO<select id="importfpo"></select></label>
+    <label class="lb" id="importfpoNewWrap" hidden>New FPO<input id="importfpoNew" maxlength="60" placeholder="Name"></label>
+  </div>
+  <div class="row mt"><span class="msg" id="importmsg"></span><span class="sp"></span><button type="button" id="importcheck">Check the sheet</button></div>
+  <div id="importpreview"></div>
+</section>
+
+<div class="shell" id="shell">
+  <aside class="side" aria-label="Farmers">
+    <h2><span id="sideTitle">All farmers</span><button type="button" class="ghost" id="addtoggle">+ Add farmer</button></h2>
+    <input class="fld" id="search" placeholder="Search farmers" aria-label="Search farmers">
+    <ul class="fl" id="farmers"></ul>
+  </aside>
+  <main class="main" id="detail"><div class="empty">Choose a farmer.</div></main>
+</div>
+<nav class="bnav" id="bnav" aria-label="Sections"></nav>
+<div class="toast" id="toast" role="status" hidden><span id="toastText"></span><button type="button" id="toastClose">Dismiss</button></div>
+</div>
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// On the live dashboard (/mock-trust-ai) the Agrythm Connect server answers, for someone signed in there; run by itself
+// (run_demo.py) this page's own server does.
+const HOSTED = location.pathname.startsWith('/mock-trust-ai');
+const session = () => { try { return localStorage.getItem('gate0_session_token') || ''; } catch { return ''; } };
+// not signed in: the Agrythm Connect sign-in, and back here after it. Signed out in another tab: the same.
+const signIn = () => {
+  try { localStorage.removeItem('gate0_session_token'); } catch { /* storage off */ }      // an ended sign-in must not bounce back here
+  location.href = `/?next=${encodeURIComponent(location.pathname + location.hash)}`;
+};
+if (HOSTED) {
+  if (!session()) signIn();
+  window.addEventListener('storage', (e) => { if ((e.key === 'gate0_session_token' || e.key === null) && !session()) signIn(); });
+}
+const api = async (path, body) => {
+  const baseHeaders = window.Panels ? window.Panels.getHeaders() : {};
+  const headers = { ...baseHeaders, ...(body ? { 'Content-Type': 'application/json' } : {}), ...(HOSTED ? { Authorization: `Bearer ${session()}` } : {}) };
+  const r = await call(path, headers, body);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+};
+const call = async (path, headers, body) => {
+  const r = await fetch((HOSTED ? '/api/mock-trust-ai' : '') + path, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers });
+  if (HOSTED && r.status === 401) { signIn(); throw new Error('Please sign in to Agrythm Connect'); }
+  return r;
+};
+const LANG = { hi: 'Hindi', kn: 'Kannada', te: 'Telugu', en: 'English' };
+const when = (t) => (t ? String(t).replace('T', ' ').slice(0, 16) : '');
+const dl = (pairs) => `<dl>${pairs.filter(([, v]) => v !== undefined).map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v === '' || v === null ? '<span class="muted">-</span>' : esc(v)}</dd>`).join('')}</dl>`;
+const OUTCOME_CLASS = { 'Completed': 'ok', 'Follow-up Required': 'warn', 'Human Escalation': 'bad', 'Unresolved': 'bad' };
+const DELIVERY_CLASS = { delivered: 'ok', pending: 'info', failed: 'bad', 'not sent': 'warn' };
+const DELIVERY_TEXT = { delivered: 'Delivered', pending: 'Sending', failed: 'Failed', 'not sent': 'Not sent' };
+let current = null, timer = null, showSeq = 0, farmerList = [];
+let page = 'farmer', ptab = 'list';
+window.resetSelection = () => { current = null; };
+const roleNow = () => (window.Panels ? window.Panels.getState().role : 'admin');
+const actorNow = () => (window.Panels ? window.Panels.getState().actor : '');
+const isPhone = () => window.matchMedia('(max-width:720px)').matches;
+
+// the Agrythm Connect dashboard: the same site when hosted, the demo's dashboard (run_demo.py --dashboard) when local
+if (!HOSTED) $('#back').href = `${location.protocol}//${location.hostname}:5174/`;
+
+// ---- small helpers: the toast, the page and the phone's bottom bar ----
+let toastTimer = null;
+function toast(text) {
+  $('#toastText').textContent = text;
+  $('#toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 6000);
+}
+$('#toastClose').onclick = () => { $('#toast').hidden = true; };
+
+function setPage(p, tab) {
+  page = p;
+  const role = roleNow();
+  $('#app').dataset.page = p;
+  $('#app').dataset.role = role;
+  $('#shell').classList.toggle('noside', p !== 'farmer' || role === 'fpo');
+  $('#sideTitle').textContent = role === 'admin' ? 'All farmers' : 'My farmers';
+  $('#pretoggle').textContent = p === 'pre' ? 'Back to farmers' : 'Pre-onboarding';
+  setTab(tab || (role === 'fpo' ? 'fulfil' : 'list'));
+}
+function setTab(t) {
+  ptab = t;
+  $('#app').dataset.ptab = t;
+  renderNav();
+  if (isPhone()) window.scrollTo(0, 0);
+}
+const ICON = { people: 'M16 11a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM4 21a8 8 0 0 1 16 0', pen: 'M4 20h4L19 9l-4-4L4 16v4z', doc: 'M6 3h9l4 4v14H6zM9 12h7M9 16h7',
+  phone: 'M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A15 15 0 0 1 3 6a2 2 0 0 1 2-2z', leaf: 'M5 19C5 9 11 4 20 4c0 9-5 15-15 15zM5 19l8-8',
+  grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', flask: 'M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3', bag: 'M6 7h12l1 13H5zM9 7a3 3 0 0 1 6 0' };
+function renderNav() {
+  const role = roleNow();
+  const items = role === 'fpo'
+    ? [['fulfil', 'To fulfil', 'bag', () => setTab('fulfil')], ['bills', 'Bill', 'doc', () => setTab('bills')]]
+    : role === 'admin' && page !== 'farmer'
+      ? [['admin', 'Overview', 'grid', showAdmin], ['farmer', 'Farmers', 'people', openFarmers], ['pre', 'Soil tests', 'flask', openPre]]
+      : [['list', 'Farmers', 'people'], ['visit', 'Visit', 'pen'], ['advisory', 'Advisory', 'doc'], ['calls', 'Calls', 'phone'], ['farm', 'Farm', 'leaf']]
+        .map(([k, l, i]) => [k, l, i, () => setTab(k)]);
+  const on = (k) => (role === 'admin' && page !== 'farmer' ? k === page : k === ptab);
+  const nav = $('#bnav');
+  nav.innerHTML = items.map(([k, l, i]) => `<button type="button" data-k="${k}" class="${on(k) ? 'on' : ''}" ${on(k) ? 'aria-current="page"' : ''}>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[i]}"/></svg>${l}</button>`).join('');
+  nav.querySelectorAll('button').forEach((b, idx) => { b.onclick = items[idx][3]; });
+}
+
+// ---- what Connect is set to: the wait before a visit call, and the Real / Simulated switch ----
+let visitWaitMin = null;
+function waitText() {
+  if (visitWaitMin === null || visitWaitMin === undefined) return 'Connect calls the farmer after the wait set in its Settings.';
+  if (visitWaitMin <= 0) return 'Connect calls the farmer right away.';
+  const t = visitWaitMin < 60 ? `${visitWaitMin} minute${visitWaitMin === 1 ? '' : 's'}`
+    : `${Math.round(visitWaitMin / 6) / 10} hour${visitWaitMin === 60 ? '' : 's'}`;
+  return `Connect calls the farmer about ${t} later.`;
+}
+async function loadInfo() {
+  try { const i = await api('/api/info'); visitWaitMin = i.visit_wait_min; } catch (e) { /* the general text stays */ }
+  if ($('#visitmsg') && !$('#visit').disabled) $('#visitmsg').textContent = waitText();
+}
+function drawMode(m) {
+  const sw = $('#modeSwitch');
+  sw.hidden = false;
+  sw.querySelectorAll('button').forEach((b) => {
+    const on = (b.dataset.real === '1') === Boolean(m.real);
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+  });
+  const off = Object.entries(m.parts || {}).filter(([, v]) => v === 'not set up').map(([k]) => k);
+  sw.title = (m.real ? 'Real calls: the phone rings' : 'Simulated calls: no phone rings')
+    + '. Emails and WhatsApp messages go out in both modes' + (off.length ? ` (not set up: ${off.join(', ')})` : '')
+    + (m.real && m.test_phone ? `. All calls go to the test number ${m.test_phone}` : '');
+}
+async function loadMode() {
+  try { drawMode(await api('/api/demo-mode')); } catch (e) { $('#modeSwitch').hidden = true; }
+}
+$('#modeSwitch').onclick = async (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const real = b.dataset.real === '1';
+  let m;
+  try { m = await api('/api/demo-mode'); } catch (err) { return toast(err.message); }
+  if (Boolean(m.real) === real) return;
+  if (real) {
+    const off = Object.entries(m.ready || {}).filter(([, ok]) => !ok).map(([k]) => k);
+    const say = 'Switch to real calls? Farmers you added get real phone calls. Simulated calls still waiting are cancelled, and what was only simulated can be sent again for real. Demo farmers stay simulated.'
+      + (off.includes('calls') ? '\n\nCalls are not set up on this server (GATE0_TELEPHONY=sarvam_agent and the Sarvam keys), so they stay simulated.' : '')
+      + (m.test_phone ? `\n\nAll calls go to the test number ${m.test_phone} (GATE0_VISIT_TEST_PHONE).` : '');
+    if (!confirm(say)) return;
+  } else if (m.live_server && !confirm('Switch the LIVE system to simulated calls? No farmer gets a phone call from us until someone switches back to Real, also after a restart. '
+      + 'Real calls already waiting are kept and ring once it is Real again. Emails and WhatsApp still go out.')) return;
+  try { drawMode(await api('/api/demo-mode', { real })); toast(real ? 'Real calls: the phone rings.' : 'Simulated calls: no phone rings. Emails and WhatsApp still go out.'); }
+  catch (err) { toast(err.message); }
+};
+
+// ---- the farmer list ----
+function listDot(f) {
+  if (f.advisory === 'approved') return ['d-ok', 'Advisory approved'];
+  if (f.last_visit) return ['d-wait', 'Visited: advisory to write'];
+  return ['d-call', 'Visit to do'];
+}
+// the details every farmer must have; what is missing is flagged where it belongs (user, 19 Dec 2026)
+const NEEDED = { name: 'name', phone: 'phone number', language: 'language', village: 'village' };
+const missingText = (m) => 'Missing: ' + (m || []).map((k) => NEEDED[k] || k).join(', ');
+async function loadList() {
+  let list;
+  try { list = await api('/api/farmers'); } catch (e) {
+    $('#detail').innerHTML = `<div class="empty">Mock Trust AI is not available: ${esc(e.message)}</div>`;
+    return;
+  }
+  farmerList = list;
+  const role = roleNow();
+  $('#farmers').innerHTML = list.length ? list.map((f) => {
+    const [dot, why] = listDot(f);
+    return `<li><button type="button" class="fi ${f.farmer_id === current ? 'cur' : ''}" data-id="${esc(f.farmer_id)}" ${f.farmer_id === current ? 'aria-current="true"' : ''}
+      data-q="${esc((f.name + ' ' + f.village + ' ' + f.crop + ' ' + f.farmer_id).toLowerCase())}">
+      <b>${esc(f.name || 'No name')}</b><span class="dt ${dot}" title="${esc(why)}"></span>
+      <small>${esc(f.village)}${f.crop ? ' · ' + esc(f.crop) : ''}${f.plot ? ' · Sy ' + esc(f.plot) : ''}</small>${(f.missing || []).length ? `<small style="color:var(--red-d)">${esc(missingText(f.missing))}</small>` : ''}</button></li>`;
+  }).join('') : `<li class="empty-l">${role === 'fpo' ? 'No farmers with an approved advisory for this FPO yet.' : 'No farmers assigned in this panel yet.'}</li>`;
+  document.querySelectorAll('.fi').forEach((el) => el.onclick = () => openFarmer(el.dataset.id));
+  filterList();
+  if (role === 'fpo' && page === 'farmer') {
+    if (!list.length) $('#detail').innerHTML = fpoEmpty();
+    else if (!current || !list.some((f) => f.farmer_id === current)) show(list[0].farmer_id);
+    return;
+  }
+  if (page === 'farmer' && !current && list.length) show(list[0].farmer_id);
+}
+window.loadList = loadList;
+function filterList() {
+  const q = ($('#search').value || '').trim().toLowerCase();
+  document.querySelectorAll('.fi').forEach((el) => { el.parentElement.hidden = Boolean(q) && !el.dataset.q.includes(q); });
+}
+$('#search').oninput = filterList;
+function openFarmer(id, tab) {
+  setPage('farmer', tab || (isPhone() ? (roleNow() === 'fpo' ? 'bills' : 'visit') : undefined));
+  show(id);
+}
+window.openFarmer = openFarmer;
+function openFarmers() { setPage('farmer', 'list'); if (!current && farmerList.length) show(farmerList[0].farmer_id); else if (current) show(current); }
+
+// what is typed or spoken but not saved is kept per farmer until Save, Approve or Visit done: it survives the page
+// looking again, switching Product/Custom and switching panels (user, 14 Dec 2026)
+const drafts = {};
+function keepDraft() { if (current && $('#advisoryWrap')) { drafts[current] = formDraft(); syncLanguage(); } }      // also after speaking
+window.keepDraft = keepDraft;
+function formDraft() {
+  if (!$('#advisoryWrap')) return null;
+  const val = (sel) => ($(sel) ? $(sel).value : undefined);
+  return { kind: advKind(), advice: val('#rxadvice'), notes: val('#rxnotes'), obs: val('#obs'), said: val('#fieldNotesInput'),
+    spoken: val('#rxspoken'), spokenOf: $('#rxspoken') ? $('#rxspoken').dataset.of : undefined, oneWay: $('input[name=rxway]') ? oneWay() : undefined,
+    steps: $('#steps') ? stepsNow() : undefined };
+}
+function restoreDraft(d) {
+  if (!d) return;
+  const put = (sel, v) => { if (v !== undefined && $(sel)) $(sel).value = v; };
+  const radio = document.querySelector(`input[name=advkind][value=${d.kind}]`);
+  if (radio) radio.checked = true;
+  put('#rxadvice', d.advice); put('#rxnotes', d.notes); put('#obs', d.obs); put('#fieldNotesInput', d.said);
+  put('#rxspoken', d.spoken); if (d.spokenOf !== undefined && $('#rxspoken')) $('#rxspoken').dataset.of = d.spokenOf; if (d.oneWay !== undefined && $('input[name=rxway]')) $(`input[name=rxway][value=${d.oneWay ? 'one' : 'two'}]`).checked = true;
+  if (d.steps !== undefined && $('#steps')) $('#steps').innerHTML = (d.steps.length ? d.steps : [{}]).map(stepRow).join('');
+  syncAdvKind();
+}
+// typing or speaking: do not redraw the farmer now
+const busyHere = () => (document.activeElement && $('#detail').contains(document.activeElement)
+  && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) || Boolean(document.querySelector('.iconbtn.listening'))
+  || Boolean(openEdit());
+// Edit farmer is open: what is typed in it, so the page never closes or empties it when it draws itself again (18 Dec 2026)
+const openEdit = () => { const p = $('#editpanel'); return p && !p.hidden ? Object.fromEntries([...p.querySelectorAll('[data-path]')].map((el) => [el.dataset.path, el.value])) : null; };
+
+// ---- the four steps of a crop cycle: where this farmer is (redesign, 17 Dec 2026) ----
+const DOT_TEXT = { ok: 'Call done', cb: 'Callback scheduled', bad: 'Not answered' };
+function journey(f) {
+  const ev = f.events || [], oc = f.outcomes || [], rx = f.prescription || {}, bills = f.bills || [];
+  const custom = rx.kind === 'custom';
+  const dotOf = (o) => (!o ? null : o.outcome === 'Completed' ? 'ok' : o.outcome === 'Follow-up Required' ? 'cb' : 'bad');
+  const dots = (types) => [
+    ...ev.filter((e) => types.includes(e.type)).map((e) => dotOf(oc.find((o) => o.event_id === e.event_id))),
+    ...oc.filter((o) => !ev.some((e) => e.event_id === o.event_id) && types.includes(o.call_type)).map(dotOf),
+  ].filter(Boolean).reverse();
+  const visited = (f.visits || []).length > 0 || ev.some((e) => e.type === 'visit_completed');
+  const approved = rx.status === 'approved';
+  const hasFpo = Boolean(f.team && f.team.fpo_operator);
+  const ready = bills.some((b) => b.status === 'Products Ready');
+  const review = bills.some((b) => b.status === 'Needs Agronomist Review');
+  const rejected = bills.length && bills[0].status === 'Rejected';
+  const lastVisit = (f.visits || [])[0];
+  const s = [
+    { h: 'Visit', done: visited, dots: dots(['visit_completed']),
+      p: visited ? `Visited ${when(lastVisit && lastVisit.completed_at).slice(0, 10)}`.trim() : 'Mark the visit done' },
+    { h: 'Advisory', done: approved, dots: dots(['prescription_approved']),
+      p: approved ? `Approved v${rx.version}${rx.approved_on ? ', ' + rx.approved_on : ''}` : visited ? 'Write and approve' : 'After the visit' },
+    { h: 'FPO', skip: approved && (custom || !hasFpo), done: approved && !custom && hasFpo && ready, dots: dots(['fpo_bill_ready', 'fpo_delivery_advisory']),
+      p: custom ? 'Not needed: advice only' : !hasFpo && approved ? 'No FPO for this farmer' : ready ? 'Products ready'
+        : !approved ? 'After approval' : review ? 'Bill to review' : rejected ? 'Bill rejected: new bill due' : bills.length ? 'Bill saved' : 'Waiting for the FPO bill' },
+    { h: 'Spray check', done: false, dots: [], p: 'After the farmer sprays (not built yet)' },
+  ];
+  let nowAt = s.findIndex((x) => !x.done && !x.skip);
+  if (nowAt === 3) nowAt = -1;                       // the spray check call is not built in Connect yet
+  s.forEach((x, i) => { x.cls = x.done ? 'done' : x.skip ? 'skip' : i === nowAt ? 'now' : ''; x.n = x.done ? '✓' : x.skip ? '–' : String(i + 1); });
+  const reached = s.reduce((n, x, i) => (x.done || x.skip ? i + 1 : n), 0);
+  return { steps: s, fill: Math.min(3, reached) * 24.5, now: nowAt >= 0 ? s[nowAt] : null };
+}
+function railHtml(f) {
+  const j = journey(f);
+  return `<ol class="rail" aria-label="What happens for this farmer"><span class="fill" style="width:${j.fill}%" aria-hidden="true"></span>
+    ${j.steps.map((x) => `<li class="step ${x.cls}"><span class="n">${x.n}</span><h3>${esc(x.h)}</h3><p>${esc(x.p)}</p>
+      <span class="dts">${x.dots.map((d) => `<i class="dtt ${d}" title="${DOT_TEXT[d]}"></i>`).join('')}</span></li>`).join('')}
+  </ol>
+  <p class="lgd"><span><i class="dtt ok"></i> Call done</span><span><i class="dtt cb"></i> Callback scheduled</span><span><i class="dtt bad"></i> Not answered</span></p>
+  <p class="nowline">${j.now ? `Next: ${esc(j.now.h)}. ${esc(j.now.p)}.` : 'All steps that exist today are done.'}</p>`;
+}
+
+// ---- one farmer ----
+function fpoEmpty() {
+  return `<div class="head"><h1>Advisories to fulfil</h1><p class="sub">${esc(actorNow())}</p></div>
+    <div class="empty mt">No approved product advisory for this FPO yet. One shows here as soon as an agronomist approves it.</div>`;
+}
+// the FPO's page: what was advised and the bill, for each farmer with an approved advisory (no visit, advisory or case tools)
+function fpoView(f) {
+  return `<div class="head"><h1>Advisories to fulfil</h1><p class="sub">${esc(actorNow() || (f.team && f.team.fpo_operator) || '')}</p></div>
+  <div class="two-col mt">
+    <div class="col" data-tab="fulfil">${farmerList.map((x) => `<button type="button" class="fcard ${x.farmer_id === f.farmer_id ? 'cur' : ''}" data-fid="${esc(x.farmer_id)}">
+      <b>${esc(x.name)}</b><p class="sm-t">${esc(x.village)}${x.crop ? ' · ' + esc(x.crop) : ''}</p></button>`).join('')}</div>
+    <div class="col" data-tab="bills">
+      <div class="head" style="order:-2"><h2 style="font-size:20px">${esc(f.name)}</h2><p class="sub">${esc(f.location.village)} · ${esc(f.crop_cycle.crop)}</p></div>
+      <div id="fpoBillSlot"></div>
+      <div id="advisoryWrap" style="order:-1"></div>
+      <div id="fpoSummarySlot"></div>
+    </div>
+  </div>`;
+}
+function farmerView(f, obsInitial) {
+  const c = f.crop_cycle, farm = f.farm, loc = f.location, role = roleNow();
+  const sub = [[loc.village, loc.taluk].filter(Boolean).join(', '), c.crop, LANG[f.language] || f.language, f.farmer_id].filter(Boolean).join(' · ');
+  return `
+    <div class="head">
+      ${role === 'admin' ? '<button type="button" class="ghost hp" id="toAdmin">&lt; All farmers</button>' : ''}
+      <h1>${esc(f.name || 'No name')}</h1><p class="sub">${esc(sub)}</p>
+      <span class="sp"></span>
+      <button type="button" class="ghost" id="edittoggle">Edit farmer</button>
+      ${role === 'fpo' ? '' : '<button type="button" class="danger" id="remove">Delete farmer</button>'}
+    </div>
+    ${(f.missing || []).length ? `<p class="alert" id="missingnote">${esc(missingText(f.missing))}. Add ${f.missing.length > 1 ? 'them' : 'it'} in Edit farmer.${f.missing.includes('phone') ? ' No phone number: this farmer is not called.' : ''}${f.missing.includes('language') ? ' Until a language is set, calls use Kannada.' : ''}</p>` : ''}
+    <section class="sec mt" id="editpanel" hidden><h2>Edit ${esc(f.name || 'farmer')}</h2>
+      <div class="two">${f.is_demo ? '' : `<label class="lb">Mobile number<input data-path="phone" inputmode="tel" value="${esc(f.phone || '')}" data-was="${esc(f.phone || '')}" placeholder="10 digits"></label>`}${f.edit_fields.map((x) => `<label class="lb">${esc(x.label)}${x.kind === 'language'
+        ? `<select data-path="${esc(x.path)}">${(f.missing || []).includes('language') ? '<option value="" selected>Not set (calls use Kannada)</option>' : ''}${Object.entries(LANG).map(([k, v]) => `<option value="${k}" ${x.value === k && !(f.missing || []).includes('language') ? 'selected' : ''}>${v}</option>`).join('')}</select>`
+        : x.kind === 'bool'
+        ? `<select data-path="${esc(x.path)}"><option value="1" ${x.value ? 'selected' : ''}>Yes</option><option value="0" ${x.value ? '' : 'selected'}>No</option></select>`
+        : `<input data-path="${esc(x.path)}" ${x.kind === 'date' ? 'type="date"' : ''} ${x.path === 'farmers.fpo_operator' ? 'list="fpoOperatorsList"' : ''} value="${esc(x.value)}">`}</label>`).join('')}</div>
+      <div class="row mt"><button type="button" id="saveedit">Save</button><button type="button" class="ghost" id="closeedit">Cancel</button><span id="editmsg" class="msg"></span></div>
+    </section>
+    ${railHtml(f)}
+    <div class="grid" id="detailGrid">
+      <div class="col">
+        <section class="sec" id="visitCard" data-tab="visit"><h2>Visit</h2>
+          <div class="two" style="margin-bottom:12px">
+            <label class="lb">Agronomist<input id="agro" value="${esc(f.team.agronomist)}" placeholder="Agronomist"></label>
+            ${f.is_demo ? ''
+              : `<label class="lb">Mobile number<span class="row" style="flex-wrap:nowrap"><input id="phone" inputmode="tel" value="${esc(f.phone || '')}" placeholder="10 digits" style="flex:1;min-width:0"><button type="button" class="ghost" id="savephone">Save</button></span><span id="phonemask" class="msg"></span></label>`}
+          </div>
+          <div class="composer" id="obsComposer"><textarea id="obs" aria-label="Observations" placeholder="Observations: say or type what you saw">${esc(obsInitial)}</textarea></div>
+          <div id="visitNotesSlot"></div>
+          <div class="row mt"><button type="button" id="visit">Mark visit done</button><span id="visitmsg" class="msg">${esc(waitText())}</span></div>
+        </section>
+        <div id="fpoBillSlot"></div>
+        <div id="advisoryWrap" data-tab="advisory">${advisoryCard(f)}</div>
+        <div id="agroBillsSlot" data-tab="advisory"></div>
+        <div id="fpoSummarySlot"></div>
+      </div>
+      <div class="col">
+        <section class="sec" data-tab="calls"><h2>Calls</h2>
+          <div id="eventsCard">${timeline(f)}</div>
+          <div id="casesCard"></div>
+        </section>
+        <section class="sec" data-tab="farm"><h2>Farm</h2>
+          <h3 style="margin-top:0">Weather at the farm</h3>
+          <div id="weather"><span class="muted">Loading…</span></div>
+          <h3>Records</h3>
+          <details><summary>1 · Farmer and land record</summary>${dl([
+            ['Village', loc.village], ['Taluk', loc.taluk], ['District', loc.district], ['State', loc.state],
+            ['Survey no.', `${loc.survey_no} / ${f.land_record.hissa_no}`], ['Record owner', f.land_record.owner_name],
+            ['Recorded area', `${f.land_record.recorded_area_acres} acres`], ['Source', f.land_record.source],
+            ['Active', f.active ? 'Yes' : 'No']])}</details>
+          <details><summary>2 · Farm</summary>${dl([
+            ['Plot', farm.plot_id], ['Area', `${farm.area_acres} acres`], ['Cultivated', `${farm.cultivated_acres} acres`],
+            ['Land type', farm.land_type], ['Soil', farm.soil_type], ['GPS', `${farm.lat}, ${farm.lon}${farm.gps_note ? ' (' + farm.gps_note + ')' : ''}`]])}</details>
+          <details><summary>3 · Crop status</summary>${dl([
+            ['Season', c.season], ['Crop', c.crop], ['Variety', c.variety], ['Establishment', c.establishment_method],
+            ['Planned planting', c.planned_planting_date], ['Actual planting', c.actual_planting_date],
+            ['Days after planting', f.days_after_planting ?? ''], ['Stage', c.stage], ['Crop cycle', c.cycle_id]])}</details>
+          <details><summary>4 · Basal inputs</summary>${f.basal_inputs.length ? `<div class="tw"><table><tr><th>Input</th><th>Quantity</th><th>Applied</th></tr>${
+            f.basal_inputs.map((i) => `<tr><td>${esc(i.input)}</td><td>${esc(i.quantity)} ${esc(i.unit)}</td><td>${esc(i.applied_on)}</td></tr>`).join('')}</table></div>` : '<p class="muted">None recorded</p>'}</details>
+          <details><summary>5 · Seed treatment</summary>${dl([['Done', f.seed_treatment.done ? 'Yes' : 'No'], ['Details', f.seed_treatment.details], ['Treated on', f.seed_treatment.treated_on]])}</details>
+          <details><summary>6 · Sprays so far</summary>${f.sprays.length ? `<div class="tw"><table><tr><th>Date</th><th>Target</th><th>Product</th></tr>${
+            f.sprays.map((s) => `<tr><td>${esc(s.date)}</td><td>${esc(s.target)}</td><td>${esc(s.product)}<br><span class="muted">${esc(s.note)}</span></td></tr>`).join('')}</table></div>` : '<p class="muted">None yet</p>'}</details>
+          <details><summary>7 · Irrigation</summary>${dl([['Source', f.irrigation.source], ['Method', f.irrigation.method], ['Notes', f.irrigation.notes]])}</details>
+        </section>
+      </div>
+    </div>`;
+}
+
+async function show(id, opts = {}) {
+  const seq = ++showSeq;
+  const changed = current !== id;
+  if (!changed) keepDraft();
+  const draft = drafts[id] || null;
+  current = id;
+  if (page !== 'farmer') setPage('farmer');
+  document.querySelectorAll('.fi').forEach((el) => { el.classList.toggle('cur', el.dataset.id === id); el.toggleAttribute('aria-current', el.dataset.id === id); });
+  if (changed && !opts.silent) $('#detail').innerHTML = '<div class="empty">Loading farmer details…</div>';
+  const f = await api(`/api/farmers/${encodeURIComponent(id)}`);
+  if (seq !== showSeq || current !== id) return;
+  const obsInitial = f.draft_observation ? f.draft_observation
+    : ((f.visits && f.visits[0] && f.visits[0].observations) || (f.scenario ? f.scenario.observation : '') || '');
+  const role = roleNow();
+  const typed = changed ? null : openEdit();
+  lastFarmer = f;
+  $('#detail').innerHTML = role === 'fpo' ? fpoView(f) : farmerView(f, obsInitial);
+  if (role === 'fpo') {
+    document.querySelectorAll('.fcard[data-fid]').forEach((el) => el.onclick = () => openFarmer(el.dataset.fid, isPhone() ? 'bills' : undefined));
+  } else {
+    if ($('#toAdmin')) $('#toAdmin').onclick = showAdmin;
+    if ($('#savephone')) $('#savephone').onclick = savePhone;
+    $('#visit').onclick = completeVisit;
+    $('#edittoggle').onclick = () => { $('#editpanel').hidden = !$('#editpanel').hidden; };
+    $('#closeedit').onclick = () => { $('#editpanel').hidden = true; };
+    $('#saveedit').onclick = saveEdit;
+    if (typed) {
+      $('#editpanel').hidden = false;
+      document.querySelectorAll('#editpanel [data-path]').forEach((el) => { if (el.dataset.path in typed) el.value = typed[el.dataset.path]; });
+    }
+    $('#addstep').onclick = () => { $('#steps').insertAdjacentHTML('beforeend', stepRow({})); keepDraft(); };
+    $('#steps').onclick = (e) => { const d = e.target.closest('.delstep'); if (d && document.querySelectorAll('#steps .step').length > 1) { d.closest('.step').remove(); keepDraft(); } };
+    $('#saverx').onclick = saveAdvisory;
+    $('#approverx').onclick = approveAdvisory;
+    $('#rxTranslateBtn').onclick = translateAdvice;
+    if ($('#fpoEmail')) $('#fpoEmail').onchange = async () => {     // where the FPO's bill reminders go (T+1 rule)
+      const op = $('#fpoOpSel') ? $('#fpoOpSel').value : '';
+      try { await api('/api/fpo/email', { operator: op, email: $('#fpoEmail').value }); $('#fpoAvailHint').textContent = 'Email saved'; }
+      catch (e) { $('#fpoAvailHint').textContent = e.message; }
+    };
+    document.querySelectorAll('input[name=advkind]').forEach((r) => { r.onchange = () => {
+      if (window.FieldNotes && window.FieldNotes.stopMic) window.FieldNotes.stopMic();   // the words stay in their own box
+      syncAdvKind(); keepDraft();
+    }; });
+    document.querySelectorAll('input[name=rxway]').forEach((r) => { r.onchange = () => { syncAdvKind(); keepDraft(); }; });
+    $('#detail').oninput = (e) => {               // a change to an approved advisory is no longer the approved one
+      if (e.target.closest('.advisory')) document.querySelector('.sec.advisory')?.classList.add('edited');
+      if (e.target.id === 'rxadvice') syncLanguage();     // the translation was of the old words
+      keepDraft();
+    };
+    syncAdvKind();
+    if ($('#remove')) $('#remove').onclick = removeFarmer;
+  }
+  window._lastFarmer = f;
+  if (window.FieldNotes) window.FieldNotes.renderForFarmer(f);
+  restoreDraft(draft);
+  if (role !== 'fpo') { loadWeather(id); loadCases(id); }
+  if (window.Panels) window.Panels.onFarmerShown(f, { refreshNotifs: Boolean(opts.refreshNotifs) });
+  clearTimeout(timer);
+  if (f.events.some((e) => e.delivery === 'pending') || f.events.some((e) => !f.outcomes.find((o) => o.event_id === e.event_id) && e.delivery === 'delivered')) {
+    const again = () => { if (current !== id) return; if (busyHere()) { timer = setTimeout(again, 7000); return; } refresh({ silent: true }); };
+    timer = setTimeout(again, 7000); // waiting for Agrythm Connect: look again shortly (not while typing or speaking)
+  }
+}
+window.show = show;
+
+const RX_CLASS = { approved: 'ok', draft: 'warn', withdrawn: 'bad' };
+const STEP_FIELDS = [['product', 'Product'], ['dose', 'Spray dose'], ['purchase_quantity', 'Buy'], ['purchase_unit', 'Unit'], ['method', 'How'], ['timing', 'When']];
+const stepRow = (i) => `<div class="stepcard step"><button type="button" class="lnk delstep" aria-label="Remove this step" title="Remove this step">Remove</button><div class="two">${STEP_FIELDS.map(([k, l]) =>
+  `<label class="lb">${l}<input data-k="${k}" value="${esc(i[k] ?? '')}" placeholder="${k === 'purchase_quantity' ? 'Qty' : (k === 'purchase_unit' ? 'g, kg, ml, litre' : '')}"></label>`).join('')}</div></div>`;
+window.stepRow = stepRow;
+const stepsNow = () => [...document.querySelectorAll('#steps .step')].map((el) => {
+  const row = {}; el.querySelectorAll('input').forEach((i) => { row[i.dataset.k] = i.value; }); return row;
+});
+function advisoryCard(f) {
+  const rx = f.prescription || { items: [], notes: '', diagnosis: '', status: 'draft', version: 0 };
+  const fpoOp = (f.team && f.team.fpo_operator) ? f.team.fpo_operator : '';
+  const hasFpo = Boolean(fpoOp);
+  const custom = rx.kind === 'custom';
+  const approved = rx.status === 'approved';
+  return `<section class="sec advisory ${approved ? 'is-approved' : ''}">
+    <div class="sechead"><h2>Advisory</h2><span class="pill ${RX_CLASS[rx.status] || 'info'}">${approved ? `✓ Approved v${esc(rx.version)}` : rx.status === 'draft' ? `Draft${rx.version ? ' v' + esc(rx.version) : ''}` : esc(rx.status)}</span>
+      <span class="msg">${approved ? 'by ' + esc(rx.approved_by) + (rx.approved_on ? ' on ' + esc(rx.approved_on) : '') : ''}</span></div>
+    <!-- two kinds (CEO, MoM 13 Dec 2026): a product advisory goes through the FPO; a custom advisory is advice only -->
+    <div class="kind" role="radiogroup" aria-label="Kind of advisory">
+      <label class="advkind"><input type="radio" name="advkind" value="product" ${custom ? '' : 'checked'}>
+        <span><b>Product advisory</b><small>Products from the FPO</small></span></label>
+      <label class="advkind"><input type="radio" name="advkind" value="custom" ${custom ? 'checked' : ''}>
+        <span><b>Custom advisory</b><small>Advice only, no products or FPO</small></span></label>
+    </div>
+    <div id="fieldNotesSlot"></div><!-- the advisory by voice, like the visit observation (user, 13 Dec 2026) -->
+    <div id="advFpoNote" class="muted" hidden>FPO view: the approved advisory, to check the bill against.</div>
+    <div id="advCustom" ${custom ? '' : 'hidden'}>
+      <!-- one-way is chosen here, for this advisory only (user, 20 Dec 2026); everything else is two-way -->
+      <div class="kind way" role="radiogroup" aria-label="Kind of call">
+        <label><input type="radio" name="rxway" value="two" ${rx.one_way ? '' : 'checked'}>
+          <span><b>Two-way call</b><small>The agent greets, says your words and answers questions</small></span></label>
+        <label><input type="radio" name="rxway" value="one" ${rx.one_way ? 'checked' : ''}>
+          <span><b>One-way call</b><small>Only your text is played, then the call ends</small></span></label>
+      </div>
+      <div class="composer" id="adviceComposer"><textarea id="rxadvice" rows="3" maxlength="2000" aria-label="Advice for the farmer" placeholder="Advice for the farmer">${esc(custom ? rx.notes : '')}</textarea></div>
+      <p class="sm-t mt" id="rxWayNote"></p>
+      <div id="rxTranslate" class="mt" ${rx.spoken ? '' : 'hidden'}>
+        <label class="lb" for="rxspoken">What the farmer will hear in ${esc(langName(f.language))}. Read it, and correct it if needed.</label>
+        <div class="composer"><textarea id="rxspoken" rows="4" maxlength="4000" data-of="${esc(rx.notes || '')}">${esc(rx.spoken || '')}</textarea></div>
+      </div>
+      <div class="row mt" id="rxLangRow" hidden><span class="sm-t" id="rxLangNote"></span><button type="button" class="ghost" id="rxTranslateBtn">Translate</button></div>
+    </div>
+    <div id="advProduct" ${custom ? 'hidden' : ''}>
+      <h3>Steps</h3>
+      <div id="steps">${(rx.items.length ? rx.items : [{}]).map(stepRow).join('')}</div>
+      <div class="row mt"><button type="button" class="ghost" id="addstep">+ Step</button>
+        <label class="lb" style="flex:1;min-width:180px">Also<input id="rxnotes" placeholder="Anything else to tell the farmer" value="${esc(custom ? '' : rx.notes)}"></label></div>
+      <div class="fporow row" id="advFpoRow">
+        <label class="tick"><input type="checkbox" id="fpoAvailChk" ${hasFpo ? 'checked' : ''}> <b>FPO</b> available for this farmer</label>
+        <select id="fpoOpSel" aria-label="FPO operator" ${hasFpo ? '' : 'disabled'}><option value="${esc(fpoOp)}">${esc(fpoOp || 'Choose the FPO')}</option></select>
+        <input id="fpoEmail" type="email" placeholder="FPO email, for bill reminders" value="${esc((f.team && f.team.fpo_email) || '')}" style="flex:1;min-width:180px" ${hasFpo ? '' : 'disabled'} aria-label="FPO email for bill reminders">
+        <span id="fpoAvailHint" class="msg"></span>
+      </div>
+    </div>
+    <div class="row mt" id="advControls">
+      <label class="lb" style="flex:1;min-width:160px">Approved by<input id="approver" value="${esc(f.team.agronomist)}" placeholder="Approved by"></label>
+      <span class="row" style="align-self:end"><button type="button" class="ghost" id="saverx">Save draft</button><button type="button" id="approverx">Approve</button></span>
+    </div>
+    <div id="advmsg" class="msg" style="margin-top:6px"></div>
+  </section>`;
+}
+const rxSteps = () => [...document.querySelectorAll('#steps .step')].map((el) => {
+  const row = {};
+  el.querySelectorAll('input').forEach((i) => {
+    const k = i.dataset.k;
+    const v = i.value;
+    if ((k === 'purchase_quantity' || k === 'purchase_unit') && !String(v).trim()) return;
+    if (k === 'purchase_quantity' && !Number.isNaN(Number(v))) {
+      row[k] = Number(v);
+    } else {
+      row[k] = v;
+    }
+  });
+  return row;
+});
+
+// Product or Custom advisory (MoM 13 Dec 2026): what is saved for each
+const oneWay = () => (document.querySelector('input[name=rxway]:checked') || {}).value === 'one';      // a custom advisory that is only played
+window.oneWay = oneWay;
+const advKind = () => (document.querySelector('input[name=advkind]:checked') || {}).value || 'product';
+function advisoryBody() {
+  const custom = advKind() === 'custom';
+  return { kind: advKind(), items: custom ? [] : rxSteps(), notes: custom ? $('#rxadvice').value : $('#rxnotes').value,
+    spoken: custom && !oneWay() && otherLanguage() ? spokenNow() : '', one_way: custom && oneWay(),
+    diagnosis: $('#rxdiagnosis') ? $('#rxdiagnosis').value : '', observation: $('#obs') ? $('#obs').value : '' };
+}
+// the farmer hears the approved words exactly: typed in another language, they need a translation that is read first (20 Dec 2026)
+const LANG_NAMES = { kn: 'Kannada', te: 'Telugu', hi: 'Hindi', en: 'English' };
+const langName = (l) => LANG_NAMES[l] || 'the farmer\'s language';
+function textLanguage(t) {                       // the Indian script with the most letters, else English (as the server does)
+  const count = (a, b) => [...t].filter((c) => { const n = c.codePointAt(0); return n >= a && n <= b && c !== '।' && c !== '॥'; }).length;
+  const [best, n] = [['hi', count(0x900, 0x97F)], ['te', count(0xC00, 0xC7F)], ['kn', count(0xC80, 0xCFF)]].sort((x, y) => y[1] - x[1])[0];
+  return n ? best : 'en';
+}
+const otherLanguage = () => { const t = ($('#rxadvice') || {}).value || ''; return Boolean(t.trim() && lastFarmer && lastFarmer.language && textLanguage(t) !== lastFarmer.language); };
+// the translation, or '' when the advice was changed after it (typed, spoken or cleaned up)
+const spokenNow = () => { const s = $('#rxspoken'); return s && s.dataset.of.trim() === $('#rxadvice').value.trim() ? s.value.trim() : ''; };
+function syncLanguage() {
+  if (!$('#rxLangRow')) return;
+  const other = otherLanguage();
+  $('#rxLangRow').hidden = !other;
+  $('#rxTranslate').hidden = !other || oneWay() || !spokenNow();      // one-way: played as typed, never translated
+  $('#rxTranslateBtn').hidden = oneWay();
+  if (other) $('#rxLangNote').textContent = `Typed in ${langName(textLanguage($('#rxadvice').value))}, but the farmer speaks ${langName(lastFarmer.language)}.${oneWay() ? ` It will be played in ${langName(textLanguage($('#rxadvice').value))}, as it is.` : ''}`;
+  $('#rxTranslateBtn').textContent = spokenNow() ? 'Translate again' : 'Translate';
+}
+async function translateAdvice() {
+  const id = current, text = $('#rxadvice').value, b = $('#rxTranslateBtn');
+  b.disabled = true; $('#advmsg').textContent = 'Translating…';
+  try {
+    const t = await api(`/api/farmers/${encodeURIComponent(id)}/advisory/translate`, { notes: text });
+    if (current !== id || $('#rxadvice').value !== text) return;      // another farmer, or the advice changed meanwhile
+    $('#rxspoken').value = t.spoken; $('#rxspoken').dataset.of = text; $('#advmsg').textContent = '';
+    syncLanguage(); keepDraft(); $('#rxspoken').focus();
+  } catch (e) { if (current === id) $('#advmsg').textContent = e.message; }
+  finally { if (current === id && $('#rxTranslateBtn')) $('#rxTranslateBtn').disabled = false; }
+}
+function syncAdvKind() {
+  const custom = advKind() === 'custom';
+  if ($('#advCustom')) $('#advCustom').hidden = !custom;
+  if ($('#advProduct')) $('#advProduct').hidden = custom;
+  document.querySelectorAll('.advkind').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+  document.querySelectorAll('.way label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+  if ($('#rxWayNote')) {
+    $('#rxWayNote').textContent = oneWay()
+      ? 'The call is exactly this text and nothing else, so write the greeting and the goodbye too. The farmer cannot ask anything.'
+      : 'The farmer hears these words exactly as you approve them. The call is direct, no FPO is told.';
+    $('#rxadvice').placeholder = oneWay() ? 'The whole call, from the greeting to the goodbye' : 'Advice for the farmer';
+  }
+  if (window.FieldNotes && window.FieldNotes.placeTools) window.FieldNotes.placeTools();
+  syncLanguage();
+}
+window.advKind = advKind;
+
+async function saveAdvisory() {
+  try {
+    await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, advisoryBody());
+    forgetAdvisoryDraft();
+    toast('Draft saved.');
+    refresh();
+  } catch (e) { $('#advmsg').textContent = e.message; }
+}
+// after Save or Approve the advisory shows as saved; an unsent observation is kept
+function forgetAdvisoryDraft() { const d = drafts[current]; drafts[current] = d ? { obs: d.obs } : undefined; }
+
+async function approveAdvisory() {
+  if ($('#approverx')) $('#approverx').disabled = true;      // a double click is one approval
+  try {
+    const fpoChk = $('#fpoAvailChk');
+    const fpoSel = $('#fpoOpSel');
+    const custom = advKind() === 'custom';
+    if (custom && !oneWay() && otherLanguage() && !spokenNow()) {      // nobody is called before the translation was read
+      await translateAdvice();
+      if ($('#rxspoken') && spokenNow()) $('#advmsg').textContent = `Read what the farmer will hear in ${langName(lastFarmer.language)}, then press Approve again.`;
+      if ($('#approverx')) $('#approverx').disabled = false;
+      return;
+    }
+    const saved = await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, advisoryBody());
+    const words = custom ? (saved.day_words || []) : [];      // "today", written yesterday, was read out as today (20 Dec 2026)
+    if (words.length) {
+      const seen = lastFarmer && lastFarmer.visits && lastFarmer.visits[0] && String(lastFarmer.visits[0].completed_at || '').slice(0, 10);
+      const day = seen ? new Date(seen + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'long' }) : '';
+      if (!confirm(`This advice says: ${words.map((w) => `“${w}”`).join(', ')}.\n\nThe farmer hears exactly these words, and the call may be on another day. `
+        + `It is safer to write the date${day ? `, for example ${day} (the last visit)` : ''}.\n\nOK: approve it as it is.\nCancel: go back and change it.`)) {
+        $('#advmsg').textContent = 'Not approved, nobody is called. Change the words, then press Approve.';
+        $('#approverx').disabled = false;
+        return;
+      }
+    }
+    await api(`/api/farmers/${encodeURIComponent(current)}/advisory/approve`, {
+      approved_by: $('#approver').value,
+      fpo_available: fpoChk && !custom ? fpoChk.checked : undefined,
+      fpo_operator: (fpoChk && fpoChk.checked && fpoSel && fpoSel.value !== '__custom__') ? fpoSel.value : '',
+    });
+    forgetAdvisoryDraft();
+    toast(custom || !(fpoChk && fpoChk.checked) ? 'Approved. The farmer will be called directly.' : 'Approved. The FPO is told first, then the farmer is called.');
+    refresh();
+  } catch (e) { $('#advmsg').textContent = e.message; if ($('#approverx')) $('#approverx').disabled = false; }
+}
+
+const EVENT_LABEL = { visit_completed: 'Observation call', prescription_approved: 'Advisory call', fpo_bill_ready: 'Products ready call', fpo_delivery_advisory: 'Delivery and advisory call' };
+// each call is one line (what, result, when); its summary opens on a click (user, 17 Dec 2026)
+function callItem(at, title, o, ev) {
+  const failed = ev && ev.delivery !== 'delivered' && ev.delivery !== 'pending';
+  const pill = o ? `<span class="pill ${OUTCOME_CLASS[o.outcome] || 'info'}">${esc(o.outcome || o.status)}</span>`
+    : failed ? '<span class="pill bad">Not sent</span>' : '<span class="pill n">Planned</span>';
+  const body = [
+    o && o.summary ? `<p class="sm-t">${esc(o.summary)}</p>` : '',
+    o && o.farmer_issue ? `<p class="sm-t"><b>Farmer said:</b> ${esc(o.farmer_issue)}</p>` : '',
+    o && o.callback_time ? `<p class="sm-t">Callback: ${esc(o.callback_time)}</p>` : '',
+    failed ? `<p class="sm-t">Not sent to Agrythm Connect. <button type="button" class="lnk" onclick="resend('${esc(ev.event_id)}')">Send again</button></p>` : '',
+    o && roleNow() === 'admin' ? `<p class="sm-t"><button type="button" class="lnk" onclick="deleteCallLog('${esc(o.event_id)}')">Delete this call log</button></p>` : '',
+    !o && !failed && ev ? `<p class="sm-t" data-plan="${esc(ev.event_id)}">Waiting in Agrythm Connect.</p>` : '',
+  ].join('');
+  const head = `<span class="ti">${esc(title)}</span>${pill}<time>${esc(when(at))}</time>`;
+  const cls = o ? OUTCOME_CLASS[o.outcome] || '' : failed ? 'bad' : '';
+  return { at, html: body ? `<li class="${cls}"><details><summary>${head}</summary>${body}</details></li>` : `<li class="${cls}"><div class="callrow">${head}</div></li>` };
+}
+let lastFarmer = null;
+const deletedCalls = new Set();      // call logs deleted here or in Agrythm Connect: left out of the list
+async function deleteCallLog(eventId) {
+  if (!confirm('Delete this call log? The conversation and the summary are deleted for good, here and in Agrythm Connect.')) return;
+  try {
+    const r = await api('/api/calls/delete', { call_ids: [eventId] });
+    if (!(r.deleted || []).length) { toast(((r.kept || [])[0] || {}).why || 'Not deleted.'); return; }
+    deletedCalls.add(eventId);
+    toast('Call log deleted.');
+    refresh();
+  } catch (e) { toast(e.message); }
+}
+function timeline(f) {
+  const events = (f.events || []).filter((e) => !deletedCalls.has(e.event_id));
+  const evIds = new Set((f.events || []).map((e) => e.event_id));
+  const standalone = (f.outcomes || []).filter((o) => !evIds.has(o.event_id) && !deletedCalls.has(o.event_id));
+  if (!events.length && !standalone.length) return '<p class="muted">No calls yet.</p>';
+  const items = [
+    ...events.map((ev) => callItem(ev.occurred_at, EVENT_LABEL[ev.type] || ev.type, f.outcomes.find((x) => x.event_id === ev.event_id), ev)),
+    ...standalone.map((o) => callItem(o.at, EVENT_LABEL[o.call_type] || o.call_type || 'FPO bill call', o, null)),
+  ].sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')));
+  return `<ul class="tl">${items.map((x) => x.html).join('')}</ul>`;
+}
+
+async function loadWeather(id) {
+  try {
+    const w = await api(`/api/farmers/${encodeURIComponent(id)}/weather`);
+    if (id !== current || !$('#weather')) return;
+    $('#weather').innerHTML = w.available ? `
+      <div class="tw"><table><tr><th>Day</th><th>Temp °C</th><th>Rain</th><th>Wind</th><th>Humidity</th></tr>${w.days.map((d) => `
+        <tr><td>${esc(d.date)}</td><td>${esc(d.temp_min)} – ${esc(d.temp_max)}</td><td>${esc(d.rain_chance)}% · ${esc(d.rain_mm)} mm</td>
+        <td>${esc(d.wind_max)} km/h</td><td>${d.humidity == null ? '-' : esc(d.humidity) + '%'}</td></tr>`).join('')}</table></div>
+`
+      : `<p class="muted">Weather not available (${esc(w.error)}).</p>`;
+  } catch (e) { if ($('#weather')) $('#weather').innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
+}
+
+async function savePhone() {
+  try {
+    const r = await api(`/api/farmers/${encodeURIComponent(current)}/phone`, { phone: $('#phone').value });
+    $('#phonemask').textContent = 'Saved.';
+    $('#phone').value = r.phone || '';
+    loadList();
+  } catch (e) { $('#phonemask').textContent = e.message; }
+}
+
+async function completeVisit() {
+  const btn = $('#visit');
+  btn.disabled = true;
+  $('#visitmsg').textContent = 'Recording…';
+  const noObs = !$('#obs').value.trim();
+  try {
+    const done = await api(`/api/farmers/${encodeURIComponent(current)}/visits`, { agronomist: $('#agro').value, observations: $('#obs').value });
+    if (drafts[current]) drafts[current].obs = undefined;
+    const said = done.again && !noObs
+      ? 'A visit was already recorded for today: its observations are updated. The farmer gets one call for it, not two.'
+      : noObs
+      ? 'Visit recorded without observations: Connect makes no call (nothing new to tell the farmer).'
+      : `Visit sent to Agrythm Connect. ${waitText()} Not if the advisory is approved first.`;
+    $('#visitmsg').textContent = said;
+    toast(said);
+    setTimeout(refresh, 1200);
+  } catch (e) { $('#visitmsg').textContent = e.message; btn.disabled = false; }
+}
+
+async function saveEdit() {
+  const values = {};
+  document.querySelectorAll('#editpanel [data-path]').forEach((el) => { values[el.dataset.path] = el.value; });
+  const phoneBox = $('#editpanel [data-path="phone"]');          // saved on its own: it is checked there (10 digits)
+  delete values.phone;
+  try {
+    if (phoneBox && phoneBox.value.trim() !== phoneBox.dataset.was) await api(`/api/farmers/${encodeURIComponent(current)}/phone`, { phone: phoneBox.value });
+    await api(`/api/farmers/${encodeURIComponent(current)}/edit`, { values });
+    if (window.Panels) await window.Panels.loadRolesMeta(true);
+    toast('Saved.');
+    $('#editpanel').hidden = true;                    // saved: draw the new values, not the form again
+    refresh();
+  }
+  catch (e) { $('#editmsg').textContent = e.message; }
+}
+
+async function removeFarmer() {
+  if (!confirm('Delete this farmer? Their farm details and advisory are deleted for good, and their waiting calls are cancelled. Calls already made stay in Call Logs.')) return;
+  try { await api(`/api/farmers/${encodeURIComponent(current)}/remove`, {}); current = null; $('#detail').innerHTML = '<div class="empty">Choose a farmer.</div>'; toast('Farmer deleted.'); if (window.Panels && window.Panels.invalidateOverview) window.Panels.invalidateOverview(); loadList(); }
+  catch (e) { toast(e.message); }
+}
+
+// ---- add a farmer: the FPO dropdown lists every FPO operator, or Other with a name typed in; none when no FPO is ticked ----
+function addFpoOperator(fd) {
+  if (fd.get('fpo_available') !== 'on') return '';
+  const choice = fd.get('fpo_choice') || '';
+  return (choice === '__custom__' ? String(fd.get('fpo_operator_new') || '') : choice).trim();
+}
+function syncAddFpo() {
+  const on = $('#addFpoChk').checked, custom = $('#addFpoSel').value === '__custom__';
+  $('#addFpoSel').disabled = !on;
+  $('#addFpoNewWrap').hidden = !(on && custom);
+  $('#addFpoNew').required = on && custom;
+}
+window.fillAddFpo = (ops) => {
+  const sel = $('#addFpoSel'), keep = sel.value, list = Array.from(new Set((ops || []).filter(Boolean)));
+  sel.innerHTML = '<option value="">Choose the FPO</option>' + list.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join('') +
+    '<option value="__custom__">Add a new FPO…</option>';
+  if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  syncAddFpo();
+};
+// ---- the agronomist: one from the list, or a new one typed right there (user, 19 Dec 2026) ----
+const NEW_AGRO = '__new__';
+function fillAgro(id, names) {
+  const sel = $('#' + id), keep = sel.value;
+  sel.innerHTML = '<option value="">Choose the agronomist</option>' + (names || []).map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join('')
+    + `<option value="${NEW_AGRO}">Add a new agronomist…</option>`;
+  if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  syncAgro(id);
+}
+function syncAgro(id) { $('#' + (id === 'addAgroSel' ? 'addAgroNewWrap' : 'importagroNewWrap')).hidden = $('#' + id).value !== NEW_AGRO; }
+// the name to use; a new one is put on the list first. Throws what to do when none is chosen
+async function pickAgro(id) {
+  const value = $('#' + id).value, box = $(id === 'addAgroSel' ? '#addAgroNew' : '#importagroNew');
+  if (value !== NEW_AGRO) {
+    if (!value) { $('#' + id).focus(); throw new Error('Choose the agronomist first.'); }
+    return value;
+  }
+  if (!box.value.trim()) { box.focus(); throw new Error("Type the new agronomist's name."); }
+  const { added } = await api('/api/agronomists', { name: box.value });
+  box.value = '';
+  if (window.Panels) await window.Panels.loadRolesMeta(true);
+  fillAgro(id, window.Panels ? window.Panels.getState().rolesMeta.agronomists : [added]);
+  $('#' + id).value = added; syncAgro(id);
+  return added;
+}
+['addAgroSel', 'importagro'].forEach((id) => { $('#' + id).onchange = () => syncAgro(id); });
+window.fillAgros = (names) => { fillAgro('addAgroSel', names); fillAgro('importagro', names); };
+// ---- import farmers and plots from the agronomist's workbook (user, 17 Dec 2026) ----
+let importBody = null;
+function openImport(open = true) {
+  $('#importcard').hidden = !open;
+  if (!open) return;
+  openAdd(false);
+  const meta = window.Panels ? window.Panels.getState().rolesMeta : {};
+  const opts = (list) => (list || []).map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
+  fillAgro('importagro', meta.agronomists);
+  $('#importfpo').innerHTML = '<option value="">No FPO</option>' + opts(meta.fpo_operators) + '<option value="__new__">Add a new FPO…</option>';
+  if ((meta.fpo_operators || []).length) $('#importfpo').value = meta.fpo_operators[0];
+  $('#importfpoNewWrap').hidden = true;
+  $('#importpreview').innerHTML = ''; $('#importmsg').textContent = ''; importBody = null;
+  window.scrollTo(0, 0);
+}
+window.openImport = openImport;
+$('#importclose').onclick = () => openImport(false);
+$('#importfpo').onchange = () => { $('#importfpoNewWrap').hidden = $('#importfpo').value !== '__new__'; };
+// a new FPO typed in a form is put on the list first
+async function newFpo(box) {
+  if (!box.value.trim()) { box.focus(); throw new Error("Type the new FPO's name."); }
+  const { added } = await api('/api/fpos', { name: box.value });
+  box.value = '';
+  return added;
+}
+$('#importfile').onchange = $('#importrows').oninput = () => { $('#importpreview').innerHTML = ''; importBody = null; };
+$('#importcheck').onclick = async () => {
+  const file = $('#importfile').files[0];
+  if (!file) { $('#importmsg').textContent = 'Choose the workbook first.'; return; }
+  $('#importmsg').textContent = 'Reading the workbook…';
+  try {
+    importBody = { file: await base64(file), rows: $('#importrows').value };
+    const r = await api('/api/import/preview', importBody);
+    const n = r.plots.length, gaps = r.plots.filter((p) => p.missing.length).length, gone = (p, k) => p.missing.includes(k);
+    const notes = (p) => p.problems.filter((x) => !/^no (mobile number|language)/.test(x));     // the boxes say these
+    const box = (p, k) => k === 'language'          // what the sheet does not have is typed right here (user, 19 Dec 2026)
+      ? `<select class="fillin" data-row="${esc(p.row)}" data-k="language" aria-label="Language of Sl No. ${esc(p.sl_no)}"><option value="">Missing: choose</option>${Object.entries(LANG).map(([c, t]) => `<option value="${c}">${esc(t)}</option>`).join('')}</select>`
+      : `<input class="fillin" data-row="${esc(p.row)}" data-k="${k}" ${k === 'phone' ? 'inputmode="tel" maxlength="16"' : 'maxlength="60"'} autocomplete="off" aria-label="${{ name: 'Name', phone: 'Phone number', village: 'Village' }[k]} of Sl No. ${esc(p.sl_no)}" placeholder="${k === 'phone' ? 'Missing: 10 digits' : 'Missing: type here'}">`;
+    $('#importmsg').textContent = '';
+    $('#importpreview').innerHTML = r.plots.length ? `${gaps ? `<p class="alert mt">${gaps} of ${n} rows have missing details, marked in red. Type them in the boxes before you import. A row left empty is imported too, and stays flagged.</p>` : ''}${r.plots.some((p) => p.known) ? `<p class="sm-t mt">${r.plots.filter((p) => p.known).length} of ${n} rows are already in the dashboard: they are updated, not added again.</p>` : ''}<div class="tw mt"><table class="at"><thead><tr><th>Sl No.</th><th>Farmer</th><th>Plot</th><th>Village</th><th>Language</th><th>Phone</th><th>Crop</th><th>Planted</th><th>Notes</th></tr></thead><tbody>
+      ${r.plots.map((p) => `<tr><td data-l="Sl No.">${esc(p.sl_no)}</td><td data-l="Farmer">${p.name ? `<b>${esc(p.name)}</b>` : box(p, 'name')}${p.plots_of_farmer > 1 ? ` <span class="pill info">${p.plots_of_farmer} plots, one call</span>` : ''}</td>
+        <td data-l="Plot">${esc(p.plot ? 'Sy ' + p.plot : '-')}</td><td data-l="Village"><span>${p.village ? esc(p.village) : box(p, 'village')}${p.district ? `<br><small class="muted">${esc([p.district, p.state].filter(Boolean).join(', '))}</small>` : ''}</span></td><td data-l="Language">${gone(p, 'language') ? box(p, 'language') : esc(LANG[p.language] || p.language)}</td>
+        <td data-l="Phone">${p.phone ? esc(p.phone) : box(p, 'phone')}</td><td data-l="Crop">${esc(p.crop)}${p.variety ? ' · ' + esc(p.variety) : ''}</td>
+        <td data-l="Planted">${esc(p.planted || '-')}</td><td data-l="Notes">${p.known ? '<span class="pill info">Already here: updated</span> ' : ''}${notes(p).length ? `<span class="msg" style="color:var(--amber-d)">${notes(p).map(esc).join('; ')}</span>` : p.missing.length ? '-' : '<span class="pill ok">Ready</span>'}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="row mt"><span class="msg" id="importdone"></span><span class="sp"></span><button type="button" id="importgo">Import ${n} plot${n === 1 ? '' : 's'}</button></div>`
+      : '<p class="alert">No farmers found: INDEX has no farmer names, or none of the Sl No. typed.</p>';
+    const fills = [...document.querySelectorAll('#importpreview .fillin')];
+    const digits = (v) => v.replace(/\D/g, '').replace(/^(?:91(?=\d{10}$)|0(?=\d{10}$))/, '');
+    const wrong = (el) => Boolean(el.value.trim()) && el.dataset.k === 'phone' && !/^[6-9]\d{9}$/.test(digits(el.value));
+    const who = (row) => { const p = r.plots.find((x) => String(x.row) === row); return p && p.name ? `${p.name}|${p.village}`.toLowerCase() : row; };
+    fills.forEach((el) => el.onchange = () => {
+      // the same farmer's other plots get the same phone number and language, unless something is typed there
+      if (el.value && !wrong(el) && ['phone', 'language'].includes(el.dataset.k))
+        fills.forEach((o) => { if (o !== el && !o.value && o.dataset.k === el.dataset.k && who(o.dataset.row) === who(el.dataset.row)) { o.value = el.value; o.classList.add('ok'); } });
+      el.classList.toggle('ok', Boolean(el.value.trim()) && !wrong(el));
+      $('#importdone').textContent = wrong(el) ? 'A phone number has 10 digits and starts with 6, 7, 8 or 9.' : '';
+    });
+    if ($('#importgo')) $('#importgo').onclick = async () => {
+      const bad = fills.find(wrong);
+      if (bad) { $('#importdone').textContent = 'A phone number has 10 digits and starts with 6, 7, 8 or 9.'; bad.focus(); return; }
+      importBody.typed = {};
+      fills.forEach((el) => { if (el.value.trim()) (importBody.typed[el.dataset.row] ||= {})[el.dataset.k] = el.value.trim(); });
+      $('#importgo').disabled = true; $('#importdone').textContent = 'Importing…';
+      try {
+        const agronomist = await pickAgro('importagro');
+        const fpo_operator = $('#importfpo').value === '__new__' ? await newFpo($('#importfpoNew')) : $('#importfpo').value;
+        const out = await api('/api/import', { ...importBody, agronomist, fpo_operator });
+        if (window.Panels) { await window.Panels.loadRolesMeta(true); window.Panels.invalidateOverview(); }
+        openImport(false);
+        toast(`Imported: ${out.added} new, ${out.updated} updated.`);
+        await loadList(); showAdmin();
+      } catch (e) { $('#importdone').textContent = e.message; $('#importgo').disabled = false; }
+    };
+  } catch (e) { $('#importmsg').textContent = e.message; }
+};
+
+function openAdd(open = true) { $('#addcard').hidden = !open; if (open) { $('#importcard').hidden = true; window.scrollTo(0, 0); $('#addform').name.focus(); } }
+window.openAdd = openAdd;
+
+async function addFarmer(ev) {
+  ev.preventDefault();
+  const fd = new FormData(ev.target);
+  $('#addmsg').textContent = 'Adding…';
+  try {
+    const agronomist = await pickAgro('addAgroSel');
+    let fpo_operator = addFpoOperator(fd);
+    if (fd.get('fpo_available') === 'on') {
+      if (fd.get('fpo_choice') === '__custom__') fpo_operator = await newFpo($('#addFpoNew'));
+      else if (!fpo_operator) { $('#addFpoSel').focus(); throw new Error('Choose the FPO, or untick "FPO available".'); }
+    }
+    const r = await api('/api/farmers', { agronomist, name: fd.get('name'), village: fd.get('village'), district: fd.get('district'),
+      phone: fd.get('phone'), language: fd.get('language'), consent: true,   // farmers are added only after they agreed (MoM 13 Dec 2026)
+      fpo_available: fd.get('fpo_available') === 'on', fpo_operator });
+    ev.target.reset(); syncAddFpo(); syncAgro('addAgroSel'); $('#addmsg').textContent = ''; openAdd(false);
+    if (window.Panels) { await window.Panels.loadRolesMeta(true); window.Panels.invalidateOverview(); }
+    toast('Farmer added. It shows in the list marked "added".');
+    current = r.farmer_id; setPage('farmer', isPhone() ? 'visit' : undefined); await loadList(); show(r.farmer_id);
+  } catch (e) { $('#addmsg').textContent = e.message; }
+}
+
+async function resend(eventId) { await api(`/api/events/${encodeURIComponent(eventId)}/resend`, {}); toast('Sent again to Agrythm Connect.'); setTimeout(refresh, 1200); }
+
+// ---- Connect's case for this farmer: state, owner and the actions it allows ----
+const STATE_CLASS = {
+  S04: 'ok', S13: 'ok', S14: 'n',
+  S11: 'bad', S12: 'warn', S05: 'bad', S07: 'bad', S08: 'bad', S09: 'warn', S10: 'warn',
+};
+const STATE_TEXT = {
+  S01: 'Scheduled',
+  S02: 'Calling',
+  S03: 'Connected',
+  S04: 'Completed',
+  S05: 'Unanswered',
+  S06: 'Retry scheduled',
+  S07: 'Interrupted',
+  S08: 'Call failed',
+  S09: 'Fallback sent',
+  S10: 'Clarification needed',
+  S11: 'Escalated',
+  S12: 'Needs follow-up',
+  S13: 'Resolved · verify to close',
+  S14: 'Closed',
+};
+const toggleBox = (id) => {
+  const el = $(`#${id}`);
+  if (el) el.hidden = !el.hidden;
+};
+
+// only what needs someone's action shows here; the call list above says the rest (user, 17 Dec 2026)
+async function loadCases(id) {
+  const el = $('#casesCard');
+  if (!el) return;
+  try {
+    const res = await api(`/api/farmers/${encodeURIComponent(id)}/cases`);
+    if (id !== current || !$('#casesCard')) return;
+    if (!res.available) { el.innerHTML = ''; return; }
+    const fresh = (res.deleted_calls || []).filter((i) => !deletedCalls.has(i));
+    fresh.forEach((i) => deletedCalls.add(i));
+    if (fresh.length && lastFarmer && $('#eventsCard')) $('#eventsCard').innerHTML = timeline(lastFarmer);
+    const cases = res.cases || [];
+    // a planned call: when Connect will ring
+    cases.forEach((c) => {
+      const at = c.pending_callback_at || c.pending_retry_at;
+      const spot = document.querySelector(`[data-plan="${CSS.escape(c.case_id || '')}"]`);
+      if (spot && at) spot.textContent = `Calls at ${when(at)}.`;
+    });
+    const owners = res.owners || [];
+    const active = cases.filter((c) => !['S04', 'S14'].includes(c.call_state || '')).filter(needsAction);
+    const stopCase = cases.find((c) => c.stop_request) || null;
+    if (!active.length && !stopCase) { el.innerHTML = ''; return; }
+    const isAdminView = !window.Panels || window.Panels.getState().role === 'admin';
+    const curOwner = (active.find((c) => c.assigned_owner) || {}).assigned_owner || res.default_owner || '';
+    const canAssign = isAdminView && active.length && owners.length;
+    const ownerPanel = canAssign ? `<div class="subpanel" id="farmer-assign-panel" hidden>
+      <label class="lb">New owner, for these cases<select id="farmer-owner-sel">${owners.map((o) =>
+        `<option value="${esc(o.owner)}" ${o.owner === curOwner ? 'selected' : ''}>${esc(o.owner)}</option>`).join('')}</select></label>
+      <label class="lb mt">Reason<input id="farmer-owner-reason" value="Changed by Admin in Trust AI"></label>
+      <div id="farmer-assign-msg" class="msg"></div>
+      <div class="actionrow"><button type="button" onclick="assignFarmerOwner('${esc(id)}')">Save owner</button>
+        <button type="button" class="ghost" onclick="toggleBox('farmer-assign-panel')">Cancel</button></div>
+    </div>` : '';
+    const stopApp = Boolean(stopCase && stopCase.stop_request && stopCase.stop_request.status === 'approved');
+    const stopBanner = stopCase ? (stopApp ? `<div class="govbox paused">
+      <p><b>Calls paused.</b> This farmer asked not to be called.</p>
+      <div id="farmer-stop-msg" class="msg"></div>
+      <div class="row"><button type="button" class="ghost" onclick="toggleBox('farmer-resume-panel')">Resume calls</button></div>
+      <div id="farmer-resume-panel" hidden>
+        <label class="lb">Reason to resume, required<input id="farmer-resume-reason"></label>
+        <div class="actionrow"><button type="button" onclick="resumeCalls('${esc(id)}')">Confirm resume</button>
+          <button type="button" class="ghost" onclick="toggleBox('farmer-resume-panel')">Cancel</button></div>
+      </div>
+    </div>` : `<div class="govbox">
+      <p><b>The farmer asked us to stop calling.</b> Calls are paused until this is approved.</p>
+      <div id="farmer-stop-msg" class="msg"></div>
+      <label class="lb">Approval note<input id="farmer-stop-note" placeholder="Note for stopping calls for good"></label>
+      <div class="actionrow"><button type="button" class="danger" onclick="approveStopFarmer('${esc(stopCase.case_id)}')">Approve stop</button></div>
+    </div>`) : '';
+    el.innerHTML = `<div class="row" style="margin-top:14px"><h3 style="margin:0">To do</h3>${canAssign ? `<button type="button" class="lnk" onclick="toggleBox('farmer-assign-panel')">Change owner</button>` : ''}</div>
+      ${ownerPanel}${stopBanner}${active.map((c) => renderCaseCard(c)).join('')}`;
+  } catch (e) {
+    el.innerHTML = '';
+  }
+}
+// a case shows only when there is something to do on it
+function needsAction(c) {
+  const st = c.call_state || '';
+  const linked = Array.isArray(c.linked_callbacks) ? c.linked_callbacks : [];
+  return ['S09', 'S12', 'S13'].includes(st) || (st === 'S01' && (c.parent_case_id || String(c.case_id || '').startsWith('CB-')))
+    || linked.some((x) => x.call_state === 'S01');
+}
+
+function renderCaseCard(c) {
+  const st = c.call_state || '';
+  const stLabel = STATE_TEXT[st] || c.call_state_label || 'Active';
+  const linked = Array.isArray(c.linked_callbacks) ? c.linked_callbacks : [];
+  const cbS01 = linked.find((x) => x.call_state === 'S01');
+  const cancelCbId = (st === 'S01' && (c.parent_case_id || String(c.case_id || '').startsWith('CB-'))) ? c.case_id : (cbS01 ? cbS01.case_id : '');
+  const escDet = c.escalation_detail || null;
+  const cid = esc(c.case_id);
+
+  let primaryBar = '';
+  if (st === 'S12') {
+    primaryBar = `<div class="actionrow">
+      <input id="res-note-${cid}" placeholder="What was done for the farmer? (required)">
+      <button type="button" class="sm" onclick="caseAct('${cid}','resolve',{resolution_note:$('#res-note-${cid}').value,expected_version:${Number(c.version || 1)}})">Mark resolved</button>
+      ${cancelCbId ? `<button type="button" class="ghost sm" onclick="toggleBox('cb-panel-${cid}')">Cancel callback</button>` : ''}
+    </div>`;
+  } else if (st === 'S13') {
+    primaryBar = `<div class="mt">
+      <label class="tick"><input type="checkbox" id="ver-chk-${cid}"> Confirmed with the farmer</label>
+      <div class="actionrow">
+        <input id="ver-note-${cid}" placeholder="Note (optional)">
+        <button type="button" class="sm" onclick="caseAct('${cid}','close',{verified:$('#ver-chk-${cid}').checked,verification_note:$('#ver-note-${cid}').value,expected_version:${Number(c.version || 1)}})">Verify and close</button>
+        <button type="button" class="ghost sm" onclick="toggleBox('reopen-panel-${cid}')">Reopen</button>
+      </div>
+      <div id="reopen-panel-${cid}" class="actionrow" hidden>
+        <input id="reopen-note-${cid}" placeholder="Reason to reopen">
+        <button type="button" class="btn-amber sm" onclick="caseAct('${cid}','reopen',{reason:$('#reopen-note-${cid}').value,expected_version:${Number(c.version || 1)}})">Confirm reopen</button>
+      </div>
+    </div>`;
+  } else if (st === 'S09') {
+    primaryBar = `<p class="mt">The farmer did not pick up. A message was sent instead.</p><div class="actionrow">
+      <input id="fb-note-${cid}" placeholder="Note after fallback, optional">
+      <button type="button" class="sm" onclick="caseAct('${cid}','close',{verified:true,verification_note:$('#fb-note-${cid}').value||'Fallback acknowledged',expected_version:${Number(c.version || 1)}})">Close case</button>
+    </div>`;
+  } else if (cancelCbId) {
+    primaryBar = `<p class="mt">A callback is scheduled. The farmer will be called again at that time.</p><div class="actionrow">
+      <button type="button" class="ghost sm" onclick="toggleBox('cb-panel-${cid}')">Cancel scheduled callback</button>
+    </div>`;
+  }
+
+  const cancelCbPanel = cancelCbId ? `<div id="cb-panel-${cid}" class="actionrow" hidden>
+      <input id="cb-reason-${cid}" placeholder="Why cancel the callback? (required)">
+      <button type="button" class="danger sm" onclick="caseAct('${esc(cancelCbId)}','cancel-callback',{reason:$('#cb-reason-${cid}').value},'${cid}')">Confirm cancel</button>
+  </div>` : '';
+
+  const escBlock = escDet && (escDet.farmer_question || escDet.reason) ? `<div class="esc-summary">
+      ${escDet.farmer_question ? `<div><b>Question:</b> ${esc(escDet.farmer_question)}</div>` : ''}
+      ${escDet.reason ? `<div><b>Reason:</b> ${esc(escDet.reason)}</div>` : ''}
+    </div>` : (c.escalation_reason ? `<div class="esc-summary"><div><b>Reason:</b> ${esc(c.escalation_reason)}</div></div>` : '');
+
+  return `<div class="casebox" id="case-${cid}">
+    <div class="casehead">
+      <div class="row">
+        <span class="pill ${STATE_CLASS[st] || 'info'}">${esc(stLabel)}</span>
+      </div>
+      <span class="msg">${esc(when(c.updated_at || c.created_at || ''))}</span>
+    </div>
+    <div id="casemsg-${cid}" class="msg"></div>
+    ${escBlock}
+    ${primaryBar}
+    ${cancelCbPanel}
+  </div>`;
+}
+
+async function assignFarmerOwner(farmerId) {
+  const m = $('#farmer-assign-msg');
+  const sel = $('#farmer-owner-sel');
+  const rsn = $('#farmer-owner-reason');
+  try {
+    if (m) { m.textContent = 'Updating…'; m.style.color = 'var(--muted)'; }
+    await api(`/api/connect/farmers/${encodeURIComponent(farmerId)}/assign`, {
+      owner: sel ? sel.value : '',
+      reason: rsn ? rsn.value : 'Changed by Admin in Trust AI',
+    });
+    if (window.Panels) window.Panels.invalidateOverview();
+    toast('Owner changed.');
+    if (current) await loadCases(current);
+  } catch (e) {
+    if (m) { m.textContent = e.message; m.style.color = 'var(--red)'; }
+  }
+}
+
+async function caseAct(caseId, action, payload, msgKey) {
+  const m = $(`#casemsg-${msgKey || caseId}`);
+  try {
+    if (m) { m.textContent = 'Updating…'; m.style.color = 'var(--muted)'; }
+    await api(`/api/connect/cases/${encodeURIComponent(caseId)}/${encodeURIComponent(action)}`, payload);
+    if (window.Panels) window.Panels.invalidateOverview();
+    toast('Case updated.');
+    if (current) await loadCases(current);
+    if (window.Panels) await window.Panels.loadNotifications();
+  } catch (e) {
+    if (m) { m.textContent = e.message; m.style.color = 'var(--red)'; }
+  }
+}
+
+async function approveStopFarmer(caseId) {
+  const m = $('#farmer-stop-msg');
+  const inp = $('#farmer-stop-note');
+  try {
+    if (m) { m.textContent = 'Updating…'; m.style.color = 'var(--muted)'; }
+    await api(`/api/connect/cases/${encodeURIComponent(caseId)}/approve-stop`, {
+      note: (inp && inp.value.trim()) ? inp.value.trim() : 'Ops approved stop request',
+    });
+    if (window.Panels) window.Panels.invalidateOverview();
+    toast('Calls stopped for this farmer.');
+    if (current) await loadCases(current);
+  } catch (e) {
+    if (m) { m.textContent = e.message; m.style.color = 'var(--red)'; }
+  }
+}
+
+async function resumeCalls(farmerId) {
+  const m = $('#farmer-stop-msg');
+  const inp = $('#farmer-resume-reason');
+  try {
+    if (m) { m.textContent = 'Updating…'; m.style.color = 'var(--muted)'; }
+    await api(`/api/connect/farmers/${encodeURIComponent(farmerId)}/resume`, { reason: inp ? inp.value : '' });
+    if (window.Panels) window.Panels.invalidateOverview();
+    toast('Calls resumed.');
+    if (current) await loadCases(current);
+  } catch (e) {
+    if (m) { m.textContent = e.message; m.style.color = 'var(--red)'; }
+  }
+}
+
+async function refresh(opts = {}) {
+  if (!opts.silent && window.Panels) window.Panels.invalidateOverview();
+  if (page === 'admin') return showAdmin();
+  if (page === 'pre') return;
+  await loadList();
+  if (current) await show(current, opts);
+}
+window.refresh = refresh;
+
+// ---- the admin's overview: every farmer, case and FPO bill (panels.js draws it) ----
+async function showAdmin() {
+  clearTimeout(timer); showSeq += 1;              // a farmer still loading must not take the page back
+  setPage('admin', 'admin');
+  $('#detail').innerHTML = '<div id="adminOverviewSlot"><div class="empty">Loading the overview…</div></div>';
+  if (window.Panels) await window.Panels.renderAdminOverview($('#adminOverviewSlot'), true);
+}
+window.showAdmin = showAdmin;
+// where each role starts: the admin on the overview, the agronomist on their first farmer, the FPO on its first advisory
+window.goHome = async () => {
+  current = null; window._lastFarmer = null; clearTimeout(timer); openAdd(false); window.scrollTo(0, 0);
+  const role = roleNow();
+  $('#app').dataset.role = role;
+  if (role === 'admin') { setPage('admin', 'admin'); await Promise.all([loadList(), showAdmin()]); return; }
+  setPage('farmer');
+  $('#detail').innerHTML = '<div class="empty">Choose a farmer.</div>';
+  await loadList();
+};
+
+// ---- Pre-onboarding: soil test messages on WhatsApp (gate0/backend/weathercall/preonboarding.py) ----
+const PRE = '/api/pre-onboarding';
+const PRE_CLASS = { 'Checked': 'ok', 'Waiting for check': 'warn', 'Replied': 'info', 'Message sent': 'info', 'Not delivered': 'bad', 'Stopped': 'bad', 'Not started': 'warn' };
+const PRE_KIND = { start: 'First message', day_1: 'Reminder, day 1', day_3: 'Reminder, day 3', day_before: 'Reminder, day before', last_day: 'Reminder, last day', overdue: 'After the last date', thanks: 'Thank you', ask: 'Asked for the report', clear: 'Asked for a clearer photo', values: 'Values noted', typed: 'Typed', by_hand: 'Reminder by hand' };
+const preKind = (k) => PRE_KIND[k] || PRE_KIND[k.startsWith('by_hand') ? 'by_hand' : k.split(/[_:]/)[0]] || k;
+const nice = (d) => new Date(d + 'T00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+const base64 = (file) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1] || ''); r.onerror = () => no(new Error('the file could not be read')); r.readAsDataURL(file); });
+const preOpen = () => { current = null; clearTimeout(timer); setPage('pre', 'pre'); };
+const preBanner = (live) => live ? '<span class="pill bad">Real WhatsApp messages</span>' : '<span class="pill warn">Simulated: no message is sent</span>';
+let openBatchId = '';
+
+async function showPre(batchId) {
+  showSeq += 1;
+  preOpen();
+  const o = await api(PRE);
+  const inDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d.toLocaleDateString('en-CA'); };
+  const pick = batchId || openBatchId || (o.batches[0] && o.batches[0].batch_id) || '';
+  openBatchId = o.batches.some((b) => b.batch_id === pick) ? pick : '';
+  $('#detail').innerHTML = `
+    <div class="head"><h1>Pre-onboarding · soil tests</h1>${preBanner(o.live)}<span class="sp"></span><button type="button" class="ghost hp" id="preback">&lt; Back</button></div>
+    ${o.live && !o.receiving ? '<p class="alert">Replies cannot be received yet: META_WA_APP_SECRET is not set.</p>' : ''}
+    <div class="two-col mt">
+      <div class="col">
+        <section class="sec"><h2>Batches</h2>
+          ${o.batches.length ? o.batches.map((b) => `<button type="button" class="fcard preopen ${b.batch_id === openBatchId ? 'cur' : ''}" data-id="${esc(b.batch_id)}" style="margin-bottom:10px">
+            <span class="row"><b>${esc(b.name)}</b>${b.simulated ? '<span class="pill warn">simulated</span>' : ''}<span class="pill ${b.status === 'stopped' ? 'bad' : 'info'}">${b.status === 'stopped' ? 'Stopped' : 'Running'}</span></span>
+            <p class="sm-t">Reports due ${esc(nice(b.deadline))} · ${b.total} farmers</p>
+            <span class="row" style="margin-top:4px">${Object.entries(b.counts).map(([k, n]) => `<span class="pill ${PRE_CLASS[k] || 'n'}">${esc(k)}: ${n}</span>`).join('')}</span>
+          </button>`).join('') : '<p class="muted">No batches yet.</p>'}
+          ${o.unknown ? `<p class="sm-t">${o.unknown} message(s) came from numbers that are in no batch.</p>` : ''}
+        </section>
+        <section class="sec"><h2>New batch</h2>
+          <form id="preform" autocomplete="off">
+            <div class="two">
+              <label class="lb">Batch name<input name="name" maxlength="80" required placeholder="Soil test, Bidar meeting"></label>
+              <label class="lb">Reports due by<input name="deadline" type="date" required value="${inDays(7)}" min="${inDays(1)}"></label>
+              <label class="lb">Language, when the list gives none<select name="language">${Object.entries(o.languages).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
+              <label class="lb">Tests to get done<input name="tests" maxlength="300" required placeholder="Soil health"></label>
+            </div>
+            <label class="lb mt">Farmer list, Excel or CSV (name, mobile, village, language)<input name="file" type="file" accept=".xlsx,.xlsm,.csv"></label>
+            <label class="lb mt">Or paste the numbers, one farmer on each line<textarea name="pasted" rows="3" placeholder="Farmer name, mobile number"></textarea></label>
+            <p class="sm-t mt">The first message</p>
+            <div class="say" id="presay"></div>
+            <label class="tick mt"><input type="checkbox" name="agreed"> These farmers agreed to get WhatsApp messages from Agrythm</label>
+            <div class="row mt"><span id="premsg" class="msg"></span><span class="sp"></span><button type="submit">Check the list</button></div>
+            <div id="precheck"></div>
+          </form>
+        </section>
+      </div>
+      <div class="col" id="preBatch">${openBatchId ? '<div class="empty">Loading the batch…</div>' : '<div class="empty">Open a batch to see its farmers.</div>'}</div>
+    </div>`;
+  $('#preback').onclick = () => (roleNow() === 'admin' ? showAdmin() : window.goHome());
+  const form = $('#preform'), say = () => {
+    $('#presay').textContent = o.texts[form.language.value].replace('{{1}}', 'Ravi').replace('{{2}}', form.tests.value || '…')
+      .replace('{{3}}', form.deadline.value ? nice(form.deadline.value) : '…');
+  };
+  say();
+  form.oninput = () => { say(); $('#precheck').innerHTML = ''; };
+  form.onsubmit = async (ev) => {
+    ev.preventDefault();
+    $('#premsg').textContent = 'Reading the list…'; $('#precheck').innerHTML = '';
+    try {
+      const file = form.file.files[0];
+      const body = { name: form.name.value, tests: form.tests.value, deadline: form.deadline.value, language: form.language.value,
+        pasted: form.pasted.value, agreed: form.agreed.checked, file_name: file ? file.name : '', file: file ? await base64(file) : '' };
+      const p = await api(PRE + '/preview', body);
+      $('#premsg').textContent = '';
+      $('#precheck').innerHTML = `<div class="gov"><b>${p.farmers.length} farmers ready${p.problems.length ? `, ${p.problems.length} left out` : ''}</b>
+        ${p.too_many ? '<p class="alert">At most 250 farmers in one batch: split the list.</p>' : ''}
+        ${p.problems.length ? `<ul style="margin:6px 0 8px 18px;padding:0;color:var(--amber-d)">${p.problems.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+        <div class="tw" style="max-height:220px;overflow-y:auto"><table><tr><th>Farmer</th><th>Mobile</th><th>Village</th><th>Language</th></tr>${p.farmers.map((f) => `<tr><td>${esc(f.name || '-')}</td><td>${esc(f.phone)}</td><td>${esc(f.village)}</td><td>${esc(f.language)}</td></tr>`).join('')}</table></div>
+        <div class="row mt"><span class="msg" id="prestartmsg"></span><span class="sp"></span><button type="button" id="prestart" ${p.farmers.length && !p.too_many ? '' : 'disabled'}>${o.live ? `Send to ${p.farmers.length} farmers` : 'Start (simulated)'}</button></div></div>`;
+      $('#prestart').onclick = async () => {
+        if (o.live && !confirm(`Send a real WhatsApp message to ${p.farmers.length} farmers?`)) return;
+        $('#prestart').disabled = true; $('#prestartmsg').textContent = 'Starting…';
+        try { const r = await api(PRE, body); toast(o.live ? 'Batch started.' : 'Batch started (simulated). No messages were sent.'); setTimeout(() => showPre(r.batch_id), 900); }
+        catch (e) { $('#prestartmsg').textContent = e.message; $('#prestart').disabled = false; }
+      };
+    } catch (e) { $('#premsg').textContent = e.message; }
+  };
+  document.querySelectorAll('.preopen').forEach((el) => el.onclick = () => {
+    document.querySelectorAll('.preopen').forEach((x) => x.classList.toggle('cur', x === el));
+    showBatch(el.dataset.id);
+  });
+  if (openBatchId) showBatch(openBatchId);
+}
+
+async function preFile(path, name) {
+  const r = await call(path, HOSTED ? { Authorization: `Bearer ${session()}` } : {});
+  if (!r.ok) return toast('The file could not be opened.');
+  const url = URL.createObjectURL(await r.blob()), a = document.createElement('a');
+  a.href = url;
+  if (name) a.download = name; else a.target = '_blank';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+async function showBatch(id) {
+  if (!$('#preBatch')) return showPre(id);
+  openBatchId = id;
+  const b = await api(`${PRE}/${encodeURIComponent(id)}`);
+  if (!$('#preBatch') || openBatchId !== id) return;
+  const missing = b.members.filter((m) => ['Message sent', 'Replied'].includes(m.status)).length;
+  const on = b.status === 'running';
+  $('#preBatch').innerHTML = `<section class="sec">
+    <div class="sechead"><h2>${esc(b.name)}</h2>${preBanner(!b.simulated)}${on ? '' : '<span class="pill bad">Stopped</span>'}</div>
+    <div class="row">${on ? `<button type="button" class="ghost" data-do="remind" ${missing ? '' : 'disabled'}>Remind ${missing} now</button>` : ''}
+      ${on && b.counts['Not delivered'] ? '<button type="button" class="ghost" data-do="retry">Try failed again</button>' : ''}
+      <button type="button" class="ghost" id="predown">Download all</button>${on ? '<button type="button" class="danger" data-do="stop">Stop</button>' : ''}</div>
+    <p class="sm-t mt">${b.total} farmers · tests: ${esc(b.tests)} · reports due ${esc(nice(b.deadline))}<br>
+      Messages: ${[{ date: b.start_date, kind: 'start' }, ...b.plan].map((p) => `${esc(nice(p.date))} (${esc(preKind(p.kind))})`).join(' · ')}</p>
+    <div class="row mt">${Object.entries(b.counts).map(([k, n]) => `<span class="pill ${PRE_CLASS[k] || 'n'}">${esc(k)}: ${n}</span>`).join('')}<span class="msg" id="prebmsg"></span></div>
+    <div class="tw mt"><table class="at"><thead><tr><th>Farmer</th><th>Mobile</th><th>Status</th><th>Last message</th><th>Report</th><th></th></tr></thead><tbody>
+      ${b.members.map((m) => `<tr><td data-l="Farmer"><span><b>${esc(m.name || '-')}</b><br><small class="muted">${esc([m.village, m.language].filter(Boolean).join(' · '))}</small></span></td><td data-l="Mobile">${esc(m.phone)}</td>
+        <td data-l="Status"><span><span class="pill ${PRE_CLASS[m.status] || 'n'}">${esc(m.status)}</span>${m.status === 'Not delivered' ? `<br><small class="muted">${esc(m.note)}</small>` : ''}</span></td>
+        <td data-l="Last message"><span>${m.last ? `${m.said ? `Farmer: ${esc(m.said)}<br>` : ''}${m.last.direction === 'in' ? '' : esc(preKind(m.last.kind)) + '<br>'}<small class="muted">${esc(m.last.direction === 'in' ? '' : m.last.status + ' · ')}${esc(when(m.last.at))}</small>` : '-'}</span></td>
+        <td data-l="Report"><span>${m.reports.map((r, i) => `<div>${r.found ? `<b>${esc(r.found)}</b> <small class="muted">typed</small><br>` : `<button type="button" class="lnk" data-view="${esc(r.report_id)}">Report ${i + 1}</button>`}${r.state === 'new'
+          ? `<button type="button" class="ghost sm" data-check="${esc(r.report_id)}" data-good="1">Good</button> <button type="button" class="ghost sm" data-check="${esc(r.report_id)}">Not usable</button>`
+          : `<span class="pill ${r.state === 'checked' ? 'ok' : 'bad'}">${r.state === 'checked' ? 'checked' : 'not usable'}</span>`}</div>`).join('') || '<span class="muted">None yet</span>'}</span></td>
+        <td><span class="row" style="flex-wrap:nowrap"><button type="button" class="lnk" data-add="${esc(m.member_id)}">Add report</button><button type="button" class="lnk" data-chat="${esc(m.member_id)}" data-open="${m.chat_open ? 1 : ''}">Messages</button></span></td></tr>`).join('')}
+    </tbody></table></div><input type="file" id="prefile" accept="image/jpeg,image/png,image/webp,application/pdf" hidden>
+  </section>`;
+  const tell = (e) => { $('#prebmsg').textContent = e.message || e; };
+  const then = (p, wait = 0) => p.then(() => setTimeout(() => showBatch(id), wait)).catch(tell);
+  $('#predown').onclick = () => preFile(`${PRE}/${encodeURIComponent(id)}/download`, `${b.name}.zip`);
+  document.querySelectorAll('#preBatch [data-do]').forEach((el) => el.onclick = () => {
+    const what = el.dataset.do;
+    if (what === 'stop' && !confirm('Stop this batch? No more reminders are sent.')) return;
+    if (what !== 'stop' && !b.simulated && !confirm('Send real WhatsApp messages now?')) return;
+    el.disabled = true; then(api(`${PRE}/${encodeURIComponent(id)}/${what}`, {}), 1000);
+  });
+  document.querySelectorAll('#preBatch [data-view]').forEach((el) => el.onclick = () => preFile(`${PRE}/reports/${encodeURIComponent(el.dataset.view)}`));
+  document.querySelectorAll('#preBatch [data-check]').forEach((el) => el.onclick = () => then(api(`${PRE}/reports/${encodeURIComponent(el.dataset.check)}/check`, { good: !!el.dataset.good })));
+  document.querySelectorAll('#preBatch [data-add]').forEach((el) => el.onclick = () => {
+    $('#prefile').onchange = async (ev) => {
+      const f = ev.target.files[0];
+      if (!f) return;
+      tell('Adding the report…');
+      then(api(`${PRE}/members/${encodeURIComponent(el.dataset.add)}/report`, { file: await base64(f) }));
+    };
+    $('#prefile').click();
+  });
+  document.querySelectorAll('#preBatch [data-chat]').forEach((el) => el.onclick = async () => {
+    const row = el.closest('tr');
+    if (row.nextElementSibling?.classList.contains('chatrow')) return row.nextElementSibling.remove();
+    const list = await api(`${PRE}/members/${encodeURIComponent(el.dataset.chat)}/messages`);
+    row.insertAdjacentHTML('afterend', `<tr class="chatrow"><td colspan="6"><div class="chat">${list.map((x) => `<div class="${x.direction}">${esc(x.body || (x.kind === 'image' ? 'Photo' : 'File'))}<br><small class="muted">${esc(x.direction === 'in' ? x.note : preKind(x.kind) + ' · ' + x.status)} ${esc(when(x.at))}</small></div>`).join('') || '<span class="muted">No messages yet.</span>'}</div>
+      ${b.simulated ? '<div class="row"><input class="chattext" placeholder="Test: type as the farmer" maxlength="1000" style="flex:1"><button type="button" class="chatsend">Send as farmer</button></div>' : el.dataset.open ? '<div class="row"><input class="chattext" placeholder="Type a message" maxlength="1000" style="flex:1"><button type="button" class="chatsend">Send</button></div>' : '<small class="muted">You can type a message for 24 hours after the farmer writes to us.</small>'}</td></tr>`);
+    const send = row.nextElementSibling.querySelector('.chatsend');
+    if (send) send.onclick = () => then(api(`${PRE}/members/${encodeURIComponent(el.dataset.chat)}/${b.simulated ? 'simulate' : 'reply'}`, { text: row.nextElementSibling.querySelector('.chattext').value }));
+  });
+}
+window.showPre = showPre;
+function openPre() { showPre().catch((e) => { $('#detail').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }); }
+$('#pretoggle').onclick = () => (page === 'pre' ? (roleNow() === 'admin' ? showAdmin() : window.goHome()) : openPre());
+$('#addtoggle').onclick = () => openAdd($('#addcard').hidden);
+$('#addclose').onclick = () => openAdd(false);
+$('#addform').onsubmit = addFarmer;
+$('#addFpoChk').onchange = syncAddFpo;
+$('#addFpoSel').onchange = () => { syncAddFpo(); if ($('#addFpoSel').value === '__custom__') $('#addFpoNew').focus(); };
+window.matchMedia('(max-width:720px)').addEventListener('change', renderNav);
+loadInfo();
+loadMode();
+window.addEventListener('load', async () => {
+  await window.goHome();
+  const m = location.hash.match(/^#edit=([\w-]+)$/);               // Edit on Agrythm Connect's Farmer Directory comes here
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  await show(m[1]);
+  if ($('#editpanel')) $('#editpanel').hidden = false;
+});
+</script>
+<script src="/field_notes.js"></script>
+<script src="/panels.js"></script>
+</body>
+</html>

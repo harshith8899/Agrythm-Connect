@@ -66,6 +66,7 @@ _OR_IGNORE = re.compile(r"^(\s*INSERT)\s+OR\s+IGNORE(\s+INTO\s+.*)$", re.I | re.
 
 def translate(sql: str, table_info=None) -> str:
     """SQLite SQL -> Postgres SQL. table_info(name) -> (columns, primary key columns), needed for INSERT OR REPLACE."""
+    sql = re.sub(r"\browid\b", "ctid", sql)            # only ever a tie-break: the order the rows were written in
     m = _OR_REPLACE.match(sql)
     if m:
         table, cols_txt, values = m.group(1), m.group(2), m.group(3)
@@ -83,6 +84,7 @@ def translate(sql: str, table_info=None) -> str:
 
 def translate_ddl(sql: str) -> str:
     sql = re.sub(r"INTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT", "BIGSERIAL PRIMARY KEY", sql, flags=re.I)
+    sql = re.sub(r"\bBLOB\b", "BYTEA", sql, flags=re.I)
     sql = re.sub(r"\bREAL\b", "DOUBLE PRECISION", sql, flags=re.I)
     # byte order, so ISO timestamps compare as text. Only the type: a column may itself be called "text".
     sql = re.sub(r'(?<=[A-Za-z0-9_])(\s+)TEXT\b(?!\s+COLLATE)', r'\1TEXT COLLATE "C"', sql, flags=re.I)
@@ -127,6 +129,7 @@ class PgConnection:
             raise ValueError("the database schema name may only hold letters, digits and underscores")
         self.url = urlunparse(parts._replace(query=urlencode(query)))
         self._info: dict[str, tuple[list[str], list[str]]] = {}
+        self.tables: set[str] = set()                 # tables seen to exist: not asked again
         self._link = link or _Link(self.url)
         with self._link.lock:
             self._link.ensure()
@@ -171,7 +174,8 @@ class PgConnection:
         if key in _ready:
             return
         statements, tables = [], []
-        for stmt in (s.strip() for s in script.split(";")):
+        # comments go first: one that holds a ";" would otherwise be cut in two and its second half run as SQL
+        for stmt in (s.strip() for s in re.sub(r"--[^\n]*", "", script).split(";")):
             if not stmt:
                 continue
             statements.append(translate_ddl(stmt))
@@ -217,6 +221,12 @@ def _postgres(url: str, schema: str | None = None, fresh: bool = False) -> PgCon
     return conn
 
 
+def own_connection(target):
+    """A connection to Postgres that is not the calling thread's: it can be kept and used by every thread, and does not
+    wait behind their queries. Opening one takes several trips to the database, so keep it. Anything else: connect()."""
+    return PgConnection(str(target)) if is_postgres(target) else connect(target, check_same_thread=False)
+
+
 def connect(target, check_same_thread: bool = True):
     """A SQLite file or :memory:, or Postgres for a postgres:// URL (a connection shared by the calling thread)."""
     target = str(target)
@@ -258,10 +268,12 @@ OUTCOME_CHECK = f"CHECK (outcome IS NULL OR outcome IN ({OUTCOME_SQL_LIST}))"
 
 def _table_exists(conn, table: str) -> bool:
     if isinstance(conn, PgConnection):
-        return conn._run(
+        if table not in conn.tables and conn._run(
             "SELECT 1 FROM information_schema.tables WHERE table_schema=current_schema() AND table_name=%s",
             (table,),
-        ).fetchone() is not None
+        ).fetchone() is not None:
+            conn.tables.add(table)
+        return table in conn.tables
     return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone() is not None
 
 

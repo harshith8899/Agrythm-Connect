@@ -55,6 +55,11 @@ COLUMNS: dict[str, dict[str, str]] = {
     "advisories": {
         "advisory_id": "TEXT PRIMARY KEY", "farmer_id": "TEXT", "cycle_id": "TEXT", "visit_id": "TEXT",
         "items": "TEXT", "notes": "TEXT", "status": "TEXT DEFAULT 'draft'", "version": "INT DEFAULT 1",
+        # product: products and doses, bought at the FPO; custom: advice in plain words, no products (MoM 13 Dec 2026)
+        "kind": "TEXT DEFAULT 'product'",
+        # custom only: the approved translation when the farmer speaks another language than the advice was typed in, and
+        # whether it is played one-way: the text is the whole call and nothing is asked (20 Dec 2026)
+        "spoken": "TEXT", "one_way": "INT DEFAULT 0",
         "approved_by": "TEXT", "approved_on": "TEXT", "source": "TEXT DEFAULT 'connect'", "source_id": "TEXT", **_STAMPS},
 }
 
@@ -81,6 +86,11 @@ SCHEMA = _schema()
 def ensure_schema(conn) -> None:
     """Creates any missing table. Safe to run on every start."""
     conn.executescript(SCHEMA)
+    for table, cols in COLUMNS.items():                  # tables made before a column was added get it now
+        have = db.table_columns(conn, table)
+        for col, kind in cols.items():
+            if have and col not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
     conn.commit()
 
 

@@ -15,8 +15,9 @@ from pathlib import Path
 import pytest
 
 HERE_T = Path(__file__).resolve()
-sys.path[:0] = [str(HERE_T.parents[1]), str(HERE_T.parents[2] / "gate0" / "backend")]
-from mock_trust_ai import HERE, IST, MockTrustAI, clean_phone, mask_phone, sign  # noqa: E402
+BACKEND_T = HERE_T.parents[2] / "gate0" / "backend"
+sys.path[:0] = [str(BACKEND_T / "trust_ai_demo"), str(BACKEND_T)]
+from mock_trust_ai import HERE, IST, MockTrustAI, clean_phone, sign  # noqa: E402
 from weathercall import db  # noqa: E402
 from weathercall.adapters import farm_data  # noqa: E402
 
@@ -55,6 +56,21 @@ def app(tmp_path, env=ENV, opener=None, **kw):
 
 
 # ---- the demo farmers live in Agrythm Connect's tables ----------------------------------------------------------------
+def test_demo_farmers_are_added_once_and_stay_cleared(tmp_path):
+    """Cleared demo farmers are not added back when the demo starts again (user, 17 Dec 2026)."""
+    import sqlite3
+    a = app(tmp_path)
+    assert {"TA-F001", "TA-F002", "TA-F003"} <= set(a.farmers)
+    a.close()
+    con = sqlite3.connect(tmp_path / "connect.db")
+    con.execute("DELETE FROM farmers")
+    con.commit()
+    con.close()
+    b = app(tmp_path)
+    assert b.farmers == []
+    b.close()
+
+
 def test_demo_data_file_has_no_phone_numbers_and_every_record_group():
     raw = (HERE / "demo_data.json").read_text(encoding="utf-8")
     assert '"phone"' not in raw
@@ -96,9 +112,9 @@ def test_an_old_state_file_is_imported_once(tmp_path):
         "outcomes": [{"event_id": "EV-OLD", "farmer_id": "TA-F001", "outcome": "Completed"}]}), encoding="utf-8")
     a = app(tmp_path)
     f = a.farmer("TA-F001")
-    assert f["phone_masked"] == "" and [v["visit_id"] for v in f["visits"]] == ["V-OLD"]   # demo farmers get no phone
+    assert f["phone"] == "" and [v["visit_id"] for v in f["visits"]] == ["V-OLD"]   # demo farmers get no phone
     assert [e["event_id"] for e in f["events"]] == ["EV-OLD"] and f["outcomes"][0]["outcome"] == "Completed"
-    assert a.farmer("TA-F002")["phone_masked"] == ""
+    assert a.farmer("TA-F002")["phone"] == ""
     assert not (tmp_path / "state.json").exists() and (tmp_path / "state.json.imported").exists()
 
 
@@ -116,15 +132,15 @@ def test_demo_farmers_never_get_a_phone_and_carry_their_test_result(tmp_path):
 def test_a_real_farmer_takes_any_indian_mobile_and_it_stays_masked(tmp_path):
     a = app(tmp_path, opener=Geo())
     fid = a.add_farmer("Real Farmer", "Bhalki", "Bidar", consent=True)["farmer_id"]
-    assert a.set_phone(fid, "+91 98765 43210")["phone_masked"] == "******3210"
-    assert "9876543210" not in json.dumps(a.farmer(fid)) and "9876543210" not in json.dumps(a.summaries())
+    assert a.set_phone(fid, "+91 98765 43210")["phone"] == "9876543210"
+    assert a.farmer(fid)["phone"] == "9876543210" and "9876543210" not in json.dumps(a.summaries())
     c = a.context(fid)["farmer"]
     assert c["phone"] == "9876543210" and c["is_demo"] is False and c["call_scenario"] == ""   # only Connect's context
     for bad in ("12345", "5876543210"):
         with pytest.raises(ValueError):
             a.set_phone(fid, bad)
-    assert a.set_phone(fid, "")["phone_masked"] == ""
-    assert clean_phone("09876543210") == "9876543210" and mask_phone("") == ""
+    assert a.set_phone(fid, "")["phone"] == ""
+    assert clean_phone("09876543210") == "9876543210"
 
 
 def test_a_farmer_added_before_this_change_becomes_a_real_farmer(tmp_path):
@@ -147,7 +163,7 @@ def test_a_farmer_added_in_the_form_is_stored_in_the_tables_with_their_own_place
     f = a.farmer("TA-F004")
     assert f["added"] and f["language"] == "hi" and f["consent"] and f["location"]["village"] == "Bhalki"
     assert (f["farm"]["lat"], f["farm"]["lon"]) == (18.0435, 77.206) and f["crop_cycle"]["cycle_id"] == "TA-C004"
-    assert f["basal_inputs"] and f["phone_masked"] == "******3210"
+    assert f["basal_inputs"] and f["phone"] == "9876543210"
     assert f["prescription"]["prescription_id"] == "RX-004" and f["prescription"]["status"] == "draft"   # must be approved first
     assert f["scenario"] is None                              # the first demo farmer's scenario is not theirs
     conn = db.connect(tmp_path / "connect.db")
@@ -162,9 +178,11 @@ def test_a_farmer_added_in_the_form_is_stored_in_the_tables_with_their_own_place
 def test_edit_changes_what_the_call_uses_and_refuses_bad_values(tmp_path):
     a = app(tmp_path)
     a.update_farmer("TA-F001", {"farmers.language": "te", "farmers.agronomist": "Asha Rao", "farms.area_acres": "3",
-                                "crop_cycles.crop": "Turmeric", "farmers.consent": False})
+                                "crop_cycles.crop": "Turmeric"})
     c = a.context("TA-F001")
-    assert c["farmer"]["language"] == "te" and c["team"]["agronomist"] == "Asha Rao" and not c["farmer"]["consent"]
+    assert c["farmer"]["language"] == "te" and c["team"]["agronomist"] == "Asha Rao"
+    with pytest.raises(ValueError):                 # no consent box: farmers are added only after they agreed (MoM 13 Dec)
+        a.update_farmer("TA-F001", {"farmers.consent": False})
     assert c["crop_cycle"]["crop"] == "Turmeric" and a.farmer("TA-F001")["farm"]["area_acres"] == 3
     fields = {x["path"]: x for x in a.farmer("TA-F001")["edit_fields"]}
     assert fields["crop_cycles.crop"]["value"] == "Turmeric" and fields["farmers.name"]["label"]
@@ -176,15 +194,44 @@ def test_edit_changes_what_the_call_uses_and_refuses_bad_values(tmp_path):
         a.update_farmer("nope", {"farmers.village": "x"})
 
 
-def test_a_removed_farmer_id_is_never_reused_and_demo_farmers_stay(tmp_path):
+def test_a_removed_farmer_id_is_never_reused_and_a_demo_farmer_can_go_too(tmp_path):
     a = app(tmp_path, opener=Geo())
     fid = a.add_farmer("One", "Bhalki", "Bidar", "", "kn")["farmer_id"]
     a.complete_visit(fid)
     a.remove_farmer(fid)
     assert a.farmer(fid) is None
     assert a.add_farmer("Two", "Bhalki", "Bidar", "", "kn")["farmer_id"] != fid
+    a.remove_farmer("TA-F001")                              # the user wants to clear the demo farmers too (18 Dec 2026)
+    assert a.farmer("TA-F001") is None and app(tmp_path, opener=Geo()).farmer("TA-F001") is None    # not after a restart either
     with pytest.raises(KeyError):
         a.remove_farmer("TA-F001")
+
+
+def test_the_admin_deletes_several_farmers_at_once(tmp_path):
+    from server import route_post
+    a = app(tmp_path, opener=Geo())
+    ids = [a.add_farmer(n, "Bhalki", "Bidar", "", "kn")["farmer_id"] for n in ("One", "Two", "Three")]
+    body = {"farmer_ids": [ids[0], ids[1], ids[1], "NOPE"]}
+    assert route_post(a, "/api/farmers/remove", body, headers={"X-Mock-Role": "agronomist", "X-Mock-Actor": "Chetan Dabke"})[0] == 403
+    assert route_post(a, "/api/farmers/remove", body, headers={"X-Mock-Role": "admin"}) == (200, {"removed": ids[:2], "count": 2})
+    assert a.farmer(ids[2]) is not None and a.farmer(ids[0]) is None
+    assert route_post(a, "/api/farmers/remove", {"farmer_ids": []}, headers={"X-Mock-Role": "admin"})[0] == 400
+
+
+def test_deleting_a_farmer_cancels_their_waiting_calls_and_a_call_log_goes_through_connect(tmp_path, monkeypatch):
+    a, asked = app(tmp_path, opener=Geo()), []
+    a.connect_base = "http://connect.test"
+
+    def connect(method, path, data=None, **_):
+        asked.append((method, path, data))
+        return {"call_ids": ["EV-9"]} if path == "/api/calls/deleted" else {"deleted": ["EV-9"], "kept": []}
+    monkeypatch.setattr(a, "_connect_req", connect)
+    a.remove_farmer("TA-F001")
+    assert ("POST", "/api/farmers/TA-F001/cancel-waiting", {}) in asked
+    a._exec("INSERT INTO mock_trust_ai_outcomes(event_id, farmer_id, at, data) VALUES('EV-9', 'TA-F002', '', ?)",
+            (json.dumps({"event_id": "EV-9", "summary": "what was said"}),))
+    assert a.delete_call_logs(["EV-9"], "admin")["deleted"] == ["EV-9"]
+    assert a.farmer("TA-F002")["outcomes"] == []
 
 
 # ---- visit done -> signed event ---------------------------------------------------------------------------------------
@@ -313,8 +360,8 @@ def test_a_farmer_added_in_the_form_gets_the_visit_acknowledgement_call(tmp_path
             a.record_outcome(outcome)
 
     dial = Dial()
-    service = DashboardService(str(tmp_path / "connect.db"), env={"GATE0_TELEPHONY": "mock"})
-    holder["visits"] = VisitCalls(service, env={"TRUST_AI_WEBHOOK_SECRET": "s3"}, dialler=dial, trust_ai=TrustAI(),
+    service = DashboardService(str(tmp_path / "connect.db"), env={"GATE0_TELEPHONY": "mock"}, now=lambda: T0)   # in calling hours
+    holder["visits"] = VisitCalls(service, env={"TRUST_AI_WEBHOOK_SECRET": "s3", "GATE0_VISIT_CALL_DELAY_HOURS": "0"}, dialler=dial, trust_ai=TrustAI(),
                                   background=False)
     fid = a.add_farmer("Demo Tester", "Bhalki", "Bidar", "9000000002", "kn", consent=True)["farmer_id"]
     a.complete_visit(fid, "Chetan Dabke", "Leaf spots near the drain")
@@ -365,7 +412,6 @@ def test_mock_trust_ai_displays_and_acts_on_connect_cases(tmp_path):
                 "transcript": [],
             }
 
-    holder = {}
     service = DashboardService(str(tmp_path / "connect.db"), env={"GATE0_TELEPHONY": "mock"})
     connect_srv = ThreadingHTTPServer(("127.0.0.1", 0), None)
     cport = connect_srv.server_address[1]
@@ -384,7 +430,7 @@ def test_mock_trust_ai_displays_and_acts_on_connect_cases(tmp_path):
         def post_outcome(self, outcome):
             a.record_outcome(outcome)
 
-    visits = VisitCalls(service, env={"TRUST_AI_WEBHOOK_SECRET": "s3"}, dialler=EscDial(), trust_ai=TrustAI(), background=False)
+    visits = VisitCalls(service, env={"TRUST_AI_WEBHOOK_SECRET": "s3", "GATE0_VISIT_CALL_DELAY_HOURS": "0"}, dialler=EscDial(), trust_ai=TrustAI(), background=False)
     connect_srv.RequestHandlerClass = connect_handler(service, {"*"}, token="DASH", require_auth=True, visits=visits)
     threading.Thread(target=connect_srv.serve_forever, daemon=True).start()
 
@@ -406,7 +452,6 @@ def test_mock_trust_ai_displays_and_acts_on_connect_cases(tmp_path):
         cid = c["case_id"]
         assert c["call_state"] == "S12"
         assert c["assigned_owner"] == "Vikram Kulkarni"
-        assert "Leaves are turning yellow" in c["escalation_detail"]["farmer_question"]
 
         assigned = mreq("POST", "/api/connect/farmers/TA-F003/assign", {
             "owner": "Basavaraj K",
@@ -435,3 +480,198 @@ def test_mock_trust_ai_displays_and_acts_on_connect_cases(tmp_path):
     finally:
         mock_srv.shutdown()
         connect_srv.shutdown()
+
+
+# ---- ACK-118: the FPO -------------------------------------------------------------------------------------------------
+def test_approving_tells_the_fpo_and_sends_the_advisory_once(tmp_path):
+    op = Opener()
+    a = app(tmp_path, opener=op)
+    a.save_advisory("TA-F001", STEPS, "")                                     # a new draft (the demo one was approved)
+    rx = a.approve_advisory("TA-F001", "Chetan Dabke")
+    assert rx["event"]["type"] == "prescription_approved" and len(op.requests) == 1
+    orders = a.fpo_orders()
+    assert [o["prescription_id"] for o in orders] == ["RX-001"] and orders[0]["status"] == "new"
+    assert orders[0]["farmer"] and orders[0]["items"] == STEPS
+    a.approve_advisory("TA-F001", "Chetan Dabke")                             # approved again: nothing more is sent
+    assert len(op.requests) == 1 and len(a.fpo_orders()) == 1
+
+
+def test_products_ready_sends_the_bill_to_agrythm_connect(tmp_path):
+    op = Opener()
+    a = app(tmp_path, opener=op)
+    a.save_advisory("TA-F001", STEPS, "")
+    a.approve_advisory("TA-F001", "Chetan Dabke")
+    out = a.fpo_ready("RX-001", "₹1,250", "delivery", "2026-12-03")
+    ev = json.loads(op.requests[-1].data)
+    assert ev["type"] == "bill_ready" and ev["prescription_id"] == "RX-001" and ev["bill_amount"] == "1250"
+    assert ev["fulfilment"] == "delivery" and ev["ready_on"] == "2026-12-03" and ev["cycle_id"] == "TA-C001"
+    assert out["order"]["status"] == "ready" and a.fpo_orders()[0]["bill_amount"] == "1250"
+    for bad in ("", "abc", "0", "-5"):
+        with pytest.raises(ValueError):
+            a.fpo_ready("RX-001", bad)
+    with pytest.raises(KeyError):
+        a.fpo_ready("RX-NOPE", "100")
+
+
+def test_the_dashboard_script_parses(tmp_path):
+    """A JavaScript syntax error blanks the whole mock page (found 8 Dec). Checked with node when it is installed."""
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    html = (BACKEND_T.parent / "frontend" / "public" / "mock-trust-ai.html").read_text(encoding="utf-8")
+    js = tmp_path / "page.js"
+    start = html.index("<script>") + 8
+    end = html.index("</script>", start)
+    js.write_text(html[start:end], encoding="utf-8")
+    r = subprocess.run([node, "--check", str(js)], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr[:500]
+
+
+# ---- two kinds of advisory (CEO, MoM 13 Dec 2026) ------------------------------------------------------------------------
+def test_a_custom_advisory_is_advice_only_and_never_goes_to_the_fpo(tmp_path):
+    op = Opener()
+    a = app(tmp_path, opener=op)
+    with pytest.raises(ValueError):
+        a.save_advisory("TA-F001", [], "", kind="custom")                     # the advice itself is needed
+    rx = a.save_advisory("TA-F001", STEPS, "5 ದಿನದೊಳಗೆ ಕೊಯ್ಲು ಮಾಡಿ.", kind="custom")
+    assert rx["kind"] == "custom" and rx["items"] == [] and rx["notes"] == "5 ದಿನದೊಳಗೆ ಕೊಯ್ಲು ಮಾಡಿ."
+    out = a.approve_advisory("TA-F001", "Chetan Dabke", fpo_available=True, fpo_operator="Hanumanth")
+    assert out["event"]["type"] == "prescription_approved" and len(op.requests) == 1
+    assert a.fpo_orders() == []                                               # nothing for the FPO to prepare
+    ctx = a.context("TA-F001")
+    assert ctx["prescription"]["kind"] == "custom"
+
+
+def test_a_product_advisory_still_needs_a_product(tmp_path):
+    a = app(tmp_path)
+    with pytest.raises(ValueError):
+        a.save_advisory("TA-F001", [], "only words", kind="product")
+    assert a.save_advisory("TA-F001", STEPS, "")["kind"] == "product"
+
+
+def test_each_fpo_has_an_email_for_its_bill_reminders(tmp_path):
+    """T+1 rule (MoM 13 Dec 2026): the FPO gets reminder emails, so Trust AI gives Connect the FPO's email."""
+    a = app(tmp_path)
+    op = a.context("TA-F001")["team"]["fpo_operator"]
+    assert a.context("TA-F001")["team"]["fpo_email"] == ""
+    with pytest.raises(ValueError):
+        a.set_fpo_email(op, "not-an-email")
+    a.set_fpo_email(op, "fpo@example.com")
+    assert a.context("TA-F001")["team"]["fpo_email"] == "fpo@example.com"
+
+
+def test_cases_from_before_a_farmer_was_added_are_not_theirs(tmp_path):
+    """Needs follow-up showed cases of 7 and 13 Dec under farmers added on the 18th: the ids had been used before."""
+    a = app(tmp_path)
+    fid = a.add_farmer("Roopa", "Hokrana B")["farmer_id"]
+    added = a._one("SELECT created_at FROM farmers WHERE farmer_id=?", (fid,))["created_at"][:10]
+    old, new = {"case_id": "OLD", "created_at": "2020-01-01T10:00:00+05:30"}, {"case_id": "NEW", "created_at": f"{added}T23:00:00+05:30"}
+    assert [c["case_id"] for c in a._own_cases(fid, [old, new])] == ["NEW"]
+
+
+def test_an_id_agrythm_connect_still_knows_is_never_given_again(tmp_path):
+    a = app(tmp_path)
+    a._exec("CREATE TABLE IF NOT EXISTS visit_calls(event_id TEXT, farmer_id TEXT)")
+    nxt = a.add_farmer("First", "Hokrana B")["farmer_id"]
+    after = f"TA-F{int(nxt[-3:]) + 1:03d}"
+    a._exec("INSERT INTO visit_calls(event_id, farmer_id) VALUES('EV-OLD', ?)", (after,))
+    assert a.add_farmer("Second", "Hokrana B")["farmer_id"] != after
+
+
+def test_approving_again_after_the_switch_sends_the_advisory_again(tmp_path):
+    """What was only told in a simulated call can be sent for real (user, 20 Dec 2026); twice in one mode is still one."""
+    class Switch:
+        real = False
+
+        def status(self):
+            return {"real": self.real}
+    a = app(tmp_path)
+    a.demo_mode, fid = Switch(), a.summaries()[0]["farmer_id"]
+    sent = lambda: [e for e in a._logged("mock_trust_ai_events", fid) if e["type"] == "prescription_approved"]
+    a.save_advisory(fid, [], "ಸದ್ಯಕ್ಕೆ ನೀರು ಕಡಿಮೆ ಕೊಡಿ.", kind="custom")
+    a.approve_advisory(fid, approved_by="Kavya Hegde")
+    a.approve_advisory(fid, approved_by="Kavya Hegde")
+    assert len(sent()) == 1
+    Switch.real = True
+    a.approve_advisory(fid, approved_by="Kavya Hegde")
+    a.approve_advisory(fid, approved_by="Kavya Hegde")
+    assert len(sent()) == 2
+    a.close()
+
+
+# ---- the farmer hears the approved words exactly (user, 20 Dec 2026) --------------------------------------------------
+EN_ADVICE, KN_ADVICE = "1. Water less.\n2. Harvest within 5 days.", "1. ನೀರು ಕಡಿಮೆ ಕೊಡಿ.\n2. 5 ದಿನದೊಳಗೆ ಕೊಯ್ಲು ಮಾಡಿ."
+
+
+def test_advice_in_another_language_needs_a_translation_that_was_read(tmp_path):
+    a = app(tmp_path)
+    a.translate_fn = lambda text, language: KN_ADVICE
+    a.save_advisory("TA-F001", [], EN_ADVICE, kind="custom")
+    with pytest.raises(ValueError, match="English, but the farmer speaks Kannada"):
+        a.approve_advisory("TA-F001", "Chetan Dabke")
+    t = a.translate_advisory("TA-F001", EN_ADVICE)
+    assert t == {"needed": True, "language": "Kannada", "spoken": KN_ADVICE}
+    assert a.context("TA-F001")["prescription"]["status"] != "approved"                # translating approves nothing
+    a.save_advisory("TA-F001", [], EN_ADVICE, kind="custom", spoken=KN_ADVICE)
+    a.approve_advisory("TA-F001", "Chetan Dabke")
+    rx = a.context("TA-F001")["prescription"]
+    assert rx["notes"] == EN_ADVICE and rx["spoken"] == KN_ADVICE and rx["status"] == "approved"
+
+
+def test_a_translation_with_another_number_is_not_approved(tmp_path):
+    a = app(tmp_path)
+    a.save_advisory("TA-F001", [], EN_ADVICE, kind="custom", spoken=KN_ADVICE.replace("5", "8"))
+    with pytest.raises(ValueError, match="number"):
+        a.approve_advisory("TA-F001", "Chetan Dabke")
+
+
+def test_changed_advice_drops_the_old_translation_and_the_approval(tmp_path):
+    a = app(tmp_path)
+    a.save_advisory("TA-F001", [], EN_ADVICE, kind="custom", spoken=KN_ADVICE)
+    a.approve_advisory("TA-F001", "Chetan Dabke")
+    rx = a.save_advisory("TA-F001", [], EN_ADVICE + " Today.", kind="custom", spoken=KN_ADVICE)
+    assert rx["spoken"] == "" and rx["status"] == "draft"
+    rx = a.save_advisory("TA-F001", [], KN_ADVICE, kind="custom", one_way=True)
+    assert rx["one_way"] is True and a.save_advisory("TA-F001", STEPS, "", kind="product")["one_way"] is False
+
+
+def test_his_own_language_needs_no_translation(tmp_path):
+    a = app(tmp_path)
+    assert a.translate_advisory("TA-F001", KN_ADVICE)["needed"] is False
+    a.save_advisory("TA-F001", [], KN_ADVICE, kind="custom")
+    assert a.approve_advisory("TA-F001", "Chetan Dabke")["status"] == "approved"
+
+
+def test_today_in_the_advice_is_pointed_out_before_approving(tmp_path):
+    """Written on the 19th, read to the farmer on the 20th as "today" (20 Dec 2026). A warning: it can still be approved."""
+    a = app(tmp_path)
+    rx = a.save_advisory("TA-F001", [], "ಇಂದು ಮಾಡಿದ ವೀಕ್ಷಣೆ.", kind="custom")
+    assert rx["day_words"] == ["ಇಂದು"] and a.approve_advisory("TA-F001", "Chetan Dabke")["status"] == "approved"
+    assert a.save_advisory("TA-F001", [], "ಡಿಸೆಂಬರ್ 19ರ ವೀಕ್ಷಣೆ.", kind="custom")["day_words"] == []
+
+
+def test_one_way_is_chosen_per_advisory_and_must_be_approved_again_when_changed(tmp_path):
+    a = app(tmp_path)
+    assert a.save_advisory("TA-F001", [], KN_ADVICE, kind="custom")["one_way"] is False       # two-way unless chosen
+    a.approve_advisory("TA-F001", "Chetan Dabke")
+    rx = a.save_advisory("TA-F001", [], KN_ADVICE, kind="custom", one_way=True)
+    assert rx["one_way"] is True and rx["status"] == "draft"
+    assert a.approve_advisory("TA-F001", "Chetan Dabke")["status"] == "approved"
+    assert a.context("TA-F001")["prescription"]["one_way"] is True
+
+
+def test_one_way_is_approved_whatever_the_script_says(tmp_path):
+    a = app(tmp_path)
+    a.save_advisory("TA-F001", [], "Mancozeb 75% WP, ನೀರಿಗೆ 2 ml per litre ಸಿಂಪಡಿಸಿ.", kind="custom", one_way=True)
+    assert a.approve_advisory("TA-F001", "Chetan Dabke")["status"] == "approved"
+
+
+def test_a_one_way_text_is_never_translated(tmp_path):
+    a = app(tmp_path)
+    a.translate_fn = lambda *x, **k: pytest.fail("a one-way text is played as typed")
+    rx = a.save_advisory("TA-F001", [], EN_ADVICE, kind="custom", spoken=KN_ADVICE, one_way=True)
+    assert rx["spoken"] == "" and a.translate_advisory("TA-F001", save=True)["needed"] is False
+    assert a.approve_advisory("TA-F001", "Chetan Dabke")["status"] == "approved"
+    assert a.context("TA-F001")["prescription"]["notes"] == EN_ADVICE

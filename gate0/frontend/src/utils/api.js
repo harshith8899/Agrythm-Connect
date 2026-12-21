@@ -1,12 +1,21 @@
+import { confirmDialog } from './confirm';
 import { API_BASE, API_CONFIG } from './constants';
 
 const AUTH_TOKEN_KEY = 'gate0_session_token';
 const AUTH_USER_KEY = 'gate0_admin_user';
 const AUTH_ROLE_KEY = 'gate0_admin_role';
 
+// One sign-in for Agrythm Connect and Mock Trust AI, in every tab (user, 18 Dec 2026): kept in localStorage, which tabs
+// share. Signing out in one tab signs out in all of them. The server ends a sign-in after 7 days.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === AUTH_TOKEN_KEY || e.key === null) window.dispatchEvent(new Event('gate0-auth-change'));
+  });
+}
+
 export const getSessionToken = () => {
   try {
-    return sessionStorage.getItem(AUTH_TOKEN_KEY);
+    return localStorage.getItem(AUTH_TOKEN_KEY);
   } catch {
     return null;
   }
@@ -14,7 +23,7 @@ export const getSessionToken = () => {
 
 export const getAdminUser = () => {
   try {
-    return sessionStorage.getItem(AUTH_USER_KEY) || 'Admin';
+    return localStorage.getItem(AUTH_USER_KEY) || 'Admin';
   } catch {
     return 'Admin';
   }
@@ -22,7 +31,7 @@ export const getAdminUser = () => {
 
 export const getAdminRole = () => {
   try {
-    return sessionStorage.getItem(AUTH_ROLE_KEY) || 'ops_manager';
+    return localStorage.getItem(AUTH_ROLE_KEY) || 'ops_manager';
   } catch {
     return 'ops_manager';
   }
@@ -30,9 +39,9 @@ export const getAdminRole = () => {
 
 export const setSessionAuth = (token, username, role = 'ops_manager') => {
   try {
-    if (token) sessionStorage.setItem(AUTH_TOKEN_KEY, token);
-    if (username) sessionStorage.setItem(AUTH_USER_KEY, username);
-    if (role) sessionStorage.setItem(AUTH_ROLE_KEY, role);
+    if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
+    if (username) localStorage.setItem(AUTH_USER_KEY, username);
+    if (role) localStorage.setItem(AUTH_ROLE_KEY, role);
     window.dispatchEvent(new Event('gate0-auth-change'));
   } catch {
     // Storage unavailable
@@ -41,9 +50,9 @@ export const setSessionAuth = (token, username, role = 'ops_manager') => {
 
 export const clearSessionAuth = () => {
   try {
-    sessionStorage.removeItem(AUTH_TOKEN_KEY);
-    sessionStorage.removeItem(AUTH_USER_KEY);
-    sessionStorage.removeItem(AUTH_ROLE_KEY);
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+    localStorage.removeItem(AUTH_USER_KEY);
+    localStorage.removeItem(AUTH_ROLE_KEY);
     window.dispatchEvent(new Event('gate0-auth-change'));
     window.dispatchEvent(new Event('gate0-unauthorized'));
   } catch {
@@ -234,6 +243,26 @@ export const updateFarmer = (farmerId, fields) => sendJson('PUT', `/api/farmers/
 /** Deletes one farmer from the database. */
 export const deleteFarmer = (farmerId) => sendJson('DELETE', `/api/farmers/${encodeURIComponent(farmerId)}`);
 
+// Farmer consultation (user, 19 Dec 2026): plans, what farmers asked on calls, and the agronomist's answers
+export const getConsultations = async () => {
+  const [overview, { calls }, { plans, farmers }] = await Promise.all(
+    ['overview', 'calls', 'subscriptions'].map((p) => getJson(`${API_BASE}/api/consultation/${p}`)));
+  return { overview, calls, plans, farmers };
+};
+/** activate: an inactive farmer is made active in the same step; without it the server refuses, as the plan would be of no use. */
+export const setConsultationPlan = (farmerId, planId, activate = false) => sendJson('POST', '/api/consultation/subscriptions', { farmer_id: farmerId, plan_id: planId, activate });
+export const removeConsultationPlan = (farmerId) => sendJson('POST', '/api/consultation/subscriptions/remove', { farmer_id: farmerId });
+export const getConsultation = (id) => getJson(`${API_BASE}/api/consultation/calls/${encodeURIComponent(id)}`);
+export const reviewConsultation = (id, fields) => sendJson('POST', `/api/consultation/calls/${encodeURIComponent(id)}/review`, fields);
+export const getConsultationTranscript = (id) => getJson(`${API_BASE}/api/consultation/calls/${encodeURIComponent(id)}/transcript`);
+/** The recording as an address the page can play and download; the caller frees it with URL.revokeObjectURL. */
+export const getConsultationRecording = async (id) => {
+  const response = await fetch(`${API_BASE}/api/consultation/calls/${encodeURIComponent(id)}/recording`, { headers: authHeaders(), cache: 'no-store' });
+  checkAuthResponse(response);
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || `HTTP ${response.status}`);
+  return URL.createObjectURL(await response.blob());
+};
+
 /** Deletes multiple farmers by their IDs. */
 export const batchDeleteFarmers = (farmerIds) =>
   postJson('/api/farmers/batch-delete', {
@@ -278,6 +307,12 @@ export const saveSarvamBalance = (amount) =>
 export const saveUsageRate = (sarvamRate) =>
   postJson('/api/usage', { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sarvam_rate: sarvamRate }) });
 
+/** The Settings page: { values, defaults, limits, can_edit, people, history, ... }. */
+export const getSettings = () => getJson(`${API_BASE}/api/settings`);
+/** Saves all of these settings or none; answers with the whole page again. */
+export const saveSettings = (changes) => sendJson('POST', '/api/settings', { changes });
+export const testEscalationEmail = (email) => sendJson('POST', '/api/settings/test-email', { email });
+
 /** Things the team must act on: farmers who asked to stop, failed calls, skipped runs. */
 export const getAlerts = () => getJson(`${API_BASE}/api/alerts`);
 /** Removes one note for the team (by its id), or every note when no id is given. */
@@ -286,6 +321,9 @@ export const dismissAlerts = (id) =>
 /** The emails sent (or not) after calls: one row per farmer, day and kind, with why when one was skipped or failed. */
 /** Sends one sample email to the test address and says what happened: { status: sent | failed | skipped, note }. */
 export const sendTestEmail = () => postJson('/api/mail/test', { headers: { 'Content-Type': 'application/json' }, body: '{}' });
+/** What was said on a call, asked from Sarvam when it is not kept: { available, turns: [{ speaker, text }], reason, failed }. */
+export const getCallTranscript = (callId) => getJson(`${API_BASE}/api/calls/${encodeURIComponent(callId)}/transcript`);
+
 /** The call's transcript with an English line under each turn: { available, turns: [{ speaker, text, english }], error }. */
 export const getCallTranslation = (callId) => getJson(`${API_BASE}/api/calls/${encodeURIComponent(callId)}/translation`);
 
@@ -381,4 +419,37 @@ export const resumeFarmerCalls = (farmerId, payload) =>
   postJson(`/api/farmers/${encodeURIComponent(farmerId)}/resume`, {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+  });
+
+// Cancel calls waiting in the queue (user, 7 Dec 2026): one call (weather retry, a farmer still in today's send, or a
+// visit/advisory call that is retrying or held), or everything waiting. A call on the phone is not stopped.
+export const cancelQueuedCall = (callId, reason = '') =>
+  postJson(`/api/calls/${encodeURIComponent(callId)}/cancel`, {
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+
+/** Asks first, then deletes these call logs. null when the person says no; else {deleted: how many, message: why some stayed}. */
+export const askAndDeleteCallLogs = async (callIds) => {
+  const n = callIds.length;
+  const ok = await confirmDialog({
+    title: n === 1 ? 'Delete this call log?' : `Delete ${n} call logs?`,
+    message: 'The log, the conversation and the summary are deleted for good, and so is an open follow-up of that call. The cost page still counts the call, and the farmer is not called again because of this.',
+    confirmLabel: n === 1 ? 'Delete' : `Delete ${n}`,
+    cancelLabel: n === 1 ? 'Keep it' : 'Keep them',
+    tone: 'danger',
+  });
+  if (!ok) return null;
+  const out = await postJson('/api/calls/delete', {
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ call_ids: callIds }),
+  });
+  const kept = out?.kept || [];
+  return { deleted: (out?.deleted || []).length, message: kept.length ? `${kept.length} not deleted: ${kept[0].why}.` : '' };
+};
+
+export const cancelAllQueued = (reason = '') =>
+  postJson('/api/queue/cancel-all', {
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
   });

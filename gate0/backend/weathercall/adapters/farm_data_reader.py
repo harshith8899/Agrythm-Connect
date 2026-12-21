@@ -25,10 +25,6 @@ from . import farm_data
 _LANG_LABELS = {"hi": "Hindi", "kn": "Kannada", "te": "Telugu", "en": "English"}
 
 
-def _mask(phone: str) -> str:
-    return ("******" + phone[-4:]) if phone else ""
-
-
 def _safe(exc: Exception) -> str:
     """A reason fit for a log or the dashboard: never the query, the values or a farmer's details."""
     text = str(exc).lower()
@@ -47,6 +43,14 @@ class FarmDataReader:
     def __init__(self, target: str, include_demo: bool = False):
         self.target, self.include_demo = str(target), include_demo
         self.last_error = ""
+        self._pg = None                                 # Postgres: one connection, kept for every request
+
+    def _connect(self):
+        if not db.is_postgres(self.target):
+            return db.connect(self.target, check_same_thread=False)
+        if self._pg is None:
+            self._pg = db.own_connection(self.target)
+        return self._pg
 
     def __repr__(self) -> str:                          # never shows a database address (it can hold a password)
         return f"FarmDataReader(include_demo={self.include_demo})"
@@ -54,13 +58,13 @@ class FarmDataReader:
     # -- database ------------------------------------------------------------------------------------------------------
     def _query(self, sql: str, params=()) -> list[dict]:
         postgres = db.is_postgres(self.target)
-        conn = db.connect(self.target, check_same_thread=False)
+        conn = self._connect()
         try:
             cur = conn.execute(sql, params)
             names = [d[0] for d in cur.description]
             return [dict(zip(names, r)) for r in cur.fetchall()]
         finally:
-            if not postgres:                             # Postgres connections are shared per thread by db.connect
+            if not postgres:                             # the Postgres connection is kept
                 conn.close()
 
     def _read(self, fn, empty):
@@ -75,7 +79,7 @@ class FarmDataReader:
     def prepare(self) -> None:
         """Creates any missing farmer table (the API does this when it starts). Never raises."""
         def go():
-            conn = db.connect(self.target, check_same_thread=False)
+            conn = self._connect()
             farm_data.ensure_schema(conn)
         self._read(go, None)
 
@@ -142,24 +146,69 @@ class FarmDataReader:
 
     # -- the dashboard's read-only list -----------------------------------------------------------------------------------
     def summaries(self) -> list[dict]:
-        """One short row per farmer for the dashboard. Phone masked; demo farmers only when include_demo is set."""
+        """One short row per farmer for the dashboard. The whole phone number (the API hides it unless signed in); demo farmers only when include_demo is set."""
         def go():
+            postgres = db.is_postgres(self.target)
+            conn = self._connect()
+            try:
+                def rows_of(sql: str) -> list[dict]:
+                    cur = conn.execute(sql)
+                    names = [d[0] for d in cur.description]
+                    return [dict(zip(names, r)) for r in cur.fetchall()]
+
+                where = "" if self.include_demo else " WHERE is_demo=0"
+                farmers = rows_of(
+                    f"SELECT farmer_id, name, language, village, district, state, consent, active, is_demo, agronomist, fpo_operator, phone "
+                    f"FROM farmers{where} ORDER BY farmer_id"
+                )
+                if not farmers:
+                    return []
+                farms: dict[str, dict] = {}
+                for fr in rows_of("SELECT farmer_id, lat, lon FROM farms ORDER BY created_at, farm_id"):
+                    farms.setdefault(fr["farmer_id"], fr)
+                cycles: dict[str, dict] = {}
+                for cy in rows_of("SELECT farmer_id, cycle_id, crop, stage FROM crop_cycles WHERE status='active' ORDER BY updated_at DESC, cycle_id"):
+                    cycles.setdefault(cy["farmer_id"], cy)
+                visits: dict[str, str] = {}
+                for vs in rows_of("SELECT farmer_id, done_at FROM visits WHERE status='done' ORDER BY done_at DESC"):
+                    visits.setdefault(vs["farmer_id"], vs["done_at"] or "")
+                advisories: dict[tuple[str, str], dict] = {}
+                for ad in rows_of("SELECT farmer_id, cycle_id, status, version FROM advisories ORDER BY updated_at DESC"):
+                    advisories.setdefault((ad["farmer_id"], ad["cycle_id"]), ad)
+            finally:
+                if not postgres:
+                    conn.close()
+
             out = []
-            ids = [r["farmer_id"] for r in self._query(
-                "SELECT farmer_id FROM farmers" + ("" if self.include_demo else " WHERE is_demo=0") + " ORDER BY farmer_id")]
-            for fid in ids:
-                p = self._profile(fid)
-                if p is None:
-                    continue
-                located = bool(p.farm and (p.farm.latitude or p.farm.longitude))
-                out.append({"farmer_id": p.farmer_id, "name": p.display_name, "village": p.village, "district": p.district,
-                            "state": p.state, "located": located,
-                            "language": _LANG_LABELS.get(p.language.value, p.language.value), "is_demo": p.is_demo,
-                            "consent": p.consent, "active": p.active, "phone": _mask(p.phone),
-                            "crop": p.crop_cycle.crop if p.crop_cycle else "", "stage": p.crop_cycle.stage if p.crop_cycle else "",
-                            "agronomist": p.agronomist,
-                            "advisory_status": p.advisory.status if p.advisory else "",
-                            "advisory_version": p.advisory.version if p.advisory else 0,
-                            "last_visit": p.last_visit.done_at if p.last_visit else ""})
+            for f in farmers:
+                fid = f["farmer_id"]
+                farm = farms.get(fid)
+                cyc = cycles.get(fid)
+                rx = advisories.get((fid, cyc["cycle_id"])) if cyc else None
+                try:
+                    lang_val = Language(f["language"] or "en").value
+                except ValueError:
+                    lang_val = Language.EN.value
+                located = bool(farm and (farm.get("lat") or farm.get("lon")))
+                out.append({
+                    "farmer_id": fid,
+                    "name": f["name"] or "",
+                    "village": f["village"] or "",
+                    "district": f["district"] or "",
+                    "state": f["state"] or "",
+                    "located": located,
+                    "language": _LANG_LABELS.get(lang_val, lang_val),
+                    "is_demo": bool(f["is_demo"]),
+                    "consent": bool(f["consent"]),
+                    "active": bool(f["active"]),
+                    "phone": f["phone"] or "",
+                    "crop": (cyc.get("crop") or "") if cyc else "",
+                    "stage": (cyc.get("stage") or "") if cyc else "",
+                    "agronomist": f["agronomist"] or "",
+                    "fpo": f["fpo_operator"] or "",
+                    "advisory_status": (rx.get("status") or "draft") if rx else "",
+                    "advisory_version": int(rx.get("version") or 1) if rx else 0,
+                    "last_visit": visits.get(fid, ""),
+                })
             return out
         return self._read(go, [])

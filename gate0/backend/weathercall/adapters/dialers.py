@@ -21,9 +21,11 @@ import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from ..call_openings import call_opening
 from ..contracts import AttemptStatus, ProviderCallResult
+from ..one_way import in_one_go
 from .mock import MockTelephony
-from .sarvam_agent import BASE, SarvamAgentTelephony, _result_from, to_e164
+from .sarvam_agent import BASE, OFFLINE, SarvamAgentTelephony, _result_from, is_test_call, to_e164
 from .sarvam_campaign import scrub
 
 def _strip_quoted(text: str) -> str:
@@ -62,7 +64,12 @@ class MockDialler:
     live = False
 
     def place(self, phone, language_name, variables) -> ProviderCallResult:
-        return MockTelephony().place_call(phone, "mock")
+        import dataclasses
+        import uuid
+        res = MockTelephony().place_call(phone, "mock")
+        # its own id for every simulated call: the same phone rung again (visit, then advisory, then the spray check)
+        # must not share one, or the calls show each other's details (field test, 18 Dec 2026)
+        return dataclasses.replace(res, provider_call_id=f"mock-{uuid.uuid4().hex[:12]}")
 
     def find_call(self, phone, start, end):
         return None                                  # simulated calls leave no record anywhere else
@@ -92,7 +99,23 @@ class SarvamDialler(SarvamAgentTelephony):
     def __init__(self, env: dict | None = None, **kw):
         super().__init__(env=env, **kw)
         e = env if env is not None else os.environ
+        # one-way calls have an agent of their own, which only plays the text (20 Dec 2026)
+        self.player = None
+        app, version = (e.get("SARVAM_ONE_WAY_APP_ID") or "").strip(), str(e.get("SARVAM_ONE_WAY_APP_VERSIONS") or "").split(",")[0].strip()
+        if app and app != self.app and version.isdigit():
+            self.player = SarvamPlayer(env={**e, "SARVAM_APP_ID": app, "SARVAM_APP_VERSION": version}, **kw)
+        self._played: set[str] = set()                       # the calls it placed or found again
         self.inbound_deployment = (e.get("SARVAM_INBOUND_DEPLOYMENT_ID") or "").strip()   # the inbound deployment farmers call back on
+        # ACK-114: the agent that answers the line (the advisory agent once the line is moved to it); its calls, notes
+        # and recordings are read from that agent, with the advisory notes as well as the weather ones
+        self.inbound_app = (e.get("SARVAM_INBOUND_APP_ID") or "").strip() or self.app
+        # whose records a call to the line can be under: the line may have been moved from one agent to another since
+        self.line_apps = tuple(dict.fromkeys(a for a in (self.inbound_app, (e.get("SARVAM_VISIT_APP_ID") or "").strip(), self.app) if a))
+
+    @property
+    def one_way_version(self) -> int:
+        """Not 0 when one-way calls can be placed."""
+        return getattr(getattr(self, "player", None), "app_version", 0)
 
     @property
     def inbound_ready(self) -> bool:
@@ -163,12 +186,12 @@ class SarvamDialler(SarvamAgentTelephony):
             q = urllib.parse.urlencode({"start_datetime": start.astimezone(timezone.utc).isoformat(timespec="seconds"),
                                         "end_datetime": end.astimezone(timezone.utc).isoformat(timespec="seconds"),
                                         "limit": 1000, "offset": offset, "sort_by": "attempted_at"})
-            page = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.app}/attempts?{q}")
+            page = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.inbound_app}/attempts?{q}")
             for item in page.get("items", []):
                 # Only incoming calls to the line should be returned; ignore outbound calls placed to farmers
                 direction = (item.get("channel_direction") or "").lower().strip()
-                if direction and direction != "inbound":
-                    continue
+                if (direction and direction != "inbound") or is_test_call(item):
+                    continue                                # a test chat was logged as "not a registered farmer" (10 Dec)
                 # a call to the line has the same attempt_id ("NO_JOB_ID") every time: it is known by its interaction id
                 call_id = (item.get("interaction_id") if direction == "inbound"
                            else item.get("attempt_id") or item.get("interaction_id")) or ""
@@ -184,14 +207,46 @@ class SarvamDialler(SarvamAgentTelephony):
                 return found
             offset += 1000
 
+    def find_placed(self, call_ref: str, since) -> ProviderCallResult | None:
+        """The call we placed with this reference (the agent's variable call_ref) at about that time: for a call that was on
+        the phone when our server restarted. None: Sarvam has no such call, or it is not over yet."""
+        q = urllib.parse.urlencode({"start_datetime": (since - timedelta(minutes=2)).astimezone(timezone.utc).isoformat(timespec="seconds"),
+                                    "end_datetime": (since + timedelta(minutes=45)).astimezone(timezone.utc).isoformat(timespec="seconds"),
+                                    "limit": 500})
+        for item in self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.app}/attempts?{q}").get("items", []):
+            said = item.get("agent_variables")
+            if isinstance(said, str):
+                try:
+                    said = json.loads(said)
+                except ValueError:
+                    said = {}
+            if call_ref and not is_test_call(item) and (said or {}).get("call_ref") == call_ref:
+                call_id = str(item.get("attempt_id") or item.get("job_id") or item.get("interaction_id") or "")
+                return _result_from(item, call_id)
+        found = self.player.find_placed(call_ref, since) if getattr(self, "player", None) is not None else None
+        if found is not None:
+            self._played.add(found.provider_call_id)
+        return found
+
     def place(self, phone, language_name, variables) -> ProviderCallResult:
         started = self._now()
+        variables = dict(variables)
+        opening = str(variables.pop("_opening", "") or "").strip()      # not an agent variable: the call's own greeting
+        if variables.pop("_one_way", False):
+            res = self.player.play(phone, language_name, opening, variables.get("call_ref") or "")
+            self._played.add(res.provider_call_id)
+            return res
+        overrides = {"initial_language_name": language_name, **({"initial_bot_message": opening} if opening else {})}
+        if opening:
+            # Sarvam says the agent's own per-language greeting, not initial_bot_message, and the advisory agent's greeting
+            # was the incoming-line one. Since agent v27 that greeting is {{call_opening}}, filled here (13 Dec 2026)
+            variables["call_opening"] = opening
         created = self._request(f"{BASE}/outbounds/v1/orgs/{self.org}/workspaces/{self.ws}/outbounds", {
             "app_config": {
                 "app_id": self.app, "app_version": self.app_version,
                 "connection_config": {"connection_id": self.connection_id, "agent_phone_number": self.agent_phone},
                 "agent_variables": variables,
-                "app_overrides": {"initial_language_name": language_name},
+                "app_overrides": overrides,
             },
             "user_config": {"user_phone_number": to_e164(phone)},
         })
@@ -199,33 +254,68 @@ class SarvamDialler(SarvamAgentTelephony):
 
     def outputs(self, attempt_id: str) -> dict:
         """The agent's output variables (Sarvam fills them a little after the call ends) and the transcript."""
+        if attempt_id in getattr(self, "_played", ()):
+            return self.player.outputs(attempt_id)
         incoming = "/" in attempt_id                         # a call to the line is known by its interaction id (YYYYMMDD/...)
         key = "interaction_id" if incoming else "attempt_id"
+        app = self.inbound_app if incoming else self.app
+        names = tuple(dict.fromkeys((*self.output_vars, *VISIT_OUTPUT_VARS))) if app != self.app else self.output_vars
         filters = json.dumps([{"field": key, "operator": "equals", "value": attempt_id}])
-        for _ in range(20):                                 # up to a minute, looking every 3 s so the notes show as soon as they are in
+        seen: dict = {}
+        for _ in range(20):                              # up to a minute, looking every 3 s so the notes show as soon as they are in
             q = urllib.parse.urlencode({
-                "start_datetime": (self._now() - timedelta(hours=24 if incoming else 1)).isoformat(timespec="seconds"),
+                "start_datetime": (self._now() - timedelta(hours=24)).isoformat(timespec="seconds"),     # a call found again after a restart too
                 "end_datetime": (self._now() + timedelta(minutes=5)).isoformat(timespec="seconds"),
                 "filter_conditions": filters, "limit": 5})
-            items = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.app}/attempts?{q}").get("items", [])
+            try:
+                items = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{app}/attempts?{q}").get("items", [])
+            except urllib.error.HTTPError:
+                raise
+            except OFFLINE:                                 # no internet for a moment: what was said is still at Sarvam
+                self._sleep(self.poll_every(3))
+                continue
             item = next((i for i in items if i.get(key) == attempt_id), {})
-            got = {k: scrub((item.get("agent_variables") or {}).get(k)) for k in self.output_vars}
+            seen = item or seen
+            got = {k: scrub((item.get("agent_variables") or {}).get(k)) for k in names}
             if got.get("call_summary"):
-                got["transcript"] = self._transcript(item.get("interaction_id"))
+                got["transcript"] = self._transcript(item.get("interaction_id"), app)
                 return got
             self._sleep(self.poll_every(3))
+        if seen.get("interaction_id"):                      # a short call with no summary still has what was said (13 Dec 2026)
+            got = {k: scrub((seen.get("agent_variables") or {}).get(k)) for k in names}
+            got["transcript"] = self._transcript(seen.get("interaction_id"), app)
+            return got
         return {}
 
-    def _transcript(self, interaction_id: str | None) -> list[dict]:
+    def _transcript(self, interaction_id: str | None, app: str = "") -> list[dict]:
         if not interaction_id:
             return []
         try:
             iid = urllib.parse.quote(interaction_id, safe="")
-            data = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.app}/transcripts/{iid}")
+            data = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{app or self.app}/transcripts/{iid}")
         except Exception:
             return []
         return [{"speaker": "Agent" if m.get("role") == "assistant" else "Farmer", "text": scrub(m.get("content") or "")}
                 for m in data.get("messages") or [] if m.get("content")]
+
+    def transcript(self, attempt_id: str) -> list[dict]:
+        """What was said on one call, asked from Sarvam now. [] when Sarvam has nothing; an error is raised, so that the page
+        can say why it failed (outputs() reads it once, right after the call, and hides errors)."""
+        iid = self._interaction_id(attempt_id)
+        if not iid and getattr(self, "player", None) is not None:
+            return self.player.transcript(attempt_id)
+        for app in (self.line_apps if "/" in str(attempt_id or "") else (self.app,)) if iid else ():
+            try:
+                data = self._request(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{app}/transcripts/{urllib.parse.quote(iid, safe='')}")
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404:
+                    continue
+                raise
+            turns = [{"speaker": "Agent" if m.get("role") == "assistant" else "Farmer", "text": scrub(m.get("content") or "")}
+                     for m in data.get("messages") or [] if m.get("content")]
+            if turns:
+                return turns
+        return []
 
     def _interaction_id(self, attempt_id: str) -> str:
         """Resolves a Sarvam attempt_id (or returns an existing YYYYMMDD/... interaction_id)."""
@@ -253,16 +343,48 @@ class SarvamDialler(SarvamAgentTelephony):
         """Downloads raw WAV audio for one call from Sarvam's Analytics recordings endpoint, or None when absent."""
         iid = self._interaction_id(attempt_id)
         if not iid:
-            return None
+            return self.player.recording(attempt_id) if getattr(self, "player", None) is not None else None
         encoded = urllib.parse.quote(iid, safe="")
-        url = f"{BASE}/analytics/v1/{self.org}/{self.ws}/{self.app}/recordings/{encoded}"
-        try:
-            data = self._request_bytes(url)
-            return data or None
-        except urllib.error.HTTPError as exc:
-            if exc.code == 404:
-                return None
-            raise
+        for app in self.line_apps if "/" in str(attempt_id or "") else (self.app,):     # a call to the line: the line's agent
+            try:
+                data = self._request_bytes(f"{BASE}/analytics/v1/{self.org}/{self.ws}/{app}/recordings/{encoded}")
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404:
+                    continue
+                raise
+            if data:
+                return data
+        return None
+
+
+class SarvamPlayer(SarvamDialler):
+    """The one-way agent (SARVAM_ONE_WAY_APP_ID): it says the whole text in one go, word for word, and
+    ends the call. Nothing else is sent to it."""
+
+    def play(self, phone: str, language_name: str, text: str, call_ref: str = "") -> ProviderCallResult:
+        started, (said, last) = self._now(), in_one_go(text)
+        created = self._request(f"{BASE}/outbounds/v1/orgs/{self.org}/workspaces/{self.ws}/outbounds", {
+            "app_config": {
+                "app_id": self.app, "app_version": self.app_version,
+                "connection_config": {"connection_id": self.connection_id, "agent_phone_number": self.agent_phone},
+                "agent_variables": {"call_opening": said, "part_2": last, "call_ref": call_ref, "call_style": "one_way"},
+                "app_overrides": {"initial_language_name": language_name, "initial_bot_message": said},
+            },
+            "user_config": {"user_phone_number": to_e164(phone)},
+        })
+        return self._wait_for_outcome(created["attempt_id"], started)
+
+    def outputs(self, attempt_id: str) -> dict:
+        """Only what we said. There are no notes, and what the farmer said is not kept (user, 20 Dec 2026): nothing to wait for."""
+        for _ in range(3):                                  # the transcript can be a moment later than the result
+            said = self.transcript(attempt_id)
+            if said:
+                return {"transcript": said}
+            self._sleep(self.poll_every(3))
+        return {}
+
+    def transcript(self, attempt_id: str) -> list[dict]:
+        return [t for t in super().transcript(attempt_id) if t["speaker"] == "Agent"]
 
 
 def make_dialler(env: dict | None = None):
@@ -276,16 +398,180 @@ def make_dialler(env: dict | None = None):
 
 
 # ---- call 01: visit acknowledgement (Connect 2.0) --------------------------------------------------------------------
-VISIT_OUTPUT_VARS = ("call_summary", "acknowledged", "farmer_issue", "callback_time")
+VISIT_OUTPUT_VARS = ("call_summary", "acknowledged", "farmer_issue", "callback_time",
+                     "procured", "procure_date",   # ACK-118: has the farmer got the products, and when he will
+                     "understood",                 # ACK-83: yes, after_repeat or no (advisory calls only)
+                     "sprayed",                    # the after-spray check: yes, no or unclear (GR-11)
+                     "planned_spray_at",           # ACK-89: advisory call, when he plans to spray (recorded only)
+                     "spray_time", "deviation",    # ACK-89: check call, when he sprayed; a higher dose or another product
+                     "spray_notes",                # smaller differences, recorded only (user, 10 Dec 2026)
+                     "barrier")                    # ACK-89: check call, why he has not sprayed
+
+
+def _products(prescription_text: str) -> str:
+    """'Mancozeb 75% WP and Neem oil 1500 ppm' from numbered items 'product; dose; method; timing'."""
+    names = []
+    for line in str(prescription_text or "").splitlines():
+        line = line.strip()
+        if not line or line.lower().startswith("also"):
+            continue
+        name = line.split(";")[0].strip()
+        name = name.split(".", 1)[1].strip() if name[:1].isdigit() and "." in name[:4] else name
+        if name:
+            names.append(name)
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names) or "the products"
+
+
+def _spoken_step(item: str) -> str:
+    """'1. Mancozeb 75% WP; 2.5 g per litre; spray.' -> 'Step 1: Mancozeb 75% WP. 2.5 g per litre, spray.' The same
+    product, numbers and units as approved, said as a sentence."""
+    text = item.strip()
+    head, _, rest = text.partition(". ") if text[:1].isdigit() else ("", "", text)
+    parts = [x.strip().rstrip(".") for x in rest.split(";") if x.strip()]
+    if not parts:
+        return text
+    lead = f"Step {head}: " if head.isdigit() else ""
+    return f"{lead}{parts[0]}." + (f" {', '.join(parts[1:])}." if parts[1:] else "")
+
+
+def _summary(observations: str) -> str:
+    """A short spoken summary of what the agronomist wrote, not the note read out (user, 9 Dec 2026): the first two points,
+    each its first clause. 'small brown spots with yellow edges on lower leaves of about 10% of plants, and rhizomes
+    healthy'. The real agent summarises in its own words; this only stands in for it in a simulated call."""
+    import re
+    points = [p.strip() for p in re.split(r"[.;\n]+", str(observations or "")) if p.strip()]
+    short = [" ".join(p.split(",")[0].split()[:14]) for p in points[:2]]       # each point's first clause, whole
+    short = [x[:1].lower() + x[1:] for x in short if x]
+    return ", and ".join(short)
+
+
+def simulated_transcript(v: dict, scenario: str = "completed") -> list[dict]:
+    """A short scripted conversation for a simulated visit, advisory or products-ready call, built from the call's own
+    variables, so the flow can be followed on the dashboard without a phone ringing. It follows how the agent should
+    talk (user, 9 Dec 2026, like the weather call): one opening says who is calling and what about, and ends with one
+    question, "Am I speaking with <name>?" on the farmer's first calls, "Do you have a few minutes?" later; after the
+    farmer's answer the message starts at once, in small pieces, letting the farmer answer in between. The visit call
+    leads with a short summary of the observations. Marked as simulated in the first line. No answer: no transcript."""
+    if scenario == "no_answer":
+        return []
+    if v.get("_one_way"):                                   # the message and nothing else: the farmer is not asked anything
+        return [{"speaker": "Agent", "text": f"(simulated one-way call) {v.get('_opening') or ''}"}]
+    name, crop = v.get("farmer_name") or "the farmer", (v.get("crop_name") or "crop").lower()
+    agro = v.get("agronomist_name") or "our agronomist"
+    ct = v.get("call_type") or "visit_acknowledgement"
+    ask_who = str(v.get("identity_check") or "yes").strip().lower() != "no"
+    opening = v.get("_opening") or call_opening(ct, "English", name, agro, crop, ask_who)
+    turns = [("Agent", f"(simulated call) {opening}"),
+             ("Farmer", f"Haan, this is {name}. Tell me." if ask_who else "Haan, tell me.")]
+    if scenario == "callback":
+        return [{"speaker": s, "text": t} for s, t in turns + [
+            ("Farmer", "I am busy in the field now. Can you call me at 5 PM?"),
+            ("Agent", "Sure. I will call you today at 17:00, in the evening."),
+            ("Farmer", "Okay."),
+            ("Agent", "Thank you! Have a good day from Agrythm.")]]
+    issue = [("Farmer", "Yes, the leaves are turning yellow in one corner of the field."),
+             ("Agent", "I am sorry to hear that. I will pass this to the team, and your agronomist will look into it."),
+             ("Farmer", "Okay, thank you.")]
+    if ct == "fpo_ready":
+        turns += [("Agent", f"Good news: the products for the advisory from {agro} are ready."),
+                  ("Farmer", "Oh, good. Which ones?"),
+                  ("Agent", f"{_products(v.get('prescription_text'))}."),
+                  ("Agent", f"The bill is {v.get('bill_amount') or '-'} rupees. {v.get('fulfilment_text') or ''}".strip().rstrip(".") + "."),
+                  ("Farmer", "Okay."),
+                  ("Agent", "When will you be able to collect them?"),
+                  ("Farmer", "Tomorrow morning."),
+                  ("Agent", "That is fine. Once you have them, we will call you to explain how to use them."),
+                  ("Farmer", "Okay, thank you.")]
+    elif ct == "spray_check":
+        turns += [("Agent", f"Yesterday {agro}'s advisory for your {crop} was explained to you. Did you spray "
+                            f"{_products(v.get('prescription_text'))}?"),
+                  ("Farmer", "Yes, I sprayed yesterday evening."),
+                  ("Agent", "Very good. How does the crop look now? Have you seen any problem after spraying?")]
+        turns += [("Farmer", "One thing.")] + issue if scenario == "farmer_issue" else [("Farmer", "No, it looks fine.")]
+    elif ct == "prescription":
+        steps = [x.strip() for x in str(v.get("prescription_text") or "").splitlines() if x.strip()]
+        turns += [("Agent", f"{agro} has approved the advisory for your {crop}. It needs "
+                            f"{_products(v.get('prescription_text'))}, which you can get at your FPO. Do you already "
+                            f"have it?"),
+                  ("Farmer", "Yes, I bought them yesterday."),
+                  ("Agent", "Very good. I will tell you one step at a time.")]
+        for step in steps:
+            turns += [("Agent", _spoken_step(step)), ("Farmer", "Okay.")]
+        first = _products(steps[0]) if steps else ""
+        if first and first != "the products":            # the farmer asks what a product is for: answered only from
+            obs = (v.get("observations_text") or "").strip()   # what the agronomist saw, never anything new
+            why = (f"{agro} chose it for what was seen at your visit: {_summary(obs)}." if obs else
+                   f"It is what {agro} approved for your {crop} after the visit. I have noted your question, and "
+                   f"{agro} will explain it.")
+            turns += [("Farmer", f"What is {first} used for?"),
+                      ("Agent", f"{why} Please use only the amount I told you."),
+                      ("Farmer", "Okay, understood.")]
+        turns += [("Agent", "That is all the steps. Did you understand them?"),   # ACK-83: no repeat-back of the plan
+                  ("Farmer", "Yes, I understood.")]
+        turns += [("Agent", "Very good. Is there anything you want to tell the team?")]
+        turns += [("Farmer", "Yes, one more thing.")] + issue if scenario == "farmer_issue" else [("Farmer", "No, that is all.")]
+    elif ct == "custom_advisory":                          # the advice itself, all of it, as the real call reads it
+        advice = re.sub(r"^\s*Advice:\s*", "", str(v.get("prescription_text") or "")).strip()
+        turns += [("Agent", f"{agro} has some advice for your {crop} crop."), ("Farmer", "Okay, tell me.")]
+        turns += [("Agent", p.strip()) for p in re.split(r"\n\s*\n", advice) if p.strip()]
+        turns += [("Agent", "Is this clear?"), ("Farmer", "Yes, I understood."),
+                  ("Agent", "Is there anything you want to tell the team?")]
+        turns += [("Farmer", "Yes, one more thing.")] + issue if scenario == "farmer_issue" else [("Farmer", "No, that is all.")]
+        turns += [("Agent", "If you have any question, our team will get back to you.")]
+    elif (v.get("call_script") or "").strip():              # read word for word, then the farmer's turn
+        turns += [("Agent", v["call_script"].strip())]
+        turns += issue if scenario == "farmer_issue" else [("Farmer", "Okay, I understood.")]
+        turns += [("Agent", v.get("call_goodbye") or "Thank you, and have a good day.")]
+        return [{"speaker": s, "text": t} for s, t in turns]
+    else:
+        obs = (v.get("observations_text") or "").strip()
+        seen = f" In short, {agro} saw {_summary(obs)}." if obs else ""     # the observations come first
+        turns += [("Agent", f"{agro} from Agrythm visited your {crop} field.{seen}"),
+                  ("Farmer", "Yes, the visit happened."),
+                  ("Agent", "The team is preparing your advisory, and we will call you when it is ready. Is there "
+                            "anything about the crop or the field you would like the team to know?")]
+        turns += issue if scenario == "farmer_issue" else [("Farmer", "No, everything is fine.")]
+    turns += [("Agent", "Thank you for your time. Have a good day from Agrythm.")]
+    return [{"speaker": s, "text": t} for s, t in turns]
 
 
 class MockVisitDialler(MockDialler):
-    """Simulated visit acknowledgement call: picked up, the farmer acknowledges and reports nothing new."""
+    """Simulated visit acknowledgement call: picked up, the farmer acknowledges and reports nothing new. Its transcript is
+    scripted from the call's own variables (simulated_transcript)."""
+    scenario = "completed"
+
+    def __init__(self):
+        self._vars: dict[str, dict] = {}
+
+    def place(self, phone, language_name, variables) -> ProviderCallResult:
+        res = super().place(phone, language_name, variables)
+        self._remember(res.provider_call_id, variables)
+        return res
+
+    def _remember(self, call_id: str, variables: dict) -> None:
+        if call_id:
+            self._vars[call_id] = dict(variables or {})
+            while len(self._vars) > 200:                    # a long demo: keep only the latest calls
+                self._vars.pop(next(iter(self._vars)))
+
+    def _transcript(self, attempt_id: str) -> list[dict]:
+        return simulated_transcript(self._vars.get(attempt_id, {}), self.scenario)
+
+    def _understood(self, attempt_id: str) -> str:
+        """ACK-83: an advisory (prescription) call says whether the farmer understood; other calls say nothing."""
+        return "yes" if self._vars.get(attempt_id, {}).get("call_type") == "prescription" else ""
+
+    def _sprayed(self, attempt_id: str) -> str:
+        """The after-spray check call says whether the farmer sprayed; other calls say nothing."""
+        return "yes" if self._vars.get(attempt_id, {}).get("call_type") == "spray_check" else ""
 
     def outputs(self, attempt_id: str) -> dict:
-        return {"call_summary": "(simulated) the farmer heard the message of this advisory call and said they understood.",
-                "acknowledged": "yes", "farmer_issue": "", "callback_time": "",
-                "transcript": [{"speaker": "Agent", "text": "(simulated call, no real conversation)"}]}
+        kind = {"prescription": "advisory", "spray_check": "after-spray check", "fpo_ready": "products-ready"}.get(
+            self._vars.get(attempt_id, {}).get("call_type"), "visit")
+        return {"call_summary": f"(simulated) the farmer heard the message of this {kind} call and said they understood.",
+                "acknowledged": "yes", "farmer_issue": "", "callback_time": "", "understood": self._understood(attempt_id),
+                "sprayed": self._sprayed(attempt_id),
+                "transcript": self._transcript(attempt_id)}
 
 
 class ScenarioVisitDialler(MockVisitDialler):
@@ -306,11 +592,15 @@ class ScenarioVisitDialler(MockVisitDialler):
 
     def place(self, phone: str, language_name: str, variables: dict):
         status = self.SCENARIOS[self.scenario][0]
-        return ProviderCallResult(status, provider_call_id="SIM-" + self.scenario, duration_s=30 if status is AttemptStatus.ANSWERED else 0)
+        res = ProviderCallResult(status, provider_call_id="SIM-" + self.scenario, duration_s=30 if status is AttemptStatus.ANSWERED else 0)
+        self._remember(res.provider_call_id, variables)
+        return res
 
     def outputs(self, attempt_id: str) -> dict:
         out = {"acknowledged": "", "farmer_issue": "", "callback_time": "", "call_summary": "",
-               "transcript": [{"speaker": "Agent", "text": "(simulated call for a demo farmer, no real conversation)"}]}
+               "understood": self._understood(attempt_id) if self.scenario in ("completed", "farmer_issue") else "",
+               "sprayed": self._sprayed(attempt_id) if self.scenario in ("completed", "farmer_issue") else "",
+               "transcript": self._transcript(attempt_id)}
         return {**out, **self.SCENARIOS[self.scenario][1]}
 
 

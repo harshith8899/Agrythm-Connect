@@ -246,3 +246,26 @@ def test_the_backend_check_says_when_it_is_not_on_render(tmp_path):
     assert "Running on a computer, not on Render" in c["detail"]
 
 
+
+
+def test_credits_count_the_calls_of_every_agrythm_agent():
+    """13 Dec 2026: the visit, advisory and spray-check calls (advisory agent) were not counted, so credits never went down."""
+    from datetime import datetime, timezone
+    from weathercall.adapters.sarvam_usage import SarvamUsage
+    env = {"SARVAM_API_KEY": "k", "SARVAM_ORG_ID": "o", "SARVAM_WORKSPACE_ID": "w", "SARVAM_APP_ID": "weather",
+           "SARVAM_VISIT_APP_ID": "advisory", "SARVAM_INBOUND_APP_ID": "advisory", "SARVAM_APP_VERSION": "1",
+           "SARVAM_CONNECTION_ID": "c", "SARVAM_AGENT_PHONE": "+911"}
+    try:
+        u = SarvamUsage(env=env)
+    except ValueError:                                  # settings this reader needs beyond these: fill them from its message
+        import pytest
+        pytest.skip("SarvamUsage needs more settings")
+    asked = []
+
+    def fake(url, body=None):
+        asked.append(url.split("/attempts")[0].rsplit("/", 1)[1])
+        return {"items": [{"attempted_at": "2026-12-13T20:00:00+05:30", "connectivity_status": "connected",
+                           "duration_in_seconds": 60, "app_version": 1}]}
+    u._request = fake
+    rows = u.attempts_between(datetime(2026, 12, 13, tzinfo=timezone.utc), datetime(2026, 12, 14, tzinfo=timezone.utc))
+    assert asked == ["weather", "advisory"] and len(rows) == 2

@@ -2,7 +2,7 @@
 brought in as a result, and nobody is rung again right after calling us."""
 import io
 import json
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from weathercall.adapters.dialers import SarvamDialler
 from weathercall.adapters.mailer import RecordingMailer
@@ -419,3 +419,68 @@ def test_a_farmer_whose_weather_was_already_shared_is_not_greeted_as_if_we_had_c
     s2._refresh_inbound(force=True)
     fresh = next(e for push in s2.dialler.pushes for e in push[0] if e["fid"] == "F1")
     assert fresh["opening"] == inbound_opening("not_called", fresh["language_name"], fresh["variables"]["farmer_name"])
+
+
+def test_a_retry_after_a_farmers_call_is_kept_in_ist_and_not_dialled_at_once(tmp_path):
+    """Sarvam says when the call ended in UTC (10 Dec 2026: a 9:11 PM retry showed as 3:41 PM and was dialled at once)."""
+    clock = {"now": T0 + timedelta(minutes=12)}
+    d = Dial(A.NO_ANSWER)
+    s, _ = make(tmp_path, d)
+    s._now = lambda: clock["now"]
+    d.inbound_out = {"understood_weather": "no_response", "stop_calls_requested": "no", "call_summary": "", "callback_time": ""}
+    d.calls_in.append(("3210", ProviderCallResult(A.ANSWERED, provider_call_id="IN1", duration_s=18),
+                       (T0 + timedelta(minutes=10)).astimezone(timezone.utc)))
+    assert s.sync_inbound(clock["now"]) == 1
+    due = s.db.execute("SELECT due_at FROM dash_retries WHERE farmer_id='F1'").fetchone()[0]
+    assert due == (T0 + timedelta(minutes=40)).isoformat(timespec="seconds")
+    assert next(c for c in s.calls() if c["farmer_id"] == "F1")["next_attempt_at"] == "15 Nov, 09:40 AM"
+    assert s.run_due_retries(clock["now"]) == 0 and d.placed == 0
+
+
+def test_a_console_test_is_never_logged_as_an_incoming_call():
+    page = {"items": [{"interaction_id": "20261115/x", "attempt_id": "NO_JOB_ID", "channel_direction": "inbound", "is_debug_call": 1,
+                       "user_contact_masked": "con***@gma***.com", "connectivity_status": "connected",
+                       "duration_in_seconds": 8, "attempted_at": "2026-11-15T03:40:00"}]}
+    assert SarvamDialler(env=ENV, opener=Opener(page)).find_inbound_calls(T0, T0 + timedelta(hours=1), set()) == []
+
+
+def test_what_an_unknown_caller_asked_reaches_the_team_when_the_advisory_agent_answers(tmp_path):
+    d = Dial()
+    s, _ = make(tmp_path, d)
+    heard = []
+    s.advisory_line = type("L", (), {"on_inbound": lambda self, fid, *a: heard.append(fid)})()
+    d.inbound_out = {"farmer_issue": "Wants to register: Ravi, Dharwad, ginger", "call_summary": "s"}
+    rings(d, last4="9999")
+    s.sync_inbound(T0 + timedelta(minutes=20))
+    row = s.db.execute("SELECT outcome, note FROM dash_incoming").fetchone()
+    assert row[0] == "unknown_number" and "Wants to register" in row[1] and heard == []
+    assert "Wants to register" in s.db.execute("SELECT text FROM dash_alerts WHERE kind='incoming_unknown'").fetchone()[0]
+
+
+# ---- one number saved more than once, and Trust AI's farmers (20 Dec 2026) -------------------------------------------
+def test_an_active_farmer_wins_over_an_inactive_record_on_the_same_number(tmp_path):
+    """The live case: an old inactive record was sent last, so the active farmer was told he is not registered."""
+    d = Dial()
+    s, _ = make(tmp_path, d, import_csv=False)
+    for fid, name, active in (("A1", "Active Farmer", 1), ("Z9", "Old Record", 0)):
+        s.db.execute("INSERT INTO dash_farmers(farmer_id,name,phone,language,village,lat,lon,consent,active) VALUES(?,?,?,?,?,?,?,1,?)",
+                     (fid, name, "9876543210", "kn", "Testpur", 17.0, 77.0, active))
+    s.db.commit()
+    s._refresh_inbound(force=True)
+    sent = [e["fid"] for batch, _ in d.pushes for e in batch]
+    assert sent == ["A1"] and d.pushed("A1")["variables"]["farmer_name"] == "Active Farmer"
+    d.pushes.clear()
+    s._refresh_inbound(["Z9"], force=True)                  # the old record is edited: the active farmer still has the number
+    assert [e["fid"] for batch, _ in d.pushes for e in batch] == ["A1"]
+
+
+def test_two_plots_of_one_farmer_are_one_caller_and_his_call_is_his(tmp_path):
+    d = Dial()
+    s, _ = make(tmp_path, d, import_csv=False)
+    for fid in ("P1", "P2"):
+        s.db.execute("INSERT INTO dash_farmers(farmer_id,name,phone,language,village,lat,lon,consent,active) VALUES(?,?,?,?,?,?,?,1,1)",
+                     (fid, "Two Plots", "9876543210", "kn", "Testpur", 17.0, 77.0))
+    s.db.commit()
+    s._refresh_inbound(force=True)
+    assert len([e for batch, _ in d.pushes for e in batch]) == 1
+    assert s.db.execute("SELECT COUNT(*) FROM dash_inbound").fetchone()[0] == 1      # so his call is matched, not "shared"

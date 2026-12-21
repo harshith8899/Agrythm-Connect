@@ -1,0 +1,45 @@
+# Connect the agronomist's Google Sheet
+
+**Sprint 2 · 19 Dec 2026 · Harshith · Status: merged into `main` on 19 Dec 2026; the Google set-up below is still to be done**
+
+## What it does
+In ChatGPT or Claude, with the Agrythm connect MCP, say: "Read today's field visits." The tool `read_field_notes` opens the live
+Google Sheet and shows each farmer's observations and the message for the farmer. It also reads the notes behind the cells, which
+the chat apps' own Google connectors may not show.
+
+It only reads. A visit is recorded, or a farmer called, only after you say yes.
+
+## Set it up once (about 15 minutes)
+1. Open https://console.cloud.google.com with the Agrythm account. Create a project, for example "Agrythm Connect".
+2. **APIs & Services, Library:** search for **Google Drive API** and press **Enable**.
+3. **IAM & Admin, Service Accounts, Create service account:** name it "agrythm-sheet-reader". It needs no role. Press Done.
+4. Open it, **Keys, Add key, Create new key, JSON**. A file is downloaded. It is a secret: do not send it in a chat or put it in git.
+5. The sheet's owner opens the sheet, presses **Share**, adds the service account's address (it ends in
+   `iam.gserviceaccount.com`) and chooses **Viewer**.
+6. **Render, Agrythm-Connect, Environment:** add
+   - `GOOGLE_SHEETS_KEY`: the whole text of the downloaded file
+   - `FIELD_SHEET`: the sheet's link
+
+   Save. Render restarts the server.
+7. Delete the downloaded file. Then ask ChatGPT or Claude: "Read the recent field visits."
+
+## How the agronomist writes a visit
+At the bottom of the farmer's tab, as now:
+
+| Column A | Column B |
+|---|---|
+| Field observation | the date, with what was seen in the cell's note |
+| (farmer)'s note | the date, with the message for the farmer in the cell's note |
+
+Text typed in the cells beside the date is read too. The farmer's name in INDEX must link to the farmer's tab.
+
+## Good to know
+- Say a date ("19 December"), or "recent" for the last 14 days.
+- Farmers must be imported first. A visit of a farmer who is not in the dashboard is shown, and says so.
+- It says when a visit is already recorded, so it is not recorded twice.
+- A visit written down later keeps its own date. Observations can have 2,000 characters (before: 1,000, the rest was cut off).
+- Phone numbers written in a note are left out.
+
+## For developers
+`trust_ai_demo/sheet_notes.py`, `mock_trust_ai.py` (`field_notes`, `visit_date`), `GET /api/field-notes`, `mock-trust-ai/mcp_server.py`
+(`read_field_notes`), tests `mock-trust-ai/tests/test_sheet_notes.py`.

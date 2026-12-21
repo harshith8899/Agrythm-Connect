@@ -10,7 +10,7 @@ For each demo farmer: land record (village, survey number), farm (acres, land ty
 planned and actual planting date), basal inputs (DAP, Urea, Potash, FYM), seed treatment, sprays and irrigation.
 
 ## The flow
-1. **Visit done · call farmer**: records the visit and sends a signed `visit_completed` event to Agrythm Connect. Agrythm Connect reads
+1. **Visit done**: records the visit (with its observations) and sends a signed `visit_completed` event to Agrythm Connect. Agrythm Connect reads
    the farmer from the mock, checks consent and crop cycle, and calls them with the Sarvam **Advisory** agent: who
    visited, and that the advisory is being prepared.
 2. **Send advisory call** (once the advisory is approved): the button sends a signed
@@ -109,4 +109,32 @@ Notes & external dependencies:
 - **Cloud OCR via Gemini API (no local install needed):** Add `GEMINI_API_KEY=...` (from Google AI Studio) to `mock-trust-ai/.env` or `gate0/.env` (optional model override `GEMINI_OCR_MODEL=gemini-3.5-flash-lite`). Uploaded FPO bill images are extracted over HTTPS as structured JSON without requiring local Tesseract.
 - **OCR fallback:** If neither `GEMINI_API_KEY` nor local `tesseract` is available, or if a bill is handwritten/unreadable/missing fields/mismatched, the bill routes cleanly to `Needs Agronomist Review`, notifies the assigned agronomist to rewrite and trigger the call, and places no farmer call until approved.
 - **6h WhatsApp Reminders:** A background check queues at most one stable reminder (`WhatsApp reminder queued · awaiting sender setup`) 6 hours after entering `Needs Agronomist Review`, and skips or cancels it on approval. Live delivery waits for external WhatsApp sender configuration.
+
+## Hosted Agrythm connect MCP
+
+Deploy the MCP separately from the dashboard API. Push the server and
+`render-mcp.yaml` together. In Render choose New → Blueprint, select this
+repository and branch, and enter `render-mcp.yaml` in Blueprint Path.
+Review the API origin before deploying. The default is
+`https://agrythm-connect.onrender.com`. Do not append /api or use the frontend.
+Render generates FIELD_MCP_SECRET. Keep it stable and private. No dashboard
+password or Sarvam key belongs on this service.
+
+Use one instance. The Render URL is detected automatically. For a custom domain,
+set FIELD_MCP_PUBLIC_URL to its HTTPS origin without /mcp and redeploy.
+Check the following paths on the new service before connecting.
+
+- GET /.well-known/oauth-protected-resource/mcp should return 200 JSON with
+  the public MCP resource URL.
+- GET /.well-known/oauth-authorization-server should return 200 JSON with
+  the public issuer.
+- GET /mcp without credentials should return 401 with a WWW-Authenticate
+  header linking to the public metadata.
+
+In ChatGPT and Claude replace the tunnel URL with the new HTTPS origin plus
+/mcp. Choose OAuth and sign in with an Agrythm Connect administrator account.
+Verify with list_farmers. Keep the old connector until the new one works.
+Sessions live in memory for up to 12 hours and expire on restart or earlier
+if the upstream session ends. The free service can sleep. For reliable access,
+use an always-on instance and check that the API is awake too.
 

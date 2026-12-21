@@ -124,3 +124,32 @@ def test_protected_endpoints_accept_valid_api_token(auth_api):
 def test_protected_endpoints_reject_invalid_bearer_token(auth_api):
     status, body = auth_api("/api/farmers", auth_bearer="fake.invalid.token")
     assert status == 401
+
+
+def test_phone_numbers_are_whole_only_for_someone_signed_in(tmp_path):
+    """The dashboard shows whole numbers (user, 18 Dec 2026). The API token alone is not a person: the Cloudflare Worker
+    adds it to every request, also a stranger's, so without a session every number stays hidden."""
+    import json
+    import threading
+    import urllib.request
+    from http.server import ThreadingHTTPServer
+    from test_dashboard_service import ONE, make
+    from weathercall.server import create_session_token, make_handler
+    s = make(tmp_path)
+    s.import_csv(ONE)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(s, {"*"}, token="T", require_auth=True))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    def farmers(token):
+        req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}/api/farmers", headers={"Authorization": "Bearer " + token})
+        return urllib.request.urlopen(req, timeout=10).read().decode()
+    try:
+        assert "9876543210" not in farmers("T") and "******3210" in farmers("T")
+        assert "9876543210" in farmers(create_session_token("demo", role="ops_manager"))
+    finally:
+        srv.shutdown()
+
+
+def test_hide_phones_reaches_every_level():
+    from weathercall.service import hide_phones
+    assert hide_phones({"a": [{"phone": "9876543210", "note": "x"}], "phone_number": "+91 98765 43210", "phone_x": 1}) == {
+        "a": [{"phone": "******3210", "note": "x"}], "phone_number": "******3210", "phone_x": 1}

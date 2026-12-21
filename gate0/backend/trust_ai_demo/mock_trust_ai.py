@@ -43,29 +43,38 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import urllib.parse
 
 HERE = Path(__file__).resolve().parent
-BACKEND = HERE.parent / "gate0" / "backend"
+BACKEND = HERE.parent                     # gate0/backend: Render sees only that folder (12 Dec 2026)
 if str(BACKEND) not in sys.path:
     sys.path.insert(0, str(BACKEND))
 
 from weathercall import db  # noqa: E402
 from weathercall.adapters import farm_data as fd  # noqa: E402
 from fpo_bills import FpoBillStore, normalize_unit  # noqa: E402
+from field_notes_ai import polish_notes_with_gemini, validate_structured_notes  # noqa: E402
+from weathercall.call_script import ScriptError, day_words, text_language, translate_advice, translation_problem  # noqa: E402
+from weathercall.consultation_text import LANGUAGE_NAMES  # noqa: E402
+from sheet_notes import GoogleSheet  # noqa: E402
 
+ADVICE_MAX = 2000                # a whole call script fits (20 Dec 2026)
 IST = timezone(timedelta(hours=5, minutes=30))
 OPEN_METEO = "https://api.open-meteo.com/v1/forecast"
 GEOCODE = "https://geocoding-api.open-meteo.com/v1/search"
+POST_OFFICES = "https://api.postalpincode.in/postoffice/"       # India Post: a village name -> its district and state
 LANGUAGES = ("kn", "hi", "te", "en")
+# places the directories have wrong or spell differently: India Post still puts Zaheerabad in Medak (Harshith, 18 Dec 2026)
+KNOWN_PLACES = {"zaheerabad": ("Sangareddy", "Telangana")}
 DEFAULT_DB = HERE / "data" / "connect-demo.db"
 
 # What the Edit farmer form can change: (table.column, label, kind). The call uses language, village, crop and agronomist.
 EDIT_FIELDS = [
     ("farmers.name", "Name", "name"), ("farmers.language", "Call language", "language"),
-    ("farmers.consent", "Agreed to calls", "bool"), ("farmers.active", "Active", "bool"),
+    ("farmers.active", "Active", "bool"),   # consent is taken before a farmer is added: no box (MoM 13 Dec 2026)
     ("farmers.village", "Village", "text"), ("farmers.taluk", "Taluk", "text"), ("farmers.district", "District", "text"),
     ("farmers.state", "State", "text"), ("farmers.agronomist", "Agronomist", "text"),
     ("farmers.fpo_operator", "FPO operator", "text"),
@@ -87,6 +96,12 @@ _MOCK_SCHEMA = """
 -- mock only (dropped with the mock): what Trust AI itself would hold, the events it sent and the outcomes it received
 CREATE TABLE IF NOT EXISTS mock_trust_ai_events(event_id TEXT PRIMARY KEY, farmer_id TEXT, at TEXT, data TEXT);
 CREATE TABLE IF NOT EXISTS mock_trust_ai_outcomes(event_id TEXT PRIMARY KEY, farmer_id TEXT, at TEXT, data TEXT);
+CREATE TABLE IF NOT EXISTS mock_advisory_meta(farmer_id TEXT PRIMARY KEY, diagnosis TEXT DEFAULT '', draft_observation TEXT DEFAULT '', updated_at TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS mock_fpo_orders(prescription_id TEXT PRIMARY KEY, farmer_id TEXT, at TEXT, data TEXT);
+CREATE TABLE IF NOT EXISTS mock_fpo_contacts(operator TEXT PRIMARY KEY, email TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS mock_settings(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS mock_agronomists(name TEXT PRIMARY KEY, added_at TEXT);
+CREATE TABLE IF NOT EXISTS mock_fpos(name TEXT PRIMARY KEY, added_at TEXT);
 """
 _PHONE_IN_TEXT = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)")
 
@@ -127,10 +142,6 @@ def clean_value(kind: str, value) -> object:
 
 def sign(secret: str, body: bytes) -> str:
     return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-
-
-def mask_phone(phone: str) -> str:
-    return ("******" + phone[-4:]) if phone else ""
 
 
 def clean_phone(value: str) -> str:
@@ -179,8 +190,10 @@ class MockTrustAI:
     def __init__(self, db_target=None, data_path: Path = HERE / "demo_data.json",
                  state_path: Path = HERE / "data" / "state.json", env: dict | None = None,
                  opener=urllib.request.urlopen, now=None, background: bool = True,
-                 ocr_fn=None, reminder_interval_s: float = 30.0):
+                 ocr_fn=None, ai_notes_fn=None, reminder_interval_s: float = 30.0):
         e = env if env is not None else os.environ
+        self._env = dict(e)
+        self._ai_notes_fn = ai_notes_fn
         self.demo = {f["farmer_id"]: f for f in json.loads(Path(data_path).read_text(encoding="utf-8"))["farmers"]}
         self.target = str(db_target or e.get("MOCK_DB") or DEFAULT_DB)
         if not db.is_postgres(self.target):
@@ -194,17 +207,29 @@ class MockTrustAI:
         self.team = team_phones(e)
         self._open, self._now, self.background = opener, now or (lambda: datetime.now(IST)), background
         self.lock = threading.RLock()
-        self._sqlite = None
+        self._sqlite = self._pg = None
         self._stop_event = threading.Event()
+        self.pre = None                                 # the Pre-onboarding page (weathercall/preonboarding.py), when wired in
+        self.translate_fn = None                        # tests: (text, language) -> the translation, instead of Gemini
+        self.demo_mode = None                           # the local demo's Real / Simulated switch (run_demo.py); none live
+        self.sheet = GoogleSheet(e, opener=self._open)   # the agronomist's live Google Sheet, when connected
+        self.visit_wait = None                          # () -> timedelta: Connect's wait before a visit call, for the page
         self._weather_cache: dict[str, tuple[datetime, dict]] = {}
         with self.lock:
             conn = self._db()
             fd.ensure_schema(conn)
             conn.executescript(_MOCK_SCHEMA)
             conn.commit()
-            for fid in self.demo:
-                if not self._one("SELECT farmer_id FROM farmers WHERE farmer_id=?", (fid,)):
-                    self._seed(self.demo[fid])
+            # the demo farmers are added once: once cleared they stay cleared (user, 17 Dec 2026)
+            if not self._one("SELECT v FROM mock_settings WHERE k='demo_seeded'"):
+                for fid in self.demo:
+                    if not self._one("SELECT farmer_id FROM farmers WHERE farmer_id=?", (fid,)):
+                        self._seed(self.demo[fid])
+                self._exec("INSERT INTO mock_settings(k, v) VALUES('demo_seeded', '1')")
+            # the FPO that was always on the list: put there once, so it can be deleted (user, 19 Dec 2026)
+            if not self._one("SELECT v FROM mock_settings WHERE k='fpos_seeded'"):
+                self._exec("INSERT OR IGNORE INTO mock_fpos(name, added_at) VALUES('Basavaraj K', '')")
+                self._exec("INSERT INTO mock_settings(k, v) VALUES('fpos_seeded', '1')")
             # the demo farmers (demo_data.json) are simulated test farmers and never get a phone; a farmer added in the
             # form is a real farmer (4 Dec 2026): real calls, any valid mobile number, only with consent
             for r in self._rows("SELECT farmer_id, is_demo, phone FROM farmers"):
@@ -242,7 +267,9 @@ class MockTrustAI:
     # -- database --------------------------------------------------------------------------------------------------------
     def _db(self):
         if db.is_postgres(self.target):
-            return db.connect(self.target)                  # one connection per thread, kept by db.connect
+            if self._pg is None:                            # one connection for all requests: the web server answers each
+                self._pg = db.own_connection(self.target)   # in its own thread, and one per thread would exhaust Supabase
+            return self._pg
         if self._sqlite is None:
             self._sqlite = db.connect(self.target, check_same_thread=False)
         return self._sqlite
@@ -359,6 +386,7 @@ class MockTrustAI:
         inputs = self._rows("SELECT * FROM crop_inputs WHERE cycle_id=? ORDER BY applied_on, input_id", (cyc.get("cycle_id"),))
         rx = self._one("SELECT * FROM advisories WHERE farmer_id=? AND cycle_id=? ORDER BY updated_at DESC",
                        (fid, cyc.get("cycle_id"))) if cyc else None
+        meta = self._one("SELECT diagnosis, draft_observation FROM mock_advisory_meta WHERE farmer_id=?", (fid,)) or {}
         irr_note = next((i["note"] for i in inputs if i["kind"] == "irrigation"), "")
         seed = cyc.get("seed_treatment") or ""
         demo = self.demo.get(fr.get("source_id") or fid) or {}
@@ -382,11 +410,19 @@ class MockTrustAI:
             "sprays": [{"date": i["applied_on"] or "", "target": i["target"] or "", "product": i["product"] or "", "note": i["note"] or ""}
                        for i in inputs if i["kind"] == "spray"],
             "irrigation": {"source": farm.get("irrigation_source") or "", "method": farm.get("irrigation_method") or "", "notes": irr_note or ""},
-            "team": {"agronomist": fr["agronomist"] or "", "fpo_operator": fr["fpo_operator"] or ""},
+            "team": {"agronomist": fr["agronomist"] or "", "fpo_operator": fr["fpo_operator"] or "",
+                     "fpo_email": self.fpo_email(fr["fpo_operator"] or "")},
             "scenario": demo.get("scenario"),
             "call_scenario": demo.get("call_scenario", "") if fr["is_demo"] else "",
+            "draft_observation": meta.get("draft_observation") or "",
+            "draft_diagnosis": meta.get("diagnosis") or "",
             "prescription": None if not rx else {
                 "prescription_id": rx["advisory_id"], "items": json.loads(rx["items"] or "[]"), "notes": rx["notes"] or "",
+                "kind": "custom" if (rx.get("kind") or "") == "custom" else "product",
+                # said to the farmer on the day of the call: 'today' may be wrong by then (a warning before approving)
+                "day_words": day_words(f"{rx['notes'] or ''}\n{rx.get('spoken') or ''}") if (rx.get("kind") or "") == "custom" else [],
+                "spoken": rx.get("spoken") or "", "one_way": bool(rx.get("one_way")),
+                "diagnosis": meta.get("diagnosis") or "",
                 "status": rx["status"], "version": rx["version"], "approved_by": rx["approved_by"] or "",
                 "approved_on": rx["approved_on"] or ""},
             "_phone": fr["phone"] or "",
@@ -422,8 +458,26 @@ class MockTrustAI:
             raise ValueError("phone number must be an Indian mobile (10 digits starting with 6, 7, 8 or 9)")
         return digits
 
+    def _used_ids(self) -> set:
+        """Every farmer id ever used here, also by a removed farmer: the calls and cases Agrythm Connect keeps must never
+        show up under somebody new (field test, 18 Dec 2026: cases of 7 and 13 Dec under farmers added that morning)."""
+        used = set(self.farmers)
+        for table in ("visits", "mock_trust_ai_events", "visit_calls", "call_cases"):
+            if db.table_columns(self._db(), table):
+                used |= {r["farmer_id"] for r in self._rows(f"SELECT DISTINCT farmer_id FROM {table}")}
+        return used
+
+    def _own_cases(self, fid: str, cases: list, created_at: str | None = None) -> list:
+        """Agrythm Connect's cases of this farmer, without those from before they were added: the id was somebody else's."""
+        if not cases:
+            return []
+        if created_at is None:
+            created_at = (self._one("SELECT created_at FROM farmers WHERE farmer_id=?", (fid,)) or {}).get("created_at")
+        added = str(created_at or "")[:10]
+        return [c for c in cases if not added or str(c.get("created_at") or c.get("call_date") or added)[:10] >= added]
+
     def add_farmer(self, name: str, village: str, district: str = "", phone: str = "", language: str = "kn",
-                   consent: bool = False, fpo_available: bool = True, fpo_operator: str = "") -> dict:
+                   consent: bool = True, fpo_available: bool = True, fpo_operator: str = "", agronomist: str | None = None) -> dict:
         """A farmer typed in the form. Their farm, crop and advisory start as a copy of the first demo farmer's; the advisory
         starts as a draft, so it must be approved before it is ever read out."""
         name, village, district = (str(x or "").strip()[:60] for x in (name, village, district))
@@ -435,8 +489,7 @@ class MockTrustAI:
             raise ValueError("language must be one of kn, hi, te, en")
         digits = self._mobile(phone)
         with self.lock:                     # never reuse an id: a removed farmer's history must not carry over
-            used = set(self.farmers) | {r["farmer_id"] for r in self._rows("SELECT DISTINCT farmer_id FROM visits")} \
-                | {r["farmer_id"] for r in self._rows("SELECT DISTINCT farmer_id FROM mock_trust_ai_events")}
+            used = self._used_ids()
             n = len(self.demo) + 1
             while f"TA-F{n:03d}" in used:
                 n += 1
@@ -446,18 +499,156 @@ class MockTrustAI:
             self._seed(base, farmer_id=fid, name=name, ids=(f"TA-P{n:03d}", f"TA-C{n:03d}", f"RX-{n:03d}"), phone=digits,
                        language=language, consent=consent, advisory_status="draft", is_demo=False,
                        place={"village": village, "district": district or base["location"]["district"], "taluk": ""}, gps=gps)
+            if agronomist is not None:                  # else the copied demo farmer's, as before
+                self._upsert("farmers", {"farmer_id": fid, "agronomist": self._known_agronomist(agronomist) or agronomist.strip()[:60]})
             if not fpo_available:
                 self._upsert("farmers", {"farmer_id": fid, "fpo_operator": ""})
             elif str(fpo_operator or "").strip():
                 self._upsert("farmers", {"farmer_id": fid, "fpo_operator": str(fpo_operator).strip()[:60]})
         return {"farmer_id": fid, "name": name}
 
+    def _district_of(self, village: str) -> tuple[str, str] | None:
+        """(district, state) of a village, from India Post's directory. ('', '') when it is in more than one district (never
+        a guess), None when it is not known there. 'Hokrana B' is also looked up as 'Hokrana'."""
+        name = " ".join(str(village or "").split())
+        if name.lower() in KNOWN_PLACES:
+            return KNOWN_PLACES[name.lower()]
+        for asked in dict.fromkeys((name, re.sub(r"\s*\(?\b[A-Za-z]\)?$", "", name))):
+            if len(asked) < 3:
+                continue
+            try:
+                req = urllib.request.Request(POST_OFFICES + urllib.parse.quote(asked), headers={"User-Agent": "Mozilla/5.0"})
+                with self._open(req, timeout=10) as r:
+                    data = json.load(r)
+                offices = (data[0].get("PostOffice") or []) if isinstance(data, list) and data else []
+            except Exception:
+                return None                             # the directory is down: the import goes on without it
+            places = {(str(o.get("District") or "").strip(), str(o.get("State") or "").strip()) for o in offices} - {("", "")}
+            if places:
+                return next(iter(places)) if len(places) == 1 else ("", "")
+        return None
+
+    def fill_districts(self, plots: list[dict]) -> list[dict]:
+        """The sheet has villages only: each plot's district and state are looked up from the village (user, 18 Dec 2026).
+        What the sheet says always wins; one that is not certain stays empty and the preview says so."""
+        seen: dict[str, tuple | None] = {}
+        for p in plots:
+            if p.get("district") or not p.get("village"):
+                continue
+            key = p["village"].lower()
+            if key not in seen:
+                seen[key] = self._district_of(p["village"])
+            found = seen[key]
+            if found and found[0]:
+                p["district"], p["state"] = found[0], p.get("state") or found[1]
+            else:
+                p.setdefault("problems", []).append("this village name is in more than one district: set it in Edit farmer"
+                                                    if found else "district not found: set it in Edit farmer")
+        return plots
+
+    def import_plots(self, plots: list[dict], agronomist: str = "", fpo_operator: str = "") -> dict:
+        """The plots read from the agronomist's workbook (sheet_import.read_workbook): one record each, real farmers. A plot
+        imported before is updated, wherever its row is now, and its advisory, visits and calls stay."""
+        from sheet_import import row_key
+        if any("known_id" not in p for p in plots):
+            plots = self.find_imported(plots)
+        added = updated = 0
+        ids = []
+        with self.lock:
+            used = self._used_ids()
+            for p in plots:
+                key = row_key(p)
+                old = self._one("SELECT farmer_id FROM farmers WHERE farmer_id=?", (p["known_id"],)) if p["known_id"] else None
+                if old:
+                    fid = old["farmer_id"]
+                    farm = self._one("SELECT farm_id FROM farms WHERE farmer_id=? ORDER BY created_at, farm_id", (fid,)) or {}
+                    cyc = self._one("SELECT cycle_id FROM crop_cycles WHERE farmer_id=? AND status='active'", (fid,)) or {}
+                    n = int(re.sub(r"\D", "", fid) or 0)
+                    pid, cid = farm.get("farm_id") or f"TA-P{n:03d}", cyc.get("cycle_id") or f"TA-C{n:03d}"
+                    self._exec("DELETE FROM crop_inputs WHERE cycle_id=?", (cid,))
+                    updated += 1
+                else:
+                    n = len(self.demo) + 1
+                    while f"TA-F{n:03d}" in used:
+                        n += 1
+                    fid, pid, cid = f"TA-F{n:03d}", f"TA-P{n:03d}", f"TA-C{n:03d}"
+                    used.add(fid)
+                    added += 1
+                was = self._one("SELECT name, language, village, district, state, phone, active, agronomist, fpo_operator FROM farmers WHERE farmer_id=?", (fid,)) or {} if old else {}
+                p = {**p, "name": p["name"] or was.get("name") or "", "village": p["village"] or was.get("village") or ""}
+                no_language = "language" in (p.get("missing") or ()) and (not old or self._language_missing(fid))
+                if "language" in (p.get("missing") or ()) and not no_language:
+                    p["language"] = was.get("language") or p["language"]    # set by hand: the empty cell does not undo it
+                district = p.get("district") or was.get("district") or ""       # one set by hand is never emptied
+                state = p.get("state") or was.get("state") or ""
+                planted = p.get("planted") or ""
+                f = {"farmer_id": fid, "name": p["name"][:60], "language": p["language"], "consent": True,
+                     "active": bool(was.get("active", 1)),      # one whose calls were stopped stays stopped
+                     "location": {"state": state, "district": district, "taluk": "", "village": p["village"][:60], "survey_no": p["survey"]},
+                     "land_record": {"source": "Agronomist's workbook", "owner_name": p["name"][:60], "survey_no": p["survey"],
+                                     "hissa_no": p["hissa"], "recorded_area_acres": p["acres"]},
+                     "farm": {"plot_id": pid, "area_acres": p["acres"], "cultivated_acres": p["acres"], "land_type": "",
+                              "soil_type": p.get("soil") or "", "lat": None, "lon": None},
+                     "crop_cycle": {"cycle_id": cid, "season": "", "crop": p.get("crop") or "Watermelon", "variety": p.get("variety") or "",
+                                    "establishment_method": f"Spacing {p['spacing']}" if p.get("spacing") else "",
+                                    "planned_planting_date": planted, "actual_planting_date": planted, "stage": ""},
+                     "basal_inputs": [], "seed_treatment": {"done": False},
+                     "sprays": [{"date": st["date"], "target": "", "product": st["what"], "note": ""} for st in p.get("steps") or []],
+                     "irrigation": {"source": "", "method": "Drip" if any("drip" in st["what"].lower() for st in p.get("steps") or []) else "",
+                                    "notes": ""},
+                     # who looks after a farmer is chosen for new ones: importing again never undoes a change made here
+                     "team": {"agronomist": was.get("agronomist") or agronomist or "",
+                              "fpo_operator": (was.get("fpo_operator") or "") if old else fpo_operator or ""}}
+                if not old:                                      # a new plot starts with an empty draft advisory
+                    f["prescription"] = {"items": [], "notes": "", "status": "draft"}
+                rx_id = None if old else "RX-" + fid.split("-")[-1][1:]
+                self._seed(f, farmer_id=fid, ids=(pid, cid, rx_id),
+                           phone=p["phone"] or was.get("phone") or "", is_demo=False, gps=(self._geocode(p["village"], district) if p["village"] else None)
+                           or (self._geocode(district, district) if district else None) or (None, None))
+                self._upsert("farmers", {"farmer_id": fid, "source_id": key})
+                self._flag_language(fid, no_language)
+                ids.append(fid)
+        self._weather_cache.clear()
+        return {"added": added, "updated": updated, "farmer_ids": ids}
+
+    def find_imported(self, rows: list[dict], guess: bool = True) -> list[dict]:
+        """Every row of the sheet with known_id: the farmer imported from it before, or ""."""
+        from sheet_import import match_rows
+        records = []
+        for f in self._rows("SELECT farmer_id, source_id, name, village, phone FROM farmers WHERE source_id LIKE 'xl:%' ORDER BY farmer_id"):
+            farm = self._one("SELECT survey_no, hissa_no FROM farms WHERE farmer_id=? ORDER BY created_at, farm_id", (f["farmer_id"],)) or {}
+            cyc = self._one("SELECT actual_planting_date FROM crop_cycles WHERE farmer_id=? AND status='active' ORDER BY updated_at DESC",
+                            (f["farmer_id"],)) or {}
+            records.append({**f, "plot": "/".join(str(x) for x in (farm.get("survey_no"), farm.get("hissa_no")) if x),
+                            "planted": cyc.get("actual_planting_date") or ""})
+        return [{**p, "known_id": fid} for p, fid in zip(rows, match_rows(rows, records, guess))]
+
+    # what every farmer must have (user, 19 Dec 2026). An empty name, phone or village is seen in the record; a call needs some
+    # language, so Kannada is kept there and that nobody chose it is remembered here
+    def _flag_language(self, fid: str, missing: bool) -> None:
+        self._exec("DELETE FROM mock_settings WHERE k=?", (f"no_language:{fid}",))
+        if missing:
+            self._exec("INSERT INTO mock_settings(k, v) VALUES(?, '1')", (f"no_language:{fid}",))
+
+    def _language_missing(self, fid: str) -> bool:
+        return bool(self._one("SELECT v FROM mock_settings WHERE k=?", (f"no_language:{fid}",)))
+
+    @staticmethod
+    def _missing(fr: dict, no_language: bool) -> list[str]:
+        if fr.get("is_demo"):
+            return []                                           # test farmers have no phone number on purpose
+        gone = {"name": not fr.get("name"), "phone": not fr.get("phone"), "language": no_language, "village": not fr.get("village")}
+        return [k for k, v in gone.items() if v]
+
     def update_farmer(self, fid: str, values: dict) -> dict:
         rec = self._record(fid)
         if not rec:
             raise KeyError(fid)
         by_table: dict[str, dict] = {}
-        for path, value in (values or {}).items():
+        values = dict(values or {})
+        if not values.get("farmers.language", "-") and self._language_missing(fid):
+            values.pop("farmers.language")                      # still "Not set" in the form: the flag stays
+        for path, value in values.items():
             if path not in _EDIT:
                 raise ValueError(f"{path} cannot be edited here")
             table, col = path.split(".")
@@ -469,6 +660,8 @@ class MockTrustAI:
             if not key_value:
                 raise ValueError(f"this farmer has no {table[:-1].replace('_', ' ')} to edit")
             self._upsert(table, {key: key_value, **row})
+        if "farmers.language" in values:
+            self._flag_language(fid, False)
         if "farmers.fpo_operator" in (values or {}):
             new_fpo = str((by_table.get("farmers") or {}).get("fpo_operator") or "").strip()
             updated = self._record(fid)
@@ -480,17 +673,52 @@ class MockTrustAI:
         return {"farmer_id": fid, "saved": sorted(values or {})}
 
     def remove_farmer(self, fid: str) -> dict:
-        """Removes a farmer added in the form (demo farmers stay). Their visits and events stay in the history."""
-        rec = self._record(fid)
-        if not rec or not rec["added"]:
+        """Deletes a farmer's record, demo farmers too (user, 18 Dec 2026). Their visits and calls stay in the history, and
+        their calls still waiting in Agrythm Connect are cancelled, so nobody deleted is rung."""
+        if not self._record(fid):
             raise KeyError(fid)
+        if self.connect_base:
+            try:
+                self._connect_req("POST", f"/api/farmers/{urllib.parse.quote(fid)}/cancel-waiting", {}, actor_id="trust_ai_admin")
+            except ConnectApiError:
+                pass                                         # Connect is away: without the record there is no number to ring
         cycles = [r["cycle_id"] for r in self._rows("SELECT cycle_id FROM crop_cycles WHERE farmer_id=?", (fid,))]
         with self.lock:
             for c in cycles:
                 self._exec("DELETE FROM crop_inputs WHERE cycle_id=?", (c,))
             for table in ("advisories", "crop_cycles", "farms", "farmers"):
                 self._exec(f"DELETE FROM {table} WHERE farmer_id=?", (fid,))
+            self._flag_language(fid, False)
         return {"removed": fid}
+
+    def remove_farmers(self, fids: list) -> dict:
+        """Several at once, from the admin's list. One that is gone already is left out, never an error."""
+        removed = []
+        for fid in dict.fromkeys(str(f or "").strip() for f in fids):
+            try:
+                removed.append(self.remove_farmer(fid)["removed"])
+            except KeyError:
+                pass
+        return {"removed": removed, "count": len(removed)}
+
+    def delete_call_logs(self, event_ids: list, actor: str = "") -> dict:
+        """Deletes call logs in Agrythm Connect and their results kept here."""
+        out = self._connect_req("POST", "/api/calls/delete", {"call_ids": [str(e) for e in event_ids]},
+                                actor_id=actor or "trust_ai_admin")
+        self._forget_calls(self._deleted_calls())
+        return out
+
+    def _deleted_calls(self) -> list[str]:
+        """The calls whose log was deleted, here or in Agrythm Connect. [] when it cannot be asked."""
+        try:
+            ids = self._connect_req("GET", "/api/calls/deleted").get("call_ids")
+            return [str(i) for i in ids] if isinstance(ids, list) else []
+        except (ConnectApiError, AttributeError):
+            return []
+
+    def _forget_calls(self, ids: list[str]) -> None:
+        for eid in ids:
+            self._exec("DELETE FROM mock_trust_ai_outcomes WHERE event_id=?", (eid,))
 
     def set_phone(self, fid: str, phone: str) -> dict:
         if not self._record(fid):
@@ -499,9 +727,11 @@ class MockTrustAI:
             raise ValueError("demo farmers are only simulated and never get a phone: add a real farmer instead")
         digits = self._mobile(phone)
         self._upsert("farmers", {"farmer_id": fid, "phone": digits})
-        return {"farmer_id": fid, "phone_masked": mask_phone(digits)}
+        return {"farmer_id": fid, "phone": digits}
 
     def _geocode(self, village: str, district: str) -> tuple[float, float] | None:
+        from weathercall.adapters.open_meteo import name_variants
+        village = name_variants(village)[-1]                  # the spelling the map knows: Zaheerabad is Zahirabad there
         q = urllib.parse.urlencode({"name": village, "count": 10, "language": "en", "format": "json", "countryCode": "IN"})
         try:
             with self._open(urllib.request.Request(f"{GEOCODE}?{q}", headers={"User-Agent": "mock-trust-ai/1.0"}), timeout=10) as r:
@@ -522,34 +752,180 @@ class MockTrustAI:
         return (self._now().date() - planted).days
 
     def role_options(self) -> dict:
-        agros = {"Kavya Hegde", "Vikram Kulkarni"}
-        fpos = {"Basavaraj K"}
-        for r in self._rows("SELECT DISTINCT agronomist, fpo_operator FROM farmers"):
-            if (r.get("agronomist") or "").strip():
-                agros.add(r["agronomist"].strip())
-            if (r.get("fpo_operator") or "").strip():
-                fpos.add(r["fpo_operator"].strip())
-        if self.connect_base:
-            try:
-                for o in (self._connect_req("GET", "/api/cases/owners") or []):
-                    if (o.get("role") or "") in ("agronomist", "") and (o.get("owner") or "").strip():
-                        agros.add(o["owner"].strip())
-            except ConnectApiError:
-                pass
         return {
             "roles": ["admin", "agronomist", "fpo"],
-            "agronomists": sorted(agros),
-            "fpo_operators": sorted(fpos),
+            "agronomists": [a["name"] for a in self.agronomists()],
+            "fpo_operators": [f["name"] for f in self.fpos()],
         }
 
-    def _authorize(self, fid: str, *, role: str = "", actor: str = "", write_kind: str = "") -> dict:
-        rec = self._record(fid)
+    # -- the agronomists (user, 19 Dec 2026): added and deleted by the admin. Whoever looks after a farmer is always one --------
+    def agronomists(self) -> list[dict]:
+        """[{name, farmers}], by name: the ones added, and everyone on a farmer's record."""
+        return self._people("mock_agronomists", "agronomist")
+
+    def _people(self, table: str, column: str) -> list[dict]:
+        count: dict[str, int] = {}
+        for r in self._rows(f"SELECT {column} AS who FROM farmers"):
+            name = str(r.get("who") or "").strip()
+            if name:
+                count[name] = count.get(name, 0) + 1
+        names = {r["name"] for r in self._rows(f"SELECT name FROM {table}")} | set(count)
+        return [{"name": n, "farmers": count.get(n, 0)} for n in sorted(names, key=str.lower)]
+
+    @staticmethod
+    def _as_kept(name: str, people: list[dict]) -> str:
+        """The name as it is kept ('chetan dabke' finds 'Chetan Dabke'), or ''."""
+        want = " ".join(str(name or "").split()).lower()
+        return next((a["name"] for a in people if a["name"].lower() == want), "") if want else ""
+
+    def _known_agronomist(self, name: str) -> str:
+        return self._as_kept(name, self.agronomists())
+
+    def _keep_agronomist(self, *names: str) -> None:
+        for n in names:
+            if n:
+                self._exec("INSERT OR IGNORE INTO mock_agronomists(name, added_at) VALUES(?,?)", (n, self._now().isoformat(timespec="seconds")))
+
+    @staticmethod
+    def _admin_only(role: str) -> None:
+        if str(role or "").strip().lower() not in ("", "admin"):
+            raise PermissionError("Only Admin can add, delete or change agronomists and FPOs")
+
+    def add_agronomist(self, name: str, *, role: str = "") -> dict:
+        self._admin_only(role)
+        name = " ".join(str(name or "").split())
+        if not name:
+            raise ValueError("type the agronomist's name")
+        if len(name) > 60 or re.search(r"[\d<>@]", name):
+            raise ValueError("a name has no digits or signs, and at most 60 letters")
+        with self.lock:
+            if self._known_agronomist(name):
+                raise ValueError(f"{self._known_agronomist(name)} is already on the list")
+            self._keep_agronomist(name)
+        return {"added": name, "agronomists": self.agronomists()}
+
+    def delete_agronomist(self, name: str, move_to: str = "", *, role: str = "", actor: str = "") -> dict:
+        """Takes an agronomist off the list. Their farmers must go to another one first: a farmer is never left with nobody.
+        Visits and advisories they did keep their name."""
+        self._admin_only(role)
+        kept = self._known_agronomist(name)
+        if not kept:
+            raise KeyError(name)
+        theirs = [r["farmer_id"] for r in self._rows("SELECT farmer_id, agronomist FROM farmers") if (r["agronomist"] or "").strip() == kept]
+        if theirs:
+            target = self._known_agronomist(move_to)
+            if not target or target == kept:
+                raise ValueError(f"{kept} looks after {len(theirs)} farmer{'' if len(theirs) == 1 else 's'}: choose another agronomist for them first")
+            self.reassign_farmers(theirs, target, f"{kept} was deleted", role="admin", actor=actor)
+        self._exec("DELETE FROM mock_agronomists WHERE name=?", (kept,))
+        return {"deleted": kept, "moved": len(theirs), "agronomists": self.agronomists()}
+
+    # -- the FPOs (user, 19 Dec 2026): the same, but a farmer may have none: then nobody waits for an FPO's bill ------------------
+    def fpos(self) -> list[dict]:
+        """[{name, farmers, email}], by name. The email gets the bill reminders."""
+        emails = {r["operator"]: r["email"] or "" for r in self._rows("SELECT operator, email FROM mock_fpo_contacts")}
+        return [{**f, "email": emails.get(f["name"], "")} for f in self._people("mock_fpos", "fpo_operator")]
+
+    def add_fpo(self, name: str, email: str = "", *, role: str = "") -> dict:
+        self._admin_only(role)
+        name = " ".join(str(name or "").split())
+        if not name:
+            raise ValueError("type the FPO's name")
+        if len(name) > 60 or re.search(r"[<>@]|\d{6}", name):
+            raise ValueError("the FPO's name has at most 60 letters, and no email or phone number in it")
+        with self.lock:
+            if self._as_kept(name, self.fpos()):
+                raise ValueError(f"{self._as_kept(name, self.fpos())} is already on the list")
+            if str(email or "").strip():
+                self.set_fpo_email(name, email)                 # checked first: a wrong address adds nobody
+            self._exec("INSERT OR IGNORE INTO mock_fpos(name, added_at) VALUES(?,?)", (name, self._stamp()))
+        return {"added": name, "fpos": self.fpos()}
+
+    def delete_fpo(self, name: str, move_to: str = "", no_fpo: bool = False, *, role: str = "", actor: str = "") -> dict:
+        """Takes an FPO off the list. Their farmers go to another one, or to none when the person says so."""
+        self._admin_only(role)
+        kept = self._as_kept(name, self.fpos())
+        if not kept:
+            raise KeyError(name)
+        theirs = [r["farmer_id"] for r in self._rows("SELECT farmer_id, fpo_operator FROM farmers") if (r["fpo_operator"] or "").strip() == kept]
+        if theirs:
+            target = self._as_kept(move_to, self.fpos())
+            if not no_fpo and (not target or target == kept):
+                raise ValueError(f"{kept} serves {len(theirs)} farmer{'' if len(theirs) == 1 else 's'}: choose another FPO for them, or no FPO")
+            self.set_fpo_for(theirs, "" if no_fpo else target, role="admin", actor=actor)
+        self._exec("DELETE FROM mock_fpos WHERE name=?", (kept,))
+        self._exec("DELETE FROM mock_fpo_contacts WHERE operator=?", (kept,))
+        return {"deleted": kept, "moved": len(theirs), "fpos": self.fpos()}
+
+    def set_fpo_for(self, fids: list, fpo: str, *, role: str = "", actor: str = "") -> dict:
+        """Several farmers to one FPO of the list, or '' for none. One that is gone already is left out."""
+        self._admin_only(role)
+        target = self._as_kept(fpo, self.fpos()) if str(fpo or "").strip() else ""
+        if str(fpo or "").strip() and not target:
+            raise ValueError("choose an FPO from the list")
+        done = []
+        for fid in dict.fromkeys(str(f or "").strip() for f in fids):
+            try:
+                prev = str((self._one("SELECT fpo_operator FROM farmers WHERE farmer_id=?", (fid,)) or {}).get("fpo_operator") or "").strip()
+                if prev:                                        # one whose last farmer moved away stays on the list
+                    self._exec("INSERT OR IGNORE INTO mock_fpos(name, added_at) VALUES(?,?)", (prev, self._stamp()))
+                self.set_farmer_fpo(fid, fpo_available=bool(target), fpo_operator=target, role="admin", actor=actor)
+                self.bills.reassign_fpo(fid, target)
+                done.append(fid)
+            except KeyError:
+                pass
+        return {"moved": done, "count": len(done), "fpo": target}
+
+    def reassign_farmers(self, fids: list, agronomist: str, reason: str = "", *, role: str = "", actor: str = "") -> dict:
+        """Several farmers to one agronomist of the list. One that is gone already is left out."""
+        self._admin_only(role)
+        target = self._known_agronomist(agronomist)
+        if not target:
+            raise ValueError("choose an agronomist from the list")
+        done = []
+        for fid in dict.fromkeys(str(f or "").strip() for f in fids):
+            try:
+                self.reassign_farmer_agronomist(fid, target, reason, role="admin", actor=actor)
+                done.append(fid)
+            except KeyError:
+                pass
+        return {"moved": done, "count": len(done), "agronomist": target}
+
+    def _authorize(self, fid: str, *, role: str = "", actor: str = "", write_kind: str = "", rec: dict | None = None) -> dict:
+        rec = rec if rec is not None else self._record(fid)
         if not rec:
             raise KeyError(fid)
+        self._check_role_access(
+            fid,
+            agro=str((rec.get("team") or {}).get("agronomist") or "").strip(),
+            fpo=str((rec.get("team") or {}).get("fpo_operator") or "").strip(),
+            rx_status=str(((rec.get("prescription") or {}).get("status")) or ""),
+            role=role,
+            actor=actor,
+            write_kind=write_kind,
+        )
+        return rec
+
+    def _authorize_light(self, fid: str, *, role: str = "", actor: str = "", write_kind: str = "") -> tuple[str, str]:
+        """Fast 1-query role authorization returning (agronomist, fpo_operator) without loading full crop inputs/visits."""
+        row = self._one("SELECT agronomist, fpo_operator FROM farmers WHERE farmer_id=?", (fid,))
+        if not row:
+            raise KeyError(fid)
+        agro = str(row.get("agronomist") or "").strip()
+        fpo = str(row.get("fpo_operator") or "").strip()
+        rx_status = ""
+        if str(role or "").strip().lower() == "fpo":
+            cyc = self._one("SELECT cycle_id FROM crop_cycles WHERE farmer_id=? AND status='active' ORDER BY updated_at DESC", (fid,))
+            if cyc:
+                adv = self._one("SELECT status FROM advisories WHERE farmer_id=? AND cycle_id=? ORDER BY updated_at DESC", (fid, cyc["cycle_id"]))
+                rx_status = str((adv or {}).get("status") or "")
+        self._check_role_access(fid, agro=agro, fpo=fpo, rx_status=rx_status, role=role, actor=actor, write_kind=write_kind)
+        return agro, fpo
+
+    @staticmethod
+    def _check_role_access(fid: str, *, agro: str, fpo: str, rx_status: str, role: str = "", actor: str = "", write_kind: str = "") -> None:
         r = str(role or "").strip().lower()
         a = str(actor or "").strip()
-        agro = str((rec.get("team") or {}).get("agronomist") or "").strip()
-        fpo = str((rec.get("team") or {}).get("fpo_operator") or "").strip()
         if r == "agronomist":
             if not a or a != agro:
                 raise PermissionError(f"Farmer {fid} is assigned to {agro or 'another agronomist'}, not {a or 'you'}")
@@ -558,7 +934,6 @@ class MockTrustAI:
         elif r == "fpo":
             if not a or not fpo or a != fpo:
                 raise PermissionError(f"Farmer {fid} is not served by FPO operator {a or 'unknown'}")
-            rx_status = str(((rec.get("prescription") or {}).get("status")) or "")
             if rx_status != "approved":
                 raise PermissionError(f"Farmer {fid} does not have an approved advisory for FPO yet")
             if write_kind and write_kind != "bill_submit":
@@ -568,39 +943,88 @@ class MockTrustAI:
                 raise PermissionError("Bill approval belongs to the assigned agronomist, not Admin")
             if write_kind == "bill_submit":
                 raise PermissionError("Switch to FPO Panel to upload or save FPO bills")
-        return rec
+            # the admin writes visits and advisories too, so dictation and polish work there (user, 14 Dec 2026)
 
     def summaries(self, *, role: str = "", actor: str = "") -> list[dict]:
         r = str(role or "").strip().lower()
         a = str(actor or "").strip()
+        with self.lock:
+            farmer_rows = self._rows(
+                "SELECT farmer_id, name, village, phone, is_demo, agronomist, fpo_operator FROM farmers ORDER BY farmer_id"
+            )
+            surveys: dict[str, str] = {}
+            plots: dict[str, str] = {}
+            for fr in self._rows("SELECT farmer_id, survey_no, hissa_no FROM farms ORDER BY created_at, farm_id"):
+                surveys.setdefault(fr["farmer_id"], fr["survey_no"] or "")
+                plots.setdefault(fr["farmer_id"], "/".join(str(x) for x in (fr["survey_no"], fr["hissa_no"]) if x))
+            cycles: dict[str, dict] = {}
+            for cy in self._rows("SELECT farmer_id, cycle_id, crop FROM crop_cycles WHERE status='active' ORDER BY updated_at"):
+                cycles[cy["farmer_id"]] = cy
+            rx_status: dict[tuple[str, str], str] = {}
+            for ad in self._rows("SELECT farmer_id, cycle_id, status FROM advisories ORDER BY updated_at"):
+                rx_status[(ad["farmer_id"], ad["cycle_id"])] = str(ad["status"] or "")
+            no_language = {s["k"].split(":", 1)[1] for s in self._rows("SELECT k FROM mock_settings WHERE k LIKE 'no_language:%'")}
+            last_visits: dict[str, str] = {}
+            for vs in self._rows("SELECT farmer_id, MAX(done_at) AS last_visit FROM visits WHERE status='done' GROUP BY farmer_id"):
+                last_visits[vs["farmer_id"]] = vs["last_visit"] or ""
+
         out = []
-        for fid in self.farmers:
-            rec = self._record(fid)
-            agro = str((rec.get("team") or {}).get("agronomist") or "").strip()
-            fpo = str((rec.get("team") or {}).get("fpo_operator") or "").strip()
+        for fr in farmer_rows:
+            fid = fr["farmer_id"]
+            agro = str(fr.get("agronomist") or "").strip()
+            fpo = str(fr.get("fpo_operator") or "").strip()
             if r == "agronomist" and (not a or agro != a):
                 continue
+            cyc = cycles.get(fid) or {}
+            cid = cyc.get("cycle_id") or ""
             if r == "fpo":
-                rx_status = str(((rec.get("prescription") or {}).get("status")) or "")
-                if not a or not fpo or fpo != a or rx_status != "approved":
+                st = rx_status.get((fid, cid), "")
+                if not a or not fpo or fpo != a or st != "approved":
                     continue
-            visits = self._visits(fid)
-            out.append({"farmer_id": fid, "name": rec["name"], "village": rec["location"]["village"],
-                        "survey_no": rec["location"]["survey_no"], "crop": rec["crop_cycle"]["crop"],
-                        "cycle_id": rec["crop_cycle"]["cycle_id"], "has_phone": bool(self._phone_for_call(rec)),
-                        "added": rec["added"], "last_visit": visits[-1]["completed_at"] if visits else "",
-                        "agronomist": agro, "fpo_operator": fpo})
+            phone = "" if fr.get("is_demo") else (fr.get("phone") or "")
+            out.append({
+                "farmer_id": fid,
+                "name": fr["name"],
+                "village": fr.get("village") or "",
+                "survey_no": surveys.get(fid, ""),
+                "crop": cyc.get("crop") or "",
+                "cycle_id": cid,
+                "has_phone": bool(phone),
+                "missing": self._missing(fr, fid in no_language),
+                "added": fid not in self.demo,
+                "last_visit": last_visits.get(fid, ""),
+                "advisory": rx_status.get((fid, cid), ""),
+                "plot": plots.get(fid, "") if fid not in self.demo else "",   # survey/hissa: tells a farmer's plots apart          # the list's status dot (redesign, 17 Dec 2026)
+                "agronomist": agro,
+                "fpo_operator": fpo,
+            })
         return out
 
     def farmer(self, fid: str, *, role: str = "", actor: str = "") -> dict | None:
         rec = self._record(fid)
         if not rec:
             return None
-        self._authorize(fid, role=role, actor=actor)
-        flat = {"farmers": {"name": rec["name"], "language": rec["language"], "consent": rec["consent"], "active": rec["active"],
-                            **{k: rec["location"][k] for k in ("village", "taluk", "district", "state")}, **rec["team"]},
-                "farms": self._one("SELECT * FROM farms WHERE farm_id=?", (rec["farm"]["plot_id"],)) or {},
-                "crop_cycles": self._one("SELECT * FROM crop_cycles WHERE cycle_id=?", (rec["crop_cycle"]["cycle_id"],)) or {}}
+        self._authorize(fid, role=role, actor=actor, rec=rec)
+        flat = {
+            "farmers": {
+                "name": rec["name"], "language": rec["language"], "consent": rec["consent"], "active": rec["active"],
+                **{k: rec["location"][k] for k in ("village", "taluk", "district", "state")}, **rec["team"],
+            },
+            "farms": {
+                "survey_no": rec["location"]["survey_no"],
+                "hissa_no": rec["land_record"]["hissa_no"],
+                "recorded_area_acres": rec["land_record"]["recorded_area_acres"],
+                "area_acres": rec["farm"]["area_acres"],
+                "cultivated_acres": rec["farm"]["cultivated_acres"],
+                "land_type": rec["farm"]["land_type"],
+                "soil_type": rec["farm"]["soil_type"],
+                "irrigation_source": rec["irrigation"]["source"],
+                "irrigation_method": rec["irrigation"]["method"],
+                "lat": rec["farm"]["lat"],
+                "lon": rec["farm"]["lon"],
+            },
+            "crop_cycles": {**rec["crop_cycle"], "seed_treatment": rec["seed_treatment"]["details"]},
+        }
         fields = []
         for path, label, kind in EDIT_FIELDS:
             table, col = path.split(".")
@@ -608,8 +1032,10 @@ class MockTrustAI:
             fields.append({"path": path, "label": label, "kind": kind, "value": "" if v is None else v})
         phone = self._phone_for_call(rec)
         rec.pop("_phone")
-        return {**rec, "phone_masked": mask_phone(phone), "days_after_planting": self._days_after_planting(rec),
-                "edit_fields": fields, "visits": self._visits(fid)[::-1],
+        return {**rec, "phone": phone, "days_after_planting": self._days_after_planting(rec),
+                "edit_fields": fields,
+                "missing": self._missing({**rec, "phone": phone, "village": rec["location"]["village"]}, self._language_missing(fid)),
+                "visits": self._visits(fid)[::-1],
                 "call_scenario": (self.demo.get(fid) or {}).get("call_scenario", "") if rec["is_demo"] else "",
                 "events": self._logged("mock_trust_ai_events", fid)[::-1],
                 "outcomes": self._logged("mock_trust_ai_outcomes", fid)[::-1],
@@ -617,10 +1043,12 @@ class MockTrustAI:
 
     def weather(self, fid: str) -> dict:
         """Today and the next 2 days at the farm's GPS point (Open-Meteo, best_match model). Cached for 30 minutes."""
-        rec = self._record(fid)
-        if not rec:
-            raise KeyError(fid)
-        lat, lon = rec["farm"]["lat"], rec["farm"]["lon"]
+        row = self._one("SELECT lat, lon, weather_station_id FROM farms WHERE farmer_id=? ORDER BY created_at, farm_id", (fid,))
+        if row is None:
+            if not self._one("SELECT farmer_id FROM farmers WHERE farmer_id=?", (fid,)):
+                raise KeyError(fid)
+            return {"available": False, "error": "no GPS for this farm"}
+        lat, lon = row.get("lat"), row.get("lon")
         if lat is None or lon is None:
             return {"available": False, "error": "no GPS for this farm"}
         cached = self._weather_cache.get(fid)
@@ -630,7 +1058,7 @@ class MockTrustAI:
             "latitude": lat, "longitude": lon, "timezone": "Asia/Kolkata", "forecast_days": 3, "models": "best_match",
             "daily": "temperature_2m_min,temperature_2m_max,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,relative_humidity_2m_mean"})
         try:
-            with self._open(urllib.request.Request(f"{OPEN_METEO}?{q}", headers={"User-Agent": "mock-trust-ai/1.0"}), timeout=15) as r:
+            with self._open(urllib.request.Request(f"{OPEN_METEO}?{q}", headers={"User-Agent": "mock-trust-ai/1.0"}), timeout=8) as r:
                 d = json.load(r).get("daily", {})
         except Exception as exc:
             return {"available": False, "error": type(exc).__name__}
@@ -638,31 +1066,106 @@ class MockTrustAI:
                  "rain_chance": d["precipitation_probability_max"][i], "rain_mm": d["precipitation_sum"][i],
                  "wind_max": d["wind_speed_10m_max"][i], "humidity": d.get("relative_humidity_2m_mean", [None] * 3)[i]}
                 for i in range(len(d.get("time", [])))]
+        station = {"name": row["weather_station_id"]} if row.get("weather_station_id") else None
         out = {"available": True, "source": "Open-Meteo", "model": "best_match", "fetched_at": self._stamp(), "lat": lat, "lon": lon,
-               "days": days, "weather_station": rec["weather_setup"]["weather_station"]}
+               "days": days, "weather_station": station}
         self._weather_cache[fid] = (self._now(), out)
         return out
 
     # -- the triggers: visit done, advisory approved -----------------------------------------------------------------------
-    def complete_visit(self, fid: str, agronomist: str = "", observations: str = "", *, role: str = "", actor: str = "") -> dict:
+    # -- the agronomist's own visits, from the live Google Sheet (user, 19 Dec 2026): read and shown, never recorded by itself ------
+    def _farmer_of_row(self, v: dict, farmers: list[dict]) -> list[dict]:
+        """The plot's record: the one imported from this row, else the farmers with that name (and plot, when the sheet has one)."""
+        if v["known_id"]:
+            return [f for f in farmers if f["farmer_id"] == v["known_id"]]
+        plain = lambda t: " ".join(str(t or "").lower().split())        # noqa: E731
+        same = [f for f in farmers if plain(f["name"]) == plain(v["name"])]
+        return [f for f in same if f["plot"] == v["plot"]] if v["plot"] else same
+
+    def field_notes(self, day: str = "", *, role: str = "") -> dict:
+        """The visits of one day (today when empty; 'recent': the last 14 days), each with its farmer here and whether it is recorded."""
+        from sheet_import import read_workbook
+        from sheet_notes import visits_in
+        if str(role or "").strip().lower() not in ("", "admin"):
+            raise PermissionError("Only Admin can read the agronomist's sheet")
+        today = self._now().date()
+        day = str(day or "").strip().lower()
+        try:
+            first = today - timedelta(days=14) if day == "recent" else datetime.strptime(day, "%Y-%m-%d").date() if day else today
+        except ValueError:
+            raise ValueError("the date must be like 2026-12-19, or recent") from None
+        last = today if day == "recent" else first
+        farmers, out = self.summaries(), []
+        data = self.sheet.download()
+        known = {p["sheet"].strip(): p["known_id"] for p in self.find_imported(read_workbook(data), guess=False) if p["sheet"]}
+        for v in visits_in(data):
+            v["known_id"] = known.get(v["tab"], "")
+            if not first.isoformat() <= v["date"] <= last.isoformat():
+                continue
+            hits = self._farmer_of_row(v, farmers)
+            v.pop("sheet_phone"), v.pop("known_id")
+            one = hits[0] if len(hits) == 1 else None
+            done = bool(one and self._one("SELECT visit_id FROM visits WHERE farmer_id=? AND visited_on=?", (one["farmer_id"], v["date"])))
+            out.append({**v, "farmer_id": one["farmer_id"] if one else "", "already_recorded": done,
+                        "has_phone": bool(one and one["has_phone"]),
+                        "problem": "" if one else "this farmer is not in the dashboard yet: import the sheet first" if not hits
+                        else "more than one plot has this name: ask which one",
+                        **({} if one or not hits else {"which": [{"farmer_id": f["farmer_id"], "plot": f["plot"]} for f in hits]})})
+        return {"from": first.isoformat(), "to": last.isoformat(), "visits": out, "count": len(out)}
+
+    def _visit_time(self, visit_date: str) -> str:
+        """When the visit was: now, or the day given (a visit written down later keeps its own date)."""
+        now = self._now()
+        text = str(visit_date or "").strip()
+        if not text:
+            return self._stamp()
+        try:
+            day = datetime.strptime(text, "%Y-%m-%d").date()
+        except ValueError:
+            raise ValueError("the visit date must be like 2026-12-19") from None
+        if day > now.date() or (now.date() - day).days > 60:
+            raise ValueError("the visit date must be today or in the last 60 days")
+        return self._stamp() if day == now.date() else f"{day.isoformat()}T18:00:00+05:30"
+
+    def complete_visit(self, fid: str, agronomist: str = "", observations: str = "", *, role: str = "", actor: str = "",
+                       visit_date: str = "") -> dict:
         rec = self._authorize(fid, role=role, actor=actor, write_kind="visit")
-        now = self._stamp()
-        visit = {"visit_id": "V-" + uuid.uuid4().hex[:8].upper(), "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"],
-                 "agronomist": (agronomist or rec["team"]["agronomist"]).strip()[:60], "observations": observations.strip()[:1000],
+        now = self._visit_time(visit_date)
+        with self.lock:                                      # pressed twice: the same visit, with the newest observations
+            before = self._one("SELECT visit_id FROM visits WHERE farmer_id=? AND cycle_id=? AND visited_on=? AND status='done' ORDER BY done_at DESC",
+                               (fid, rec["crop_cycle"]["cycle_id"], now[:10]))
+            return self._save_visit(fid, rec, now, agronomist, observations, (before or {}).get("visit_id") or "")
+
+    def _save_visit(self, fid: str, rec: dict, now: str, agronomist: str, observations: str, known: str) -> dict:
+        visit = {"visit_id": known or "V-" + uuid.uuid4().hex[:8].upper(), "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"],
+                 "agronomist": (agronomist or rec["team"]["agronomist"]).strip()[:60], "observations": observations.strip()[:2000],
                  "completed_at": now}
         self._upsert("visits", {"visit_id": visit["visit_id"], "farmer_id": fid, "farm_id": rec["farm"]["plot_id"],
                                 "cycle_id": visit["cycle_id"], "visited_by": visit["agronomist"], "visited_on": now[:10],
                                 "observation": visit["observations"], "status": "done", "done_at": now})
+        self._exec(
+            "INSERT INTO mock_advisory_meta(farmer_id, diagnosis, draft_observation, updated_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(farmer_id) DO UPDATE SET draft_observation=excluded.draft_observation, updated_at=excluded.updated_at",
+            (fid, rec.get("draft_diagnosis") or "", visit["observations"], now),
+        )
         event = {"event_id": "EV-" + uuid.uuid4().hex[:12].upper(), "type": "visit_completed", "occurred_at": now,
                  "farmer_id": fid, "cycle_id": visit["cycle_id"], "visit_id": visit["visit_id"],
                  "agronomist_name": visit["agronomist"], "delivery": "pending", "delivery_note": ""}
         self._log_event(event)
         self._deliver_later(event["event_id"])
-        return {"visit": visit, "event": event}
+        return {"visit": visit, "event": event, "again": bool(known)}
 
-    def save_advisory(self, fid: str, items: list, notes: str = "", *, role: str = "", actor: str = "") -> dict:
-        """The advisory steps as typed. A change makes it a new draft version: it must be approved again before a call."""
+    def save_advisory(self, fid: str, items: list, notes: str = "", *, diagnosis: str | None = None,
+                      observation: str | None = None, role: str = "", actor: str = "", kind: str = "product",
+                      spoken: str = "", one_way: bool = False) -> dict:
+        """The advisory as typed. A change makes it a new draft version: it must be approved again before a call.
+        kind 'product': steps with products, bought at the FPO; 'custom': advice in plain words in notes, no products,
+        no FPO (harvest in time, irrigation, fertigation; MoM 13 Dec 2026). spoken: its translation, when the farmer speaks
+        another language; one_way: the text is the whole call, only played (20 Dec 2026)."""
         rec = self._authorize(fid, role=role, actor=actor, write_kind="advisory")
+        kind = "custom" if str(kind or "").strip().lower() == "custom" else "product"
+        if kind == "custom":
+            items = []
         clean = []
         for i in items or []:
             if not isinstance(i, dict):
@@ -684,23 +1187,72 @@ class MockTrustAI:
                 raise ValueError("no phone numbers in an advisory")
             if step["product"]:
                 clean.append(step)
-        if not clean:
+        if kind == "product" and not clean:
             raise ValueError("an advisory needs at least one step with a product")
-        notes = str(notes or "").strip()[:500]
+        notes = str(notes or "").strip()[:ADVICE_MAX if kind == "custom" else 500]
+        if kind == "custom" and not notes:
+            raise ValueError("write the advice for the farmer first")
         if _PHONE_IN_TEXT.search(notes):
             raise ValueError("no phone numbers in an advisory")
+        spoken = str(spoken or "").strip()[:2 * ADVICE_MAX] if kind == "custom" else ""
+        one_way = bool(one_way) and kind == "custom"
+        if one_way:
+            spoken = ""                                     # played as typed, in the language it was typed in
+        if _PHONE_IN_TEXT.search(spoken):
+            raise ValueError("no phone numbers in an advisory")
+        was = rec["prescription"] or {}
+        if spoken and spoken == was.get("spoken") and notes != was.get("notes"):
+            spoken = ""                                     # the advice changed: the old translation is not of these words
+        diag = rec.get("draft_diagnosis") or "" if diagnosis is None else str(diagnosis).strip()[:250]
+        if _PHONE_IN_TEXT.search(diag):
+            raise ValueError("no phone numbers in an advisory diagnosis")
+        obs = rec.get("draft_observation") or "" if observation is None else str(observation).strip()[:2000]
+        if _PHONE_IN_TEXT.search(obs):
+            raise ValueError("no phone numbers in observations")
+        now = self._stamp()
+        if diagnosis is not None or observation is not None:
+            self._exec(
+                "INSERT INTO mock_advisory_meta(farmer_id, diagnosis, draft_observation, updated_at) VALUES(?,?,?,?) "
+                "ON CONFLICT(farmer_id) DO UPDATE SET diagnosis=excluded.diagnosis, draft_observation=excluded.draft_observation, updated_at=excluded.updated_at",
+                (fid, diag, obs, now),
+            )
         cur = rec["prescription"]
-        if cur and cur["items"] == clean and cur["notes"] == notes:
-            return cur
+        if (cur and cur["items"] == clean and cur["notes"] == notes and cur.get("diagnosis", "") == diag
+                and cur.get("kind", "product") == kind and cur.get("spoken", "") == spoken and cur.get("one_way", False) == one_way):
+            return self._record(fid)["prescription"]
         rx_id = cur["prescription_id"] if cur else "RX-" + fid.rsplit("-F", 1)[-1]
         new_ver = (cur["version"] + 1) if cur else 1
         self._upsert("advisories", {"advisory_id": rx_id, "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"],
                                     "items": json.dumps(clean, ensure_ascii=False), "notes": notes, "status": "draft",
+                                    "kind": kind, "spoken": spoken, "one_way": int(one_way),
                                     "version": new_ver, "approved_by": "", "approved_on": "",
                                     "source": "connect"})
         self.bills.mark_advisory_version_changed(fid, rx_id, new_ver)
         self.bills.clear_fpo_notifications(fid)
         return self._record(fid)["prescription"]
+
+    def polish_field_notes(self, fid: str, *, notes: str, plot_id: str = "", role: str = "", actor: str = "",
+                           mode: str = "") -> dict:
+        """Clean up English field notes and extract structured advisory fields without altering or saving the form."""
+        rec = self._authorize(fid, role=role, actor=actor, write_kind="field_notes")
+        selected_plot = str(plot_id or "").strip()
+        expected_plot = str((rec.get("farm") or {}).get("plot_id") or "").strip()
+        if selected_plot and expected_plot and selected_plot != expected_plot:
+            raise ValueError(f"Selected plot '{selected_plot}' does not match farmer plot '{expected_plot}'")
+        raw = str(notes or "").strip()
+        if not raw:
+            raise ValueError("Enter or dictate field notes first")
+        farmer_ctx = {
+            "farmer_id": fid,
+            "plot_id": expected_plot,
+            "crop": (rec.get("crop_cycle") or {}).get("crop") or "",
+            "stage": (rec.get("crop_cycle") or {}).get("stage") or "",
+            "mode": "advice" if mode == "advice" else "",     # a custom advisory: keep it an instruction to the farmer
+        }
+        if self._ai_notes_fn is not None:
+            raw_out = self._ai_notes_fn(raw, farmer_ctx=farmer_ctx)
+            return validate_structured_notes(raw_out, original_notes=raw, provider="custom", model="test")
+        return polish_notes_with_gemini(raw, farmer_ctx=farmer_ctx, env=self._env, opener=self._open)
 
     def set_farmer_fpo(self, fid: str, *, fpo_available: bool, fpo_operator: str = "", role: str = "", actor: str = "") -> dict:
         """Set whether an FPO is available for this farmer (and which operator). Updates FPO notifications if advisory is approved."""
@@ -709,7 +1261,9 @@ class MockTrustAI:
             target = str(fpo_operator or "").strip()[:60] or str((rec.get("team") or {}).get("fpo_operator") or "").strip()
             if not target:
                 ops = self.role_options().get("fpo_operators") or []
-                target = ops[0] if ops else "Basavaraj K"
+                if not ops:
+                    raise ValueError("add an FPO first, or choose no FPO")
+                target = ops[0]
             self._upsert("farmers", {"farmer_id": fid, "fpo_operator": target})
             updated = self._record(fid)
             if (updated.get("prescription") or {}).get("status") == "approved":
@@ -719,37 +1273,148 @@ class MockTrustAI:
         self.bills.clear_fpo_notifications(fid)
         return {"farmer_id": fid, "fpo_available": False, "fpo_operator": ""}
 
-    def approve_advisory(self, fid: str, approved_by: str = "", *, role: str = "", actor: str = "",
+    def approve_advisory(self, fid: str, approved_by: str = "", notify: bool = True, *, role: str = "", actor: str = "",
                          fpo_available: bool | None = None, fpo_operator: str = "") -> dict:
+        """Approves the advisory, notifies any assigned FPO, and sends 'prescription_approved' once per version."""
         rec = self._authorize(fid, role=role, actor=actor, write_kind="advisory")
         rx = rec["prescription"]
-        if not rx or not rx["items"]:
-            raise ValueError("write the advisory steps first")
+        was = (rx or {}).get("status")
+        custom = (rx or {}).get("kind") == "custom"
+        if not rx or not (rx["items"] or (custom and rx["notes"])):
+            raise ValueError("write the advice first" if custom else "write the advisory steps first")
         by = str(approved_by or rec["team"]["agronomist"] or "").strip()[:60]
         if not by:
             raise ValueError("who approves it? (the agronomist)")
-        if fpo_available is not None:
+        if custom and not rx.get("one_way"):                # one-way: the script is played as it is, whatever is in it
+            self._check_language(rec)
+        if fpo_available is not None and not custom:
             self.set_farmer_fpo(fid, fpo_available=bool(fpo_available), fpo_operator=fpo_operator, role=role, actor=actor)
         self._upsert("advisories", {"advisory_id": rx["prescription_id"], "status": "approved", "approved_by": by,
                                     "approved_on": self._now().date().isoformat()})
         updated = self._record(fid)
-        if str(((updated.get("team") or {}).get("fpo_operator")) or "").strip():
+        if str(((updated.get("team") or {}).get("fpo_operator")) or "").strip() and not custom:
             self.bills.notify_fpo_advisory_approved(farmer=updated, advisory=updated["prescription"])
-        else:
+        else:                                           # a custom advisory has no products: nothing for the FPO
             self.bills.clear_fpo_notifications(fid)
-        return updated["prescription"]
+        out = updated["prescription"]
+        if notify and (was != "approved" or self._told_in_the_other_mode(fid, rx)):
+            if not custom:
+                self._exec("INSERT OR REPLACE INTO mock_fpo_orders(prescription_id, farmer_id, at, data) VALUES(?,?,?,?)",
+                           (rx["prescription_id"], fid, self._stamp(), json.dumps({"status": "new", "notified_at": self._stamp()})))
+            out = {**out, "event": self.send_advisory(fid, role=role, actor=actor)["event"]}
+        return out
+
+    def _check_language(self, rec: dict) -> None:
+        """The farmer hears the approved words exactly, so they must be in his language, or have a translation that the
+        agronomist has read (user, 20 Dec 2026)."""
+        rx, lang = rec["prescription"], rec["language"]
+        typed, name = text_language(rx["notes"]), LANGUAGE_NAMES.get(lang, "another language")
+        if typed != lang and text_language(rx.get("spoken") or "") != lang:
+            raise ValueError(f"The advice is in {LANGUAGE_NAMES[typed]}, but the farmer speaks {name}. Press Translate, read it, then approve.")
+        if typed != lang and translation_problem(rx["notes"], rx["spoken"], lang):
+            raise ValueError(f"The {name} text does not match the advice: {translation_problem(rx['notes'], rx['spoken'], lang)}. "
+                             "Correct it, or press Translate again.")
+
+    def translate_advisory(self, fid: str, notes: str = "", *, save: bool = False, role: str = "", actor: str = "") -> dict:
+        """The advice in the farmer's language, for the agronomist to read. Nothing is approved here. save: keep it with the
+        saved draft (the chat tool, which has no form)."""
+        rec = self._authorize(fid, role=role, actor=actor, write_kind="advisory")
+        rx = rec["prescription"] or {}
+        text = str(rx.get("notes") or "" if save else notes or "").strip()[:ADVICE_MAX]
+        if not text:
+            raise ValueError("write the advice first")
+        lang = rec["language"]
+        if text_language(text) == lang or (save and rx.get("one_way")):
+            return {"needed": False, "language": LANGUAGE_NAMES.get(lang, ""), "spoken": ""}
+        try:
+            spoken = (self.translate_fn or (lambda t, language: translate_advice(t, language=language, env=self._env, opener=self._open)))(text, lang)
+        except ScriptError as exc:
+            raise ValueError(f"It could not be translated ({exc}). Try again, or type the advice in {LANGUAGE_NAMES.get(lang, 'his language')}.") from None
+        if save and rx.get("kind") == "custom":
+            self.save_advisory(fid, [], rx["notes"], kind="custom", spoken=spoken, one_way=rx.get("one_way", False), role=role, actor=actor)
+        return {"needed": True, "language": LANGUAGE_NAMES.get(lang, ""), "spoken": spoken}
+
+    def _calls_simulated(self) -> bool | None:
+        """What the page's Real / Simulated switch is on; None without a switch."""
+        return None if self.demo_mode is None else not self.demo_mode.status()["real"]
+
+    def _told_in_the_other_mode(self, fid: str, rx: dict) -> bool:
+        """This version was sent while calls were simulated and they are real now (or the other way round): approving it
+        again sends it again (user, 20 Dec 2026). Connect still refuses one that really rang already."""
+        now = self._calls_simulated()
+        if now is None:
+            return False
+        sent = [e for e in self._logged("mock_trust_ai_events", fid) if e.get("type") == "prescription_approved"
+                and e.get("prescription_id") == rx["prescription_id"] and e.get("prescription_version") == rx.get("version")]
+        return bool(sent) and all(e.get("simulated") is not now for e in sent)
+
+    # -- the FPO (ACK-118) -----------------------------------------------------------------------------------------------
+    # -- each FPO's email, for its bill reminders (T+1 rule, MoM 13 Dec 2026) --------------------------------------------
+    def fpo_email(self, operator: str) -> str:
+        r = self._one("SELECT email FROM mock_fpo_contacts WHERE operator=?", (str(operator or "").strip(),)) if operator else None
+        return (r or {}).get("email") or ""
+
+    def set_fpo_email(self, operator: str, email: str) -> dict:
+        operator, email = str(operator or "").strip()[:60], str(email or "").strip()[:120]
+        if not operator:
+            raise ValueError("which FPO operator?")
+        if email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+            raise ValueError("that is not an email address")
+        self._exec("INSERT INTO mock_fpo_contacts(operator, email, updated_at) VALUES(?,?,?) ON CONFLICT(operator) "
+                   "DO UPDATE SET email=excluded.email, updated_at=excluded.updated_at", (operator, email, self._stamp()))
+        return {"operator": operator, "email": email}
+
+    def fpo_orders(self) -> list[dict]:
+        """What the FPO sees: each approved prescription, its products, and whether the products are ready."""
+        out = []
+        for o in self._rows("SELECT * FROM mock_fpo_orders ORDER BY at DESC"):
+            rec = self._record(o["farmer_id"])
+            if not rec:
+                continue
+            rx, data = rec["prescription"] or {}, json.loads(o["data"] or "{}")
+            out.append({"prescription_id": o["prescription_id"], "farmer_id": o["farmer_id"], "farmer": rec["name"],
+                        "village": rec["location"].get("village", ""), "crop": rec["crop_cycle"].get("crop", ""),
+                        "items": rx.get("items") or [], "rx_status": rx.get("status"), "notified_at": o["at"], **data})
+        return out
+
+    def fpo_ready(self, prescription_id: str, bill_amount, fulfilment: str = "pickup", ready_on: str = "") -> dict:
+        """The FPO has the products ready: records the bill and sends a signed 'bill_ready' event to Agrythm Connect,
+        which calls the farmer: products ready, the bill, pickup or delivery."""
+        o = self._one("SELECT * FROM mock_fpo_orders WHERE prescription_id=?", (prescription_id,))
+        if not o:
+            raise KeyError(prescription_id)
+        try:
+            amount = round(float(str(bill_amount).replace(",", "").replace("₹", "").strip()), 2)
+        except ValueError:
+            raise ValueError("bill amount must be a number of rupees")
+        if amount <= 0:
+            raise ValueError("bill amount must be more than 0")
+        fulfilment = "delivery" if str(fulfilment).strip().lower() == "delivery" else "pickup"
+        rec = self._record(o["farmer_id"])
+        data = {**json.loads(o["data"] or "{}"), "status": "ready", "bill_amount": f"{amount:g}", "fulfilment": fulfilment,
+                "ready_on": str(ready_on or self._now().date().isoformat())[:10], "ready_at": self._stamp()}
+        self._exec("UPDATE mock_fpo_orders SET data=? WHERE prescription_id=?", (json.dumps(data), prescription_id))
+        event = {"event_id": "EV-" + uuid.uuid4().hex[:12].upper(), "type": "bill_ready", "occurred_at": self._stamp(),
+                 "farmer_id": o["farmer_id"], "cycle_id": rec["crop_cycle"]["cycle_id"], "prescription_id": prescription_id,
+                 "visit_id": "", "agronomist_name": rec["team"].get("agronomist", ""), "bill_amount": data["bill_amount"],
+                 "fulfilment": fulfilment, "ready_on": data["ready_on"], "fpo_name": rec["team"].get("fpo_operator", ""),
+                 "delivery": "pending", "delivery_note": ""}
+        self._log_event(event)
+        self._deliver_later(event["event_id"])
+        return {"order": data, "event": event}
 
     def send_advisory(self, fid: str, *, role: str = "", actor: str = "") -> dict:
         """The approved advisory is ready: sends a signed 'prescription_approved' event to Agrythm Connect, which calls the
         farmer with the advisory agent and reads it out."""
         rec = self._authorize(fid, role=role, actor=actor, write_kind="advisory")
         rx = rec["prescription"] or {}
-        if rx.get("status") != "approved" or not rx.get("items"):
+        if rx.get("status") != "approved" or not (rx.get("items") or (rx.get("kind") == "custom" and rx.get("notes"))):
             raise ValueError("this farmer has no approved advisory: approve it first")
         now = self._stamp()
         event = {"event_id": "EV-" + uuid.uuid4().hex[:12].upper(), "type": "prescription_approved", "occurred_at": now,
                  "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"], "prescription_id": rx["prescription_id"],
                  "visit_id": "", "agronomist_name": rx.get("approved_by") or rec["team"]["agronomist"],
+                 "prescription_version": rx.get("version"), "simulated": self._calls_simulated(),
                  "delivery": "pending", "delivery_note": ""}
         self._log_event(event)
         self._deliver_later(event["event_id"])
@@ -775,6 +1440,7 @@ class MockTrustAI:
         ev = found[0]
         payload = {k: ev.get(k, "") for k in ("event_id", "type", "occurred_at", "farmer_id", "cycle_id", "visit_id",
                                               "prescription_id", "agronomist_name")}
+        payload.update({k: ev[k] for k in ("bill_amount", "fulfilment", "ready_on", "fpo_name", "prescription_version") if k in ev})
         if not self.events_url:
             status, note = "not sent", "CONNECT_EVENTS_URL is not set"
         elif not self.secret:
@@ -788,6 +1454,13 @@ class MockTrustAI:
                 opener = urllib.request.build_opener(urllib.request.ProxyHandler({})).open if (self._open is urllib.request.urlopen and host in ("127.0.0.1", "localhost")) else self._open
                 with opener(req, timeout=20) as r:
                     status, note = "delivered", f"HTTP {r.status}"
+                    try:
+                        answer = json.loads(r.read() or b"{}")
+                    except (AttributeError, TypeError, ValueError):
+                        answer = {}
+                if isinstance(answer, dict) and answer.get("duplicate_of"):      # another call tells this: no second line for it
+                    self._exec("DELETE FROM mock_trust_ai_events WHERE event_id=?", (event_id,))
+                    return "duplicate"
             except urllib.error.HTTPError as exc:
                 status, note = "failed", f"HTTP {exc.code}"
             except Exception as exc:
@@ -813,7 +1486,9 @@ class MockTrustAI:
                            "consent": rec["consent"], "active": rec["active"], "is_demo": rec["is_demo"],
                            # demo farmers only: which result their simulated call gives (demo_data.json call_scenario)
                            "call_scenario": (self.demo.get(fid) or {}).get("call_scenario", "") if rec["is_demo"] else ""},
-                "location": rec["location"], "farm": rec["farm"], "crop_cycle": rec["crop_cycle"], "team": rec["team"],
+                "location": {**rec["location"], "plot": "/".join(str(x) for x in (rec["location"].get("survey_no"),
+                             (rec.get("land_record") or {}).get("hissa_no")) if x)},
+                "farm": rec["farm"], "crop_cycle": rec["crop_cycle"], "team": rec["team"],
                 "prescription": rec["prescription"], "last_visit": visits[-1] if visits else None,
                 "context_version": self._stamp()}
 
@@ -875,42 +1550,50 @@ class MockTrustAI:
             raise ConnectApiError(502, f"Connect unavailable ({type(exc).__name__})") from None
 
     def farmer_cases(self, fid: str, *, role: str = "", actor: str = "") -> dict:
-        rec = self._authorize(fid, role=role, actor=actor)
-        default_agro = str(((rec or {}).get("team") or {}).get("agronomist") or "").strip()
+        default_agro, _ = self._authorize_light(fid, role=role, actor=actor)
         if not self.connect_base:
             return {"available": False, "default_owner": default_agro, "cases": [], "owners": []}
+        pool = ThreadPoolExecutor(4)                         # asked at the same time, not one after the other
         try:
+            asked_owners = pool.submit(self._connect_req, "GET", "/api/cases/owners")
+            asked_deleted = pool.submit(self._deleted_calls)
             summary_list = self._connect_req("GET", f"/api/cases?farmer_id={urllib.parse.quote(fid)}")
-            owners = self._connect_req("GET", "/api/cases/owners")
+            owners = asked_owners.result()
+            mine = [c for c in self._own_cases(fid, summary_list if isinstance(summary_list, list) else []) if c.get("case_id")]
+            detailed = list(pool.map(lambda c: self._whole_case(c, default_agro), mine))
+            deleted = asked_deleted.result()                 # the page leaves these calls out
         except ConnectApiError as exc:
             return {"available": False, "error": exc.message, "default_owner": default_agro, "cases": [], "owners": []}
-        detailed: list[dict] = []
-        for c in (summary_list if isinstance(summary_list, list) else []):
-            cid = str(c.get("case_id") or "")
-            if not cid:
-                continue
-            if default_agro and not (c.get("assigned_owner") or "").strip() and c.get("call_state") != "S14":
-                try:
-                    self._connect_req(
-                        "POST",
-                        f"/api/cases/{urllib.parse.quote(cid)}/assign",
-                        {"owner": default_agro, "reason": "Auto-assigned default owner (agronomist)"},
-                        actor_id="trust_ai_admin",
-                        actor_role="ops_manager",
-                    )
-                except ConnectApiError:
-                    pass
-            try:
-                full = self._connect_req("GET", f"/api/cases/{urllib.parse.quote(cid)}")
-                full.setdefault("farmer_name", c.get("farmer_name") or "")
-                full.setdefault("outcome", c.get("outcome") or "")
-                detailed.append(full)
-            except ConnectApiError:
-                detailed.append(c)
+        finally:
+            pool.shutdown(wait=False)
         owners_list = list(owners) if isinstance(owners, list) else []
         if default_agro and not any(o.get("owner") == default_agro for o in owners_list):
             owners_list.insert(0, {"owner": default_agro, "role": "agronomist"})
-        return {"available": True, "default_owner": default_agro, "cases": detailed, "owners": owners_list}
+        if deleted:
+            self._forget_calls([o["event_id"] for o in self._logged("mock_trust_ai_outcomes", fid) if o.get("event_id") in set(deleted)])
+        return {"available": True, "default_owner": default_agro, "cases": detailed, "owners": owners_list, "deleted_calls": deleted}
+
+    def _whole_case(self, c: dict, default_agro: str) -> dict:
+        """One case with its history; a case nobody owns goes to the farmer's agronomist."""
+        cid = str(c["case_id"])
+        if default_agro and not (c.get("assigned_owner") or "").strip() and c.get("call_state") != "S14":
+            try:
+                self._connect_req(
+                    "POST",
+                    f"/api/cases/{urllib.parse.quote(cid)}/assign",
+                    {"owner": default_agro, "reason": "Auto-assigned default owner (agronomist)"},
+                    actor_id="trust_ai_admin",
+                    actor_role="ops_manager",
+                )
+            except ConnectApiError:
+                pass
+        try:
+            full = self._connect_req("GET", f"/api/cases/{urllib.parse.quote(cid)}")
+        except ConnectApiError:
+            return c
+        full.setdefault("farmer_name", c.get("farmer_name") or "")
+        full.setdefault("outcome", c.get("outcome") or "")
+        return full
 
     def connect_case_action(self, case_id: str, action: str, data: dict) -> dict:
         allowed = {"assign", "resolve", "close", "reopen", "approve-stop", "cancel-callback"}
@@ -964,9 +1647,39 @@ class MockTrustAI:
         return {"farmer_id": fid, "owner": owner, "updated_count": len(updated), "cases": updated}
 
     # -- ACK-121 FPO bills, admin reassignment, notifications & reminders -----------------------------------------------
+    def _send_bill_ready_event(self, rec: dict, bill: dict) -> dict | None:
+        """Send a signed 'bill_ready' event to Agrythm Connect so FPO-verified/approved bills trigger the Connect call immediately."""
+        if not self.events_url or not bill or bill.get("status") != "Products Ready":
+            return None
+        event_id = f"EV-BILL-{bill['bill_id']}"
+        if self._logged("mock_trust_ai_events", event_id=event_id):
+            return None
+        rx = rec.get("prescription") or {}
+        amount = bill.get("total_cost")
+        bill_amount = f"{float(amount):g}" if amount not in (None, "") else ""
+        event = {
+            "event_id": event_id,
+            "type": "bill_ready",
+            "occurred_at": self._stamp(),
+            "farmer_id": rec["farmer_id"],
+            "cycle_id": (rec.get("crop_cycle") or {}).get("cycle_id") or "",
+            "prescription_id": str(bill.get("advisory_id") or rx.get("prescription_id") or ""),
+            "visit_id": "",
+            "agronomist_name": (rec.get("team") or {}).get("agronomist") or "",
+            "bill_amount": bill_amount,
+            "fulfilment": bill.get("fulfilment_mode") or "pickup",
+            "ready_on": bill.get("delivery_date") or self._now().date().isoformat(),
+            "fpo_name": (rec.get("team") or {}).get("fpo_operator") or "",
+            "delivery": "pending",
+            "delivery_note": "",
+        }
+        self._log_event(event)
+        self._deliver_later(event_id)
+        return event
+
     def submit_fpo_bill(self, fid: str, data: dict, *, role: str = "", actor: str = "") -> tuple[dict, bool]:
         rec = self._authorize(fid, role=role, actor=actor, write_kind="bill_submit")
-        return self.bills.save_bill(
+        bill, dup = self.bills.save_bill(
             farmer=rec,
             advisory=rec.get("prescription"),
             fulfilment_mode=str(data.get("fulfilment_mode") or ""),
@@ -977,13 +1690,16 @@ class MockTrustAI:
             idempotency_key=str(data.get("idempotency_key") or ""),
             ocr_text_override=str(data.get("ocr_text_override") or ""),
         )
+        if not dup and bill.get("status") == "Products Ready":
+            self._send_bill_ready_event(rec, bill)
+        return bill, dup
 
     def approve_fpo_bill(self, bill_id: str, data: dict, *, role: str = "", actor: str = "") -> dict:
         bill = self.bills.get_bill(bill_id)
         if not bill:
             raise KeyError(bill_id)
         rec = self._authorize(bill["farmer_id"], role=role or "agronomist", actor=actor, write_kind="bill_approve")
-        return self.bills.approve_bill(
+        updated = self.bills.approve_bill(
             bill_id,
             actor=actor,
             role=role or "agronomist",
@@ -996,6 +1712,9 @@ class MockTrustAI:
             reason=str(data.get("reason") or ""),
             acknowledge_version_change=bool(data.get("acknowledge_version_change")),
         )
+        if updated.get("status") == "Products Ready":
+            self._send_bill_ready_event(rec, updated)
+        return updated
 
     def reject_fpo_bill(self, bill_id: str, data: dict, *, role: str = "", actor: str = "") -> dict:
         bill = self.bills.get_bill(bill_id)
@@ -1010,11 +1729,45 @@ class MockTrustAI:
             reason=str((data or {}).get("reason") or ""),
         )
 
+    def admin_overview(self, *, role: str = "", actor: str = "") -> dict:
+        """Single fast batch payload for Admin Overview (all farmers, bills, and Connect cases grouped by farmer_id)."""
+        if role and role != "admin":
+            raise PermissionError("Admin Overview is only available in Admin Panel")
+        # Connect is asked for its calls and its cases while our own tables are read: the page waits for the slowest, not for all
+        pool = ThreadPoolExecutor(2)
+        asked = [pool.submit(self._connect_req, "GET", p) for p in ("/api/calls?limit=500", "/api/cases")] if self.connect_base else []
+        pool.shutdown(wait=False)
+        farmers = self.summaries()
+        bills = self.bills.list_bills(photos=False)
+        cases_by_farmer: dict[str, list[dict] | None] = {f["farmer_id"]: None for f in farmers}
+        calls_today = None                                   # calls really placed today, one per call (not per visit or advisory)
+        if asked:
+            try:
+                today, mine = self._now().date().isoformat(), {f["farmer_id"] for f in farmers}
+                logs = asked[0].result()
+                calls_today = sum(1 for c in (logs if isinstance(logs, list) else [])
+                                  if c.get("call_date") == today and c.get("status") not in ("In Queue", "Cancelled", "Skipped")
+                                  and mine & set(c.get("farmer_ids") or [c.get("farmer_id")]))
+            except (ConnectApiError, AttributeError, TypeError):
+                pass
+            try:
+                all_cases = asked[1].result()
+                found: dict[str, list[dict]] = {}
+                for c in (all_cases if isinstance(all_cases, list) else []):
+                    found.setdefault(str(c.get("farmer_id") or ""), []).append(c)
+                added = {r["farmer_id"]: r["created_at"] or "" for r in self._rows("SELECT farmer_id, created_at FROM farmers")}
+                cases_by_farmer = {i: self._own_cases(i, found.get(i, []), added.get(i, "")) for i in cases_by_farmer}
+            except ConnectApiError:
+                pass                                         # None: the page says Connect is offline
+        there = {f["farmer_id"] for f in farmers}
+        bills = [b for b in bills if b.get("farmer_id") in there]          # a deleted farmer's bill waits for nobody
+        return {"farmers": farmers, "bills": bills, "cases_by_farmer": cases_by_farmer, "calls_today": calls_today}
+
     def list_fpo_bills(self, *, farmer_id: str = "", role: str = "", actor: str = "") -> list[dict]:
         r = str(role or "").strip().lower()
         a = str(actor or "").strip()
         if farmer_id:
-            self._authorize(farmer_id, role=r, actor=a)
+            self._authorize_light(farmer_id, role=r, actor=a)
             return self.bills.list_bills(farmer_id=farmer_id)
         if r == "agronomist":
             if not a:
@@ -1038,6 +1791,7 @@ class MockTrustAI:
         if not target:
             raise ValueError("agronomist is required")
         prev = str((rec.get("team") or {}).get("agronomist") or "").strip()
+        self._keep_agronomist(prev, target)              # one whose last farmer moved away stays on the list
         self._upsert("farmers", {"farmer_id": fid, "agronomist": target})
         self.bills.reassign_farmer(fid, target)
         reassigned_cases = 0

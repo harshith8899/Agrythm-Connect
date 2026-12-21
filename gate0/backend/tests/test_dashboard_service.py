@@ -51,7 +51,7 @@ def test_import_saves_farmers_and_masks_phones(tmp_path):
     s = make(tmp_path)
     assert s.import_csv(CSV)["imported"] == 4
     fs = {f["farmer_id"]: f for f in s.farmers()}
-    assert fs["F1"]["phone_number"] == "******3210" and "9876543210" not in json.dumps(fs)
+    assert fs["F1"]["phone_number"] == "9876543210"          # whole: the API hides it unless signed in (18 Dec 2026)
     assert fs["F2"]["preferred_language"] == "Kannada" and fs["F3"]["preferred_language"] == "Telugu"
     assert (fs["F1"]["village"], fs["F1"]["district"], fs["F1"]["state"]) == ("Mandya", "Mandya", "Karnataka")
     assert fs["F3"]["call_consent"] == "No"
@@ -91,10 +91,10 @@ def test_calls_json_has_the_shape_the_dashboard_reads(tmp_path):
     c = s.calls()[0]
     assert c["call_id"] == "F1-2026-11-05" and c["status"] == "Completed" and c["disposition"] == "Weather Delivered"
     assert (c["weather_temp"], c["weather_windspeed"], c["weather_rainfall"], c["weather_humidity"]) == ("21-32", 14, 20, 62)
-    assert c["phone_number"] == "******3210" and c["location"] == "Mandya, Mandya" and c["language"] == "Hindi"
+    assert c["phone_number"] == "9876543210" and c["location"] == "Mandya, Mandya" and c["language"] == "Hindi"
     assert c["transcript"][0] == {"speaker": "Agent", "text": "Namaskara"}
     assert c["attempts_log"][0]["status"] == "Answered" and c["duration_seconds"] == 30
-    assert "9876543210" not in json.dumps(c) and "[number removed]" in c["summary"]      # numbers inside free text are masked
+    assert "9876543210" not in c["summary"] and "[number removed]" in c["summary"]      # numbers inside free text are masked
     assert c["understood_weather"] == "yes" and c["summary"].startswith("Heard it")
     assert s.call("F1-2026-11-05")["call_id"] == c["call_id"] and s.call("nope") is None
 
@@ -133,7 +133,8 @@ def test_failure_notes_never_hold_phone_numbers(tmp_path):
     s.import_csv(ONE)
     s.fire(D)
     c = s.calls()[0]
-    assert c["status"] == "Retrying" and c["note"] == "ConnectionError" and "9876543210" not in json.dumps(c)   # retried once
+    assert c["status"] == "Retrying" and c["note"] == "ConnectionError"   # retried once
+    assert "9876543210" not in json.dumps({k: v for k, v in c.items() if k != "phone_number"})
 
 
 # ---- callbacks -------------------------------------------------------------------------------------------------
@@ -586,7 +587,7 @@ NEW = {"farmer_name": "Lakshmi", "phone_number": "+91 98765 43299", "preferred_l
 def test_a_farmer_can_be_added_by_hand(tmp_path):
     s = make(tmp_path)
     f = s.add_farmer(NEW)
-    assert f["farmer_id"] == "F001" and f["preferred_language"] == "Kannada" and f["phone_number"] == "******3299"
+    assert f["farmer_id"] == "F001" and f["preferred_language"] == "Kannada" and f["phone_number"] == "9876543299"
     assert (f["call_consent"], f["active"]) == ("Yes", "Yes")
     assert s.add_farmer({**NEW, "farmer_name": "Next"})["farmer_id"] == "F002"
     s.import_csv(ONE)                                          # imported and typed-in farmers live side by side
@@ -614,8 +615,8 @@ def test_a_farmer_can_be_edited_deactivated_and_reactivated(tmp_path):
     s = make(tmp_path, d)
     s.import_csv(ONE)
     f = s.update_farmer("F1", {"farmer_name": "Ramesh Kumar", "preferred_language": "Telugu", "phone_number": "9000000001"})
-    assert (f["farmer_name"], f["preferred_language"], f["phone_number"]) == ("Ramesh Kumar", "Telugu", "******0001")
-    assert s.update_farmer("F1", {"phone_number": ""})["phone_number"] == "******0001"          # blank keeps the old number
+    assert (f["farmer_name"], f["preferred_language"], f["phone_number"]) == ("Ramesh Kumar", "Telugu", "9000000001")
+    assert s.update_farmer("F1", {"phone_number": ""})["phone_number"] == "9000000001"          # blank keeps the old number
     assert s.update_farmer("F1", {"active": False})["active"] == "No"
     s.fire(D)
     assert d.calls == [] and s.calls()[0]["status"] == "Skipped"                                  # not called while inactive

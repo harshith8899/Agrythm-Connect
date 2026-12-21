@@ -59,8 +59,13 @@ class TrustAIHttp:
         return f"TrustAIHttp({self.base!r})"
 
 
-def prescription_text(items: list, notes: str = "") -> str:
-    """The approved prescription as one plain English text the agent reads from (it speaks it in the farmer's language)."""
+def prescription_text(items: list, notes: str = "", kind: str = "product", spoken: str = "") -> str:
+    """The approved prescription as one plain English text the agent reads from (it speaks it in the farmer's language).
+    A custom advisory (no products) is the agronomist's advice itself (MoM 13 Dec 2026): his approved words, never shortened
+    or changed (20 Dec 2026). spoken: its approved translation, for a farmer who speaks another language."""
+    if kind == "custom":
+        advice = str(spoken or "").strip() or str(notes or "").strip()
+        return "Advice: " + advice if advice else ""
     parts = []
     for n, i in enumerate(items or [], 1):
         if not isinstance(i, dict) or not str(i.get("product") or "").strip():
@@ -70,6 +75,11 @@ def prescription_text(items: list, notes: str = "") -> str:
     if str(notes or "").strip():
         parts.append("Also: " + str(notes).strip())
     return " ".join(parts)[:1500]
+
+
+def advisory_kind(rx: dict) -> str:
+    """'custom' for advice without products (no FPO, no spray check), else 'product'."""
+    return "custom" if str((rx or {}).get("kind") or "").strip().lower() == "custom" else "product"
 
 
 def _normalize_prescription_items(items: list) -> list[dict]:
@@ -120,17 +130,27 @@ def to_context(raw: dict) -> dict:
             # a demo (test) farmer is never really called: its call is simulated with the given result
             "is_demo": bool(f.get("is_demo")), "call_scenario": str(f.get("call_scenario") or ""),
             "village": str(loc.get("village") or ""), "district": str(loc.get("district") or ""),
+            "plot": str(loc.get("plot") or ""),                      # survey/hissa, when the farmer has more than one
             "field_id": str(rx.get("field_id") or rx.get("plot_id") or farm.get("plot_id") or farm.get("farm_id") or ""),
             "cycle_id": str(crop.get("cycle_id") or ""), "crop": str(crop.get("crop") or ""), "variety": str(crop.get("variety") or ""),
             "stage": str(crop.get("stage") or ""), "agronomist": str(team.get("agronomist") or ""),
-            "fpo_operator": str(team.get("fpo_operator") or ""), "context_version": str(raw.get("context_version") or ""),
+            "fpo_operator": str(team.get("fpo_operator") or ""),
+            # only an FPO sent as empty means there is none; one not sent at all is unknown, and the FPO wait stays
+            "has_fpo": "fpo_operator" not in team or bool(str(team["fpo_operator"] or "").strip()),
+            "fpo_email": str(team.get("fpo_email") or ""),           # for the bill reminders (T+1 rule)
+            "context_version": str(raw.get("context_version") or ""),
             "prescription_id": str(rx.get("prescription_id") or ""), "prescription_status": str(rx.get("status") or ""),
             "prescription_items": rx_items, "prescription_notes": rx_notes,
             "prescription_approved_by": str(rx.get("approved_by") or ""),
             "prescription_harvest_waiting_period": rx_phi,
-            "prescription_text": prescription_text(rx.get("items") or [], rx_notes),
+            "prescription_text": prescription_text(rx.get("items") or [], rx_notes, advisory_kind(rx), str(rx.get("spoken") or "")),
+            "one_way": advisory_kind(rx) == "custom" and bool(rx.get("one_way")),
+            "advisory_kind": advisory_kind(rx),
             # when the agronomist finished the last visit (ISO time), for the WhatsApp after a visit call
-            "visit_date": str(last_visit.get("completed_at") or "")[:10]}
+            "visit_date": str(last_visit.get("completed_at") or "")[:10],
+            "visit_id": str(last_visit.get("visit_id") or ""),
+            # what the agronomist recorded at that visit: no observations, no acknowledgement call (ACK-79, 7 Dec)
+            "observations": str(last_visit.get("observations") or "")}
 
 
 def make_trust_ai(env: dict | None = None):

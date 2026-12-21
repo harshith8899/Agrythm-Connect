@@ -16,9 +16,9 @@ from unittest.mock import patch
 import pytest
 from PIL import Image
 
-HERE = Path(__file__).resolve().parents[1]
-if str(HERE) not in sys.path:
-    sys.path.insert(0, str(HERE))
+HERE = Path(__file__).resolve()
+BACKEND = HERE.parents[2] / "gate0" / "backend"
+sys.path[:0] = [str(BACKEND / "trust_ai_demo"), str(BACKEND)]
 
 from fpo_bills import (  # noqa: E402
     parse_printed_bill_text,
@@ -540,17 +540,19 @@ def test_http_endpoints_role_panels_and_validation(tmp_path):
         with opener(f"{base}/", timeout=5) as r:
             html = r.read().decode("utf-8")
             assert r.status == 200
-            assert '/static/panels.js' in html
+            assert '/panels.js' in html
             assert html.index('id="fpoBillSlot"') < html.index('id="advisoryWrap"')
             assert 'id="eventsCard"' in html
             assert 'id="detailGrid"' in html
             assert 'id="fpoSummarySlot"' in html
             assert 'id="fpoAvailChk"' in html
             assert 'id="fpoOpSel"' in html
+            for role in ("admin", "agronomist", "fpo"):              # the role tabs are in the page's header (redesign, 17 Dec 2026)
+                assert f'data-role="{role}"' in html
         with opener(f"{base}/static/panels.js", timeout=5) as r:
             js = r.read().decode("utf-8")
             assert r.status == 200
-            for label in ("Admin Panel", "Agronomist Panel", "FPO Panel", "Take Photo", "Upload Image", "Save Bill", "Reject Bill", "Pickup", "Delivery", "Reassign Agronomist", "Approved Advisory", "Farmer &amp; Crop Summary", "renderReadOnlyBill(b, false, f, true)"):
+            for label in ("Take Photo", "Upload Image", "Save Bill", "Reject Bill", "Pickup", "Delivery", "Give chosen farmers to", "Approved Advisory", "Farmer and crop", "renderReadOnlyBill(b, false, f, true)"):
                 assert label in js
 
         st, roles = _http_json(f"{base}/api/roles")
@@ -1043,7 +1045,7 @@ def test_unacknowledged_bill_call_notifies_agronomist_and_compact_card_labels(tm
         rec = app.farmer("TA-F002")
         assert len(rec["outcomes"]) == 1
         assert rec["outcomes"][0]["acknowledged"] == "no"
-        js_src = (HERE / "static" / "panels.js").read_text(encoding="utf-8")
+        js_src = (HERE.parents[2] / "gate0" / "frontend" / "public" / "panels.js").read_text(encoding="utf-8")
         assert "Product details informed to farmer:" in js_src
         assert "Farmer acknowledged:" in js_src
     finally:

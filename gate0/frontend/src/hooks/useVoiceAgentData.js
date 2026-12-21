@@ -12,7 +12,7 @@ import {
   callDirections,
   normalizeLanguage,
   extractWeatherFromMessage,
-  maskPhoneNumber
+  showPhoneNumber
 } from '../utils';
 
 // Today's date in the browser's own calendar (YYYY-MM-DD), the default view of the overview
@@ -54,8 +54,9 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
-  const [dateFilter, setDateFilter] = useState('all');   // show current date first, then older dates below
-  const [customDate, setCustomDate] = useState('');
+  // Call Logs opens on today's calls only (user, 13 Dec 2026); Yesterday, a date or All Dates shows the others
+  const [dateFilter, setDateFilter] = useState('today');
+  const [customDate, setCustomDate] = useState(() => localToday());
   const [districtFilter, setDistrictFilter] = useState('all');
   const [languageFilter, setLanguageFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -77,8 +78,9 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
         getDispatcherStatus().catch(() => ({ enabled: true, scheduledTime: '09:00 AM IST' }))
       ]);
 
-      setFarmers(farmersRes.data || []);
-      setCallLogs(callLogsRes.data || []);
+      // one failed refresh keeps what is on the screen: emptying the list closed an open Edit form (18 Dec 2026)
+      setFarmers((prev) => (farmersRes.source === 'sqlite_live' ? farmersRes.data || [] : prev));
+      setCallLogs((prev) => (callLogsRes.source === 'sqlite_live' ? callLogsRes.data || [] : prev));
       setLastSynced(new Date());
 
       // Live Backend Health Detection:
@@ -163,9 +165,12 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
     return map;
   }, [farmers]);
 
+  // a deleted log is seen nowhere, but its call was made and paid for: the cost page counts it (18 Dec 2026)
+  const deletedCallLogs = useMemo(() => callLogs.filter((c) => c.deleted), [callLogs]);
+
   // Enriched Calls (Each call joined with farmer details, 4 weather parameters, and state flags)
   const enrichedCallLogs = useMemo(() => {
-    return callLogs.map(call => {
+    return callLogs.filter((c) => !c.deleted).map(call => {
       const farmer = call.farmer_id ? farmersMap.get(String(call.farmer_id).trim()) || {} : {};
       const callDate = call.call_date || getCallDate(call) || (call.created_at ? call.created_at.slice(0, 10) : 'Today');
       const callTime = call.time || getCallTime(call) || (call.created_at ? call.created_at.slice(11, 16) : '');
@@ -223,7 +228,7 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
         farmer_name: call.farmer_name || farmer.farmer_name || (call.farmer_id ? `Farmer ${call.farmer_id}` : 'Unassigned'),
         phone_number: call.phone_number || farmer.phone_number || farmer.phone || 'N/A',
         primary_language: normalizeLanguage(call.language || farmer.preferred_language || farmer.primary_language),
-        district: farmer.district || (call.location ? call.location.split(',')[1]?.trim() : 'Mandya'),
+        district: farmer.district || (call.location ? call.location.split(',')[1]?.trim() || '' : ''),
         village: farmer.village || (call.location ? call.location.split(',')[0]?.trim() : 'N/A'),
         location: call.location || `${farmer.village || ''}, ${farmer.district || ''}`.trim(),
         
@@ -301,7 +306,7 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
         const matchesName = String(call.farmer_name || '').toLowerCase().includes(query);
         const phoneStr = String(call.phone_number || '');
         const matchesPhone = phoneStr.toLowerCase().includes(query) ||
-          maskPhoneNumber(phoneStr).toLowerCase().includes(query);
+          showPhoneNumber(phoneStr).toLowerCase().includes(query);
         const matchesCallId = String(call.call_id || '').toLowerCase().includes(query);
         const matchesVillage = String(call.village || '').toLowerCase().includes(query);
         const matchesDistrict = String(call.district || '').toLowerCase().includes(query);
@@ -404,7 +409,7 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
         const matchesName = String(c.farmer_name || '').toLowerCase().includes(query);
         const phoneStr = String(c.phone_number || '');
         const matchesPhone = phoneStr.toLowerCase().includes(query) ||
-          maskPhoneNumber(phoneStr).toLowerCase().includes(query);
+          showPhoneNumber(phoneStr).toLowerCase().includes(query);
         const matchesCallId = String(c.call_id || '').toLowerCase().includes(query);
         const matchesVillage = String(c.village || '').toLowerCase().includes(query);
         const matchesDistrict = String(c.district || '').toLowerCase().includes(query);
@@ -552,9 +557,10 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
   const toggleAutoDispatcher = async () => {
     try {
       const nextState = !autoDispatcher.enabled;
+      const dailyTime = (autoDispatcher.scheduledTime || '09:00 AM').replace(' IST', '').replace(/^0/, '');
       if (nextState && autoDispatcher.live && !(await confirmDialog({
-        title: 'Turn on the daily 9:00 AM calls?',
-        message: 'Real calls will be placed to every eligible farmer every day at 9:00 AM IST.',
+        title: `Turn on the daily ${dailyTime} calls?`,
+        message: `Real calls will be placed to every eligible farmer every day at ${dailyTime} IST.`,
         confirmLabel: 'Turn on',
         tone: 'danger',
       }))) {
@@ -572,8 +578,8 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
   // Reset all filters
   const resetFilters = () => {
     setSearchQuery('');
-    setDateFilter('all');
-    setCustomDate('');
+    setDateFilter('today');
+    setCustomDate(localToday());
     setDistrictFilter('all');
     setLanguageFilter('all');
     setStatusFilter('all');
@@ -582,6 +588,7 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
   return {
     farmers,
     callLogs: enrichedCallLogs,
+    deletedCallLogs,
     filteredCallLogs,
     loading,
     refreshing,

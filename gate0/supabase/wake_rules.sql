@@ -42,6 +42,13 @@ begin
     return 'callback due';
   end if;
 
+  -- 2b. a visit or advisory call is planned, or about to be due (its table is missing until that part of the backend has run)
+  if to_regclass('__SCHEMA__.visit_retries') is not null then
+    if exists (select 1 from visit_retries where status = 'pending' and due_at::timestamptz <= at + lead) then
+      return 'visit call due';
+    end if;
+  end if;
+
   -- 3. the daily send (only when auto-send is on), inside the calling window; the backend starts it at 09:00. The timer starts
   --    waking it at 08:47 and then pings it every minute, so the free plan (which sleeps after about 15 idle minutes) stays up.
   if enabled and ist::time >= time '08:47' and ist::time <= time '22:00' then

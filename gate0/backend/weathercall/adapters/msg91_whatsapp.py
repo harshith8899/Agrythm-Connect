@@ -32,8 +32,11 @@ DEFAULT_TEMPLATES = {
     "missed": "agrythm_weather_missed_call",
     "callback_weather": "agrythm_weather_callback",
     "callback_missed": "agrythm_weather_callback_missed",
-    "visit_acknowledgement": "agrythm_visit_acknowledgement",   # after a visit acknowledgement call
+    "weather_only": "agrythm_weather_today",                    # no call: weather calls are off in Settings
+    "visit_acknowledgement": "agrythm_visit_observations",      # after a visit call: the visit and what was seen
+    "visit_summary": "agrythm_visit_summary",                   # after the one evening call: seen and what to do
     "advisory": "agrythm_crop_advisory",                        # after an advisory call: the approved steps in writing
+    "fpo_ready": "agrythm_products_ready",                      # after the products-ready call (ACK-118): bill, pickup or delivery
 }
 
 
@@ -47,6 +50,15 @@ class WhatsAppHTTPError(RuntimeError):
     def __init__(self, safe_text: str):
         super().__init__(safe_text)
         self.safe_text = safe_text
+
+
+class WhatsAppHeld(WhatsAppHTTPError):
+    """Meta took the message but holds it (held_for_quality_assessment, paused): not failed, not yet sent. Its id lets
+    Meta's delivery report tell later whether it went (15 Dec 2026)."""
+
+    def __init__(self, status: str, provider_id: str):
+        super().__init__(f"held by Meta: {status}")
+        self.status, self.provider_id = status, provider_id
 
 
 _DIGITS10 = re.compile(r"(?<!\d)\d{10,12}(?!\d)")
