@@ -1433,10 +1433,99 @@ async function refresh(opts = {}) {
 window.refresh = refresh;
 
 // ---- the admin's overview: every farmer, case and FPO bill (panels.js draws it) ----
+function mountActivityReview(host) {
+  host.insertAdjacentHTML('afterbegin', `
+    <details class="sec" style="margin-bottom:16px" id="activity-review">
+      <summary style="cursor:pointer;font-weight:700">Activity follow-up · Watermelon</summary>
+      <p>Preview a recommendation workbook or reopen the saved review. No calls are scheduled here.</p>
+      <div class="row">
+        <input aria-label="Recommendation workbook" style="max-width:290px" type="file" accept=".xlsx">
+        <button type="button" data-action="inspect" disabled>Preview</button>
+        <button type="button" class="ghost" data-action="current">Open saved review</button>
+      </div>
+      <p role="status" aria-live="polite"></p>
+      <div data-results></div>
+      <div class="row mt">
+        <button type="button" data-action="save" hidden>Confirm import for review</button>
+        <button type="button" class="ghost" data-action="download" hidden>Download review Excel</button>
+      </div>
+    </details>`);
+  const box = host.querySelector('#activity-review');
+  const file = box.querySelector('input');
+  const message = box.querySelector('[role=status]');
+  const results = box.querySelector('[data-results]');
+  const buttons = [...box.querySelectorAll('button')];
+  const [preview, , save, download] = buttons;
+  let digest = '';
+  file.onchange = () => {
+    digest = '';
+    preview.disabled = !file.files.length;
+    save.hidden = download.hidden = true;
+    results.replaceChildren();
+    message.textContent = '';
+  };
+  function render(report) {
+    const {activities, review, index, plot_tabs} = report;
+    const saved = Boolean(report.saved_at);
+    digest = report.snapshot;
+    save.hidden = saved;
+    download.hidden = !saved;
+    message.textContent = saved ? 'Saved for review · ' + report.saved_at + ' UTC' : 'Preview only. Confirm to save this workbook.';
+    results.innerHTML = `<b>${index.length} index entries · ${plot_tabs} plot tabs · ${activities.length} activities</b>
+      <p>${index.filter(x=>!x.phone).length} missing phone numbers · ${index.filter(x=>!x.language).length} missing languages</p>
+      <div style="overflow:auto;max-height:340px"><table style="width:100%;text-align:left">
+        <thead><tr><th>INDEX row</th><th>Tab / rows</th><th>Application date</th><th>Activity</th><th>Checks required</th></tr></thead>
+        <tbody>${activities.map(a=>`<tr><td>${esc(a.index || 'Unlinked')}</td><td>${esc(a.tab)} / ${esc(a.lines.join(', '))}</td>
+        <td>${esc(a.date)}</td><td>${esc(a.method)}</td><td>${esc(a.needs.join(', '))}</td></tr>`).join('')}</tbody>
+      </table></div>
+      <details class="mt"><summary style="cursor:pointer">Review issues (${review.length})</summary><ul>
+      ${review.map(([tab,row,why])=>`<li>${tab ? 'Tab '+esc(tab) : 'INDEX'}${row ? ', row '+esc(row) : ''} — ${esc(why)}</li>`).join('')}
+      </ul></details>`;
+  }
+  async function run(action) {
+    const upload = action === 'inspect' || action === 'save';
+    const selected = file.files[0];
+    if (upload && (!selected || !/\.xlsx$/i.test(selected.name) || selected.size > 2097152)) {
+      message.textContent = 'Choose an XLSX workbook up to 2 MiB.';
+      return;
+    }
+    file.disabled = true;
+    buttons.forEach(b=>b.disabled=true);
+    message.textContent = 'Working…';
+    try {
+      const headers = {Authorization: 'Bearer '+session()};
+      if (action === 'save') headers['X-Activity-Snapshot'] = digest;
+      const response = await fetch('/api/mock-trust-ai/api/activities/'+action, {
+        method:'POST', headers, body:upload ? selected : null, cache:'no-store'
+      });
+      if (response.status === 401) return signIn();
+      if (!response.ok) throw new Error((await response.json()).error || 'Review unavailable');
+      if (action === 'download') {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(await response.blob());
+        link.download = 'Agrythm-review.xlsx';
+        link.click();
+        setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+        message.textContent = 'Review downloaded. Original recommendations preserved.';
+      } else {
+        render(await response.json());
+      }
+    } catch (err) {
+      message.textContent = err.message;
+    } finally {
+      file.disabled = false;
+      buttons.forEach(b=>b.disabled=false);
+      preview.disabled = !file.files.length;
+    }
+  }
+  buttons.forEach(b=>b.onclick=()=>run(b.dataset.action));
+}
+
 async function showAdmin() {
   clearTimeout(timer); showSeq += 1;              // a farmer still loading must not take the page back
   setPage('admin', 'admin');
   $('#detail').innerHTML = '<div id="adminOverviewSlot"><div class="empty">Loading the overview…</div></div>';
+  if (HOSTED && roleNow() === 'admin') mountActivityReview($('#detail'));
   if (window.Panels) await window.Panels.renderAdminOverview($('#adminOverviewSlot'), true);
 }
 window.showAdmin = showAdmin;
