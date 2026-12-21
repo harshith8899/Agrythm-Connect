@@ -809,8 +809,8 @@ class VisitCalls:
             identity = None
             if self.send_identity or isinstance(dialler, MockVisitDialler):   # simulated calls script both openings
                 identity = self._confirmed_calls(ev["farmer_id"], event_id) < self.identity_calls
-            goes_one_way = self._was_one_way(event_id) if resumed is not None else self.one_way_ready   # found again: as placed
-            message = ow.message(packet) if goes_one_way else ""
+            message = self._one_way_script(packet) if resumed is None else (
+                ow.message(packet) if self._was_one_way(event_id) else "")   # found again: use the mode already placed
             if evening and not message:                     # the one evening call: every plot, the advice read out at once
                 packet = self._evening_packet(event_id, packet)
                 call_type = packet.call_type
@@ -840,6 +840,15 @@ class VisitCalls:
             self._on_phone.add(event_id)
             try:
                 res = resumed if resumed is not None else dialler.place(phone, _LANG_NAMES[language], variables)
+            except ow.PlaybackUnavailable as exc:
+                self._update(event_id, attempts=max(0, attempt_no - 1))
+                self.state_store.transition(event_id, CallState.PROCESSING_FAILED, reason="one_way_playback_unavailable",
+                                            actor_id="system", actor_role="telephony")
+                self.state_store.route_to_awaiting_human(
+                    event_id, escalation_kind="ops", agronomist_hint=ev.get("agronomist") or packet.agronomist or "",
+                    reason="Approved one-way playback needs review; no outbound request was sent.",
+                )
+                return self._finish(ev, "failed", UNRESOLVED, str(exc))
             except Exception as exc:
                 offline = bool(getattr(exc, "not_sent", False))      # the call never left: again in 5 minutes, not counted
                 due = self._plan_retry(ev, attempt_no, AttemptStatus.FAILED, {}, NETWORK_DROP if offline else "")   # else once
@@ -2092,6 +2101,11 @@ class VisitCalls:
         return placed
 
     # -- the one call at the set time (CEO, 17 Dec 2026) ----------------------------------------------------------------
+    def _one_way_script(self, packet) -> str:
+        message = ow.message(packet)
+        # A Telugu script explicitly approved for one-way playback must not silently become a conversation.
+        return message if message and (self.one_way_ready or ow.language(message) is Language.TE) else ""
+
     def _run_evening(self, rows: list) -> int:
         """The calls held for the set time: grouped by the farmer's phone (all their plots, visit and advisory), one call
         per group, every group rung at the same time. The call is led by an advisory when there is one. An advisory to be
@@ -2124,7 +2138,7 @@ class VisitCalls:
 
         jobs = []
         for items in groups.values():
-            alone = [it for it in items if it[3] is not None and self.one_way_ready and ow.message(it[3])]
+            alone = [it for it in items if it[3] is not None and self._one_way_script(it[3])]
             told = {(it[2]["farmer_id"], it[2]["cycle_id"]) for it in alone}
             rest = []
             for it in items:
