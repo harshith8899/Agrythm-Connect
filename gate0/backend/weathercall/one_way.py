@@ -20,7 +20,7 @@ from .contracts import Language
 CHARS_PER_S = 13            # how fast the voice speaks (real test call, 20 Dec 2026); the silence between two parts is not counted
 HEARD_SHARE = 0.8           # less of the message than this: he hung up before the end, so he is called again
 TELUGU_PART_CHARS = 220     # the conservative segment size used by the earlier multipart player, not a Sarvam API limit
-MAX_PLAYER_PARTS = 6        # the approved player supports a greeting plus up to five follow-up segments
+MAX_PLAYER_PARTS = 20        # the approved player supports a greeting plus up to five follow-up segments
 _SENTENCE_END = re.compile(r"(?<=[^\d\s][.!?।॥])\s+")
 
 
