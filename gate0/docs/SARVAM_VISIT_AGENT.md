@@ -408,3 +408,17 @@ opening; without it a farmer we call would hear the incoming greeting.
 - First live set (one version per number of parts, up to 6 parts with 3 s between each): 4,5,6,9,8, then 12,13,14,10,11. The user
   found the pauses too many. Versions 1, 2, 3, 15 and 16 are tests with a made-up text inside: never use them.
 - The one-way agent copy "One-way parts test" (`One-way-par-ea28c1ad-533d`) is not used and can be deleted.
+
+### Long Telugu scripts
+
+- The backend keeps each Telugu playback segment at 220 characters or less, without rewriting or reordering the approved text.
+  Short scripts still use the existing greeting and closing. Longer scripts use the dedicated agent's numbered playback variables.
+  A script that cannot fit in six segments is held for operator review rather than truncated.
+- In staging, set `SARVAM_TELUGU_ONE_WAY_APP_VERSIONS` to the five **verified committed versions** of the same app for 2, 3, 4,
+  5 and 6 segments, in that order. The earlier set was `12,13,14,10,11`; confirm each version's variable mappings and end behavior
+  before using it. Do not change the existing short-player version. If the long-player versions are missing or invalid, the call
+  is not sent to Sarvam, is not retried automatically, and appears for operator review. No two-way fallback for approved Telugu scripts.
+- Before enabling in production, use Sarvam's **Voice** browser test (not **Phone**) with a short synthetic Telugu script and one
+  synthetic long script that requires at least four segments. Set the test language to Telugu; fill `call_opening` and `part_2`
+  through the last part according to the tested revision. Listen to the audio, not only the transcript: verify every numbered point,
+  number and final line in order, no extra prompts, and proper hang-up. These versions intentionally pause between segments.
