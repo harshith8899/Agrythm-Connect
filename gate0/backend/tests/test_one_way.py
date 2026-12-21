@@ -4,7 +4,7 @@ from test_evening_call import MORNING, SEVEN, send
 from test_visit_calls import Clock, Dial, FakeTrustAI, context, make
 from weathercall.adapters.dialers import SarvamVisitDialler, simulated_transcript
 from weathercall.contracts import AttemptStatus, ProviderCallResult
-from weathercall.one_way import heard_to_the_end, in_one_go
+from weathercall.one_way import TELUGU_PART_CHARS, PlaybackUnavailable, heard_to_the_end, in_one_go, telugu_player_parts
 
 KN_ADVICE = "ನಮಸ್ಕಾರ ರವಿ.\n1. ಯಾವುದೇ ಹಾನಿ ಇಲ್ಲ.\n3. ವೇಳಾಪಟ್ಟಿ ಪಾಲಿಸಿ.\nಶುಭ ದಿನ."
 
@@ -223,3 +223,106 @@ def test_the_log_says_the_call_ended_while_the_notes_are_read(tmp_path):
 def test_the_last_sentence_is_said_last_and_ends_the_call(text, last):
     said, end = in_one_go(text)
     assert end == last and " ".join(f"{said} {end}".split()) == " ".join(text.split())
+
+
+TE_SHORT = "నమస్కారం పరీక్ష గారూ. ధన్యవాదాలు."
+TE_LONG = "\n".join([
+    "నమస్కారం పరీక్ష గారూ. రెండు పుచ్చకాయ పొలాల గురించి చెబుతున్నాను.",
+    "1. మొదటి పొలంలో తీగలు సమానంగా పెరుగుతున్నాయి. కొత్త ఆకులు ఆరోగ్యంగా ఉన్నాయి. ఆకుల కింద కొత్త గుర్తులు ఉన్నాయేమో చూడండి.",
+    "3. రెండవ పొలంలో కొన్ని మొక్కలు ఇంకా చిన్నగా ఉన్నాయి. కొత్తగా పసుపు రంగు కనిపిస్తే ఆ చోటును గుర్తుపెట్టుకోండి.",
+    "4. వర్షం తర్వాత పొలంలోని రెండు చివరలను పరిశీలించండి. కొత్త మార్పు కనిపిస్తే అదే రోజు ఫోటో తీసి పొలం పేరుతో పంపండి.",
+    "5. ఈ రెండు పొలాల వివరాలను వేరుగా నమోదు చేయండి. ఏ వరుసలో మార్పు మొదలైందో గమనించి ఆ వివరాలను కూడా పంపండి.",
+    "మీ సమయానికి ధన్యవాదాలు. మీ రోజు శుభంగా గడవాలి.",
+])
+TE_VERSIONS = {"SARVAM_TELUGU_ONE_WAY_APP_VERSIONS": "12,13,14,10,11"}
+
+
+def test_long_telugu_is_bounded_without_losing_or_reordering_words():
+    assert len(in_one_go(TE_LONG)[0]) > TELUGU_PART_CHARS
+    parts = telugu_player_parts(TE_LONG)
+    assert 3 <= len(parts) <= 6
+    assert all(0 < len(p) <= TELUGU_PART_CHARS for p in parts)
+    assert " ".join(parts).split() == TE_LONG.split()  # includes the authority's original numbering and ending
+
+
+def test_long_telugu_sentence_splits_at_whitespace_without_cutting_words():
+    words = ("పొలాన్ని పరిశీలించండి " * 33).strip()
+    parts = telugu_player_parts(words)
+    assert 3 <= len(parts) <= 6
+    assert all(len(p) <= TELUGU_PART_CHARS for p in parts)
+    assert " ".join(parts) == words
+
+
+def test_unplayable_telugu_is_rejected_instead_of_truncated():
+    with pytest.raises(PlaybackUnavailable, match="too long"):
+        telugu_player_parts(("పొలం " * 450).strip())
+    with pytest.raises(PlaybackUnavailable, match="word .*too long"):
+        telugu_player_parts("పొలం" * 110)
+    with pytest.raises(PlaybackUnavailable, match="nonempty closing segment"):
+        telugu_player_parts("ధన్యవాదాలు.")
+
+
+def test_telugu_payload_uses_bounded_version_and_short_scripts_stay_on_current_player():
+    d = SarvamVisitDialler(env={**ENV, **TE_VERSIONS})
+    s = Sarvam(d)
+    for text in (TE_LONG, TE_SHORT):
+        d.place("9876543210", "Telugu", {"_opening": text, "_one_way": True, "call_ref": "EV-TE"})
+
+    long, short = s.sent
+    parts = telugu_player_parts(TE_LONG)
+    assert long["app_id"] == "player" and long["app_version"] == [12, 13, 14, 10, 11][len(parts) - 2]
+    assert long["app_overrides"] == {"initial_language_name": "Telugu", "initial_bot_message": parts[0]}
+    assert long["agent_variables"] == {"call_opening": parts[0], "call_style": "one_way", "call_ref": "EV-TE",
+                                       **{f"part_{i}": p for i, p in enumerate(parts[1:], 2)}}
+    assert short["app_version"] == 12 and short["agent_variables"]["part_2"] == "ధన్యవాదాలు."
+
+
+@pytest.mark.parametrize("over", [{}, {"SARVAM_TELUGU_ONE_WAY_APP_VERSIONS": "12,broken,14,10,11"},
+                                   {"SARVAM_ONE_WAY_APP_ID": ""}])
+def test_unavailable_telugu_playback_has_no_dial_or_retry_from_the_visit_entry_point(tmp_path, over):
+    d = SarvamVisitDialler(env={**ENV, **over})
+    sent = []
+    for a in (d, d.player):
+        if a is not None:
+            a._request = lambda *req: sent.append(req)
+    ctx = {**context(), "language": "te", "prescription_id": "RX-1", "prescription_status": "approved",
+           "advisory_kind": "custom", "one_way": True, "prescription_text": "Advice: " + TE_LONG}
+    v = make(tmp_path, d, FakeTrustAI(ctx))
+    v.place_by_hand("TA-F001", "prescription", "TA-C001", "RX-1", "Chetan Dabke")
+    row = next(c for c in v.calls() if c["event_id"].startswith("AC-"))
+    assert not sent and row["status"] == "failed" and not row["next_try_at"]
+    assert row["attempts"] == 0 and "No call was placed" in row["next_action"]
+    assert row["packet"]["script"]["text"] == TE_LONG
+
+
+def test_approved_telugu_advisory_uses_one_multipart_request_from_call_now(tmp_path):
+    d = SarvamVisitDialler(env={**ENV, **TE_VERSIONS})
+    s = Sarvam(d)
+    ctx = {**context(), "language": "kn", "prescription_id": "RX-1", "prescription_status": "approved",
+           "advisory_kind": "custom", "one_way": True, "prescription_text": "Advice: " + TE_LONG}
+    v = make(tmp_path, d, FakeTrustAI(ctx))
+    v.place_by_hand("TA-F001", "prescription", "TA-C001", "RX-1", "Chetan Dabke")
+    row = next(c for c in v.calls() if c["event_id"].startswith("AC-"))
+    assert len(s.sent) == 1 and row["call_id"] == "A1"
+    assert row["packet"]["script"]["text"] == TE_LONG and row["packet"]["one_way"]
+    cfg = s.sent[0]
+    assert cfg["app_id"] == "player" and cfg["app_overrides"]["initial_language_name"] == "Telugu"
+    parts = [cfg["agent_variables"]["call_opening"],
+             *(cfg["agent_variables"][f"part_{i}"] for i in range(2, len(telugu_player_parts(TE_LONG)) + 1))]
+    assert " ".join(parts).split() == TE_LONG.split()
+
+
+def test_evening_telugu_one_way_with_no_player_never_falls_back(tmp_path):
+    d = SarvamVisitDialler(env={**ENV, "SARVAM_ONE_WAY_APP_ID": ""})
+    sent = []
+    d._request = lambda *req: sent.append(req)
+    ctx = {**context(farmer_id="TA-F010", cycle_id="C10"), "language": "te", "prescription_id": "RX-1",
+           "prescription_status": "approved", "advisory_kind": "custom", "one_way": True,
+           "prescription_text": "Advice: " + TE_LONG}
+    clock = Clock(MORNING)
+    v = make(tmp_path, d, FakeTrustAI(ctx), now=clock, env={"GATE0_EVENING_CALL_AT": "19:00"})
+    send(v, "EV-TE", "prescription_approved", "TA-F010", "C10")
+    clock.at = SEVEN
+    assert v.run_due_retries() == 0
+    row = next(c for c in v.calls() if c["event_id"] == "EV-TE")
+    assert not sent and row["status"] == "failed" and "No call was placed" in row["next_action"]
