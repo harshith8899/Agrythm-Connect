@@ -465,7 +465,7 @@ def make_handler(
                 self.send_header("Access-Control-Allow-Origin", "*" if "*" in origins else origin)
                 self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, X-API-Token")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, Accept, X-API-Token, X-Activity-Snapshot")
 
         def _extract_token(self) -> str:
             auth = self.headers.get("Authorization", "").strip()
@@ -575,6 +575,12 @@ def make_handler(
                 return self._send(401, {"error": "unauthorized"})
             if mock is None:
                 return self._send(404, {"error": "it is switched off on the server (MOCK_TRUST_AI)"})
+            if post and sub.startswith("/api/activities/"):
+                from .activity_review import PREFIX, review_request
+                user = self._settings_user()
+                if user is None:
+                    return
+                return review_request(self, sub[len(PREFIX):], user, service.db_path, MAX_BODY, File)
             from trust_ai_demo.server import route_get, route_post
             hdrs = dict(self.headers)
             if not post:
