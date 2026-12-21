@@ -484,6 +484,11 @@ def make_handler(
             path = urllib.parse.urlparse(self.path).path.rstrip("/")
             if self._denied(path):
                 return
+            if path == "/api/trust-ai/activities/inspect":
+                from .activity_upload import inspect_upload
+                claims = verify_session_claims(self._extract_token()) or {}
+                role = claims.get("role") if claims.get("username") else None
+                return self._send(*inspect_upload(self, role, MAX_BODY))
             if path == "/api/trust-ai/events":           # signed by Trust AI: the signature is checked on the exact bytes sent
                 try:
                     n = int(self.headers.get("Content-Length") or 0)
