@@ -104,8 +104,11 @@ class SarvamDialler(SarvamAgentTelephony):
         app, version = (e.get("SARVAM_ONE_WAY_APP_ID") or "").strip(), str(e.get("SARVAM_ONE_WAY_APP_VERSIONS") or "").split(",")[0].strip()
         if app and app != self.app and version.isdigit():
             self.player = SarvamPlayer(env={**e, "SARVAM_APP_ID": app, "SARVAM_APP_VERSION": version}, **kw)
-            variants = [part.strip() for part in str(e.get("SARVAM_TELUGU_ONE_WAY_APP_VERSIONS") or "").split(",")]
-            if len(variants) == MAX_PLAYER_PARTS - 1 and all(re.fullmatch(r"[1-9][0-9]*", part) for part in variants):
+            variants = [part.strip() for part in str(e.get("SARVAM_TELUGU_ONE_WAY_APP_VERSIONS") or "").split(",") if part.strip()]
+            if len(variants) == 1 and re.fullmatch(r"[1-9][0-9]*", variants[0]):
+                # One committed player version can declare every part_2..part_20 variable.
+                self.player.telugu_versions = (int(variants[0]),) * (MAX_PLAYER_PARTS - 1)
+            elif len(variants) == MAX_PLAYER_PARTS - 1 and all(re.fullmatch(r"[1-9][0-9]*", part) for part in variants):
                 self.player.telugu_versions = tuple(map(int, variants))
         self._played: set[str] = set()                       # the calls it placed or found again
         self.inbound_deployment = (e.get("SARVAM_INBOUND_DEPLOYMENT_ID") or "").strip()   # the inbound deployment farmers call back on
