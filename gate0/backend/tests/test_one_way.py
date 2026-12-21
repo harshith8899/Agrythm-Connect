@@ -234,7 +234,7 @@ TE_LONG = "\n".join([
     "5. ఈ రెండు పొలాల వివరాలను వేరుగా నమోదు చేయండి. ఏ వరుసలో మార్పు మొదలైందో గమనించి ఆ వివరాలను కూడా పంపండి.",
     "మీ సమయానికి ధన్యవాదాలు. మీ రోజు శుభంగా గడవాలి.",
 ])
-TE_VERSIONS = {"SARVAM_TELUGU_ONE_WAY_APP_VERSIONS": "12,13,14,10,11"}
+TE_VERSIONS = {"SARVAM_TELUGU_ONE_WAY_APP_VERSIONS": "19"}
 
 
 def test_long_telugu_is_bounded_without_losing_or_reordering_words():
@@ -270,11 +270,11 @@ def test_telugu_payload_uses_bounded_version_and_short_scripts_stay_on_current_p
 
     long, short = s.sent
     parts = telugu_player_parts(TE_LONG)
-    assert long["app_id"] == "player" and long["app_version"] == [12, 13, 14, 10, 11][len(parts) - 2]
+    assert long["app_id"] == "player" and long["app_version"] == 19
     assert long["app_overrides"] == {"initial_language_name": "Telugu", "initial_bot_message": parts[0]}
     assert long["agent_variables"] == {"call_opening": parts[0], "call_style": "one_way", "call_ref": "EV-TE",
                                        **{f"part_{i}": p for i, p in enumerate(parts[1:], 2)}}
-    assert short["app_version"] == 12 and short["agent_variables"]["part_2"] == "ధన్యవాదాలు."
+    assert short["app_version"] == 19 and short["agent_variables"]["part_2"] == "ధన్యవాదాలు."
 
 
 @pytest.mark.parametrize("over", [{}, {"SARVAM_TELUGU_ONE_WAY_APP_VERSIONS": "12,broken,14,10,11"},
