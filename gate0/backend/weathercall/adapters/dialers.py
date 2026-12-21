@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 
 from ..call_openings import call_opening
 from ..contracts import AttemptStatus, ProviderCallResult
-from ..one_way import in_one_go
+from ..one_way import MAX_PLAYER_PARTS, PlaybackUnavailable, in_one_go, telugu_player_parts
 from .mock import MockTelephony
 from .sarvam_agent import BASE, OFFLINE, SarvamAgentTelephony, _result_from, is_test_call, to_e164
 from .sarvam_campaign import scrub
@@ -104,6 +104,9 @@ class SarvamDialler(SarvamAgentTelephony):
         app, version = (e.get("SARVAM_ONE_WAY_APP_ID") or "").strip(), str(e.get("SARVAM_ONE_WAY_APP_VERSIONS") or "").split(",")[0].strip()
         if app and app != self.app and version.isdigit():
             self.player = SarvamPlayer(env={**e, "SARVAM_APP_ID": app, "SARVAM_APP_VERSION": version}, **kw)
+            variants = [part.strip() for part in str(e.get("SARVAM_TELUGU_ONE_WAY_APP_VERSIONS") or "").split(",")]
+            if len(variants) == MAX_PLAYER_PARTS - 1 and all(re.fullmatch(r"[1-9][0-9]*", part) for part in variants):
+                self.player.telugu_versions = tuple(map(int, variants))
         self._played: set[str] = set()                       # the calls it placed or found again
         self.inbound_deployment = (e.get("SARVAM_INBOUND_DEPLOYMENT_ID") or "").strip()   # the inbound deployment farmers call back on
         # ACK-114: the agent that answers the line (the advisory agent once the line is moved to it); its calls, notes
@@ -233,6 +236,8 @@ class SarvamDialler(SarvamAgentTelephony):
         variables = dict(variables)
         opening = str(variables.pop("_opening", "") or "").strip()      # not an agent variable: the call's own greeting
         if variables.pop("_one_way", False):
+            if self.player is None:
+                raise PlaybackUnavailable("The one-way player is not configured. No call was placed.")
             res = self.player.play(phone, language_name, opening, variables.get("call_ref") or "")
             self._played.add(res.provider_call_id)
             return res
@@ -358,17 +363,25 @@ class SarvamDialler(SarvamAgentTelephony):
 
 
 class SarvamPlayer(SarvamDialler):
-    """The one-way agent (SARVAM_ONE_WAY_APP_ID): it says the whole text in one go, word for word, and
-    ends the call. Nothing else is sent to it."""
+    """The one-way agent receives only the approved playback segments and the call reference."""
+
+    telugu_versions: tuple[int, ...] = ()
 
     def play(self, phone: str, language_name: str, text: str, call_ref: str = "") -> ProviderCallResult:
-        started, (said, last) = self._now(), in_one_go(text)
+        started = self._now()
+        parts = telugu_player_parts(text) if language_name == "Telugu" else in_one_go(text)
+        version = self.app_version
+        if len(parts) > 2:
+            if not self.telugu_versions:
+                raise PlaybackUnavailable("Long Telugu one-way playback is not configured. No call was placed.")
+            version = self.telugu_versions[len(parts) - 2]
         created = self._request(f"{BASE}/outbounds/v1/orgs/{self.org}/workspaces/{self.ws}/outbounds", {
             "app_config": {
-                "app_id": self.app, "app_version": self.app_version,
+                "app_id": self.app, "app_version": version,
                 "connection_config": {"connection_id": self.connection_id, "agent_phone_number": self.agent_phone},
-                "agent_variables": {"call_opening": said, "part_2": last, "call_ref": call_ref, "call_style": "one_way"},
-                "app_overrides": {"initial_language_name": language_name, "initial_bot_message": said},
+                "agent_variables": {"call_opening": parts[0], "call_ref": call_ref, "call_style": "one_way",
+                                    **{f"part_{i}": part for i, part in enumerate(parts[1:], 2)}},
+                "app_overrides": {"initial_language_name": language_name, "initial_bot_message": parts[0]},
             },
             "user_config": {"user_phone_number": to_e164(phone)},
         })
