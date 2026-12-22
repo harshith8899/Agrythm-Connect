@@ -56,3 +56,27 @@ limits. Never use the preview as a dialler. Complex Excel features have not been
 POST raw XLSX bytes to /api/trust-ai/activities/inspect with a signed ops_manager session
 in the Authorization bearer header. The size limit is 2 MiB. The endpoint returns the scan
 as JSON and does not store the workbook or trigger calls. The CLI handles rehearsal storage.
+
+
+### Option C — simulated callback verification and output
+
+In the admin overview, open **Activity follow-up · Watermelon**, Preview an original
+XLSX, and Confirm import for review. Only uniquely linked, dated activities can be
+selected in **Simulate callback response**. Enter synthetic data and the response
+date, select the status, and record the answer, actual/revised dates, and optional
+bill/receipt checks. Completion requires a confirmed actual date; missed calls
+cannot confirm any fields. Download output Excel after saving.
+
+The mock-response endpoint is POST /api/mock-trust-ai/api/activities/record and
+requires an administrator session, the snapshot digest, activity ID, unique event
+ID, and explicit mode=simulation. Replaying an identical event is idempotent.
+A stale or conflicting replay is refused. It uses private SQLite storage and never
+calls Sarvam, schedules work or writes to Google Drive. The output contains the
+original worksheet XML and appended response tabs; every simulated response is
+marked SIMULATED - NOT PILOT EVIDENCE. Do not upload it as a new source workbook.
+Do not enter genuine farmer responses in the simulator.
+
+A recommendation with no recommended application date or unique INDEX link remains
+held for review. Confirm these fields with the workbook owner; the simulator will not
+infer dates or farmers. Real callback extraction, dispatch, production consent,
+pilot reconciliation and the final manual test are deliberately outside this rehearsal.
