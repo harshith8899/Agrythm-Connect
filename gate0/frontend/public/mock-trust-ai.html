@@ -919,9 +919,34 @@ async function saveAdvisory() {
 // after Save or Approve the advisory shows as saved; an unsent observation is kept
 function forgetAdvisoryDraft() { const d = drafts[current]; drafts[current] = d ? { obs: d.obs } : undefined; }
 
+// a number typed but not saved is not the one that rings: a farmer was called by mistake that way (21 Dec 2026)
+const digits10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+function unsavedNumber() {
+  const boxes = [$('#phone'), $('#editpanel') && !$('#editpanel').hidden ? $('#editpanel [data-path="phone"]') : null].filter(Boolean);
+  return lastFarmer && boxes.some((b) => digits10(b.value) !== digits10(lastFarmer.phone))
+    ? `The phone number was changed but not saved. The saved number ends in ${digits10(lastFarmer.phone).slice(-4) || '(none)'}. Press Save next to the number first. Nobody is called.` : '';
+}
+// who is rung, before a real phone rings
+async function sureToCall(kind, text) {
+  if (!lastFarmer || lastFarmer.is_demo || !lastFarmer.phone) return true;
+  let m; try { m = await api('/api/demo-mode'); } catch (e) { return true; }        // no switch: not the live server
+  if (!m.real || (m.parts && m.parts.calls !== 'real')) return true;
+  const start = String(text || '').trim().split('\n')[0].slice(0, 110);
+  const greeted = (/^(?:namaskar(?:a|am)?|namaste|hello|hi)[,\s]+(?:mr\.?\s+)?([a-z][a-z .]{2,40}?)(?:\s+(?:garu|avare|avre|ji|sir))?\s*[,.!]/i.exec(start) || [])[1];
+  const parts = (n) => String(n || '').toLowerCase().split(/[^a-z]+/).filter((x) => x.length > 2);
+  const other = greeted && !parts(greeted).some((x) => parts(lastFarmer.name).includes(x));
+  const now = new Date().toTimeString().slice(0, 5), late = m.hours && (now < m.hours[0] || now > m.hours[1]);
+  return confirm(`REAL CALL\n\n${lastFarmer.name}\nNumber ending ${m.test_phone ? m.test_phone.slice(-4) + ' (test number)' : digits10(lastFarmer.phone).slice(-4)}\n${langName(lastFarmer.language)}, ${kind}`
+    + (start ? `\n\nIt begins: “${start}”` : '')
+    + (other ? `\n\nCHECK THE NAME: the script greets ${greeted.trim()}, but this farmer is ${lastFarmer.name}.` : '')
+    + (late ? `\n\nIt is outside calling hours (${m.hours[0]} to ${m.hours[1]}): the call goes out at ${m.hours[0]}.` : '')
+    + '\n\nOK: approve and call.\nCancel: nobody is called.');
+}
+
 async function approveAdvisory() {
   if ($('#approverx')) $('#approverx').disabled = true;      // a double click is one approval
   try {
+    if (unsavedNumber()) throw new Error(unsavedNumber());
     const fpoChk = $('#fpoAvailChk');
     const fpoSel = $('#fpoOpSel');
     const custom = advKind() === 'custom';
@@ -942,6 +967,11 @@ async function approveAdvisory() {
         $('#approverx').disabled = false;
         return;
       }
+    }
+    if (!await sureToCall(custom ? (oneWay() ? 'one-way call' : 'two-way call') : 'product advisory', custom ? $('#rxadvice').value : '')) {
+      $('#advmsg').textContent = 'Not approved, nobody is called.';
+      $('#approverx').disabled = false;
+      return;
     }
     await api(`/api/farmers/${encodeURIComponent(current)}/advisory/approve`, {
       approved_by: $('#approver').value,
@@ -1020,6 +1050,7 @@ async function savePhone() {
 
 async function completeVisit() {
   const btn = $('#visit');
+  if (unsavedNumber()) { $('#visitmsg').textContent = unsavedNumber(); return; }
   btn.disabled = true;
   $('#visitmsg').textContent = 'Recording…';
   const noObs = !$('#obs').value.trim();

@@ -236,3 +236,28 @@ def test_without_a_number_it_still_joins_the_calls_at_the_set_time(tmp_path):
     v.run_due_retries()
     assert v.calls()[0]["status"] == "completed"
     assert "\n\n".join(ADVICE.split("\n\n")) in "\n\n".join(t["text"] for t in v.calls()[0]["transcript"])      # the approved words
+
+
+def test_a_real_advisory_at_night_waits_for_the_morning_and_a_simulated_one_does_not(tmp_path):
+    """A farmer was rung at 22:20 (21 Dec 2026)."""
+    v, dial, sw, clock = advised(tmp_path)
+    clock.at = clock.at.replace(hour=22, minute=20)
+    v.handle_event(*rx_event(1))
+    row = v.calls()[0]
+    assert dial.placed == [] and row["status"] == "waiting" and "Outside calling hours" in row["next_action"]
+    clock.at = clock.at.replace(hour=v.plan_from.hour, minute=1) + __import__("datetime").timedelta(days=1)
+    v.run_due_retries()
+    assert len(dial.placed) == 1 and v.calls()[0]["status"] == "completed"
+    clock.at = clock.at.replace(hour=22, minute=20)
+    sw.set(False)
+    v.handle_event(*rx_event(2))
+    assert next(c for c in v.calls() if c["event_id"] == "EV-2")["status"] == "completed" and len(dial.placed) == 1
+    assert sw.status()["hours"] == [f"{v.plan_from:%H:%M}", f"{v.plan_to:%H:%M}"]
+
+
+def test_an_advisory_with_a_blank_never_rings(tmp_path):
+    v, dial, _, _ = advised(tmp_path)
+    v.trust_ai.ctx["prescription_text"] = "Advice: Silicone wetter: [confirmed amount per barrel]"
+    v.handle_event(*rx_event(1))
+    row = v.calls()[0]
+    assert dial.placed == [] and row["status"] == "skipped" and "[confirmed amount per barrel]" in row["next_action"]

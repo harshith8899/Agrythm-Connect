@@ -57,7 +57,7 @@ from weathercall import db  # noqa: E402
 from weathercall.adapters import farm_data as fd  # noqa: E402
 from fpo_bills import FpoBillStore, normalize_unit  # noqa: E402
 from field_notes_ai import polish_notes_with_gemini, validate_structured_notes  # noqa: E402
-from weathercall.call_script import ScriptError, day_words, text_language, translate_advice, translation_problem  # noqa: E402
+from weathercall.call_script import ScriptError, blanks, day_words, text_language, translate_advice, translation_problem  # noqa: E402
 from weathercall.consultation_text import LANGUAGE_NAMES  # noqa: E402
 from sheet_notes import GoogleSheet  # noqa: E402
 
@@ -1285,6 +1285,11 @@ class MockTrustAI:
         by = str(approved_by or rec["team"]["agronomist"] or "").strip()[:60]
         if not by:
             raise ValueError("who approves it? (the agronomist)")
+        text = "\n".join([rx["notes"] or "", rx.get("spoken") or "", *(str(v) for i in rx["items"] for v in i.values())])
+        if blanks(text):                                    # a farmer was read "[confirmed amount per barrel]" (21 Dec 2026)
+            raise ValueError(f"This is not filled in yet: {', '.join(blanks(text)[:4])}. Fill it in, then approve. Nobody is called.")
+        if custom and rx.get("one_way") and text_language(rx["notes"]) == "te":     # 4 of 4 full calls were mixed up (recordings)
+            raise ValueError("Telugu one-way calls are not clear yet: the voice mixes up sentences. Choose Two-way call, then approve.")
         if custom and not rx.get("one_way"):                # one-way: the script is played as it is, whatever is in it
             self._check_language(rec)
         if fpo_available is not None and not custom:

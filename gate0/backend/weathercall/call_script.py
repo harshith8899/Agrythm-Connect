@@ -340,6 +340,16 @@ def day_words(text: str) -> list[str]:
     return list(dict.fromkeys(m.group(0).lower() for m in _DAY_WORDS.finditer(str(text or ""))))
 
 
+# ---- parts still to be filled in (22 Dec 2026) -----------------------------------------------------------------------------------
+# "[confirmed amount per barrel]" was approved and read to a farmer as the dose
+_BLANK = re.compile(r"\[[^\]\n]{0,80}\]?|\{\{?[^}\n]{0,80}\}\}?|<[^\W\d][^<>\n]{0,60}>|_{2,}|\?{2,}|\b(?:X{2,}|TBD|TBC|to be confirmed)\b", re.I)
+
+
+def blanks(text: str) -> list[str]:
+    """What is still to be filled in: '[amount]', '____', 'XX', '??', 'TBD'. Such an advisory is not approved and not called."""
+    return list(dict.fromkeys(m.group(0) for m in _BLANK.finditer(str(text or ""))))
+
+
 # ---- an approved advisory in another language (20 Dec 2026) ----------------------------------------------------------------
 def text_language(text: str) -> str:
     """'kn', 'te', 'hi', or 'en' when there is no Indian script in it."""

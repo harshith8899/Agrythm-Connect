@@ -675,3 +675,24 @@ def test_a_one_way_text_is_never_translated(tmp_path):
     assert rx["spoken"] == "" and a.translate_advisory("TA-F001", save=True)["needed"] is False
     assert a.approve_advisory("TA-F001", "Chetan Dabke")["status"] == "approved"
     assert a.context("TA-F001")["prescription"]["notes"] == EN_ADVICE
+
+
+def test_an_advisory_with_a_blank_is_not_approved(tmp_path):
+    a = app(tmp_path)
+    a.save_advisory("TA-F001", [], KN_ADVICE + "\n[confirmed amount per barrel]", kind="custom")
+    with pytest.raises(ValueError, match="not filled in yet: .confirmed amount per barrel"):
+        a.approve_advisory("TA-F001", "Chetan Dabke")
+    a.save_advisory("TA-F001", [{"product": "Neem oil", "dose": "XX ml per litre"}], "", kind="product")
+    with pytest.raises(ValueError, match="XX"):
+        a.approve_advisory("TA-F001", "Chetan Dabke")
+    assert a.context("TA-F001")["prescription"]["status"] == "draft"
+
+
+def test_telugu_one_way_is_held_and_two_way_is_not(tmp_path):
+    a, te = app(tmp_path), "నీరు తక్కువ ఇవ్వండి."
+    a.update_farmer("TA-F001", {"farmers.language": "te"})
+    a.save_advisory("TA-F001", [], te, kind="custom", one_way=True)
+    with pytest.raises(ValueError, match="Choose Two-way"):
+        a.approve_advisory("TA-F001", "Chetan Dabke")
+    a.save_advisory("TA-F001", [], te, kind="custom")
+    assert a.approve_advisory("TA-F001", "Chetan Dabke")["status"] == "approved"

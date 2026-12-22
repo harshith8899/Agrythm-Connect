@@ -84,4 +84,5 @@ class CallSwitch:
               "whatsapp": bool(getattr(self.service.whatsapp, "live", False))}
         real = not self._weather.simulate
         return {"real": real, "live_server": True, "test_phone": self.test_phone, "ready": ok,
+                "hours": [f"{t:%H:%M}" for t in (getattr(self.visits, "plan_from", None), getattr(self.visits, "plan_to", None)) if t] or None,
                 "parts": {k: "simulated" if k == "calls" and not real else "real" if v else "not set up" for k, v in ok.items()}}
