@@ -10,6 +10,7 @@ from openpyxl import Workbook
 
 from .activity_upload import inspect_upload
 from .append_results import append_results
+from . import activity_simulation
 
 PREFIX = "/api/activities/"
 MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -24,21 +25,40 @@ def database_path(target):
     return Path(str(target) + ".activities.sqlite")
 
 
-def review_copy(raw, report):
+def review_copy(raw, report, responses=()):
     book = Workbook()
     sheet = book.active
     sheet.title = "Agrythm progress"
     sheet.append(["Sheet number", "Source rows", "INDEX row", "Activity ID", "Due",
                   "Method", "Status", "Checks required"])
+    latest = {r["activity_id"]: r for r in responses}
+    for label in ("Recorded", "Actual application date", "Revised date", "Synthetic answer",
+                  "Reason", "Farmer bill (simulated)", "Farmer receipt (simulated)", "Next action", "Mode"):
+        sheet.cell(1, sheet.max_column + 1, label)
     for item in report["activities"]:
+        reply = latest.get(item["id"])
         sheet.append([item["tab"], ", ".join(map(str, item["lines"])), item["index"],
-                      item["id"], item["date"], item["method"], "Held for review",
-                      ", ".join(item["needs"])])
+                      item["id"], item["date"], item["method"],
+                      "Simulated: " + reply["status"] if reply else "Held for review",
+                      ", ".join(item["needs"])] +
+                     ([reply[k] for k in ("recorded","actual","revised","answer","reason",
+                                          "bill","receipt","next_action")] + ["SIMULATED - NOT PILOT EVIDENCE"]
+                      if reply else []))
         sheet.cell(sheet.max_row, 6).data_type = "s"
     for tab, line, reason in report["review"]:
         sheet.append([tab or "INDEX", line or None, None, None, None, None, "Review issue", reason])
     log = book.create_sheet("Agrythm responses")
-    log.append(["Activity ID", "Recorded", "Status", "Answer", "Reason", "Actual", "Revised", "Next action"])
+    log.append(["Activity ID", "Recorded", "Status", "Answer", "Reason", "Actual", "Revised", "Next action",
+                "Farmer bill", "Farmer receipt", "Event ID", "Mode"])
+    for reply in responses:
+        log.append([reply[k] for k in ("activity_id","recorded","status","answer","reason","actual","revised",
+                                       "next_action","bill","receipt","event_id")] + ["SIMULATED - NOT PILOT EVIDENCE"])
+    # User-entered feedback must remain literal text, not executable Excel formulas.
+    for ws in book:
+        for row in ws.iter_rows():
+            for cell in row:
+                if isinstance(cell.value, str):
+                    cell.data_type = "s"
     for ws in book:
         ws.freeze_panes = "B2"
         ws.auto_filter.ref = ws.dimensions
@@ -55,7 +75,7 @@ def review_request(handler, action, user, target, limit, file_type):
     try:
         if action == "inspect":
             return handler._send(*inspect_upload(handler, "ops_manager", limit))
-        if action not in ("save", "current", "download"):
+        if action not in ("save", "current", "download", "record"):
             return handler._send(404, {"error": "Unknown review action"})
         path = database_path(target)
         if path is None:
@@ -73,6 +93,14 @@ def review_request(handler, action, user, target, limit, file_type):
             if report["snapshot"] != handler.headers.get("X-Activity-Snapshot"):
                 return handler._send(409, {"error": "Preview this workbook again before saving"})
             review_copy(raw, report)  # reject previous outputs before storing
+        if action == "record":
+            size = int(handler.headers.get("Content-Length", "0"))
+            if not 0 < size <= min(limit, 16384):
+                return handler._send(400, {"error": "Invalid simulated response"})
+            try:
+                payload = json.loads(handler.rfile.read(size))
+            except (ValueError, UnicodeError):
+                return handler._send(400, {"error": "Invalid simulated response"})
         path.touch(mode=0o600, exist_ok=True)
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS activity_review (
@@ -88,14 +116,24 @@ def review_request(handler, action, user, target, limit, file_type):
             if action == "save" and row[0] != report["snapshot"]:
                 return handler._send(409, {"error": "A different workbook is saved. Review changes before replacement."})
             saved = json.loads(row[1])
+            activity_simulation.init(db)
+            db.commit()
+            if action == "record":
+                try:
+                    activity_simulation.record(db, saved, payload)
+                except ValueError as exc:
+                    db.rollback()
+                    return handler._send(400, {"error": str(exc)})
+            responses = activity_simulation.history(db, saved["snapshot"])
             if action == "download":
                 data = db.execute("SELECT source FROM activity_review WHERE slot=1").fetchone()[0]
-                output = review_copy(data, saved)
+                output = review_copy(data, saved, responses)
             db.commit()
         if action == "download":
-            return handler._send_file(file_type(output, "Agrythm-review.xlsx", MIME))
-        return handler._send(200, dict(saved, saved_at=row[2]))
+            return handler._send_file(file_type(output, "Agrythm-simulated-review.xlsx" if responses else "Agrythm-review.xlsx", MIME))
+        return handler._send(200, dict(saved, saved_at=row[2], simulated_responses=responses))
     except (sqlite3.Error, OSError):
         return handler._send(503, {"error": "Review storage unavailable"})
     except Exception:
         return handler._send(400, {"error": "Use the original XLSX workbook with an INDEX tab"})
+
