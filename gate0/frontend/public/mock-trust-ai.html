@@ -1447,8 +1447,27 @@ function mountActivityReview(host) {
       <div data-results></div>
       <div class="row mt">
         <button type="button" data-action="save" hidden>Confirm import for review</button>
-        <button type="button" class="ghost" data-action="download" hidden>Download review Excel</button>
+        <button type="button" class="ghost" data-action="download" hidden>Download output Excel</button>
       </div>
+      <form data-simulation hidden class="mt">
+        <h4>Simulate callback response</h4>
+        <p>Use synthetic answers only. No call is placed and no Google Sheet is updated.</p>
+        <label>Activity <select name="activity_id" required></select></label>
+        <label>Response date <input type="date" name="recorded" required></label>
+        <label>Status <select name="status" required>
+          <option value="completed">Completed</option><option value="partial">Partial</option>
+          <option value="postponed">Postponed</option><option value="not_done">Not done</option>
+          <option value="planned">Planned</option><option value="review">Needs agronomist review</option>
+          <option value="missed">Missed call</option>
+        </select></label>
+        <label>Synthetic answer <textarea name="answer" maxlength="2000" rows="2"></textarea></label>
+        <label>Reason <input name="reason" maxlength="2000"></label>
+        <label>Actual application date <input type="date" name="actual"></label>
+        <label>Revised application date <input type="date" name="revised"></label>
+        <label>Farmer bill <select name="bill"><option value="unknown">Unknown</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+        <label>Farmer receipt <select name="receipt"><option value="unknown">Unknown</option><option value="yes">Yes</option><option value="no">No</option></select></label>
+        <button type="submit" data-action="record">Save simulated response</button>
+      </form>
     </details>`);
   const box = host.querySelector('#activity-review');
   const file = box.querySelector('input');
@@ -1456,33 +1475,47 @@ function mountActivityReview(host) {
   const results = box.querySelector('[data-results]');
   const buttons = [...box.querySelectorAll('button')];
   const [preview, , save, download] = buttons;
-  let digest = '';
+  const simulation = box.querySelector('[data-simulation]');
+  let digest = '', hasResponses = false, eventId = '';
+  const resetSimulation = () => { simulation.reset(); simulation.hidden = true; eventId = ''; };
   file.onchange = () => {
     digest = '';
+    hasResponses = false; resetSimulation();
     preview.disabled = !file.files.length;
     save.hidden = download.hidden = true;
     results.replaceChildren();
     message.textContent = '';
   };
   function render(report) {
-    const {activities, review, index, plot_tabs} = report;
+    const {activities, review, index, plot_tabs, simulated_responses = []} = report;
     const saved = Boolean(report.saved_at);
     digest = report.snapshot;
     save.hidden = saved;
     download.hidden = !saved;
+    hasResponses = simulated_responses.length > 0;
+    const latest = Object.fromEntries(simulated_responses.map(r=>[r.activity_id,r]));
+    const choices = activities.filter(a=>a.index && !['completed','review'].includes(latest[a.id]?.status));
+    simulation.elements.activity_id.replaceChildren(...choices.map(a=>{
+      const option = document.createElement('option');
+      option.value = a.id; option.textContent = 'Tab '+a.tab+' / '+a.lines.join(', ')+' · '+a.date+' · '+a.method;
+      return option;
+    }));
+    simulation.hidden = !saved || !choices.length;
     message.textContent = saved ? 'Saved for review · ' + report.saved_at + ' UTC' : 'Preview only. Confirm to save this workbook.';
     results.innerHTML = `<b>${index.length} index entries · ${plot_tabs} plot tabs · ${activities.length} activities</b>
       <p>${index.filter(x=>!x.phone).length} missing phone numbers · ${index.filter(x=>!x.language).length} missing languages</p>
       <div style="overflow:auto;max-height:340px"><table style="width:100%;text-align:left">
-        <thead><tr><th>INDEX row</th><th>Tab / rows</th><th>Application date</th><th>Activity</th><th>Checks required</th></tr></thead>
+        <thead><tr><th>INDEX row</th><th>Tab / rows</th><th>Application date</th><th>Activity</th><th>Checks required</th><th>Simulated status</th></tr></thead>
         <tbody>${activities.map(a=>`<tr><td>${esc(a.index || 'Unlinked')}</td><td>${esc(a.tab)} / ${esc(a.lines.join(', '))}</td>
-        <td>${esc(a.date)}</td><td>${esc(a.method)}</td><td>${esc(a.needs.join(', '))}</td></tr>`).join('')}</tbody>
+        <td>${esc(a.date)}</td><td>${esc(a.method)}</td><td>${esc(a.needs.join(', '))}</td><td>${esc(latest[a.id]?.status || 'No response')}</td></tr>`).join('')}</tbody>
       </table></div>
       <details class="mt"><summary style="cursor:pointer">Review issues (${review.length})</summary><ul>
       ${review.map(([tab,row,why])=>`<li>${tab ? 'Tab '+esc(tab) : 'INDEX'}${row ? ', row '+esc(row) : ''} — ${esc(why)}</li>`).join('')}
-      </ul></details>`;
+      </ul></details>
+      ${saved && !choices.length ? '<p>No linked, dated activities are available for simulation. Review missing links/dates or use synthetic fixtures.</p>' : ''}
+      ${hasResponses ? '<p>'+simulated_responses.length+' simulated response(s) saved. Download Excel for the complete history.</p>' : ''}`;
   }
-  async function run(action) {
+  async function run(action, payload = null) {
     const upload = action === 'inspect' || action === 'save';
     const selected = file.files[0];
     if (upload && (!selected || !/\.xlsx$/i.test(selected.name) || selected.size > 2097152)) {
@@ -1495,19 +1528,21 @@ function mountActivityReview(host) {
     try {
       const headers = {Authorization: 'Bearer '+session()};
       if (action === 'save') headers['X-Activity-Snapshot'] = digest;
+      if (action === 'record') headers['Content-Type'] = 'application/json';
       const response = await fetch('/api/mock-trust-ai/api/activities/'+action, {
-        method:'POST', headers, body:upload ? selected : null, cache:'no-store'
+        method:'POST', headers, body:upload ? selected : payload ? JSON.stringify(payload) : null, cache:'no-store'
       });
       if (response.status === 401) return signIn();
       if (!response.ok) throw new Error((await response.json()).error || 'Review unavailable');
       if (action === 'download') {
         const link = document.createElement('a');
         link.href = URL.createObjectURL(await response.blob());
-        link.download = 'Agrythm-review.xlsx';
+        link.download = hasResponses ? 'Agrythm-simulated-review.xlsx' : 'Agrythm-review.xlsx';
         link.click();
         setTimeout(()=>URL.revokeObjectURL(link.href),30000);
         message.textContent = 'Review downloaded. Original recommendations preserved.';
       } else {
+        if (action === 'record') { simulation.reset(); eventId = ''; }
         render(await response.json());
       }
     } catch (err) {
@@ -1518,7 +1553,13 @@ function mountActivityReview(host) {
       preview.disabled = !file.files.length;
     }
   }
-  buttons.forEach(b=>b.onclick=()=>run(b.dataset.action));
+  buttons.filter(b=>b.dataset.action !== 'record').forEach(b=>b.onclick=()=>run(b.dataset.action));
+  simulation.onsubmit = e => {
+    e.preventDefault();
+    if (!eventId) eventId = crypto.randomUUID();
+    const payload = Object.fromEntries(new FormData(simulation));
+    run('record', {...payload, mode:'simulation', snapshot:digest, event_id:eventId});
+  };
 }
 
 async function showAdmin() {
@@ -1716,3 +1757,4 @@ window.addEventListener('load', async () => {
 <script src="/panels.js"></script>
 </body>
 </html>
+
