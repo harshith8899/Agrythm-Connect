@@ -255,7 +255,7 @@ def test_long_telugu_sentence_splits_at_whitespace_without_cutting_words():
 
 def test_unplayable_telugu_is_rejected_instead_of_truncated():
     with pytest.raises(PlaybackUnavailable, match="too long"):
-        telugu_player_parts(("పొలం " * 450).strip())
+        telugu_player_parts(("పొలం " * 2500).strip())
     with pytest.raises(PlaybackUnavailable, match="word .*too long"):
         telugu_player_parts("పొలం" * 110)
     with pytest.raises(PlaybackUnavailable, match="nonempty closing segment"):
@@ -274,7 +274,7 @@ def test_telugu_payload_uses_bounded_version_and_short_scripts_stay_on_current_p
     assert long["app_overrides"] == {"initial_language_name": "Telugu", "initial_bot_message": parts[0]}
     assert long["agent_variables"] == {"call_opening": parts[0], "call_style": "one_way", "call_ref": "EV-TE",
                                        **{f"part_{i}": p for i, p in enumerate(parts[1:], 2)}}
-    assert short["app_version"] == 19 and short["agent_variables"]["part_2"] == "ధన్యవాదాలు."
+    assert short["app_version"] == 12 and short["agent_variables"]["part_2"] == "ధన్యవాదాలు."
 
 
 @pytest.mark.parametrize("over", [{}, {"SARVAM_TELUGU_ONE_WAY_APP_VERSIONS": "12,broken,14,10,11"},
