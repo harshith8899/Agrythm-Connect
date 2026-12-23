@@ -13,8 +13,10 @@ or written anywhere but the farmer tables; the phone number leaves this module o
 """
 from __future__ import annotations
 
+import functools
 import io
 import re
+import zipfile
 from datetime import date, datetime
 
 LANG = {"kannada": "kn", "telugu": "te", "hindi": "hi", "english": "en", "kn": "kn", "te": "te", "hi": "hi", "en": "en"}
@@ -118,11 +120,33 @@ def _plot_details(ws, today: date) -> dict:
     return out
 
 
+_EMPTY_CELL = re.compile(rb"<c [^<>]*/>")
+
+
+@functools.lru_cache(maxsize=1)
+def _without_empty_cells(data: bytes) -> bytes:
+    """The same workbook without the cells that hold nothing but a format. The agronomist's sheet has over 700,000 of them: reading
+    them took minutes on the server (23 Dec 2026). Only the last workbook is kept."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as old, zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as new:
+        for part in old.infolist():
+            if part.file_size > 60_000_000:
+                raise ValueError("the workbook is too big to read")
+            text = old.read(part)
+            new.writestr(part.filename, _EMPTY_CELL.sub(b"", text) if part.filename.startswith("xl/worksheets/sheet") else text)
+    return out.getvalue()
+
+
+def open_book(data: bytes):
+    """The workbook, values only. Notes and links on empty cells are kept: they are in parts of their own."""
+    import openpyxl
+    return openpyxl.load_workbook(io.BytesIO(_without_empty_cells(data)), data_only=True)
+
+
 def read_workbook(data: bytes, rows: list[int] | None = None, today: date | None = None) -> list[dict]:
     """Every plot of INDEX, or only the Sl No. given. Colours mean nothing here. Each with its problems (no phone, no sheet)."""
-    import openpyxl
     try:
-        wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
+        wb = open_book(data)
     except Exception as exc:
         raise ValueError("this is not an Excel workbook (.xlsx)") from exc
     if "INDEX" not in wb.sheetnames:

@@ -8,11 +8,10 @@ only compared with it: a dose that differs stops the draft, because one of the t
 """
 from __future__ import annotations
 
-import io
 import re
 from datetime import date
 
-from sheet_import import _txt, read_workbook
+from sheet_import import _txt, open_book, read_workbook
 from sheet_notes import _PHONE, _day, _kind, product_tables
 from weathercall.adapters.trust_ai_http import _normalize_prescription_items
 from weathercall.advisory_guardrail import _build_approved_items, _match_items_in_text, _parse_doses
@@ -94,8 +93,7 @@ def script_check(script: str, products: list[dict]) -> tuple[list[str], str]:
 def advisories_in(data: bytes) -> list[dict]:
     """The newest product advisory of every plot: {tab, sl_no, name, village, plot, title, date, steps, script, script_check,
     problems, notes, not_said}. problems stop the call; notes are shown; not_said are products left out of it."""
-    import openpyxl
-    wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
+    wb = open_book(data)
     out = []
     by_tab = {p["sheet"]: p for p in reversed(read_workbook(data)) if p["sheet"]}
     for title, p in by_tab.items():
