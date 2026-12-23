@@ -10,6 +10,12 @@ const fmtMin = (m) => {
   if (n >= 60 && n % 60 === 0) return `+${n / 60}h (${n} min)`;
   return `+${n} min`;
 };
+const fmtCheck = (m) => {
+  const n = Number(m);
+  if (n <= 0) return n < 0 ? 'The next morning' : 'The next morning (Immediate mode)';
+  if (n % 60) return `${n} minutes after`;
+  return n === 60 ? '1 hour after' : `${n / 60} hours after`;
+};
 const field = 'h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-trust-green/30 focus:border-trust-green disabled:bg-slate-50 disabled:text-slate-400';
 
 const GETS = [
@@ -278,8 +284,8 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
                 {
                   id: 'production',
                   title: '3. Production (Original flow)',
-                  desc: 'Observation +4h, Advisory +12h, FPO Ready 0m, Delivery +12h/+6h, After-Spray next morning 08:00, retries 30m/60m, 08:00–20:00.',
-                  patch: { call_mode: 'production', visit_hours: ['08:00', '20:00'], visit_delay_min: 240, advisory_delay_min: -1, fpo_followup_min: 720, fpo_retry_min: 360, spray_delay_min: -1, attempts: 3, retry_gaps: [30, 60], fast_retries_3m: false },
+                  desc: 'Observation +4h, Advisory +12h, FPO Ready 0m, Delivery +12h/+6h, "Did you spray?" 6h after his time, retries 30m/60m, 08:00–20:00.',
+                  patch: { call_mode: 'production', visit_hours: ['08:00', '20:00'], visit_delay_min: 240, advisory_delay_min: -1, fpo_followup_min: 720, fpo_retry_min: 360, spray_delay_min: 360, attempts: 3, retry_gaps: [30, 60], fast_retries_3m: false },
                 },
               ].map((opt) => {
                 const active = draft.call_mode === opt.id;
@@ -389,18 +395,10 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
                 onChange={(e) => set('fpo_retry_min', e.target.value === '' ? '' : Number(e.target.value))}
               />
             </Row>
-            <Row label="After-spray check delay (minutes)" hint="-1 = Next day at window start (prod GR-11), 3 = test 3-minute check, 0 = immediate.">
-              <input
-                type="number"
-                inputMode="numeric"
-                min={page.limits.spray_delay?.[0] ?? -1}
-                max={page.limits.spray_delay?.[1] ?? 1440}
-                className={`${field} w-28`}
-                value={draft.spray_delay_min}
-                disabled={locked}
-                aria-label="After-spray check delay (minutes)"
-                onChange={(e) => set('spray_delay_min', e.target.value === '' ? '' : Number(e.target.value))}
-              />
+            <Row label="&ldquo;Did you spray?&rdquo; call" hint="Counted from the day and time the farmer says he will spray. No time said: from the advisory call. Only a day said: the morning after that day. Outside the calling hours it moves to the next start.">
+              <select className={field} aria-label="Did you spray call" value={draft.spray_delay_min} disabled={locked} onChange={(e) => set('spray_delay_min', Number(e.target.value))}>
+                {[...new Set([-1, 60, 120, 180, 240, 360, 480, 720, 1440, Number(draft.spray_delay_min)])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{fmtCheck(m)}</option>)}
+              </select>
             </Row>
             <Row label="3-minute retry gaps (testing)" hint="When on, no-answer/busy retries wait 3 minutes instead of the 10–240 minute production gaps.">
               <Switch label="3-minute retry gaps (testing)" on={Boolean(draft.fast_retries_3m)} disabled={locked} onChange={(v) => set('fast_retries_3m', v)} />
@@ -448,7 +446,7 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
                     <tr>
                       <td className="py-2 px-3 font-medium">5. After-Spray Check</td>
                       <td className="py-2 px-3">Advisory understood</td>
-                      <td className="py-2 px-3">{Number(draft.spray_delay_min) < 0 ? `Next day at ${draft.visit_hours?.[0] || '08:00'}` : fmtMin(draft.spray_delay_min)}</td>
+                      <td className="py-2 px-3">{fmtCheck(draft.spray_delay_min)}</td>
                       <td className="py-2 px-3">Planned once per advisory; asks if sprayed &amp; escalates high dose / extra mix.</td>
                     </tr>
                     <tr>

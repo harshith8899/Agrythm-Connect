@@ -1160,6 +1160,7 @@ def run(port: int | None = None) -> None:
     switch = CallSwitch(service, visits)                 # Real or Simulated, as last chosen; also when the page is off
     if mock:
         mock.demo_mode = switch
+        visits.sheet = mock.sheet                        # the farmers' answers go back to the agronomist's sheet
         mock.visit_wait = lambda: visits.call_delay      # the page says the real wait, as set in Settings
     pre = PreOnboarding(db)                              # soil test messages on WhatsApp; its page is in the mock Trust AI
     service.tick_jobs.append(pre.start_tick)

@@ -2,10 +2,10 @@
 steps, Agrythm Connect calls him again the next morning, at the start of the call window (08:00), to ask whether he
 sprayed and how the crop looks. Never a fixed 2 or 3 hours after spraying. It is planned by Agrythm Connect itself, not
 sent by Trust AI, and made once per advisory."""
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from test_fpo_calls import ev, heard, row, setup
-from test_visit_calls import IST
+from test_visit_calls import IST, T0
 from weathercall.adapters.dialers import ScenarioVisitDialler, simulated_transcript
 from weathercall.call_openings import call_opening
 from weathercall.contracts import AttemptStatus
@@ -21,11 +21,11 @@ def _advisory(tmp_path, **out):
     return v, dial, clock
 
 
-def test_an_understood_advisory_plans_the_spray_check_for_the_next_morning(tmp_path):
+def test_an_understood_advisory_plans_the_spray_check_six_hours_later(tmp_path):
     v, dial, _ = _advisory(tmp_path, understood="yes")
     sc = row(v, "SC-EV-RX")
     assert sc["event_type"] == "spray_check" and sc["status"] == "waiting"
-    assert sc["next_try_at"] == NEXT_8.isoformat()
+    assert sc["next_try_at"] == (T0 + timedelta(hours=6)).isoformat()
     assert "after-spray check" in row(v, "EV-RX")["next_action"]
     assert [p[2]["call_type"] for p in dial.placed] == ["prescription"]
 

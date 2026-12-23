@@ -6,7 +6,8 @@ note, which the chat apps' own Google connectors do not show, so it is read here
 Since 19 Dec 2026 the same rows also hold the product table (Application Method, Brand, Technical, Dosage, then quantities and
 prices). Those cells are never part of a visit, and prices are never read at all (user, 23 Dec 2026).
 
-Read only. The sheet is shared, as Viewer, with a Google service account of ours; nothing is made public.
+The agronomist's tabs are only read. What the farmers answered goes to one tab of our own (upsert; weathercall/follow_sheet.py), so
+the sheet is shared as Editor with a Google service account of ours; with Viewer, reading still works. Nothing is made public.
   GOOGLE_SHEETS_KEY   the service account's key (the whole JSON text; secret: Render or gate0/.env, never git, never logged)
   FIELD_SHEET         the sheet's link or id
 What is written in the sheet is data for a person to check: nothing here records a visit or starts a call.
@@ -27,7 +28,8 @@ from sheet_import import _txt, read_workbook
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 TOKEN_URL = "https://oauth2.googleapis.com/token"          # fixed: never the address inside the key
-SCOPE = "https://www.googleapis.com/auth/drive.readonly"
+SCOPE = "https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/spreadsheets"
+SHEETS = "https://sheets.googleapis.com/v4/spreadsheets"
 MAX_BYTES = 12 * 1024 * 1024
 _PHONE = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)")
 _MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
@@ -93,7 +95,7 @@ class GoogleSheet:
                 data = r.read(MAX_BYTES + 1)
         except urllib.error.HTTPError as exc:
             if exc.code in (403, 404):
-                raise SheetError(f"The Google Sheet cannot be opened. Share it as Viewer with {self.email}, and check that the Google "
+                raise SheetError(f"The Google Sheet cannot be opened. Share it as Editor with {self.email}, and check that the Google "
                                  "Drive API is switched on for that account's project.") from None
             raise SheetError(f"Google answered {exc.code} for the sheet. Try again in a minute.") from None
         except SheetError:
@@ -103,6 +105,43 @@ class GoogleSheet:
         if len(data) > MAX_BYTES:
             raise SheetError("The Google Sheet is too big to read.")
         return data
+
+
+    # -- one tab of our own is written -----------------------------------------------------------------------------------
+    def _api(self, path: str, body: dict | None = None, method: str = "") -> dict:
+        req = urllib.request.Request(f"{SHEETS}/{self.sheet_id}{path}", data=None if body is None else json.dumps(body).encode(),
+                                     method=method or ("GET" if body is None else "POST"),
+                                     headers={"Authorization": f"Bearer {self._access()}", "Content-Type": "application/json"})
+        try:
+            with self._open(req, timeout=20) as r:
+                return json.loads(r.read() or b"{}")
+        except urllib.error.HTTPError as exc:
+            if exc.code == 403:
+                raise SheetError(f"Google does not allow writing. Share the sheet as Editor with {self.email}, and switch on the "
+                                 "Google Sheets API for that account's project.") from None
+            raise SheetError(f"Google answered {exc.code} when the answers were written.") from None
+        except Exception as exc:
+            raise SheetError(f"The Google Sheet could not be written ({type(exc).__name__}).") from None
+
+    def upsert(self, tab: str, header: list, lines: list) -> None:
+        """Each line replaces the one with the same first cell, or is added at the end. The tab is made when it is not there; no
+        other tab is touched. RAW: what a farmer said is never taken for a formula."""
+        at = lambda a1: urllib.parse.quote(f"'{tab}'!{a1}", safe="")      # noqa: E731
+        end = chr(64 + len(header))
+        tabs = [s["properties"]["title"] for s in self._api("?fields=sheets.properties.title").get("sheets") or []]
+        if tab not in tabs:
+            self._api(":batchUpdate", {"requests": [{"addSheet": {"properties": {"title": tab, "gridProperties": {
+                "rowCount": 1000, "columnCount": max(20, len(header)), "frozenRowCount": 1}}}}]})
+        keys = [str((r or [""])[0]) for r in self._api(f"/values/{at('A1:A')}").get("values") or []]
+        if not keys:
+            self._api(f"/values/{at(f'A1:{end}1')}?valueInputOption=RAW", {"values": [header]}, "PUT")
+        where = {k: n for n, k in enumerate(keys, 1) if k}
+        old = [{"range": f"'{tab}'!A{where[x[0]]}:{end}{where[x[0]]}", "values": [x]} for x in lines if x[0] in where]
+        new = [x for x in lines if x[0] not in where]
+        if old:
+            self._api("/values:batchUpdate", {"valueInputOption": "RAW", "data": old})
+        if new:
+            self._api(f"/values/{at(f'A1:{end}1')}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS", {"values": new})
 
 
 def _day(v) -> date | None:

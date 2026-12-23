@@ -104,6 +104,8 @@ CREATE TABLE IF NOT EXISTS mock_settings(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS mock_agronomists(name TEXT PRIMARY KEY, added_at TEXT);
 CREATE TABLE IF NOT EXISTS mock_fpos(name TEXT PRIMARY KEY, added_at TEXT);
 """
+# an amount of a product, in the languages the advice is written in: "10 ml", "2 ಲೀಟರ್"
+_AN_AMOUNT = re.compile(r"\d\s*(?:(?:ml|gms?|grams?|g|kgs?|litres?|liters?|ltrs?|l)\b|ಮಿಲಿ|ಗ್ರಾಂ|ಲೀಟರ್|ಕೆಜಿ|ಎಂಎಲ್|मिली|ग्राम|लीटर|किलो|मि\.?ली|మిల్లీ|మి\.?లీ|గ్రాము|లీటర|కిలో|ఎంఎల్)", re.I)
 _PHONE_IN_TEXT = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)")
 
 
@@ -422,7 +424,7 @@ class MockTrustAI:
                 "kind": "custom" if (rx.get("kind") or "") == "custom" else "product",
                 # said to the farmer on the day of the call: 'today' may be wrong by then (a warning before approving)
                 "day_words": day_words(f"{rx['notes'] or ''}\n{rx.get('spoken') or ''}") if (rx.get("kind") or "") == "custom" else [],
-                "spoken": rx.get("spoken") or "", "one_way": bool(rx.get("one_way")),
+                "spoken": rx.get("spoken") or "", "one_way": bool(rx.get("one_way")), "follow_up": bool(rx.get("follow_up")),
                 "diagnosis": meta.get("diagnosis") or "",
                 "status": rx["status"], "version": rx["version"], "approved_by": rx["approved_by"] or "",
                 "approved_on": rx["approved_on"] or ""},
@@ -1083,8 +1085,9 @@ class MockTrustAI:
         same = [f for f in farmers if plain(f["name"]) == plain(v["name"])]
         return [f for f in same if f["plot"] == v["plot"]] if v["plot"] else same
 
-    def field_notes(self, day: str = "", *, role: str = "") -> dict:
-        """The visits of one day (today when empty; 'recent': the last 14 days), each with its farmer here and whether it is recorded."""
+    def field_notes(self, day: str = "", *, role: str = "", data: bytes | None = None) -> dict:
+        """The visits of one day (today when empty; 'recent': the last 14 days), each with its farmer here and whether it is recorded.
+        data: the workbook as a file, when it was not read from Google."""
         from sheet_advisories import has_amounts
         from sheet_import import read_workbook
         from sheet_notes import visits_in
@@ -1098,7 +1101,7 @@ class MockTrustAI:
             raise ValueError("the date must be like 2026-12-19, or recent") from None
         last = today if day == "recent" else first
         farmers, out = self.summaries(), []
-        data = self.sheet.download()
+        data = data or self.sheet.download()
         known = {p["sheet"].strip(): p["known_id"] for p in self.find_imported(read_workbook(data), guess=False) if p["sheet"]}
         for v in visits_in(data):
             v["known_id"] = known.get(v["tab"], "")
@@ -1115,6 +1118,62 @@ class MockTrustAI:
                         else "more than one plot has this name: ask which one",
                         **({} if one or not hits else {"which": [{"farmer_id": f["farmer_id"], "plot": f["plot"]} for f in hits]})})
         return {"from": first.isoformat(), "to": last.isoformat(), "visits": out, "count": len(out)}
+
+    def sheet_visits(self, data: bytes, *, role: str = "") -> list[dict]:
+        """The newest visit of each plot in the last 14 days, and why it cannot be called. Nothing is saved."""
+        out, seen, today = [], set(), self._now().date()
+        from weathercall.call_packet import visit_max_age_days
+        oldest = visit_max_age_days()
+        for v in self.field_notes("recent", role=role, data=data)["visits"]:             # newest first
+            if v["tab"] in seen or not v["observations"]:
+                continue
+            seen.add(v["tab"])
+            sent = [e for e in self._logged("mock_trust_ai_events", v["farmer_id"]) if e.get("type") == "visit_completed"
+                    and str(e.get("occurred_at"))[:10] == v["date"]] if v["already_recorded"] else []
+            now = self._calls_simulated()
+            again = bool(sent) and now is not None and all(e.get("simulated", now) is not now for e in sent)       # only simulated until now
+            why = (v["problem"][:1].upper() + v["problem"][1:] + "." if v["problem"] else "Already recorded and sent." if v["already_recorded"] and not again
+                   else "No phone number." if not v["has_phone"] and now is False else "")
+            days = (today - datetime.strptime(v["date"], "%Y-%m-%d").date()).days
+            if not why and days > oldest:                    # Connect would refuse it: say so before anybody is ticked
+                why = f"The visit is older than {oldest} days: too late to call about."
+            out.append({k: v[k] for k in ("tab", "name", "village", "plot", "date", "observations", "farmer_id")}
+                       | {"why_not": why, "old": days > 1})
+        return out
+
+    def fetch_sheet(self, data: bytes | None = None, *, role: str = "") -> dict:
+        """'Fetch' (user, 23 Dec 2026): the observations and the product advisories of the sheet, to look at. Nothing is saved."""
+        data = data or self.sheet.download()
+        return {"visits": self.sheet_visits(data, role=role), **self.sheet_advisories(data, role=role)}
+
+    def trigger_sheet(self, visits: list, advisories: list, approved_by: str = "", data: bytes | None = None, *,
+                      role: str = "", actor: str = "") -> dict:
+        """'Trigger' (user, 23 Dec 2026): the chosen observations are recorded and the chosen advisories approved, and all are called at
+        the same moment. The sheet is read again. A farmer with both is told both in one call."""
+        visits, advisories = ([str(x) for x in dict.fromkeys(w)] if isinstance(w, list) else [] for w in (visits, advisories))
+        if not 0 < len(visits) + len(advisories) <= 200:
+            raise ValueError("choose at least one farmer")
+        data = data or self.sheet.download()
+        at = (self._now() + timedelta(seconds=30 + 5 * (len(visits) + len(advisories)))).isoformat(timespec="seconds")
+        by_id = {v["farmer_id"]: v for v in self.sheet_visits(data, role=role) if v["farmer_id"]}
+        called, left_out = [], []
+        for fid in visits:
+            v = by_id.get(fid)
+            who = {"farmer_id": fid, "name": v["name"] if v else fid, "plot": v["plot"] if v else "", "what": "observations"}
+            why = v["why_not"] if v else "There is no recent observation for this farmer in the sheet."
+            if not why:
+                try:
+                    self.complete_visit(fid, "", v["observations"], role=role, actor=actor, visit_date=v["date"], call_at=at)
+                    called.append(who)
+                    continue
+                except (ValueError, KeyError, PermissionError) as exc:
+                    why = str(exc)
+            left_out.append({**who, "why": why})
+        if advisories:
+            got = self.call_sheet_advisories(advisories, approved_by, data, role=role, actor=actor, at=at)
+            called += [{**c, "what": "advisory"} for c in got["called"]]
+            left_out += [{**c, "what": "advisory"} for c in got["left_out"]]
+        return {"called": called, "left_out": left_out, "call_at": at if called else "", "real": self._calls_simulated() is False}
 
     def sheet_advisories(self, data: bytes | None = None, *, role: str = "") -> dict:
         """The newest product advisory of each plot in the agronomist's sheet, checked, with its farmer here. Nothing is saved.
@@ -1147,7 +1206,7 @@ class MockTrustAI:
         return {"advisories": out, "count": len(out), "real": self._calls_simulated() is False}
 
     def call_sheet_advisories(self, farmer_ids: list, approved_by: str = "", data: bytes | None = None, *,
-                              role: str = "", actor: str = "") -> dict:
+                              role: str = "", actor: str = "", at: str = "") -> dict:
         """'Call all' (user, 23 Dec 2026): the chosen advisories of the sheet are saved, approved by the person who confirmed the list,
         and called together. The sheet is read again, so what is called is what is written there now. One that is not right is left
         out with the reason; the others go."""
@@ -1156,7 +1215,7 @@ class MockTrustAI:
             raise ValueError("choose at least one farmer")
         got = self.sheet_advisories(data, role=role)
         by_id = {a["farmer_id"]: a for a in got["advisories"] if a["farmer_id"]}
-        at = (self._now() + timedelta(seconds=30 + 5 * len(wanted))).isoformat(timespec="seconds")      # after the last one is saved
+        at = at or (self._now() + timedelta(seconds=30 + 5 * len(wanted))).isoformat(timespec="seconds")      # after the last one is saved
         called, left_out = [], [{"farmer_id": f, "name": f, "why": "There is no advisory for this farmer in the sheet."} for f in wanted if f not in by_id]
         for fid in dict.fromkeys(f for f in wanted if f in by_id):
             a = by_id[fid]
@@ -1194,15 +1253,15 @@ class MockTrustAI:
         return self._stamp() if day == now.date() else f"{day.isoformat()}T18:00:00+05:30"
 
     def complete_visit(self, fid: str, agronomist: str = "", observations: str = "", *, role: str = "", actor: str = "",
-                       visit_date: str = "") -> dict:
+                       visit_date: str = "", call_at: str = "") -> dict:
         rec = self._authorize(fid, role=role, actor=actor, write_kind="visit")
         now = self._visit_time(visit_date)
         with self.lock:                                      # pressed twice: the same visit, with the newest observations
             before = self._one("SELECT visit_id FROM visits WHERE farmer_id=? AND cycle_id=? AND visited_on=? AND status='done' ORDER BY done_at DESC",
                                (fid, rec["crop_cycle"]["cycle_id"], now[:10]))
-            return self._save_visit(fid, rec, now, agronomist, observations, (before or {}).get("visit_id") or "")
+            return self._save_visit(fid, rec, now, agronomist, observations, (before or {}).get("visit_id") or "", call_at)
 
-    def _save_visit(self, fid: str, rec: dict, now: str, agronomist: str, observations: str, known: str) -> dict:
+    def _save_visit(self, fid: str, rec: dict, now: str, agronomist: str, observations: str, known: str, call_at: str = "") -> dict:
         visit = {"visit_id": known or "V-" + uuid.uuid4().hex[:8].upper(), "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"],
                  "agronomist": (agronomist or rec["team"]["agronomist"]).strip()[:60], "observations": observations.strip()[:2000],
                  "completed_at": now}
@@ -1216,18 +1275,20 @@ class MockTrustAI:
         )
         event = {"event_id": "EV-" + uuid.uuid4().hex[:12].upper(), "type": "visit_completed", "occurred_at": now,
                  "farmer_id": fid, "cycle_id": visit["cycle_id"], "visit_id": visit["visit_id"],
-                 "agronomist_name": visit["agronomist"], "delivery": "pending", "delivery_note": ""}
+                 "agronomist_name": visit["agronomist"], "delivery": "pending", "delivery_note": "",
+                 "simulated": self._calls_simulated(), **({"call_at": call_at} if call_at else {})}
         self._log_event(event)
         self._deliver_later(event["event_id"])
         return {"visit": visit, "event": event, "again": bool(known)}
 
     def save_advisory(self, fid: str, items: list, notes: str = "", *, diagnosis: str | None = None,
                       observation: str | None = None, role: str = "", actor: str = "", kind: str = "product",
-                      spoken: str = "", one_way: bool = False) -> dict:
+                      spoken: str = "", one_way: bool = False, follow_up: bool | None = None) -> dict:
         """The advisory as typed. A change makes it a new draft version: it must be approved again before a call.
         kind 'product': steps with products, bought at the FPO, and maybe a message in notes; 'custom': only the message, no
         FPO (harvest in time, irrigation, fertigation; MoM 13 Dec 2026). The page has one form for both (23 Dec 2026). spoken: its translation, when the farmer speaks
-        another language; one_way: the text is the whole call, only played (20 Dec 2026)."""
+        another language; one_way: the text is the whole call, only played (20 Dec 2026). follow_up: custom only,
+        call the farmer again to ask whether he did it; not said: yes when a two-way text has an amount in it (23 Dec 2026)."""
         rec = self._authorize(fid, role=role, actor=actor, write_kind="advisory")
         kind = "custom" if str(kind or "").strip().lower() == "custom" else "product"
         if kind == "custom":
@@ -1271,6 +1332,7 @@ class MockTrustAI:
             raise ValueError("no phone numbers in an advisory")
         spoken = str(spoken or "").strip()[:2 * ADVICE_MAX] if kind == "custom" else ""
         one_way = bool(one_way) and kind == "custom"
+        follow_up = kind == "custom" and (bool(_AN_AMOUNT.search(notes)) and not one_way if follow_up is None else bool(follow_up))
         if one_way:
             spoken = ""                                     # played as typed, in the language it was typed in
         if _PHONE_IN_TEXT.search(spoken):
@@ -1294,13 +1356,14 @@ class MockTrustAI:
         cur = rec["prescription"]
         old = [{**({"dose_tank": tank_dose(i.get("dose"))} if tank_dose(i.get("dose")) else {}), **i} for i in (cur or {}).get("items") or []]
         if (cur and old == clean and cur["notes"] == notes and cur.get("diagnosis", "") == diag
-                and cur.get("kind", "product") == kind and cur.get("spoken", "") == spoken and cur.get("one_way", False) == one_way):
+                and cur.get("kind", "product") == kind and cur.get("spoken", "") == spoken and cur.get("one_way", False) == one_way
+                and cur.get("follow_up", False) == follow_up):
             return self._record(fid)["prescription"]
         rx_id = cur["prescription_id"] if cur else "RX-" + fid.rsplit("-F", 1)[-1]
         new_ver = (cur["version"] + 1) if cur else 1
         self._upsert("advisories", {"advisory_id": rx_id, "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"],
                                     "items": json.dumps(clean, ensure_ascii=False), "notes": notes, "status": "draft",
-                                    "kind": kind, "spoken": spoken, "one_way": int(one_way),
+                                    "kind": kind, "spoken": spoken, "one_way": int(one_way), "follow_up": int(follow_up),
                                     "version": new_ver, "approved_by": "", "approved_on": "",
                                     "source": "connect"})
         self.bills.mark_advisory_version_changed(fid, rx_id, new_ver)
@@ -1413,7 +1476,8 @@ class MockTrustAI:
         except ScriptError as exc:
             raise ValueError(f"It could not be translated ({exc}). Try again, or type the advice in {LANGUAGE_NAMES.get(lang, 'his language')}.") from None
         if save and rx.get("kind") == "custom":
-            self.save_advisory(fid, [], rx["notes"], kind="custom", spoken=spoken, one_way=rx.get("one_way", False), role=role, actor=actor)
+            self.save_advisory(fid, [], rx["notes"], kind="custom", spoken=spoken, one_way=rx.get("one_way", False),
+                               follow_up=rx.get("follow_up", False), role=role, actor=actor)
         return {"needed": True, "language": LANGUAGE_NAMES.get(lang, ""), "spoken": spoken}
 
     def _calls_simulated(self) -> bool | None:

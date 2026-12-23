@@ -241,3 +241,35 @@ def test_each_farmer_hears_the_unit_of_his_own_table():
     doses = [next(s["dose"] for s in advisories_in(sheet(None, rows=[row("Silwet", d, "Drip")]))[0]["steps"] if s["technical"] == "Silwet")
              for d in ("0.25 gm / ltr", "0.25 ml / ltr")]
     assert doses == ["0.25 g per litre", "0.25 ml per litre"]
+
+
+# ---- Fetch and Trigger (user, 23 Dec 2026) -----------------------------------------------------------------------------------
+def test_fetch_shows_observations_and_advisories_and_saves_nothing(tmp_path):
+    a = ready(tmp_path, sheet())
+    fid = a.import_plots(read_workbook(sheet()), "Kavya Hegde")["farmer_ids"][0]
+    code, got = route_post(a, "/api/sheet/fetch", {}, headers=ADMIN)
+    asha = next(v for v in got["visits"] if v["farmer_id"] == fid)
+    assert code == 200 and asha["date"] == "2026-12-19" and "Whiteflies" in asha["observations"] and asha["why_not"] == ""
+    assert [x["farmer_id"] for x in got["advisories"]] == [fid]
+    assert "4321" not in json.dumps(got) and not a._logged("mock_trust_ai_events", fid)
+    assert len({v["tab"] for v in got["visits"]}) == len(got["visits"])          # only the newest visit of a plot
+    a.close()
+
+
+def test_trigger_sends_both_for_the_same_moment_only_after_the_yes(tmp_path):
+    a = ready(tmp_path, sheet())
+    fid = a.import_plots(read_workbook(sheet()), "Kavya Hegde")["farmer_ids"][0]
+    body = {"visits": [fid], "advisories": [fid], "real": a._calls_simulated() is False}
+    post = lambda more, who=ADMIN: route_post(a, "/api/sheet/trigger", {**body, **more}, headers=who)      # noqa: E731
+    assert post({})[0] == 400 and post({"confirmed": True}, {"X-Mock-Role": "fpo", "X-Mock-Actor": "Basavaraj K"})[0] == 403
+    assert not a._logged("mock_trust_ai_events", fid)
+    assert "switched between" in post({"confirmed": True, "real": not body["real"]})[1]["error"] and not a._logged("mock_trust_ai_events", fid)
+    out = post({"confirmed": True, "visits": [fid, "TA-F999"]})[1]
+    assert [c["what"] for c in out["called"]] == ["observations", "advisory"] and out["left_out"][0]["farmer_id"] == "TA-F999"
+    sent = {e["type"]: e for e in a._logged("mock_trust_ai_events", fid)}
+    assert sent["visit_completed"]["call_at"] == sent["prescription_approved"]["call_at"] == out["call_at"]
+    assert [v["visited_on"] for v in a._rows("SELECT visited_on FROM visits WHERE farmer_id=? AND status='done'", (fid,))] == ["2026-12-19"]
+    again = post({"confirmed": True})[1]                                          # pressed again: nobody is called twice
+    assert again["called"] == [] and "Already" in again["left_out"][0]["why"] and "Already" in again["left_out"][1]["why"]
+    assert "at least one" in post({"visits": [], "advisories": [], "confirmed": True})[1]["error"]
+    a.close()

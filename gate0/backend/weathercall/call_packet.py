@@ -44,7 +44,7 @@ def can_wait(reason: str) -> bool:
 VISIT_ACK = "visit_acknowledgement"
 PRESCRIPTION = "prescription"
 FPO_READY = "fpo_ready"          # ACK-118: the FPO has the products ready: a short call with the bill
-SPRAY_CHECK = "spray_check"      # the next morning after an understood advisory: did he spray, how is the crop (GR-11)
+SPRAY_CHECK = "spray_check"      # after an understood advisory, some hours after the time he said: did he spray, how is the crop (GR-11)
 CUSTOM_ADVISORY = "custom_advisory"   # what the agent hears for a custom advisory (advice only, no products)
 ADVISORY_TYPES = (PRESCRIPTION, FPO_READY, SPRAY_CHECK)   # calls about one approved prescription
 
@@ -92,6 +92,8 @@ class CallPacket:
     prescription_text: str = ""
     advisory_kind: str = "product"  # custom: advice only, no products: no FPO, no products check, no spray check
     one_way: bool = False           # custom: the approved text is the whole call, played once and nothing asked (one_way.py)
+    follow_up: bool = True          # call back to ask whether it was done; custom: the agronomist's tick (24 Dec 2026)
+    ask_when: bool = False          # tell the agent to ask on a custom advisory when he will do it (follow-up agents only)
     has_fpo: bool = True            # False: this farmer has no FPO, so the advisory does not wait for one (19 Dec 2026)
     advice_only: str = ""           # the evening call: the advice without what was seen, for the message (not spoken)
     # FPO products-ready call only (ACK-118): from the FPO's bill_ready event
@@ -122,6 +124,8 @@ class CallPacket:
             extra.update(bill_amount=self.bill_amount, fulfilment_text=self.fulfilment_text)
         if identity_check is not None:
             extra.update(identity_check="yes" if identity_check else "no", call_topic=call_topic(self.call_type, self.crop))
+        if self.ask_when:
+            extra.update(ask_when="yes" if self.follow_up else "no")
         return {**extra, "farmer_name": self.name, "agronomist_name": self.agronomist_spoken, "crop_name": self.crop or "crop",
                 "village_name": self.place, "now_text": now_text,
                 # the agent reads a custom advisory as advice, with no products check (MoM 13 Dec 2026)
@@ -134,7 +138,7 @@ class CallPacket:
         out = {"call_type": self.call_type, "source": self.source, "farmer_id": self.farmer_id, "name": self.name,
                "language": self.language.value, "consent": self.consent, "active": self.active,
                "phone_on_file": bool(self.phone), "place": self.place, "crop": self.crop, "cycle_id": self.cycle_id,
-               "agronomist": self.agronomist_spoken, "visit_id": self.visit_id, "visit_date": self.visit_date,
+               "plot": self.plot, "agronomist": self.agronomist_spoken, "visit_id": self.visit_id, "visit_date": self.visit_date,
                "observations": self.observations,
                "is_demo": self.is_demo,
                "recent_calls": [{"when": c.when, "kind": c.kind, "outcome": c.outcome} for c in self.recent_calls]}
@@ -178,7 +182,7 @@ def from_trust_ai(ctx: dict, call_type: str, recent: tuple = ()) -> CallPacket:
         prescription_status=str(ctx.get("prescription_status") or ""),
         prescription_text=str(ctx.get("prescription_text") or ""), phone=str(ctx.get("phone") or ""),
         advisory_kind="custom" if ctx.get("advisory_kind") == "custom" else "product", plot=str(ctx.get("plot") or ""),
-        one_way=bool(ctx.get("one_way")),
+        one_way=bool(ctx.get("one_way")), follow_up=ctx.get("advisory_kind") != "custom" or bool(ctx.get("follow_up")),
         has_fpo=bool(ctx.get("has_fpo", True)))
 
 

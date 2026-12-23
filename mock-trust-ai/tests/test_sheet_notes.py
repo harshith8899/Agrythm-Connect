@@ -114,10 +114,10 @@ def test_two_plots_with_one_name_are_never_guessed(tmp_path):
 
 
 def test_only_the_admin_reads_the_sheet_and_a_problem_is_said_plainly(tmp_path):
-    a = ready(tmp_path, SheetError("Share it as Viewer with bot@example.com"))
+    a = ready(tmp_path, SheetError("Share it as Editor with bot@example.com"))
     assert route_get(a, "/api/field-notes", "", {"X-Mock-Role": "fpo", "X-Mock-Actor": "Basavaraj K"}, {})[0] == 403
     code, out = route_get(a, "/api/field-notes", "", ADMIN, {})
-    assert code == 503 and "Share it as Viewer" in out["error"]
+    assert code == 503 and "Share it as Editor" in out["error"]
     a.sheet = GoogleSheet({})
     assert "not connected yet" in route_get(a, "/api/field-notes", "", ADMIN, {})[1]["error"]
     a.close()
@@ -187,14 +187,59 @@ def test_the_service_account_signs_in_and_downloads_the_sheet():
     head, body, sig = urllib.parse.parse_qs(g.asked[0].data.decode())["assertion"][0].split(".")
     raw = lambda t: base64.urlsafe_b64decode(t + "=" * (-len(t) % 4))        # noqa: E731
     k.public_key().verify(raw(sig), f"{head}.{body}".encode(), padding.PKCS1v15(), hashes.SHA256())
-    assert json.loads(raw(body))["scope"].endswith("drive.readonly")
+    assert json.loads(raw(body))["scope"].split() == ["https://www.googleapis.com/auth/drive.readonly", "https://www.googleapis.com/auth/spreadsheets"]
 
 
 def test_a_sheet_not_shared_says_with_whom_and_the_key_is_never_shown():
     _, env = key_env()
-    with pytest.raises(SheetError, match="Share it as Viewer with bot@example.com"):
+    with pytest.raises(SheetError, match="Share it as Editor with bot@example.com"):
         GoogleSheet(env, opener=Google(404)).download()
     broken = GoogleSheet({**env, "GOOGLE_SHEETS_KEY": json.dumps({"client_email": "bot@example.com", "private_key": "SECRET-TEXT"})}, opener=Google())
     with pytest.raises(SheetError) as e:
         broken.download()
     assert "SECRET" not in str(e.value) and "SECRET" not in repr(broken) and not GoogleSheet({"GOOGLE_SHEETS_KEY": "{bad", "FIELD_SHEET": "x"}).ready
+
+
+# ---- the farmers' answers, in one tab of our own (CEO, 23 Dec 2026) ---------------------------------------------------------
+class SheetsApi:
+    """Google's Sheets API, as far as upsert uses it."""
+    def __init__(self, tabs=("INDEX",), keys=()):
+        self.tabs, self.keys, self.sent = list(tabs), list(keys), []
+
+    def __call__(self, req, timeout=None):
+        url, body = urllib.parse.unquote(req.full_url), json.loads(req.data) if req.data else None
+        assert urllib.parse.urlsplit(req.full_url).hostname == "sheets.googleapis.com"
+        if body is not None:
+            self.sent.append((req.get_method(), url.split("/1-abcDEFghiJKLmnoPQRstuVWXyz_0123456789")[1], body))
+        got = {"sheets": [{"properties": {"title": t}} for t in self.tabs]} if "fields=" in url else {"values": [[k] for k in self.keys]}
+        return io.BytesIO(json.dumps(got).encode())
+
+
+def _writer(api):
+    s = GoogleSheet({"FIELD_SHEET": "1-abcDEFghiJKLmnoPQRstuVWXyz_0123456789"}, opener=api)
+    s._token, s._until = "TOKEN", 9e12
+    return s
+
+
+def test_the_first_answer_makes_the_tab_and_its_headings():
+    api = SheetsApi()
+    _writer(api).upsert("Agrythm calls", ["Call no.", "Done?"], [["EV-1", "=Yes"]])
+    assert [m for m, _, _ in api.sent] == ["POST", "PUT", "POST"]
+    assert api.sent[0][2]["requests"][0]["addSheet"]["properties"]["title"] == "Agrythm calls"
+    assert api.sent[1][2]["values"] == [["Call no.", "Done?"]] and api.sent[2][2]["values"] == [["EV-1", "=Yes"]]
+    assert all("valueInputOption=RAW" in p for _, p, _ in api.sent[1:])               # never read as a formula
+
+
+def test_an_answer_replaces_its_own_line_and_no_other_tab_is_touched():
+    api = SheetsApi(("INDEX", "Agrythm calls"), ("Call no.", "EV-9", "", "EV-1"))     # sorted, and with an empty line
+    _writer(api).upsert("Agrythm calls", ["Call no.", "Done?"], [["EV-1", "Yes"], ["EV-2", ""]])
+    assert api.sent[0][2]["data"] == [{"range": "'Agrythm calls'!A4:B4", "values": [["EV-1", "Yes"]]}] and api.sent[0][2]["valueInputOption"] == "RAW"
+    assert api.sent[1][2]["values"] == [["EV-2", ""]] and ":append" in api.sent[1][1]
+    assert all("Agrythm calls" in str(x) for x in api.sent)
+
+
+def test_a_sheet_shared_as_viewer_says_what_to_change():
+    def no(req, timeout=None):
+        raise urllib.error.HTTPError(req.full_url, 403, "no", {}, io.BytesIO(b"{}"))
+    with pytest.raises(SheetError, match="Share the sheet as Editor.*Google Sheets API"):
+        _writer(no).upsert("Agrythm calls", ["Call no."], [["EV-1"]])

@@ -7,15 +7,16 @@ In ChatGPT or Claude, with the Agrythm connect MCP, say: "Read today's field vis
 Google Sheet and shows each farmer's observations and the message for the farmer. It also reads the notes behind the cells, which
 the chat apps' own Google connectors may not show.
 
-It only reads. A visit is recorded, or a farmer called, only after you say yes.
+The agronomist's tabs are only read. A visit is recorded, or a farmer called, only after you say yes. What the farmers answer is written
+to a tab of its own, **Agrythm calls** (see below).
 
 ## Set it up once (about 15 minutes)
 1. Open https://console.cloud.google.com with the Agrythm account. Create a project, for example "Agrythm Connect".
-2. **APIs & Services, Library:** search for **Google Drive API** and press **Enable**.
-3. **IAM & Admin, Service Accounts, Create service account:** name it "agrythm-sheet-reader". It needs no role. Press Done.
+2. **APIs & Services, Library:** search for **Google Drive API** and press **Enable**. Do the same for **Google Sheets API**.
+3. **IAM & Admin, Service Accounts, Create service account:** name it "agrythm-sheet". It needs no role. Press Done.
 4. Open it, **Keys, Add key, Create new key, JSON**. A file is downloaded. It is a secret: do not send it in a chat or put it in git.
 5. The sheet's owner opens the sheet, presses **Share**, adds the service account's address (it ends in
-   `iam.gserviceaccount.com`) and chooses **Viewer**.
+   `iam.gserviceaccount.com`) and chooses **Editor**. (With Viewer the sheet is read, but no answers are written.)
 6. **Render, Agrythm-Connect, Environment:** add
    - `GOOGLE_SHEETS_KEY`: the whole text of the downloaded file
    - `FIELD_SHEET`: the sheet's link
@@ -47,15 +48,23 @@ Say: "Which advisories are new in the sheet?" and then "Prepare the one for <far
 - What the farmer hears is made from the table, not from the script. Names are searched only as written in English letters.
 - Spray rows next to each other count as one tank, in the order of the table. Check this in the draft.
 
-## Call all advisories with one button (23 Dec 2026)
-Trust AI page, Admin, **Call advisories**. It reads the live Google Sheet once the set-up above is done; until then choose the
-downloaded workbook (.xlsx).
+## Fetch and Trigger (23 Dec 2026)
+Trust AI page, Admin. Both read the live Google Sheet once the set-up above is done; until then choose the downloaded workbook (.xlsx).
 1. New farmers first: **Import from Excel** (without a file it also reads the live sheet).
-2. Check the list: products and doses, and what is left out with the reason. A row that would replace a draft is not ticked.
-3. **Call N advisories**, then **Approve and call**. The calls start about a minute later, or when the calling hours begin.
+2. **Fetch:** the newest observations and products of each plot. Nothing is saved. **Show** chooses observations, advisories or both.
+3. Check the list and the ticks. What cannot be called says why. An older visit, or a row that would replace a draft, is not ticked.
+4. **Trigger**, then **Yes, call them**. The calls start about a minute later, or when the calling hours begin.
 
-Two calls run at the same time (`GATE0_CALL_LINES`), the others follow. Two plots with the same phone number are told in one call.
-In the chat: "Call all advisories of the sheet"; it lists them and asks for one yes.
+Four calls run at the same time (`GATE0_CALL_LINES`), the others follow. A farmer with observations and an advisory, or with two plots,
+gets one call. A visit older than 7 days is not called. In the chat: "Call all advisories of the sheet" (advisories only).
+
+## The tab "Agrythm calls" (23 Dec 2026)
+Made by itself with the first answer. One line per advisory, updated after every call:
+Call no., Farmer, Village, Plot, Advice given on, Understood, Will do it on, Done?, Done on, Problem or reason, Next call, Last update.
+- The agronomist's own tabs are never written to: other charts stand right beside his product tables.
+- The line is found by its call number, so do not change column A. Sorting is fine. Notes of your own go to the right of the last column.
+- Real calls only. No phone numbers and no prices.
+- If Google does not answer, or the key is not set yet, the lines wait and are written later. An alert says why.
 
 ## Good to know
 - Say a date ("19 December"), or "recent" for the last 14 days.
@@ -66,5 +75,5 @@ In the chat: "Call all advisories of the sheet"; it lists them and asks for one 
 
 ## For developers
 `trust_ai_demo/sheet_notes.py`, `mock_trust_ai.py` (`field_notes`, `visit_date`), `GET /api/field-notes`, `mock-trust-ai/mcp_server.py`
-(`read_field_notes`). Advisories: `sheet_advisories.py`, `GET /api/sheet-advisories`, `read_sheet_advisories`, `draft_sheet_advisory`.
+(`read_field_notes`). Advisories: `sheet_advisories.py`, `GET /api/sheet-advisories`, `POST /api/sheet/fetch`, `POST /api/sheet/trigger`, `read_sheet_advisories`, `draft_sheet_advisory`.
 Tests: `test_sheet_notes.py`, `test_sheet_advisories.py` in `mock-trust-ai/tests`.
