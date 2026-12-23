@@ -5,7 +5,7 @@ import pytest
 
 from test_fpo_calls import FPO, RX, ev
 from test_visit_calls import T0, Clock, Dial, FakeTrustAI, context, make
-from weathercall.adapters.dialers import simulated_transcript
+from weathercall.adapters.dialers import make_visit_dialler, simulated_transcript
 from weathercall.adapters.trust_ai_http import prescription_text
 from weathercall.call_openings import call_opening
 from weathercall.products import RECOMMENDED, for_call, spoken_steps
@@ -70,3 +70,15 @@ def test_the_simulated_call_is_short_and_leaves_the_tank_out():
     said = " ".join(t["text"] for t in simulated_transcript(v))
     assert "recommended products for your watermelon, approved by Kavya Hegde" in said and "200 g per 200 litre barrel" in said
     assert "15 litre" not in said and "Do you already have" not in said
+
+
+def test_no_line_breaks_go_to_the_voice(monkeypatch):
+    env = {"GATE0_TELEPHONY": "sarvam_agent", "SARVAM_VISIT_APP_ID": "a", "SARVAM_AGENT_API_KEY": "k", "SARVAM_ORG_ID": "o", "SARVAM_WORKSPACE_ID": "w",
+           "SARVAM_APP_ID": "a", "SARVAM_CONNECTION_ID": "c", "SARVAM_AGENT_PHONE": "+910000000000"}
+    dialler, why = make_visit_dialler(env)
+    assert why == ""
+    sent = []
+    monkeypatch.setattr(dialler, "_request", lambda url, body=None, **kw: sent.append(body) or {"attempt_id": "x"})
+    monkeypatch.setattr(dialler, "_wait_for_outcome", lambda *a: None)
+    dialler.place("0000000000", "Kannada", {"prescription_text": "Advice: What to do:\n1. Drain the water\n\n2. Harvest now.", "call_script": ""})
+    assert sent[0]["app_config"]["agent_variables"]["prescription_text"] == "Advice: What to do: 1. Drain the water. 2. Harvest now."

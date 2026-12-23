@@ -73,6 +73,13 @@ def missing_doses(items: list) -> list[str]:
     return [product_name(i) for i in items or [] if isinstance(i, dict) and not str(i.get("dose") or "").strip()]
 
 
+def one_paragraph(text: str) -> str:
+    """The same words without line breaks: the phone voice is silent at each one (user, 23 Dec 2026: no gap after each point).
+    A line without an end mark gets a full stop, so two points do not run together."""
+    lines = [" ".join(x.split()) for x in str(text or "").splitlines() if x.strip()]
+    return " ".join(x if x[-1] in ".!?:;,।॥" or n == len(lines) else x + "." for n, x in enumerate(lines, 1))
+
+
 def spoken_steps(text: str) -> list[str]:
     """'1. A; 2 g. 2. B; 3 ml. Mixing order: ... Also: ...' as separate lines. A year ("2026.") is not a step's number."""
     return [x.strip() for x in re.split(r"\n|(?:^|(?<=\s))(?=\d{1,2}\.\s)|(?=\bFor all of them:)|(?=\bMixing order:)|(?=\bAlso:)|(?=\bOnly when he asks about a tank:)", str(text or "")) if x.strip()]

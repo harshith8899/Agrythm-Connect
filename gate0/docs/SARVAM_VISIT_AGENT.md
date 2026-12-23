@@ -442,5 +442,6 @@ opening; without it a farmer we call would hear the incoming greeting.
 - "Only when he asks about a tank:" holds the doses for a 15-litre tank.
 - **Testing by chat:** the chat uses the agent's own greeting, which is the incoming one ("thank you for calling"), and then the agent acts
   as if the farmer called us. Give the test copy the opening of an outgoing call first.
+- **No gaps:** all products or points in one turn, never one per turn, and no line breaks (each one is spoken as a separate piece of audio).
 - To switch on: put the same changes on the calling agent, commit, and set `SARVAM_VISIT_APP_VERSION` to that version. An older version reads
   the text as a normal advisory, so nothing breaks in between. To go back: version 47.

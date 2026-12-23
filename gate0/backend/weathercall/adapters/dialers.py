@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from ..call_openings import call_opening
 from ..contracts import AttemptStatus, ProviderCallResult
 from ..one_way import in_one_go
-from ..products import RECOMMENDED, spoken_steps
+from ..products import RECOMMENDED, one_paragraph, spoken_steps
 from .mock import MockTelephony
 from .sarvam_agent import BASE, OFFLINE, SarvamAgentTelephony, _result_from, is_test_call, to_e164
 from .sarvam_campaign import scrub
@@ -242,6 +242,7 @@ class SarvamDialler(SarvamAgentTelephony):
             # Sarvam says the agent's own per-language greeting, not initial_bot_message, and the advisory agent's greeting
             # was the incoming-line one. Since agent v27 that greeting is {{call_opening}}, filled here (13 Dec 2026)
             variables["call_opening"] = opening
+        variables.update({k: one_paragraph(variables[k]) for k in ("prescription_text", "call_script") if variables.get(k)})      # no gaps
         created = self._request(f"{BASE}/outbounds/v1/orgs/{self.org}/workspaces/{self.ws}/outbounds", {
             "app_config": {
                 "app_id": self.app, "app_version": self.app_version,
