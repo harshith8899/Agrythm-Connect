@@ -19,7 +19,7 @@ export const WakeServerControls = ({ buttonClass = '', linkClass = '' }) => {
       let body = {};
       try { body = await res.json(); } catch { /* not JSON */ }
       if (body.status === 200) setWake({ busy: false, text: 'The server answered: it is awake. The page carries on by itself.' });
-      else if (body.status === 429) setWake({ busy: false, text: 'The host says too many requests (HTTP 429). Wait a minute and try once more; do not press repeatedly.' });
+      else if (body.status === 429) setWake({ busy: false, text: 'The host only lets a browser tab wake it now. Press Open server, wait until the new tab shows "ok", then come back here.' });
       else if (body.status) setWake({ busy: false, text: `The server answered HTTP ${body.status}. It may still be starting: try again in a few seconds.` });
       else setWake({ busy: false, text: body.error || 'The server did not answer yet. Try again in a few seconds.' });
     } catch {

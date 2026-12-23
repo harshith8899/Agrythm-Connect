@@ -103,6 +103,12 @@ def route_get(app: MockTrustAI, path: str, auth: str = "", headers: dict | None 
                 return (200, app.field_notes(str(raw[0] if isinstance(raw, list) and raw else raw or ""), role=role))
             except SheetError as exc:
                 return (503, {"error": str(exc)})
+        if path == "/api/sheet-advisories":                  # the product tables of the same sheet, without prices (user, 23 Dec 2026)
+            from sheet_notes import SheetError
+            try:
+                return (200, app.sheet_advisories(role=role))
+            except SheetError as exc:
+                return (503, {"error": str(exc)})
         if path == "/api/admin/overview":
             return (200, app.admin_overview(role=role, actor=actor))
         if path == "/api/farmers":
@@ -194,13 +200,33 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
             if not isinstance(ids, list) or not ids or len(ids) > 500:
                 raise ValueError("choose at least one")
             return (200, app.remove_farmers(ids) if path == "/api/farmers/remove" else app.delete_call_logs(ids, actor))
+        if path in ("/api/sheet-advisories", "/api/sheet-advisories/call"):    # from the live sheet, or the workbook as a file
+            import base64                                    # 'Call all' approves and calls the chosen ones (user, 23 Dec 2026)
+            import zipfile
+            from sheet_notes import SheetError
+            if role != "admin":
+                raise PermissionError("Only Admin can call the advisories of the sheet")
+            try:
+                data = base64.b64decode(str(body.get("file") or ""), validate=False) or None
+                if path == "/api/sheet-advisories":
+                    return (200, app.sheet_advisories(data, role=role))
+                if body.get("confirmed") is not True:
+                    raise ValueError("confirm the list first: the farmers are called")
+                return (200, app.call_sheet_advisories(body.get("farmer_ids"), str(body.get("approved_by") or ""), data, role=role, actor=actor))
+            except zipfile.BadZipFile:
+                return (400, {"error": "the file could not be read: choose the .xlsx workbook"})
+            except SheetError as exc:
+                return (503, {"error": str(exc)})
         if path in ("/api/import/preview", "/api/import"):      # farmers and plots from the agronomist's workbook
             if role != "admin":
                 raise PermissionError("Only Admin can import farmers")
             import base64
             from sheet_import import fill_in, preview_rows, read_workbook
-            try:
-                data = base64.b64decode(str(body.get("file") or ""), validate=False)
+            from sheet_notes import SheetError
+            try:                                                 # the live Google Sheet, or a file (user, 23 Dec 2026)
+                data = app.sheet.download() if body.get("from_sheet") is True else base64.b64decode(str(body.get("file") or ""), validate=False)
+            except SheetError as exc:
+                return (503, {"error": str(exc)})
             except ValueError:
                 return (400, {"error": "the file could not be read"})
             rows = [int(x) for x in re.findall(r"\d+", str(body.get("rows") or ""))] or None

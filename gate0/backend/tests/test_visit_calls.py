@@ -299,7 +299,7 @@ def rx_event(**over):
 def test_prescription_text_is_numbered_exact_and_skips_empty_parts():
     from weathercall.visits import prescription_text
     assert prescription_text(RX_ITEMS, "Clear the drain.") == (
-        "1. Mancozeb 75% WP; 2.5 grams per litre of water; Spray on the leaves; Within 2 days. "
+        "1. Mancozeb 75% WP; 2.5 grams per litre of water; 500 grams per 200 litre barrel; Spray on the leaves; Within 2 days. "
         "2. Remove affected clumps; Pull them out; Before the spray. Also: Clear the drain.")
     assert prescription_text([{"dose": "x"}], "") == ""
 

@@ -63,6 +63,7 @@ from .weather_said import weather_given
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .advisory_guardrail import evaluate_advisory_reply
 from .call_openings import call_opening
+from .products import spoken_steps
 from . import one_way as ow
 from .call_script import Script, ScriptError, blanks, goodbye, write_script
 def _farmer_time(out: dict) -> str:
@@ -100,13 +101,12 @@ def _spoken_advice(text: str) -> str:
     if len(steps) > 1 or re.match(r"^\s*1\.\s", t):
         out = []
         for st in steps:
-            also = ""
-            if "Also:" in st:
-                st, also = (x.strip() for x in st.split("Also:", 1))
+            st, *more = spoken_steps(st)                 # the mixing order and the note come after the last product
             st = st.rstrip(".").replace("; ", ", ")
             if st:
                 out.append(f"Use {st}.")
-            if also:
+            for also in more:
+                also = also.removeprefix("Also:").strip()
                 also = also[:1].upper() + also[1:]
                 out.append(also if also.endswith(".") else also + ".")
         return " ".join(out)
@@ -234,6 +234,7 @@ CALLBACK_MAX = 2
 _IN_TIME = re.compile(r"\b(?:in|after)?\s*(\d{1,3})\s*(min|minute|minutes|mins|hour|hours|hr|hrs)\b", re.I)
 # After an advisory the farmer understood, Agrythm Connect calls him the next morning at the start of the call window to
 # ask whether he sprayed and how the crop looks (user, 10 Dec 2026; guardrail GR-11: never a fixed 2 or 3 hours later).
+BATCH = "batch"                          # visit_calls.waited: sent with others by 'Call all' (23 Dec 2026)
 EVENING = "evening_call_planned"         # visit_retries.error: held for the one call at the set time (17 Dec 2026)
 WEATHER_FROM_VERSION = 25                # the advisory agent has the weather variables from this version on
 BUY_AT_FPO = "If you do not have these products yet, you can buy them from your FPO."   # product advice, evening call
@@ -335,6 +336,7 @@ UNDERSTOOD = {
     "after_repeat": (COMPLETED, "Advisory understood after one more explanation"),
     "no": (FOLLOW_UP, "Farmer did not understand the advisory: the agronomist to explain it"),
 }
+HEARD = ("yes", "after_repeat")     # the doses were explained, also to a farmer who still has to buy (23 Dec 2026)
 UNDERSTOOD_LABEL = {"yes": "Understood", "after_repeat": "Understood after one repeat", "no": "Not understood"}
 
 
@@ -349,9 +351,9 @@ def classify(status: AttemptStatus, out: dict, call_type: str = CALL_TYPE) -> tu
     if callback:
         return FOLLOW_UP, f"Farmer asked to be called at {callback}"
     if call_type == INBOUND:                               # ACK-114: the farmer rang us
-        if str(out.get("procured") or "").strip().lower() == "no":
-            return FOLLOW_UP, "Farmer does not have the products yet: the advisory is read when he has them"
         understood = str(out.get("understood") or "").strip().lower()
+        if str(out.get("procured") or "").strip().lower() == "no" and understood not in HEARD:
+            return FOLLOW_UP, "Farmer does not have the products yet: the advisory is read when he has them"
         if understood in UNDERSTOOD:
             return UNDERSTOOD[understood]
         return COMPLETED, "Farmer called the line: answered within his advisory"
@@ -598,11 +600,30 @@ class VisitCalls:
             event_source="trust_ai_webhook",
             provider_event_id=fields["event_id"],
         )
+        at = self._batch_time(ev.get("call_at")) if etype == "prescription_approved" else None
+        if at is not None:                                   # one of many sent together: kept in the database until its time
+            self._queue(fields["event_id"], 1, at, EVENING)
+            self._update(fields["event_id"], status=WAITING, outcome=UNRESOLVED, next_try_at=at.isoformat(timespec="seconds"),
+                         waited=BATCH, next_action=f"Calling from {at:%d %b %H:%M} with the other advisories, {self.call_lines} at a time")
+            return 202, {"status": "accepted", "event_id": fields["event_id"]}
         if self.background:
             threading.Thread(target=self.process, args=(fields["event_id"],), daemon=True).start()
         else:
             self.process(fields["event_id"])
         return 202, {"status": "accepted", "event_id": fields["event_id"]}
+
+    def _batch_time(self, call_at) -> datetime | None:
+        """When advisories approved together are called ('Call all', user, 23 Dec 2026): the same moment for all, so that the plots of
+        one farmer are told in one call. A real call outside the calling hours waits for them."""
+        try:
+            at = datetime.fromisoformat(str(call_at or ""))
+        except ValueError:
+            return None
+        if at.tzinfo is None:
+            return None
+        now = self._now()
+        at = min(max(at.astimezone(now.tzinfo), now), now + timedelta(minutes=15))
+        return at if self._sim() else self._window_fit(at)
 
     def _already_called_for(self, etype: str, fields: dict, details: str) -> str:
         """The call that already covers this event, or '' (user, 19 Dec 2026: pressing twice must not ring twice).
@@ -884,7 +905,8 @@ class VisitCalls:
                 elif consult is not None:                   # a farming question asked on this call
                     consult.call_ended([ev["farmer_id"]], res.provider_call_id, self._now(), res.duration_s, out)
             if (res.status is AttemptStatus.ANSWERED and call_type == PRESCRIPTION and packet.advisory_kind != "custom"
-                    and str(out.get("procured") or "").strip().lower() == "no"):
+                    and str(out.get("procured") or "").strip().lower() == "no"
+                    and str(out.get("understood") or "").strip().lower() not in HEARD):
                 return self._not_procured(ev, res, out)                       # GR-09 / GR-10: no advice read yet
             if (res.status is AttemptStatus.ANSWERED and str(out.get("callback_time") or "").strip()
                     and not str(out.get("farmer_issue") or "").strip() and self._callbacks(event_id) < CALLBACK_MAX):
@@ -1014,7 +1036,9 @@ class VisitCalls:
                     next_action = f"{next_action}; advisory call at {moved:%d %b %H:%M}"
             if (call_type == PRESCRIPTION and res.status is AttemptStatus.ANSWERED and packet.advisory_kind != "custom"
                     and str(out.get("understood") or "").strip().lower() in ("yes", "after_repeat")):
-                check_at = self._plan_spray_check(ev)
+                check_at = self._plan_spray_check(ev, out)
+                if str(out.get("procured") or "").strip().lower() == "no":      # the doses were explained anyway (23 Dec 2026)
+                    next_action = f"{next_action}; he still has to get the products"
                 if check_at:
                     next_action = f"{next_action}; after-spray check call at {check_at:%d %b %H:%M}"
             if res.status is not AttemptStatus.ANSWERED and next_action.startswith("Farmer not reached:"):
@@ -1304,6 +1328,11 @@ class VisitCalls:
         obs = " ".join(f"{tag(x)}{x['obs'].rstrip('.')}." for x in plots.values() if x["obs"])
         do = lambda x: (x["rx"].removeprefix("Advice: ") if x.get("custom") else _spoken_advice(x["rx"])) + (f" {x['bill']}" if x["bill"] else f" {x['buy']}" if x.get("buy") else "")
         rx = " ".join(f"{tag(x)}{do(x)}" for x in plots.values() if x["rx"])
+        same = many and not obs and len({do(x) for x in plots.values() if x["rx"]}) == 1 and all(x["rx"] and x["plot"] for x in plots.values())
+        if same:                                             # the same products for every plot: said once (Call all, 23 Dec 2026)
+            rx = f"For plots {' and '.join(x['plot'] for x in plots.values())}: {do(only)}"
+            return replace(packet, call_type=PRESCRIPTION, advisory_kind="custom", prescription_text=f"Advice: {rx}"[:6000],
+                           advice_only=rx, prescription_status="approved")
         if rx:
             # One plain 'Advice:' text, plot by plot: what was seen, then what to do. The agent reads an 'Advice:' text
             # out whole; given numbered product steps and a second plot's advice it read only the advice line, and
@@ -1530,19 +1559,24 @@ class VisitCalls:
         except Exception:
             pass
 
-    def _plan_spray_check(self, ev: dict) -> datetime | None:
+    def _plan_spray_check(self, ev: dict, out: dict | None = None) -> datetime | None:
         """The after-spray check call for this advisory: the next morning at the start of the call window (GR-11).
         Planned once per advisory (its id is SC-<advisory event>); None when it was already planned, or when all the
-        day's calls go at one time: no after-spray call then, from any path (field test, 18 Dec 2026)."""
+        day's calls go at one time: no after-spray call then, from any path (field test, 18 Dec 2026). A farmer who has no
+        products yet (out) is asked the morning after the day he said he will have them; no day said: not planned."""
         if self.evening_at:
             return None
         sc_id = "SC-" + ev["event_id"]
         now = self._now()
+        if str((out or {}).get("procured") or "").strip().lower() == "no":
+            if not _farmer_time(out):
+                return None
+            now = max(now, self._when_farmer_said(_farmer_time(out)))
         if self.spray_delay is not None:
             due = self._window_fit(now + self.spray_delay)
         else:
             due = datetime.combine(now.date() + timedelta(days=1), self.plan_from, tzinfo=now.tzinfo)
-        stamp = now.isoformat(timespec="seconds")
+        stamp = self._now().isoformat(timespec="seconds")
         with self.lock:
             new = self.db.execute(
                 "INSERT OR IGNORE INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, agronomist, "
@@ -1648,7 +1682,7 @@ class VisitCalls:
                     self._service._alert("incoming_escalation", farmer_id, f"Incoming call: {issue}")
                 except Exception:
                     pass
-            elif understood == "no" or procured == "no":
+            elif understood == "no" or (procured == "no" and understood not in HEARD):
                 self._safe_state(in_id, CallState.CLARIFICATION_REQUIRED, "advisory_not_understood"
                                  if understood == "no" else "products_not_procured")
             else:
@@ -1674,7 +1708,7 @@ class VisitCalls:
                 self.db.commit()
             if n:
                 next_action = f"{next_action}; waiting advisory calls cancelled (farmer rang back)"
-        if procured == "no":
+        if procured == "no" and understood not in HEARD:
             self._not_procured(adv, res, out)               # the products check as on the advisory call (GR-09, GR-10)
             return next_action
         if understood in UNDERSTOOD and (adv.get("status") != "completed" or adv.get("understood") not in ("yes", "after_repeat")):
@@ -1683,7 +1717,7 @@ class VisitCalls:
                              "advisory_heard_on_incoming_call")
             self._finish(adv, "completed", outcome, f"{UNDERSTOOD[understood][1]} (heard on an incoming call)")
         if understood in ("yes", "after_repeat"):
-            check_at = self._plan_spray_check(adv)
+            check_at = self._plan_spray_check(adv, out)
             if check_at:
                 next_action = f"{next_action}; after-spray check call at {check_at:%d %b %H:%M}"
         return next_action
@@ -2151,6 +2185,8 @@ class VisitCalls:
             items, lead = rest, lead_of(rest)
             self._merged[lead[0]] = [(it[0], it[3]) for it in items if it[3] is not None]
             for it in items:
+                if len(items) > 1 and self._waited_how(it[0]) == BATCH:
+                    self._update(it[0], waited="evening")       # several plots: read out in one call. One alone: the usual product call
                 if it[0] != lead[0]:
                     self._update(it[0], status=WAITING, next_action=f"In the evening call with the farmer's other plots ({lead[0]})")
             jobs.append([lead] + alone)                     # one after the other: it is one phone

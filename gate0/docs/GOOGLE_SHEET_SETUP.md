@@ -33,6 +33,30 @@ At the bottom of the farmer's tab, as now:
 
 Text typed in the cells beside the date is read too. The farmer's name in INDEX must link to the farmer's tab.
 
+## Product advisories from the sheet (23 Dec 2026)
+Say: "Which advisories are new in the sheet?" and then "Prepare the one for <farmer>."
+- The newest product table of the farmer's tab is read: application method, brand, technical name and dosage. **Prices, pieces, totals
+  and billing are never read.**
+- The agronomist's script ("Farmer-call script") is compared with the table. A different dose, a product missing in the script, an empty
+  dose or a date that has passed stops it, and it says what to correct in the sheet.
+- An empty dose does not stop it when the script names the product with the "schedule", or names a trap: the call uses those words. A
+  product that is in neither is not said, and the list shows it.
+- A script that is only about the visit (no doses) does not stop it, also when it names a product in passing. In the sheet of
+  23 Dec 2026 all scripts are like this. Send that one as the visit call; the products are a call of their own.
+- After your yes a **draft** is saved in Mock Trust AI. It never approves and never calls. The call goes out when the draft is approved.
+- What the farmer hears is made from the table, not from the script. Names are searched only as written in English letters.
+- Spray rows next to each other count as one tank, in the order of the table. Check this in the draft.
+
+## Call all advisories with one button (23 Dec 2026)
+Trust AI page, Admin, **Call advisories**. It reads the live Google Sheet once the set-up above is done; until then choose the
+downloaded workbook (.xlsx).
+1. New farmers first: **Import from Excel** (without a file it also reads the live sheet).
+2. Check the list: products and doses, and what is left out with the reason. A row that would replace a draft is not ticked.
+3. **Call N advisories**, then **Approve and call**. The calls start about a minute later, or when the calling hours begin.
+
+Two calls run at the same time (`GATE0_CALL_LINES`), the others follow. Two plots with the same phone number are told in one call.
+In the chat: "Call all advisories of the sheet"; it lists them and asks for one yes.
+
 ## Good to know
 - Say a date ("19 December"), or "recent" for the last 14 days.
 - Farmers must be imported first. A visit of a farmer who is not in the dashboard is shown, and says so.
@@ -42,4 +66,5 @@ Text typed in the cells beside the date is read too. The farmer's name in INDEX 
 
 ## For developers
 `trust_ai_demo/sheet_notes.py`, `mock_trust_ai.py` (`field_notes`, `visit_date`), `GET /api/field-notes`, `mock-trust-ai/mcp_server.py`
-(`read_field_notes`), tests `mock-trust-ai/tests/test_sheet_notes.py`.
+(`read_field_notes`). Advisories: `sheet_advisories.py`, `GET /api/sheet-advisories`, `read_sheet_advisories`, `draft_sheet_advisory`.
+Tests: `test_sheet_notes.py`, `test_sheet_advisories.py` in `mock-trust-ai/tests`.

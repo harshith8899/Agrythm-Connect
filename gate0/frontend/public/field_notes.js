@@ -10,7 +10,7 @@
 
   const MIC_TARGETS = {
     advisory: {
-      inputId: 'fieldNotesInput',
+      inputId: 'rxadvice',
       btnId: 'micBtn',
       badgeId: 'micListeningBadge',
       statusId: 'micStatus',
@@ -56,7 +56,7 @@
     // one box (user, 14 Dec 2026): a custom advisory is dictated straight into "Advice for the farmer"; a product
     // advisory into a hidden buffer that is turned into the step rows
     // the box chosen when the mic was pressed: switching Product/Custom never moves the words (user, 14 Dec 2026)
-    const box = document.getElementById(state.micBox || (targetKey === 'advisory' && isCustom() ? 'rxadvice' : cfg.inputId));
+    const box = document.getElementById(state.micBox || cfg.inputId);
     if (!box) return;
     const cur = box.value || '';
     const sep = cur && !/\s$/.test(cur) ? ' ' : '';
@@ -169,7 +169,7 @@
 
     state.recognition = rec;
     state.activeMicTarget = targetKey;
-    state.micBox = targetKey === 'advisory' && isCustom() ? 'rxadvice' : MIC_TARGETS[targetKey].inputId;
+    state.micBox = MIC_TARGETS[targetKey].inputId;
     state.interimText = '';
     state.micStatusByTarget[targetKey] = { msg: 'Listening… press the mic again when you are done.', isError: false };
     updateAllMicUi();
@@ -416,7 +416,7 @@
 
   // -- Advisory Field Notes Polish & Apply ---------------------------------------------------------------------------
   function previewStepRow(it) {
-    const cols = ['product', 'dose', 'purchase_quantity', 'purchase_unit', 'method', 'timing'];
+    const cols = ['technical', 'product', 'dose', 'purchase_quantity', 'purchase_unit', 'method', 'timing'];
     return `<tr class="prev-step">
       ${cols.map((k) => {
         const ph = k === 'purchase_quantity' ? 'qty' : (k === 'purchase_unit' ? 'unit' : '');
@@ -445,8 +445,9 @@
           row[k] = v;
         }
       });
-      if (row.product || row.dose || row.method || row.timing || row.purchase_quantity != null) {
+      if (row.product || row.technical || row.dose || row.method || row.timing || row.purchase_quantity != null) {
         items.push({
+          ...(row.technical ? { technical: row.technical } : {}),
           product: row.product || '',
           dose: row.dose || '',
           ...(row.purchase_quantity != null ? { purchase_quantity: row.purchase_quantity } : {}),
@@ -478,7 +479,7 @@
     document.querySelectorAll('#steps .step').forEach((tr) => {
       const row = {};
       let any = false;
-      tr.querySelectorAll('input').forEach((inp) => {
+      tr.querySelectorAll('input:not([type=checkbox])').forEach((inp) => {
         const k = inp.dataset.k;
         const v = String(inp.value || '').trim();
         if (v) any = true;
@@ -491,7 +492,7 @@
 
   function sameSteps(a, b) {
     if (a.length !== b.length) return false;
-    const keys = ['product', 'dose', 'purchase_quantity', 'purchase_unit', 'method', 'timing'];
+    const keys = ['technical', 'product', 'dose', 'purchase_quantity', 'purchase_unit', 'method', 'timing'];
     return a.every((rowA, idx) => {
       const rowB = b[idx];
       return keys.every((k) => String(rowA[k] ?? '').trim() === String(rowB[k] ?? '').trim());
@@ -502,7 +503,7 @@
     const conflicts = [];
     const obsEl = document.getElementById('obs');
     const diagEl = document.getElementById('rxdiagnosis');
-    const notesEl = document.getElementById('rxnotes');
+    const notesEl = document.getElementById('rxadvice');
 
     const curObs = obsEl ? String(obsEl.value || '').trim() : '';
     if (reviewed.observation && curObs && curObs !== reviewed.observation) {
@@ -532,7 +533,7 @@
     const obsEl = document.getElementById('obs');
     const diagEl = document.getElementById('rxdiagnosis');
     const stepsEl = document.getElementById('steps');
-    const notesEl = document.getElementById('rxnotes');
+    const notesEl = document.getElementById('rxadvice');
 
     if (reviewed.observation && obsEl) {
       obsEl.value = reviewed.observation;
@@ -631,7 +632,7 @@
           </div>
           <div id="prevStepsEmpty" class="muted" style="font-size:12px;margin-bottom:4px;display:${items.length ? 'none' : 'block'}">No treatment steps extracted from notes (existing advisory steps in the form will be left untouched).</div>
           <table>
-            <thead><tr><th>What</th><th>Spray dose</th><th>Purchase qty</th><th>Unit</th><th>How</th><th>When</th><th></th></tr></thead>
+            <thead><tr><th>Technical name</th><th>Brand</th><th>Spray dose</th><th>Purchase qty</th><th>Unit</th><th>How</th><th>When</th><th></th></tr></thead>
             <tbody id="prevSteps">${items.map(previewStepRow).join('')}</tbody>
           </table>
         </div>
@@ -661,28 +662,25 @@
     };
   }
 
-  function isCustom() {
-    return typeof window.advKind === 'function' && window.advKind() === 'custom';
-  }
-
   // the polish applies by itself; the only choice is to take it back (user, 14 Dec 2026)
   function askOkay(msgId, text, onUndo) {
     const msg = document.getElementById(msgId);
-    if (typeof window.keepDraft === 'function') window.keepDraft();
+    const kept = () => { if (typeof window.syncAdvKind === 'function') window.syncAdvKind(); if (typeof window.keepDraft === 'function') window.keepDraft(); };
+    kept();
     if (!msg) return;
     msg.style.color = 'var(--green)';
     msg.innerHTML = `${esc(text)} <button type="button" class="lnk" data-undo>Undo polish</button>`;
-    msg.querySelector('[data-undo]').onclick = () => { onUndo(); msg.textContent = '';
-      if (typeof window.keepDraft === 'function') window.keepDraft(); };
+    msg.querySelector('[data-undo]').onclick = () => { onUndo(); msg.textContent = ''; kept(); };
   }
 
   // a one-way call plays the text exactly as it was typed or pasted: nothing may rewrite it (user, 20 Dec 2026)
-  const isOneWay = () => isCustom() && typeof window.oneWay === 'function' && window.oneWay();
+  const isOneWay = () => typeof window.oneWay === 'function' && window.oneWay();
 
-  async function polishNotes() {
+  // toTable: the products and doses in the message go to the product table, the rest stays as the message
+  async function polishNotes(toTable = false) {
     if (isOneWay()) return;
-    const custom = isCustom();
-    const box = document.getElementById(custom ? 'rxadvice' : 'fieldNotesInput');
+    const custom = toTable !== true;
+    const box = document.getElementById('rxadvice');
     const btn = document.getElementById('polishNotesBtn');
     const msg = document.getElementById('polishMsg');
     const raw = box ? String(box.value || '').trim() : '';
@@ -713,17 +711,23 @@
         return;
       }
       const stepsEl = document.getElementById('steps');
-      const notesEl = document.getElementById('rxnotes');
-      const before = { steps: stepsEl ? stepsEl.innerHTML : '', notes: notesEl ? notesEl.value : '', diag: diagEl ? diagEl.value : '', raw };
-      const items = Array.isArray(data && data.items) ? data.items : [];
-      applyReviewedToForm({ observation: '', diagnosis: String((data && data.diagnosis) || '').trim(), items,
-        notes: String((data && data.notes) || '').trim() });
-      if (!items.length && !(data && (data.diagnosis || data.notes))) {
-        if (msg) { msg.style.color = 'var(--amber)'; msg.textContent = 'No products or steps were heard; the advisory is unchanged.'; }
+      if (isOneWay() || box.value.trim() !== raw) {        // typed on while it was reading
+        if (msg) msg.textContent = '';
         return;
       }
-      askOkay('polishMsg', `Filled ${items.length} step${items.length === 1 ? '' : 's'}.`, () => {
-        if (stepsEl) stepsEl.innerHTML = before.steps;
+      const notesEl = box;
+      const before = { steps: stepsEl ? stepsEl.innerHTML : '', notes: notesEl ? notesEl.value : '', diag: diagEl ? diagEl.value : '', raw };
+      const items = Array.isArray(data && data.items) ? data.items : [];
+      if (!items.length || !stepsEl) {
+        if (msg) { msg.style.color = 'var(--amber)'; msg.textContent = 'No product was found in the message; nothing was changed.'; }
+        return;
+      }
+      const typed = window.stepsNow ? window.stepsNow() : [];
+      before.typed = typed;                                 // added after the products already there
+      stepsEl.insertAdjacentHTML('beforeend', items.map((it) => window.stepRow(it)).join(''));
+      box.value = String((data && data.notes) || '').trim();
+      askOkay('polishMsg', `Moved ${items.length} product${items.length === 1 ? '' : 's'} to the table. Check each name and dose, and what is left in the message.`, () => {
+        if (stepsEl) stepsEl.innerHTML = before.typed.map((it) => window.stepRow(it)).join('');
         if (notesEl) notesEl.value = before.notes;
         if (diagEl) diagEl.value = before.diag;
       });
@@ -777,12 +781,8 @@
     }
 
     if (advSlot) {
-      const savedNotes = state.notesByFarmer[state.farmerId] || '';
       advSlot.innerHTML = `
         <div style="margin:0 0 4px 0">
-          <div class="composer" id="productComposer">
-            <textarea id="fieldNotesInput" rows="3" aria-label="Say or type the advice" placeholder="Say or type the advice: products, dose, when. Polish fills the steps below.">${esc(savedNotes)}</textarea>
-          </div>
           <div class="tools" id="advTools">
             <button type="button" id="micBtn" class="iconbtn ghost" aria-label="Speak the advisory"></button>
             <button type="button" id="polishNotesBtn" class="iconbtn polishbtn" title="Polish" aria-label="Polish the advisory">${POLISH_ICON}</button>
@@ -794,13 +794,8 @@
           <div id="fieldNotesPreview" style="display:none"></div>
         </div>`;
 
-      const inputEl = document.getElementById('fieldNotesInput');
-      inputEl.oninput = () => {
-        state.notesByFarmer[state.farmerId] = inputEl.value;
-      };
       document.getElementById('micBtn').onclick = () => toggleMic('advisory');
-      inputEl.onchange = polishNotes;
-      document.getElementById('polishNotesBtn').onclick = polishNotes;
+      document.getElementById('polishNotesBtn').onclick = () => polishNotes();
       const adviceBox = document.getElementById('rxadvice');
       if (adviceBox) adviceBox.onchange = null;            // a pasted or typed custom script is never polished by itself
       renderPreview(state.previewByFarmer[state.farmerId] || null);
@@ -810,16 +805,13 @@
     updateAllMicUi();
   }
 
-  // the mic and the arrow sit inside the box being written: the advice (custom), the product box, the observation
+  // the mic and the arrow sit inside the box being written: the message, the observation
   function placeTools() {
-    const custom = isCustom();
     const adv = document.getElementById('advTools');
-    const into = document.getElementById(custom ? 'adviceComposer' : 'productComposer');
+    const into = document.getElementById('adviceComposer');
     if (adv && into && adv.parentElement !== into) into.appendChild(adv);
     const polish = document.getElementById('polishNotesBtn');
     if (polish) polish.style.display = isOneWay() ? 'none' : '';
-    const pc = document.getElementById('productComposer');
-    if (pc) pc.style.display = custom ? 'none' : '';
     const vt = document.getElementById('visitTools');
     const oc = document.getElementById('obsComposer');
     if (vt && oc && vt.parentElement !== oc) oc.appendChild(vt);
@@ -831,6 +823,7 @@
   }
 
   window.FieldNotes = {
+    toTable: () => polishNotes(true),
     stopMic,
     placeTools,
     renderForFarmer,

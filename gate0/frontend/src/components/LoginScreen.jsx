@@ -78,7 +78,7 @@ export const LoginScreen = ({ onSignIn, initialError = '', wake }) => {
                     {lastAnswer.status === 0
                       ? 'The request is not being answered at all: check that the Cloudflare Worker is deployed.'
                       : lastAnswer.status === 429
-                        ? 'The host says too many requests (HTTP 429) while the server starts. This is not a wrong setting: the page waits longer between tries and carries on by itself. If it lasts more than a few minutes, open the service in Render and check that it is Live.'
+                        ? 'The host only lets a browser tab wake it now (HTTP 429). Press Open server below, wait until the new tab shows "ok", then come back: the sign-in carries on by itself.'
                         : 'The Worker answers but cannot reach the server: check that BACKEND_URL on the Cloudflare Worker is exactly the Render address (https, no path).'}
                   </span>
                 )}

@@ -159,8 +159,14 @@
   .kind b { display:block; font-family:'Bricolage Grotesque', sans-serif; font-weight:600; }
   .kind small { font-size:12.5px; color:var(--muted); }
   .stepcard { border:1px solid var(--line); border-radius:10px; padding:10px; background:#FBFCFA; margin-top:8px; position:relative; }
-  .stepcard .delstep { position:absolute; top:4px; right:6px; }
-  .stepcard:only-child .delstep { display:none; }
+  #steps { counter-reset:product; }
+  .stepcard { counter-increment:product; }
+  .stephead { display:flex; gap:14px; align-items:center; margin-bottom:8px; }
+  .stepno { flex:1; }
+  .stepno::before { content:"Product " counter(product); }
+  .sametank { margin-bottom:8px; }
+  .stepcard:only-child .delstep, .stepcard:first-child .upstep, .stepcard:first-child .sametank { display:none; }
+  .stepcard input[readonly] { background:var(--side); }
   .fporow { border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:var(--side); margin-top:12px; }
 
   /* tables, records, calls */
@@ -343,7 +349,7 @@
   <div class="row" style="justify-content:space-between;margin-bottom:12px"><h2>Import farmers from Excel</h2><button type="button" class="ghost" id="importclose">Close</button></div>
   <p class="sm-t" style="margin-bottom:10px">The agronomist's workbook: the INDEX sheet and one sheet per plot. Every farmer in INDEX is imported, whatever the row's colour. A farmer with two plots gets one record per plot (survey/hissa) and one call for both.</p>
   <div class="two">
-    <label class="lb">Workbook (.xlsx)<input type="file" id="importfile" accept=".xlsx,.xlsm"></label>
+    <label class="lb">Workbook (.xlsx). Leave empty to read the live Google Sheet<input type="file" id="importfile" accept=".xlsx,.xlsm"></label>
     <label class="lb">Only these Sl No. (optional)<input id="importrows" placeholder="e.g. 3, 8, 9 (empty: every farmer)"></label>
     <label class="lb">Agronomist<select id="importagro"></select></label>
     <label class="lb" id="importagroNewWrap" hidden>New agronomist<input id="importagroNew" maxlength="60" placeholder="Name"></label>
@@ -352,6 +358,15 @@
   </div>
   <div class="row mt"><span class="msg" id="importmsg"></span><span class="sp"></span><button type="button" id="importcheck">Check the sheet</button></div>
   <div id="importpreview"></div>
+</section>
+
+<!-- every product advisory of the agronomist's sheet, called together after one confirmation (user, 23 Dec 2026) -->
+<section class="addcard" id="sheetcard" aria-label="Call the advisories of the sheet" hidden>
+  <div class="row" style="justify-content:space-between;margin-bottom:12px"><h2>Call the advisories of the sheet</h2><button type="button" class="ghost" id="sheetclose">Close</button></div>
+  <p class="sm-t" style="margin-bottom:10px">The newest product table of each plot is read, without prices. Nobody is called before you confirm the list.</p>
+  <div class="row"><button type="button" id="sheetread">Read the Google Sheet</button><label class="lb">Or choose the downloaded workbook (.xlsx)<input type="file" id="sheetfile" accept=".xlsx,.xlsm"></label></div>
+  <p class="msg mt" id="sheetmsg" role="status"></p>
+  <div id="sheetlist"></div>
 </section>
 
 <div class="shell" id="shell">
@@ -389,8 +404,19 @@ const api = async (path, body) => {
   if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
   return j;
 };
+// Render lets a sleeping server be woken only by a page opened in the browser, never by a request from another page (23 Dec 2026)
+function asleep(on) {
+  let box = document.getElementById('asleep');
+  if (!on) { if (box) box.remove(); return; }
+  if (box) return;
+  box = document.createElement('div'); box.id = 'asleep'; box.className = 'addcard'; box.setAttribute('role', 'status');
+  box.innerHTML = `<div class="row"><b>The server is asleep.</b><span>Open it, wait until it shows "ok", then come back here.</span><span class="sp"></span>
+    <a href="/api/wake?open=1" style="font-weight:600" target="_blank" rel="noreferrer">Open server</a><button type="button" class="ghost" onclick="location.reload()">Try again</button></div>`;
+  document.body.prepend(box);
+}
 const call = async (path, headers, body) => {
   const r = await fetch((HOSTED ? '/api/mock-trust-ai' : '') + path, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers });
+  if (HOSTED) asleep([429, 502, 504].includes(r.status) && !(r.headers.get('content-type') || '').includes('json') || r.status === 502);
   if (HOSTED && r.status === 401) { signIn(); throw new Error('Please sign in to Agrythm Connect'); }
   return r;
 };
@@ -548,25 +574,23 @@ window.openFarmer = openFarmer;
 function openFarmers() { setPage('farmer', 'list'); if (!current && farmerList.length) show(farmerList[0].farmer_id); else if (current) show(current); }
 
 // what is typed or spoken but not saved is kept per farmer until Save, Approve or Visit done: it survives the page
-// looking again, switching Product/Custom and switching panels (user, 14 Dec 2026)
+// looking again, switching two-way/one-way and switching panels (user, 14 Dec 2026)
 const drafts = {};
 function keepDraft() { if (current && $('#advisoryWrap')) { drafts[current] = formDraft(); syncLanguage(); } }      // also after speaking
 window.keepDraft = keepDraft;
 function formDraft() {
   if (!$('#advisoryWrap')) return null;
   const val = (sel) => ($(sel) ? $(sel).value : undefined);
-  return { kind: advKind(), advice: val('#rxadvice'), notes: val('#rxnotes'), obs: val('#obs'), said: val('#fieldNotesInput'),
+  return { advice: val('#rxadvice'), obs: val('#obs'),
     spoken: val('#rxspoken'), spokenOf: $('#rxspoken') ? $('#rxspoken').dataset.of : undefined, oneWay: $('input[name=rxway]') ? oneWay() : undefined,
     steps: $('#steps') ? stepsNow() : undefined };
 }
 function restoreDraft(d) {
   if (!d) return;
   const put = (sel, v) => { if (v !== undefined && $(sel)) $(sel).value = v; };
-  const radio = document.querySelector(`input[name=advkind][value=${d.kind}]`);
-  if (radio) radio.checked = true;
-  put('#rxadvice', d.advice); put('#rxnotes', d.notes); put('#obs', d.obs); put('#fieldNotesInput', d.said);
+  put('#rxadvice', d.advice); put('#obs', d.obs);
   put('#rxspoken', d.spoken); if (d.spokenOf !== undefined && $('#rxspoken')) $('#rxspoken').dataset.of = d.spokenOf; if (d.oneWay !== undefined && $('input[name=rxway]')) $(`input[name=rxway][value=${d.oneWay ? 'one' : 'two'}]`).checked = true;
-  if (d.steps !== undefined && $('#steps')) $('#steps').innerHTML = (d.steps.length ? d.steps : [{}]).map(stepRow).join('');
+  if (d.steps !== undefined && $('#steps')) $('#steps').innerHTML = d.steps.map(stepRow).join('');
   syncAdvKind();
 }
 // typing or speaking: do not redraw the farmer now
@@ -599,7 +623,7 @@ function journey(f) {
     { h: 'Advisory', done: approved, dots: dots(['prescription_approved']),
       p: approved ? `Approved v${rx.version}${rx.approved_on ? ', ' + rx.approved_on : ''}` : visited ? 'Write and approve' : 'After the visit' },
     { h: 'FPO', skip: approved && (custom || !hasFpo), done: approved && !custom && hasFpo && ready, dots: dots(['fpo_bill_ready', 'fpo_delivery_advisory']),
-      p: custom ? 'Not needed: advice only' : !hasFpo && approved ? 'No FPO for this farmer' : ready ? 'Products ready'
+      p: custom ? 'Not needed: no products' : !hasFpo && approved ? 'No FPO for this farmer' : ready ? 'Products ready'
         : !approved ? 'After approval' : review ? 'Bill to review' : rejected ? 'Bill rejected: new bill due' : bills.length ? 'Bill saved' : 'Waiting for the FPO bill' },
     { h: 'Spray check', done: false, dots: [], p: 'After the farmer sprays (not built yet)' },
   ];
@@ -738,8 +762,10 @@ async function show(id, opts = {}) {
       $('#editpanel').hidden = false;
       document.querySelectorAll('#editpanel [data-path]').forEach((el) => { if (el.dataset.path in typed) el.value = typed[el.dataset.path]; });
     }
-    $('#addstep').onclick = () => { $('#steps').insertAdjacentHTML('beforeend', stepRow({})); keepDraft(); };
-    $('#steps').onclick = (e) => { const d = e.target.closest('.delstep'); if (d && document.querySelectorAll('#steps .step').length > 1) { d.closest('.step').remove(); keepDraft(); } };
+    $('#addstep').onclick = () => { $('#steps').insertAdjacentHTML('beforeend', stepRow({})); syncAdvKind(); keepDraft(); };
+    $('#steps').onclick = (e) => { const d = e.target.closest('.delstep'); if (d) { d.closest('.step').remove(); firstTank(); document.querySelector('.sec.advisory')?.classList.add('edited'); syncAdvKind(); keepDraft(); }
+      const u = e.target.closest('.upstep'), row = u && u.closest('.step'); if (row && row.previousElementSibling) { const [a, b] = [row, row.previousElementSibling].map((x) => x.querySelector('[data-k=same_tank]')); [a.checked, b.checked] = [b.checked, a.checked];      // the tick belongs to the place in the order
+        row.previousElementSibling.before(row); firstTank(); syncAdvKind(); document.querySelector('.sec.advisory')?.classList.add('edited'); keepDraft(); } };
     $('#saverx').onclick = saveAdvisory;
     $('#approverx').onclick = approveAdvisory;
     $('#rxTranslateBtn').onclick = translateAdvice;
@@ -748,14 +774,12 @@ async function show(id, opts = {}) {
       try { await api('/api/fpo/email', { operator: op, email: $('#fpoEmail').value }); $('#fpoAvailHint').textContent = 'Email saved'; }
       catch (e) { $('#fpoAvailHint').textContent = e.message; }
     };
-    document.querySelectorAll('input[name=advkind]').forEach((r) => { r.onchange = () => {
-      if (window.FieldNotes && window.FieldNotes.stopMic) window.FieldNotes.stopMic();   // the words stay in their own box
-      syncAdvKind(); keepDraft();
-    }; });
+    $('#rxToTable').onclick = () => window.FieldNotes && window.FieldNotes.toTable();
     document.querySelectorAll('input[name=rxway]').forEach((r) => { r.onchange = () => { syncAdvKind(); keepDraft(); }; });
     $('#detail').oninput = (e) => {               // a change to an approved advisory is no longer the approved one
       if (e.target.closest('.advisory')) document.querySelector('.sec.advisory')?.classList.add('edited');
-      if (e.target.id === 'rxadvice') syncLanguage();     // the translation was of the old words
+      if (e.target.dataset.k === 'dose') syncTank(e.target);
+      if (e.target.closest('.advisory')) syncAdvKind();     // products or not, what is heard, and a translation of older words
       keepDraft();
     };
     syncAdvKind();
@@ -775,12 +799,45 @@ async function show(id, opts = {}) {
 window.show = show;
 
 const RX_CLASS = { approved: 'ok', draft: 'warn', withdrawn: 'bad' };
-const STEP_FIELDS = [['product', 'Product'], ['dose', 'Spray dose'], ['purchase_quantity', 'Buy'], ['purchase_unit', 'Unit'], ['method', 'How'], ['timing', 'When']];
-const stepRow = (i) => `<div class="stepcard step"><button type="button" class="lnk delstep" aria-label="Remove this step" title="Remove this step">Remove</button><div class="two">${STEP_FIELDS.map(([k, l]) =>
-  `<label class="lb">${l}<input data-k="${k}" value="${esc(i[k] ?? '')}" placeholder="${k === 'purchase_quantity' ? 'Qty' : (k === 'purchase_unit' ? 'g, kg, ml, litre' : '')}"></label>`).join('')}</div></div>`;
+// the order of the team's product table (21 Dec 2026). Names are kept as typed, never translated.
+const STEP_FIELDS = [['technical', 'Technical name', 'e.g. Triplex'], ['product', 'Brand (company)', 'e.g. Farm Root'], ['dose', 'Dose', 'e.g. 2.5 g per litre'],
+  ['dose_tank', 'For a 15 litre tank', 'Worked out from the dose'], ['method', 'How to use it', 'e.g. spray, drench, drip'], ['timing', 'When', ''],
+  ['purchase_quantity', 'Quantity to buy', ''], ['purchase_unit', 'Unit', 'g, kg, ml, litre']];
+// the dose for so many litres of water, or null when the dose does not say for how much water: the same rule as weathercall/products.py
+function doseFor(dose, forLitres) {
+  const litre = '(?:litres?|liters?|ltrs?|lts?|l)\\b';
+  const m = String(dose || '').match(new RegExp(`^\\s*(\\d+(?:\\.\\d+)?)\\s*(kg|grams?|gms?|gm|g|ml|${litre})\\b`, 'i'));
+  if (!m) return null;
+  const rest = dose.slice(m[0].length), water = new RegExp(`(?:per|/|in|of)\\s*(?:an?\\s+|one\\s+)?(\\d+(?:\\.\\d+)?)?[\\s-]*${litre}`, 'gi');
+  const found = [...rest.matchAll(water)];
+  if (found.length !== 1 || /^\s*(?:-|to\b|or\b)/i.test(rest) || /\d/.test(rest.replace(water, ' '))) return null;
+  const litres = Number(found[0][1] || 1), amount = litres > 0 ? Math.round(Number(m[1]) * forLitres * 100 / litres) / 100 : 0;
+  return amount > 0 && amount < 100000 ? { amount, unit: m[2], litres } : null;
+}
+const tankDose = (dose) => { const d = doseFor(dose, 15); return d ? `${d.amount} ${d.unit}` : ''; };
+function barrelDose(dose) {                      // 10 ml per litre: 2 litres. Nothing when it is already written for a barrel
+  const d = doseFor(dose, 200);
+  if (!d || d.litres === 200) return '';
+  const big = /^kg$/i.test(d.unit) ? '' : { m: 'litre', g: 'kg' }[d.unit[0].toLowerCase()];
+  if (!big || d.amount < 1000) return `${d.amount} ${d.unit}`;
+  return `${Math.round(d.amount) / 1000} ${big === 'litre' && d.amount !== 1000 ? 'litres' : big}`;
+}
+const productName = (i) => { const [t, b] = [i.technical, i.product].map((x) => String(x || '').trim()); return t && b ? `${t} of ${b}` : t || b; };
+const stepRow = (i) => { const tank = tankDose(i.dose); return `<div class="stepcard step">
+  <div class="stephead"><b class="stepno"></b><button type="button" class="lnk upstep">Move up</button><button type="button" class="lnk delstep">Remove</button></div>
+  <label class="tick sametank"><input type="checkbox" data-k="same_tank" ${i.same_tank === true ? 'checked' : ''}> Goes in the same tank, after the product above</label>
+  <div class="two">${STEP_FIELDS.map(([k, l, ph]) => `<label class="lb">${l}<input data-k="${k}" value="${esc(k === 'dose_tank' && tank ? tank : i[k] ?? '')}" placeholder="${esc(ph)}" ${k === 'dose_tank' && tank ? 'readonly' : ''}></label>`).join('')}</div></div>`; };
 window.stepRow = stepRow;
+// the 15 litre dose follows the dose while it is typed; it is typed by hand only when it cannot be worked out
+function syncTank(el) {
+  const box = el.closest('.step').querySelector('[data-k=dose_tank]'), tank = tankDose(el.value);
+  if (tank || box.readOnly) box.value = tank;
+  box.readOnly = Boolean(tank);
+}
+// the first product has none above it
+const firstTank = () => { const c = document.querySelector('#steps .step [data-k=same_tank]'); if (c) c.checked = false; };
 const stepsNow = () => [...document.querySelectorAll('#steps .step')].map((el) => {
-  const row = {}; el.querySelectorAll('input').forEach((i) => { row[i.dataset.k] = i.value; }); return row;
+  const row = {}; el.querySelectorAll('input').forEach((i) => { row[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value; }); return row;
 });
 function advisoryCard(f) {
   const rx = f.prescription || { items: [], notes: '', diagnosis: '', status: 'draft', version: 0 };
@@ -791,36 +848,32 @@ function advisoryCard(f) {
   return `<section class="sec advisory ${approved ? 'is-approved' : ''}">
     <div class="sechead"><h2>Advisory</h2><span class="pill ${RX_CLASS[rx.status] || 'info'}">${approved ? `✓ Approved v${esc(rx.version)}` : rx.status === 'draft' ? `Draft${rx.version ? ' v' + esc(rx.version) : ''}` : esc(rx.status)}</span>
       <span class="msg">${approved ? 'by ' + esc(rx.approved_by) + (rx.approved_on ? ' on ' + esc(rx.approved_on) : '') : ''}</span></div>
-    <!-- two kinds (CEO, MoM 13 Dec 2026): a product advisory goes through the FPO; a custom advisory is advice only -->
-    <div class="kind" role="radiogroup" aria-label="Kind of advisory">
-      <label class="advkind"><input type="radio" name="advkind" value="product" ${custom ? '' : 'checked'}>
-        <span><b>Product advisory</b><small>Products from the FPO</small></span></label>
-      <label class="advkind"><input type="radio" name="advkind" value="custom" ${custom ? 'checked' : ''}>
-        <span><b>Custom advisory</b><small>Advice only, no products or FPO</small></span></label>
+    <!-- one two-way advisory (user, 23 Dec 2026): a message, products, or both. One-way is chosen here, for this advisory only (20 Dec 2026) -->
+    <div class="kind way" role="radiogroup" aria-label="Kind of call">
+      <label><input type="radio" name="rxway" value="two" ${rx.one_way ? '' : 'checked'}>
+        <span><b>Two-way call</b><small>The agent greets, tells the advice and answers questions</small></span></label>
+      <label><input type="radio" name="rxway" value="one" ${rx.one_way ? 'checked' : ''}>
+        <span><b>One-way call</b><small>Only your text is played, then the call ends</small></span></label>
     </div>
-    <div id="fieldNotesSlot"></div><!-- the advisory by voice, like the visit observation (user, 13 Dec 2026) -->
     <div id="advFpoNote" class="muted" hidden>FPO view: the approved advisory, to check the bill against.</div>
-    <div id="advCustom" ${custom ? '' : 'hidden'}>
-      <!-- one-way is chosen here, for this advisory only (user, 20 Dec 2026); everything else is two-way -->
-      <div class="kind way" role="radiogroup" aria-label="Kind of call">
-        <label><input type="radio" name="rxway" value="two" ${rx.one_way ? '' : 'checked'}>
-          <span><b>Two-way call</b><small>The agent greets, says your words and answers questions</small></span></label>
-        <label><input type="radio" name="rxway" value="one" ${rx.one_way ? 'checked' : ''}>
-          <span><b>One-way call</b><small>Only your text is played, then the call ends</small></span></label>
-      </div>
-      <div class="composer" id="adviceComposer"><textarea id="rxadvice" rows="3" maxlength="2000" aria-label="Advice for the farmer" placeholder="Advice for the farmer">${esc(custom ? rx.notes : '')}</textarea></div>
+    <div id="advCustom">
+      <h3 id="rxMessageHead">Message</h3>
+      <div class="composer" id="adviceComposer"><textarea id="rxadvice" rows="3" maxlength="2000" aria-label="Message for the farmer" placeholder="Message for the farmer">${esc(rx.notes || '')}</textarea></div>
+      <div id="fieldNotesSlot"></div><!-- the advisory by voice, like the visit observation (user, 13 Dec 2026) -->
       <p class="sm-t mt" id="rxWayNote"></p>
+      <div class="row mt" id="rxDoseRow" hidden><span class="sm-t">This message has a dose in it. In the product table it is checked, and given per barrel and per tank.</span><button type="button" class="ghost" id="rxToTable">Move to the table</button></div>
       <div id="rxTranslate" class="mt" ${rx.spoken ? '' : 'hidden'}>
         <label class="lb" for="rxspoken">What the farmer will hear in ${esc(langName(f.language))}. Read it, and correct it if needed.</label>
         <div class="composer"><textarea id="rxspoken" rows="4" maxlength="4000" data-of="${esc(rx.notes || '')}">${esc(rx.spoken || '')}</textarea></div>
       </div>
       <div class="row mt" id="rxLangRow" hidden><span class="sm-t" id="rxLangNote"></span><button type="button" class="ghost" id="rxTranslateBtn">Translate</button></div>
     </div>
-    <div id="advProduct" ${custom ? 'hidden' : ''}>
-      <h3>Steps</h3>
-      <div id="steps">${(rx.items.length ? rx.items : [{}]).map(stepRow).join('')}</div>
-      <div class="row mt"><button type="button" class="ghost" id="addstep">+ Step</button>
-        <label class="lb" style="flex:1;min-width:180px">Also<input id="rxnotes" placeholder="Anything else to tell the farmer" value="${esc(custom ? '' : rx.notes)}"></label></div>
+    <div id="advProduct">
+      <h3>Products</h3>
+      <p class="sm-t">Leave this empty when there is nothing to buy. Put them in the order they go in the tank. The farmer hears them in this order, with the names as you type them.</p>
+      <div id="steps">${rx.items.map(stepRow).join('')}</div>
+      <div class="row mt"><button type="button" class="ghost" id="addstep">+ Product</button></div>
+      <div id="rxHeard" class="mt" hidden><b>What the farmer hears</b><ol id="rxHeardList"></ol><p class="sm-t" id="rxHeardNote"></p></div>
       <div class="fporow row" id="advFpoRow">
         <label class="tick"><input type="checkbox" id="fpoAvailChk" ${hasFpo ? 'checked' : ''}> <b>FPO</b> available for this farmer</label>
         <select id="fpoOpSel" aria-label="FPO operator" ${hasFpo ? '' : 'disabled'}><option value="${esc(fpoOp)}">${esc(fpoOp || 'Choose the FPO')}</option></select>
@@ -840,6 +893,7 @@ const rxSteps = () => [...document.querySelectorAll('#steps .step')].map((el) =>
   el.querySelectorAll('input').forEach((i) => {
     const k = i.dataset.k;
     const v = i.value;
+    if (k === 'same_tank') { if (i.checked) row[k] = true; return; }
     if ((k === 'purchase_quantity' || k === 'purchase_unit') && !String(v).trim()) return;
     if (k === 'purchase_quantity' && !Number.isNaN(Number(v))) {
       row[k] = Number(v);
@@ -850,15 +904,25 @@ const rxSteps = () => [...document.querySelectorAll('#steps .step')].map((el) =>
   return row;
 });
 
-// Product or Custom advisory (MoM 13 Dec 2026): what is saved for each
-const oneWay = () => (document.querySelector('input[name=rxway]:checked') || {}).value === 'one';      // a custom advisory that is only played
+// what is saved: 'product' as soon as one product is written, else 'custom' (words only, said exactly as approved)
+const oneWay = () => (document.querySelector('input[name=rxway]:checked') || {}).value === 'one';      // only played
 window.oneWay = oneWay;
-const advKind = () => (document.querySelector('input[name=advkind]:checked') || {}).value || 'product';
+const filled = (i) => Object.entries(i).some(([k, v]) => k !== 'same_tank' && String(v ?? '').trim());
+const advKind = () => (!oneWay() && rxSteps().some(filled) ? 'product' : 'custom');
 function advisoryBody() {
   const custom = advKind() === 'custom';
-  return { kind: advKind(), items: custom ? [] : rxSteps(), notes: custom ? $('#rxadvice').value : $('#rxnotes').value,
-    spoken: custom && !oneWay() && otherLanguage() ? spokenNow() : '', one_way: custom && oneWay(),
+  return { kind: advKind(), items: custom ? [] : rxSteps(), notes: $('#rxadvice').value,
+    spoken: custom && !oneWay() && otherLanguage() ? spokenNow() : '', one_way: oneWay(),
     diagnosis: $('#rxdiagnosis') ? $('#rxdiagnosis').value : '', observation: $('#obs') ? $('#obs').value : '' };
+}
+// a dose typed in the message is not checked and has no barrel or tank dose: it is offered for the table (team meeting, 21 Dec 2026)
+const doseInMessage = () => !oneWay() && /\d\s*(?:ml|gms?|grams?|g|kgs?|l|litres?|liters?|ltrs?)\s*(?:\/|per|in)\s*(?:an?\s+|one\s+)?(?:\d+\s*)?(?:l|litres?|liters?|ltrs?|barrel|tank|pump|acre)\b/i.test(($('#rxadvice') || {}).value || '');
+function showHeard() {
+  const items = advKind() === 'product' ? rxSteps().filter((i) => productName(i)) : [];
+  $('#rxHeard').hidden = !items.length;
+  $('#rxHeardList').innerHTML = items.map((i) => { const dose = String(i.dose || '').trim(), barrel = barrelDose(dose);
+    return `<li>${esc(productName(i))}, ${dose ? esc(dose) : '<b>no dose yet</b>'}${barrel ? `, that is ${esc(barrel)} per barrel` : ''}${i.method ? `. ${esc(i.method)}` : ''}${i.timing ? `, ${esc(i.timing)}` : ''}.${i.same_tank ? ' In the same tank, after the one above.' : ''}</li>`; }).join('');
+  $('#rxHeardNote').textContent = `${$('#rxadvice').value.trim() ? 'Then your message. ' : ''}The agent says this in ${langName((lastFarmer || {}).language)}. The names and doses stay as written. The dose for a 15 litre tank is given when he asks.`;
 }
 // the farmer hears the approved words exactly: typed in another language, they need a translation that is read first (20 Dec 2026)
 const LANG_NAMES = { kn: 'Kannada', te: 'Telugu', hi: 'Hindi', en: 'English' };
@@ -873,7 +937,7 @@ const otherLanguage = () => { const t = ($('#rxadvice') || {}).value || ''; retu
 const spokenNow = () => { const s = $('#rxspoken'); return s && s.dataset.of.trim() === $('#rxadvice').value.trim() ? s.value.trim() : ''; };
 function syncLanguage() {
   if (!$('#rxLangRow')) return;
-  const other = otherLanguage();
+  const other = otherLanguage() && advKind() === 'custom';      // with products the agent tells it in his language
   $('#rxLangRow').hidden = !other;
   $('#rxTranslate').hidden = !other || oneWay() || !spokenNow();      // one-way: played as typed, never translated
   $('#rxTranslateBtn').hidden = oneWay();
@@ -892,21 +956,21 @@ async function translateAdvice() {
   finally { if (current === id && $('#rxTranslateBtn')) $('#rxTranslateBtn').disabled = false; }
 }
 function syncAdvKind() {
-  const custom = advKind() === 'custom';
-  if ($('#advCustom')) $('#advCustom').hidden = !custom;
-  if ($('#advProduct')) $('#advProduct').hidden = custom;
-  document.querySelectorAll('.advkind').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+  if (!$('#rxadvice')) return;
+  const products = advKind() === 'product', written = [...document.querySelectorAll('#steps .step')].length > 0;
+  $('#advProduct').hidden = oneWay();
+  $('#advFpoRow').hidden = !products;                     // words only: the call is direct, no FPO is told
   document.querySelectorAll('.way label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
-  if ($('#rxWayNote')) {
-    $('#rxWayNote').textContent = oneWay()
-      ? 'The call is exactly this text and nothing else, so write the greeting and the goodbye too. The farmer cannot ask anything.'
-      : 'The farmer hears these words exactly as you approve them. The call is direct, no FPO is told.';
-    $('#rxadvice').placeholder = oneWay() ? 'The whole call, from the greeting to the goodbye' : 'Advice for the farmer';
-  }
+  $('#rxWayNote').textContent = oneWay()
+    ? `The call is exactly this text and nothing else, so write the greeting and the goodbye too. The farmer cannot ask anything.${written ? ' The products are not part of a one-way call.' : ''}`
+    : products ? 'The farmer hears the products first, then this message.' : 'The farmer hears these words exactly as you approve them.';
+  $('#rxadvice').placeholder = oneWay() ? 'The whole call, from the greeting to the goodbye' : products ? 'Anything else to tell the farmer' : 'Message for the farmer';
+  $('#rxDoseRow').hidden = !doseInMessage();
+  showHeard();
   if (window.FieldNotes && window.FieldNotes.placeTools) window.FieldNotes.placeTools();
   syncLanguage();
 }
-window.advKind = advKind;
+window.advKind = advKind; window.syncAdvKind = syncAdvKind; window.stepsNow = stepsNow;
 
 async function saveAdvisory() {
   try {
@@ -937,6 +1001,11 @@ async function approveAdvisory() {
       await translateAdvice();
       if ($('#rxspoken') && spokenNow()) $('#advmsg').textContent = `Read what the farmer will hear in ${langName(lastFarmer.language)}, then press Approve again.`;
       if ($('#approverx')) $('#approverx').disabled = false;
+      return;
+    }
+    if (doseInMessage() && !confirm('The message has a dose in it, so it is not checked against the product table.\n\nOK: say it as it is written.\nCancel: go back, then press Move to the table.')) {
+      $('#advmsg').textContent = 'Not approved, nobody is called.';
+      $('#approverx').disabled = false;
       return;
     }
     const saved = await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, advisoryBody());
@@ -1119,7 +1188,7 @@ let importBody = null;
 function openImport(open = true) {
   $('#importcard').hidden = !open;
   if (!open) return;
-  openAdd(false);
+  openAdd(false); openSheet(false);
   const meta = window.Panels ? window.Panels.getState().rolesMeta : {};
   const opts = (list) => (list || []).map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
   fillAgro('importagro', meta.agronomists);
@@ -1142,10 +1211,9 @@ async function newFpo(box) {
 $('#importfile').onchange = $('#importrows').oninput = () => { $('#importpreview').innerHTML = ''; importBody = null; };
 $('#importcheck').onclick = async () => {
   const file = $('#importfile').files[0];
-  if (!file) { $('#importmsg').textContent = 'Choose the workbook first.'; return; }
   $('#importmsg').textContent = 'Reading the workbook…';
   try {
-    importBody = { file: await base64(file), rows: $('#importrows').value };
+    importBody = { ...(file ? { file: await base64(file) } : { from_sheet: true }), rows: $('#importrows').value };
     const r = await api('/api/import/preview', importBody);
     const n = r.plots.length, gaps = r.plots.filter((p) => p.missing.length).length, gone = (p, k) => p.missing.includes(k);
     const notes = (p) => p.problems.filter((x) => !/^no (mobile number|language)/.test(x));     // the boxes say these
@@ -1191,7 +1259,61 @@ $('#importcheck').onclick = async () => {
   } catch (e) { $('#importmsg').textContent = e.message; }
 };
 
-function openAdd(open = true) { $('#addcard').hidden = !open; if (open) { $('#importcard').hidden = true; window.scrollTo(0, 0); $('#addform').name.focus(); } }
+// ---- call every advisory of the sheet, after one confirmation (user, 23 Dec 2026) ----
+let sheetFrom = {};
+function openSheet(open = true) {
+  $('#sheetcard').hidden = !open;
+  if (!open) return;
+  openAdd(false); $('#importcard').hidden = true;
+  $('#sheetlist').innerHTML = ''; $('#sheetmsg').textContent = ''; $('#sheetfile').value = ''; sheetFrom = {};
+  window.scrollTo(0, 0);
+}
+window.openSheet = openSheet;
+$('#sheetclose').onclick = () => openSheet(false);
+$('#sheetread').onclick = () => readSheet({});
+$('#sheetfile').onchange = async () => { const f = $('#sheetfile').files[0]; if (f) readSheet({ file: await base64(f) }); };
+async function readSheet(from) {
+  sheetFrom = from;
+  $('#sheetlist').innerHTML = ''; $('#sheetmsg').textContent = 'Reading the sheet…'; $('#sheetread').disabled = true;
+  try {
+    const r = await api('/api/sheet-advisories', from);
+    $('#sheetmsg').textContent = r.count ? '' : 'No product table was found in the sheet.';
+    if (r.count) showSheet(r);
+  } catch (e) { $('#sheetmsg').textContent = e.message; } finally { $('#sheetread').disabled = false; }
+}
+function showSheet(r) {
+  const state = (a) => a.why_not ? `<span class="pill warn">${esc(a.why_not)}</span>${a.problems.length ? `<br><small>${a.problems.map(esc).join('<br>')}</small>` : ''}`
+    : (a.replaces_draft ? '<span class="pill warn">Replaces the draft here</span>' : a.not_said.length ? '<span class="pill warn">Check, then tick</span>' : '<span class="pill ok">Ready</span>')
+      + (a.notes.length ? `<br><small>${a.notes.map(esc).join('<br>')}</small>` : '');
+  $('#sheetlist').innerHTML = `<div class="tw mt"><table class="at"><thead><tr><th>Call</th><th>Farmer</th><th>Date</th><th>Products</th><th>Status</th></tr></thead><tbody>
+    ${r.advisories.map((a, i) => `<tr><td data-l="Call"><input type="checkbox" class="sheetpick" value="${esc(a.farmer_id)}" ${a.why_not ? 'disabled' : a.replaces_draft || a.not_said.length ? '' : 'checked'} aria-label="Call ${esc(a.name)}, row ${i + 1}"></td>
+      <td data-l="Farmer"><span><b>${esc(a.name)}</b><br><small class="muted">${esc([a.village, a.plot && 'Sy ' + a.plot].filter(Boolean).join(', '))}</small></span></td><td data-l="Date">${esc(a.date || '-')}</td>
+      <td data-l="Products"><small>${a.steps.map((s) => `${esc(productName(s))}, ${s.dose ? esc(s.dose) : '<b>no dose</b>'}`).join('<br>')}</small></td><td data-l="Status"><span>${state(a)}</span></td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="row mt"><b id="sheetsum"></b><span class="sp"></span><button type="button" id="sheetgo"></button></div>
+    <div class="row mt" id="sheetsure" hidden><span id="sheetask"></span><span class="sp"></span><button type="button" class="ghost" id="sheetno">Go back</button><button type="button" id="sheetyes">Approve and call</button></div>`;
+  const picks = () => [...document.querySelectorAll('.sheetpick:checked')].map((x) => x.value);
+  const sum = () => { const n = picks().length; $('#sheetsure').hidden = true; $('#sheetgo').hidden = false; $('#sheetgo').disabled = !n;
+    $('#sheetgo').textContent = `Call ${n} advisor${n === 1 ? 'y' : 'ies'}`; $('#sheetsum').textContent = r.real ? 'Real calls' : 'Simulated calls: no phone rings'; };
+  document.querySelectorAll('.sheetpick').forEach((x) => { x.onchange = sum; }); sum();
+  $('#sheetno').onclick = sum;
+  $('#sheetgo').onclick = () => { const n = picks().length; $('#sheetgo').hidden = true; $('#sheetsure').hidden = false;
+    $('#sheetask').textContent = `${n} advisor${n === 1 ? 'y is' : 'ies are'} approved now and the calls start in about a minute${r.real ? ': the farmers\' phones ring' : ', simulated'}. Plots with the same phone number get one call.`; $('#sheetyes').focus(); };
+  $('#sheetyes').onclick = async () => {
+    const ids = picks();
+    $('#sheetyes').disabled = $('#sheetno').disabled = true; $('#sheetask').textContent = 'Approving…';
+    document.querySelectorAll('.sheetpick').forEach((x) => { x.disabled = true; });
+    try {
+      const out = await api('/api/sheet-advisories/call', { ...sheetFrom, farmer_ids: ids, confirmed: true });
+      $('#sheetlist').innerHTML = `<p class="mt"><b>${out.called.length} approved.</b> ${out.called.length ? `The calls start at ${esc(out.call_at.slice(11, 16))}, or when the calling hours begin. Follow them in Agrythm Connect.` : 'Nobody is called.'}</p>
+        ${out.left_out.length ? `<p class="mt">Left out:</p><ul>${out.left_out.map((x) => `<li><b>${esc(x.name)}</b>: ${esc(x.why)}</li>`).join('')}</ul>` : ''}`;
+      if (window.Panels) window.Panels.invalidateOverview();
+      loadList();
+    } catch (e) { $('#sheetask').textContent = `${e.message} Read the sheet again to see what was sent.`; $('#sheetno').hidden = true; }
+  };
+}
+
+function openAdd(open = true) { $('#addcard').hidden = !open; if (open) { $('#importcard').hidden = true; openSheet(false); window.scrollTo(0, 0); $('#addform').name.focus(); } }
 window.openAdd = openAdd;
 
 async function addFarmer(ev) {

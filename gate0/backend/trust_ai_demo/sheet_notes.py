@@ -3,6 +3,8 @@
 The agronomist keeps one workbook: INDEX, and a tab per plot (sheet_import.py reads the same one). At the bottom of a plot's tab
 each visit is two rows: "Field observation" and "<farmer>'s note", with the date in column B. The text itself is in the cell's
 note, which the chat apps' own Google connectors do not show, so it is read here: the sheet is downloaded as .xlsx, notes included.
+Since 19 Dec 2026 the same rows also hold the product table (Application Method, Brand, Technical, Dosage, then quantities and
+prices). Those cells are never part of a visit, and prices are never read at all (user, 23 Dec 2026).
 
 Read only. The sheet is shared, as Viewer, with a Google service account of ours; nothing is made public.
   GOOGLE_SHEETS_KEY   the service account's key (the whole JSON text; secret: Render or gate0/.env, never git, never logged)
@@ -123,7 +125,38 @@ def _day(v) -> date | None:
 
 def _kind(label: str) -> str:
     low = label.lower()
-    return "observations" if re.search(r"observation|field visit", low) else "message" if re.search(r"note\b|message", low) else ""
+    return "observations" if re.search(r"observation|field visit", low) else "message" if re.search(r"note\b|message|script", low) else ""
+
+
+# the only columns that are read; how many to buy is for the FPO, and amounts are nobody's business here (Chetan, 21 Dec 2026)
+_COLUMNS = {"method": r"application method", "product": r"brand\b", "technical": r"technical", "dose": r"dos(age|e)\b", "day": r"rec\w*\.? application date"}
+
+
+def product_tables(ws) -> list[dict]:
+    """The product tables of a plot's tab, from the top: {title, first, last, rows: [{row, method, product, technical, dose, day}]}."""
+    out, table = [], None
+    for cells in ws.iter_rows(max_row=min(ws.max_row, 400)):
+        text = {c.column: _txt(c.value).lower() for c in cells if _txt(c.value)}
+        cols = {k: n for k, want in _COLUMNS.items() for n, t in text.items() if re.match(want, t)}
+        if {"method", "technical", "dose"} <= set(cols):
+            table = {"title": _txt(cells[0].value), "first": cells[0].row, "last": cells[0].row, "cols": cols, "rows": [],
+                     "until": next((n for n in range(min(cols.values()), max(text) + 2) if n not in text), max(text))}
+            out.append(table)
+        elif table:
+            if not any(min(table["cols"].values()) <= n < table["until"] for n in text):
+                table = None                                 # the table ends at its first empty row
+                continue
+            table["last"] = cells[0].row
+            got = {k: cells[n - 1].value for k, n in table["cols"].items()}
+            if any(_txt(got.get(k)) for k in ("technical", "product", "dose", "method")):
+                table["rows"].append({"row": cells[0].row, **got})
+    return out
+
+
+def _new_lines(have: str, text: str) -> str:
+    """The same note is often in two places of a tab: only the lines not there yet are added."""
+    seen = {" ".join(x.split()).lower() for x in have.splitlines()}
+    return "\n".join(x for x in text.splitlines() if not x.strip() or " ".join(x.split()).lower() not in seen).strip()
 
 
 def visits_in(data: bytes) -> list[dict]:
@@ -136,18 +169,24 @@ def visits_in(data: bytes) -> list[dict]:
     wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
     out: dict[tuple, dict] = {}
     for title, p in by_tab.items():
+        in_table = {n for t in product_tables(wb[title]) for n in range(t["first"], t["last"] + 1)}
         for row in wb[title].iter_rows():
             label = _txt(row[0].value) if row else ""
             kind = _kind(label)
             day = _day(row[1].value) if kind and len(row) > 1 else None
             if not day:
                 continue                                     # "Verification note" and the like: no date, no visit
-            parts = [_txt(c.value) for c in row[2:] if _txt(c.value)] + [c.comment.text.strip() for c in row if c.comment and c.comment.text]
+            typed = []                                       # words typed beside the date, never a product table's cells
+            for c in row[2:] if row[0].row not in in_table else ():
+                if not isinstance(c.value, str) or not c.value.strip():
+                    break
+                typed.append(c)
+            parts = [_txt(c.value) for c in typed] + [c.comment.text.strip() for c in (*row[:2], *typed) if c.comment and c.comment.text]
             text = _PHONE.sub("(number left out)", "\n".join(parts)).strip()
             if not text:
                 continue
             v = out.setdefault((title, day), {"date": day.isoformat(), "tab": title.strip(), "sl_no": p["sl_no"], "name": p["name"],
                                               "village": p["village"], "plot": p["plot"], "sheet_phone": p["phone"],
                                               "observations": "", "message": ""})
-            v[kind] = f"{v[kind]}\n{text}".strip()
+            v[kind] = f"{v[kind]}\n{_new_lines(v[kind], text)}".strip()
     return sorted(out.values(), key=lambda v: (v["date"], -v["sl_no"]), reverse=True)

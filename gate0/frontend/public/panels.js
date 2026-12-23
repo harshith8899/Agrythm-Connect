@@ -347,7 +347,7 @@
     const rxItems = (f.prescription && f.prescription.items) ? f.prescription.items : [];
     const prefillItems = (ext.items && ext.items.length)
       ? ext.items
-      : rxItems.map((it) => ({ product: it.product || '', quantity: it.purchase_quantity ?? '', unit: it.purchase_unit || '' }));
+      : rxItems.map((it) => ({ product: [it.technical, it.product].filter(Boolean).join(' of '), quantity: it.purchase_quantity ?? '', unit: it.purchase_unit || '' }));
     if (!prefillItems.length) prefillItems.push({ product: '', quantity: '', unit: '' });
     const bid = esc(b.bill_id);
 
@@ -543,7 +543,7 @@
       const offline = Object.values(casesByFarmer).some((v) => v === null);
       const agros = state.rolesMeta.agronomists || [], fpos = state.rolesMeta.fpo_operators || [];
       slot.innerHTML = `<div class="head"><h1>All farmers, cases and FPO bills</h1><span class="sp"></span>
-          <button type="button" class="ghost" id="adminImportBtn">Import from Excel</button><button type="button" id="adminAddBtn">+ Add farmer</button></div>
+          <button type="button" class="ghost" id="adminImportBtn">Import from Excel</button><button type="button" class="ghost" id="adminSheetBtn">Call advisories</button><button type="button" id="adminAddBtn">+ Add farmer</button></div>
         <div class="tiles">
           <div class="tile"><b>${farmers.length}</b><span>Farmers</span></div>
           <div class="tile"><b>${callsToday}</b><span>Calls today</span></div>
@@ -583,6 +583,7 @@
         </section>`;
       document.getElementById('adminPreBtn').onclick = () => { if (typeof window.showPre === 'function') window.showPre(); };
       document.getElementById('adminImportBtn').onclick = () => { if (typeof window.openImport === 'function') window.openImport(true); };
+      document.getElementById('adminSheetBtn').onclick = () => { if (typeof window.openSheet === 'function') window.openSheet(true); };
       document.getElementById('adminAddBtn').onclick = () => { if (typeof window.openAdd === 'function') window.openAdd(true); };
       wireOverviewDelete(slot, farmers);
       slot.querySelectorAll('.overview-open').forEach((btn) => {
@@ -839,9 +840,9 @@
       ${items.length ? `<div class="tw"><table>
         <thead><tr><th>Product</th><th>Buy</th><th>Spray dose</th><th>When</th></tr></thead>
         <tbody>${items.map((it) => `<tr>
-          <td><b>${esc(it.product || '')}</b></td>
+          <td><b>${esc(it.technical || it.product || '')}</b>${it.technical && it.product ? `<br><span class="muted">${esc(it.product)}</span>` : ''}</td>
           <td>${it.purchase_quantity != null && it.purchase_quantity !== '' ? `${esc(it.purchase_quantity)} ${esc(it.purchase_unit || '')}` : '<span class="pill warn">Not set: needs review</span>'}</td>
-          <td class="muted">${esc(it.dose || '-')}</td>
+          <td class="muted">${esc(it.dose || '-')}${it.dose_tank ? `<br>${esc(it.dose_tank)} per 15 litre tank` : ''}</td>
           <td class="muted">${esc(it.timing || '-')}</td>
         </tr>`).join('')}</tbody>
       </table></div>` : '<p class="muted">No products listed.</p>'}

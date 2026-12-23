@@ -260,3 +260,70 @@ def test_an_advisory_with_a_blank_never_rings(tmp_path):
     v.handle_event(*rx_event(1))
     row = v.calls()[0]
     assert dial.placed == [] and row["status"] == "skipped" and "[confirmed amount per barrel]" in row["next_action"]
+
+
+# ---- 'Call all': the advisories approved together (user, 23 Dec 2026) -------------------------------------------------------
+STEPS = "1. Triplex of Demo Root; 10 ml per litre; 2 litres per 200 litre barrel; Foliar spray."
+
+
+class Plots:
+    """Three plots: two of one farmer (the same phone), one of another."""
+    phones = {"TA-F001": "9000000001", "TA-F002": "9000000001", "TA-F003": "9000000003"}
+    texts = {}
+
+    def context(self, fid):
+        n = fid[-1]
+        from test_visit_calls import rx_context
+        return {**rx_context(prescription_text=self.texts.get(fid, STEPS), prescription_id=f"RX-{n}"), "farmer_id": fid, "cycle_id": f"C-{n}",
+                "phone": self.phones[fid], "plot": f"190/{n}", "observations": "", "advisory_kind": "product"}
+
+    def write_outcome(self, *a, **k):
+        return True
+
+
+def sent_together(tmp_path, clock, seconds=40, **env):
+    from datetime import timedelta
+    dial = Dial()
+    v = make_visits(tmp_path, dial, Plots(), env={"GATE0_ADVISORY_FPO_WAIT": "t+1", **env}, now=clock)
+    at = (clock.at + timedelta(seconds=seconds)).isoformat()
+    for n in "123":
+        code, _ = v.handle_event(*batch_event(n, at))
+        assert code == 202
+    return v, dial
+
+
+def batch_event(n, at):
+    return event(event_id=f"EV-{n}", type="prescription_approved", farmer_id=f"TA-F00{n}", cycle_id=f"C-{n}", prescription_id=f"RX-{n}",
+                 visit_id="", call_at=at)
+
+
+def test_call_all_rings_each_phone_once_and_does_not_wait_for_the_fpo(tmp_path):
+    from datetime import timedelta
+    clock = Clock()
+    clock.at = clock.at.replace(hour=11)
+    v, dial = sent_together(tmp_path, clock)
+    assert dial.placed == [] and all(c["status"] == "waiting" and "2 at a time" in c["next_action"] for c in v.calls())
+    v.run_due_retries()
+    assert dial.placed == []                                    # not before its time
+    clock.at += timedelta(seconds=41)
+    v.run_due_retries()
+    said = {p: x for p, _, x in dial.placed}
+    assert len(dial.placed) == 2 and len(said) == 2
+    both = next(x["prescription_text"] for p, x in said.items() if p.endswith("0001"))
+    assert both.count("Triplex") == 1 and "190/1 and 190/2" in both                    # the same products: said once
+    assert next(x["prescription_text"] for p, x in said.items() if p.endswith("0003")) == STEPS     # one plot: the usual product call
+    v.run_due_retries()
+    assert len(dial.placed) == 2
+
+
+def test_call_all_at_night_waits_for_the_morning(tmp_path):
+    clock = Clock()
+    clock.at = clock.at.replace(hour=22, minute=20)
+    v, dial = sent_together(tmp_path, clock)
+    v.run_due_retries()
+    assert dial.placed == [] and all(c["next_try_at"][11:16] == f"{v.plan_from:%H:%M}" for c in v.calls())
+
+
+def test_a_strange_call_time_is_an_ordinary_advisory(tmp_path):
+    v = make_visits(tmp_path, Dial(), Plots())
+    assert [v._batch_time(x) for x in ("", None, "soon", "2026-12-02T11:00:00")] == [None] * 4

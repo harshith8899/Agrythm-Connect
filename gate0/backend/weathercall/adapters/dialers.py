@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 from ..call_openings import call_opening
 from ..contracts import AttemptStatus, ProviderCallResult
 from ..one_way import in_one_go
+from ..products import spoken_steps
 from .mock import MockTelephony
 from .sarvam_agent import BASE, OFFLINE, SarvamAgentTelephony, _result_from, is_test_call, to_e164
 from .sarvam_campaign import scrub
@@ -411,9 +412,8 @@ VISIT_OUTPUT_VARS = ("call_summary", "acknowledged", "farmer_issue", "callback_t
 def _products(prescription_text: str) -> str:
     """'Mancozeb 75% WP and Neem oil 1500 ppm' from numbered items 'product; dose; method; timing'."""
     names = []
-    for line in str(prescription_text or "").splitlines():
-        line = line.strip()
-        if not line or line.lower().startswith("also"):
+    for line in spoken_steps(prescription_text):
+        if line.lower().startswith(("also", "mixing order")):
             continue
         name = line.split(";")[0].strip()
         name = name.split(".", 1)[1].strip() if name[:1].isdigit() and "." in name[:4] else name
@@ -489,7 +489,7 @@ def simulated_transcript(v: dict, scenario: str = "completed") -> list[dict]:
                   ("Agent", "Very good. How does the crop look now? Have you seen any problem after spraying?")]
         turns += [("Farmer", "One thing.")] + issue if scenario == "farmer_issue" else [("Farmer", "No, it looks fine.")]
     elif ct == "prescription":
-        steps = [x.strip() for x in str(v.get("prescription_text") or "").splitlines() if x.strip()]
+        steps = spoken_steps(v.get("prescription_text"))
         turns += [("Agent", f"{agro} has approved the advisory for your {crop}. It needs "
                             f"{_products(v.get('prescription_text'))}, which you can get at your FPO. Do you already "
                             f"have it?"),
