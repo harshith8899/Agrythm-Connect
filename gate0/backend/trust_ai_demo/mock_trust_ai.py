@@ -1288,8 +1288,6 @@ class MockTrustAI:
         text = "\n".join([rx["notes"] or "", rx.get("spoken") or "", *(str(v) for i in rx["items"] for v in i.values())])
         if blanks(text):                                    # a farmer was read "[confirmed amount per barrel]" (21 Dec 2026)
             raise ValueError(f"This is not filled in yet: {', '.join(blanks(text)[:4])}. Fill it in, then approve. Nobody is called.")
-        if custom and rx.get("one_way") and text_language(rx["notes"]) == "te":     # 4 of 4 full calls were mixed up (recordings)
-            raise ValueError("Telugu one-way calls are not clear yet: the voice mixes up sentences. Choose Two-way call, then approve.")
         if custom and not rx.get("one_way"):                # one-way: the script is played as it is, whatever is in it
             self._check_language(rec)
         if fpo_available is not None and not custom:

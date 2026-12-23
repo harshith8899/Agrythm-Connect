@@ -4,7 +4,7 @@ from test_evening_call import MORNING, SEVEN, send
 from test_visit_calls import Clock, Dial, FakeTrustAI, context, make
 from weathercall.adapters.dialers import SarvamVisitDialler, simulated_transcript
 from weathercall.contracts import AttemptStatus, ProviderCallResult
-from weathercall.one_way import heard_to_the_end, in_one_go
+from weathercall.one_way import LONGEST_PIECE, heard_to_the_end, in_one_go
 
 KN_ADVICE = "ನಮಸ್ಕಾರ ರವಿ.\n1. ಯಾವುದೇ ಹಾನಿ ಇಲ್ಲ.\n3. ವೇಳಾಪಟ್ಟಿ ಪಾಲಿಸಿ.\nಶುಭ ದಿನ."
 
@@ -223,3 +223,19 @@ def test_the_log_says_the_call_ended_while_the_notes_are_read(tmp_path):
 def test_the_last_sentence_is_said_last_and_ends_the_call(text, last):
     said, end = in_one_go(text)
     assert end == last and " ".join(f"{said} {end}".split()) == " ".join(text.split())
+
+
+@pytest.mark.parametrize("sentence", ["ఆకుల మీద మచ్చలు కనిపిస్తే ఫోటో తీసి పంపండి.", "ಎಲೆಗಳ ಕೆಳಭಾಗವನ್ನು ಗಮನಿಸಿ, 2.5 ಗ್ರಾಂ ಕೊಡಿ."])
+def test_a_long_piece_is_cut_for_the_voice_and_no_word_is_changed(sentence):
+    text = " ".join([sentence] * 25)
+    said, end = in_one_go(text)
+    assert f"{said} {end}".replace("।", ".") == text and max(map(len, said.split("।"))) < 320
+
+
+@pytest.mark.parametrize("text", [
+    " ".join(f"{n}. " + "ಎಲೆಗಳ ಕೆಳಭಾಗವನ್ನು ಗಮನಿಸಿ. " * 9 for n in range(1, 5)),     # numbered points: Sarvam cuts there itself
+    "నీరు తక్కువ ఇవ్వండి. ధన్యవాదాలు.", "Give less water to the plants today. " * 25])
+def test_a_text_that_needs_no_cut_is_sent_as_it_is(text):
+    said, end = in_one_go(text)
+    assert len(" ".join(text.split())) < LONGEST_PIECE or "।" not in said
+    assert f"{said} {end}" == " ".join(text.split())

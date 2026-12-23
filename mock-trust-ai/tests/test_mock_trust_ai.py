@@ -688,11 +688,8 @@ def test_an_advisory_with_a_blank_is_not_approved(tmp_path):
     assert a.context("TA-F001")["prescription"]["status"] == "draft"
 
 
-def test_telugu_one_way_is_held_and_two_way_is_not(tmp_path):
-    a, te = app(tmp_path), "నీరు తక్కువ ఇవ్వండి."
+def test_a_telugu_one_way_is_approved(tmp_path):
+    a = app(tmp_path)
     a.update_farmer("TA-F001", {"farmers.language": "te"})
-    a.save_advisory("TA-F001", [], te, kind="custom", one_way=True)
-    with pytest.raises(ValueError, match="Choose Two-way"):
-        a.approve_advisory("TA-F001", "Chetan Dabke")
-    a.save_advisory("TA-F001", [], te, kind="custom")
+    a.save_advisory("TA-F001", [], "నీరు తక్కువ ఇవ్వండి.", kind="custom", one_way=True)
     assert a.approve_advisory("TA-F001", "Chetan Dabke")["status"] == "approved"

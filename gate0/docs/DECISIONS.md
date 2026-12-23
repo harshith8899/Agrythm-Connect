@@ -210,3 +210,4 @@
 | 22 Dec 2026 | Telugu one-way is held (use two-way): in recordings all 4 full Telugu one-way calls were mixed up, while Kannada was right. Sarvam cuts the text only at numbered points, so a long text without them goes to the voice in one piece. |
 | 22 Dec 2026 | User: "assistant", not "AI assistant"; respect words (garu, avare) after the farmer's name, which replaces the earlier decision against them; every advisory gets one standard structure whatever is typed; for one-way calls later. |
 | 23 Dec 2026 | User: no "REAL CALL" box before a real call. Approve calls straight away; the other call safety checks stay. |
+| 23 Dec 2026 | Telugu one-way is fixed and no longer held. The voice was right (97 to 98%), but the phone agent mixed up a piece of about 1000 letters. In a piece over 520 letters some full stops are sent as "।": Sarvam cuts there and does not say it (test call). English is not changed, not tried there. |

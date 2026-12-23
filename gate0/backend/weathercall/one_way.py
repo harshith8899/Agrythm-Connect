@@ -19,6 +19,8 @@ from .call_script import text_language
 from .contracts import Language
 
 CHARS_PER_S = 13            # how fast the voice speaks (real test call, 20 Dec 2026); the silence between two parts is not counted
+LONGEST_PIECE = 520         # letters the voice gets at once; a longer piece is cut into pieces of about CUT_AT
+CUT_AT = 300
 HEARD_SHARE = 0.8           # less of the message than this: he hung up before the end, so he is called again
 
 
@@ -38,10 +40,31 @@ def heard_to_the_end(text: str, duration_s) -> bool:
     return float(duration_s or 0) >= HEARD_SHARE * len(text) / CHARS_PER_S
 
 
+def cut_for_the_voice(line: str) -> str:
+    """Sarvam gives the voice one piece up to the next "1. ", "?", "!" or "।", never cut at a plain full stop. Pieces of 934 to
+    1014 letters were mixed up on the phone (all 4 full Telugu calls, 20 and 21 Dec 2026), about 500 were right. So in a piece
+    that is too long some full stops become "।", which is not spoken (real test call, 23 Dec 2026). English is left as it is:
+    "।" was not tried there."""
+    if text_language(line) == "en":
+        return line
+    out = []
+    for piece in re.split(r"(?<=[?!।]) |(?<=[^\d\s][.:]) (?=\d+\. )", line):
+        if len(piece) > LONGEST_PIECE:
+            said = 0
+            sentences = re.split(r"(?<=[^\d\s]\.) ", piece)
+            for i, s in enumerate(sentences[:-1]):
+                said += len(s) + 1
+                if said + len(sentences[i + 1]) > CUT_AT:
+                    sentences[i], said = s[:-1] + "।", 0
+            piece = " ".join(sentences)
+        out.append(piece)
+    return " ".join(out)
+
+
 def in_one_go(text: str) -> tuple[str, str]:
     """(everything but the last sentence, the last sentence), each on one line, so that it is said without a break. The last
     one is the agent's silence message: the call ends after it. Left empty, Sarvam asked "Hello, can you hear me?" instead and
-    the line stayed open (real call, 20 Dec 2026). No word, number or order is changed."""
+    the line stayed open (real call, 20 Dec 2026). No word, number or order is changed, see cut_for_the_voice."""
     line = " ".join(text.split())
     cuts = [m.end() for m in re.finditer(r"[^\d\s][.!?।॥] ", line)] or [line.rfind(" ") + 1]
-    return line[:cuts[-1]].strip() or line, line[cuts[-1]:] if cuts[-1] else ""
+    return cut_for_the_voice(line[:cuts[-1]].strip() or line), line[cuts[-1]:] if cuts[-1] else ""
