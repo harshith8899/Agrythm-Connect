@@ -581,13 +581,14 @@ window.keepDraft = keepDraft;
 function formDraft() {
   if (!$('#advisoryWrap')) return null;
   const val = (sel) => ($(sel) ? $(sel).value : undefined);
-  return { advice: val('#rxadvice'), obs: val('#obs'),
-    spoken: val('#rxspoken'), spokenOf: $('#rxspoken') ? $('#rxspoken').dataset.of : undefined, oneWay: $('input[name=rxway]') ? oneWay() : undefined,
+  return { advice: val('#rxadvice'), obs: val('#obs'), kind: $('input[name=advkind]') ? advKind() : undefined,
+    spoken: val('#rxspoken'), spokenOf: $('#rxspoken') ? $('#rxspoken').dataset.of : undefined, oneWay: $('input[name=rxway]') ? $('input[name=rxway]:checked').value === 'one' : undefined,
     steps: $('#steps') ? stepsNow() : undefined };
 }
 function restoreDraft(d) {
   if (!d) return;
   const put = (sel, v) => { if (v !== undefined && $(sel)) $(sel).value = v; };
+  if (d.kind && $('input[name=advkind]')) $(`input[name=advkind][value=${d.kind}]`).checked = true;
   put('#rxadvice', d.advice); put('#obs', d.obs);
   put('#rxspoken', d.spoken); if (d.spokenOf !== undefined && $('#rxspoken')) $('#rxspoken').dataset.of = d.spokenOf; if (d.oneWay !== undefined && $('input[name=rxway]')) $(`input[name=rxway][value=${d.oneWay ? 'one' : 'two'}]`).checked = true;
   if (d.steps !== undefined && $('#steps')) $('#steps').innerHTML = d.steps.map(stepRow).join('');
@@ -774,7 +775,11 @@ async function show(id, opts = {}) {
       try { await api('/api/fpo/email', { operator: op, email: $('#fpoEmail').value }); $('#fpoAvailHint').textContent = 'Email saved'; }
       catch (e) { $('#fpoAvailHint').textContent = e.message; }
     };
-    $('#rxToTable').onclick = () => window.FieldNotes && window.FieldNotes.toTable();
+    $('#rxToTable').onclick = () => { $('input[name=advkind][value=product]').checked = true; syncAdvKind(); keepDraft(); if (window.FieldNotes) window.FieldNotes.toTable(); };
+    document.querySelectorAll('input[name=advkind]').forEach((r) => { r.onchange = () => {
+      if (window.FieldNotes && window.FieldNotes.stopMic) window.FieldNotes.stopMic();      // the words stay where they are
+      syncAdvKind(); keepDraft();
+    }; });
     document.querySelectorAll('input[name=rxway]').forEach((r) => { r.onchange = () => { syncAdvKind(); keepDraft(); }; });
     $('#detail').oninput = (e) => {               // a change to an approved advisory is no longer the approved one
       if (e.target.closest('.advisory')) document.querySelector('.sec.advisory')?.classList.add('edited');
@@ -848,8 +853,15 @@ function advisoryCard(f) {
   return `<section class="sec advisory ${approved ? 'is-approved' : ''}">
     <div class="sechead"><h2>Advisory</h2><span class="pill ${RX_CLASS[rx.status] || 'info'}">${approved ? `✓ Approved v${esc(rx.version)}` : rx.status === 'draft' ? `Draft${rx.version ? ' v' + esc(rx.version) : ''}` : esc(rx.status)}</span>
       <span class="msg">${approved ? 'by ' + esc(rx.approved_by) + (rx.approved_on ? ' on ' + esc(rx.approved_on) : '') : ''}</span></div>
-    <!-- one two-way advisory (user, 23 Dec 2026): a message, products, or both. One-way is chosen here, for this advisory only (20 Dec 2026) -->
-    <div class="kind way" role="radiogroup" aria-label="Kind of call">
+    <!-- the agronomist chooses the kind (user, 23 Dec 2026): recorded here, from the Excel file, or a ready script pasted as it is -->
+    <div class="kind" id="rxKind" role="radiogroup" aria-label="Kind of advisory">
+      <label><input type="radio" name="advkind" value="product" ${custom ? '' : 'checked'}>
+        <span><b>Product advisory</b><small>Say or type it, and the products fill the table</small></span></label>
+      <label><input type="radio" name="advkind" value="custom" ${custom ? 'checked' : ''}>
+        <span><b>Custom advisory</b><small>Your own words or a ready script, no products</small></span></label>
+    </div>
+    <!-- one-way is chosen here, for this advisory only (20 Dec 2026) -->
+    <div class="kind way" id="rxWay" role="radiogroup" aria-label="Kind of call">
       <label><input type="radio" name="rxway" value="two" ${rx.one_way ? '' : 'checked'}>
         <span><b>Two-way call</b><small>The agent greets, tells the advice and answers questions</small></span></label>
       <label><input type="radio" name="rxway" value="one" ${rx.one_way ? 'checked' : ''}>
@@ -870,7 +882,7 @@ function advisoryCard(f) {
     </div>
     <div id="advProduct">
       <h3>Products</h3>
-      <p class="sm-t">Leave this empty when there is nothing to buy. Put them in the order they go in the tank. The farmer hears them in this order, with the names as you type them.</p>
+      <p class="sm-t">Put them in the order they go in the tank. The farmer hears them in this order, with the names as you type them.</p>
       <div id="steps">${rx.items.map(stepRow).join('')}</div>
       <div class="row mt"><button type="button" class="ghost" id="addstep">+ Product</button></div>
       <div id="rxHeard" class="mt" hidden><b>What the farmer hears</b><ol id="rxHeardList"></ol><p class="sm-t" id="rxHeardNote"></p></div>
@@ -904,12 +916,13 @@ const rxSteps = () => [...document.querySelectorAll('#steps .step')].map((el) =>
   return row;
 });
 
-// what is saved: 'product' as soon as one product is written, else 'custom' (words only, said exactly as approved)
-const oneWay = () => (document.querySelector('input[name=rxway]:checked') || {}).value === 'one';      // only played
+// 'product': the table, and maybe a message; 'custom': words only, said exactly as approved, or only played (one-way)
+const advKind = () => (document.querySelector('input[name=advkind]:checked') || {}).value || 'product';
+const oneWay = () => advKind() === 'custom' && (document.querySelector('input[name=rxway]:checked') || {}).value === 'one';      // only played
 window.oneWay = oneWay;
 const filled = (i) => Object.entries(i).some(([k, v]) => k !== 'same_tank' && String(v ?? '').trim());
-const advKind = () => (!oneWay() && rxSteps().some(filled) ? 'product' : 'custom');
 function advisoryBody() {
+  if (advKind() === 'product' && !rxSteps().some(filled)) throw new Error('There is no product in the table. Add one, or choose Custom advisory to send only your words.');
   const custom = advKind() === 'custom';
   return { kind: advKind(), items: custom ? [] : rxSteps(), notes: $('#rxadvice').value,
     spoken: custom && !oneWay() && otherLanguage() ? spokenNow() : '', one_way: oneWay(),
@@ -957,14 +970,16 @@ async function translateAdvice() {
 }
 function syncAdvKind() {
   if (!$('#rxadvice')) return;
-  const products = advKind() === 'product', written = [...document.querySelectorAll('#steps .step')].length > 0;
-  $('#advProduct').hidden = oneWay();
+  const products = advKind() === 'product', written = rxSteps().some(filled);
+  $('#advProduct').hidden = !products;                    // the products stay on the page, but are not part of a custom advisory
+  $('#rxWay').hidden = products;
   $('#advFpoRow').hidden = !products;                     // words only: the call is direct, no FPO is told
-  document.querySelectorAll('.way label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+  document.querySelectorAll('.advisory .kind label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
   $('#rxWayNote').textContent = oneWay()
-    ? `The call is exactly this text and nothing else, so write the greeting and the goodbye too. The farmer cannot ask anything.${written ? ' The products are not part of a one-way call.' : ''}`
-    : products ? 'The farmer hears the products first, then this message.' : 'The farmer hears these words exactly as you approve them.';
-  $('#rxadvice').placeholder = oneWay() ? 'The whole call, from the greeting to the goodbye' : products ? 'Anything else to tell the farmer' : 'Message for the farmer';
+    ? `The call is exactly this text and nothing else, so write the greeting and the goodbye too. The farmer cannot ask anything.`
+    : products ? 'Say, type or paste the advice here. The products go to the table below; the rest stays here and is told after them.' : 'The farmer hears these words exactly as you approve them.';
+  if (!products && written) $('#rxWayNote').textContent += ' The products in the table are not part of a custom advisory.';
+  $('#rxadvice').placeholder = oneWay() ? 'The whole call, from the greeting to the goodbye' : products ? 'Products, dose, when, and anything else to tell the farmer' : 'Your message, or paste the ready script';
   $('#rxDoseRow').hidden = !doseInMessage();
   showHeard();
   if (window.FieldNotes && window.FieldNotes.placeTools) window.FieldNotes.placeTools();
@@ -974,6 +989,7 @@ window.advKind = advKind; window.syncAdvKind = syncAdvKind; window.stepsNow = st
 
 async function saveAdvisory() {
   try {
+    if (readingProducts()) throw new Error(readingProducts());
     await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, advisoryBody());
     forgetAdvisoryDraft();
     toast('Draft saved.');
@@ -990,10 +1006,13 @@ function unsavedNumber() {
   return lastFarmer && boxes.some((b) => digits10(b.value) !== digits10(lastFarmer.phone))
     ? `The phone number was changed but not saved. The saved number ends in ${digits10(lastFarmer.phone).slice(-4) || '(none)'}. Press Save next to the number first. Nobody is called.` : '';
 }
+// what was typed just now is still being put in the table: look at it first (23 Dec 2026)
+const readingProducts = () => (window.FieldNotes && window.FieldNotes.busy() ? 'The products are still being read. Check the table, then press the button again. Nobody is called.' : '');
 async function approveAdvisory() {
   if ($('#approverx')) $('#approverx').disabled = true;      // a double click is one approval
   try {
     if (unsavedNumber()) throw new Error(unsavedNumber());
+    if (readingProducts()) throw new Error(readingProducts());
     const fpoChk = $('#fpoAvailChk');
     const fpoSel = $('#fpoOpSel');
     const custom = advKind() === 'custom';

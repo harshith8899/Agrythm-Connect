@@ -296,3 +296,25 @@ def test_http_polish_rbac_plot_check_and_non_call_save_flow(tmp_path):
         srv.shutdown()
         srv.server_close()
         app.close()
+
+
+def test_the_advisory_box_puts_products_apart_and_loses_no_other_words():
+    """One box for message and products (user, 23 Dec 2026)."""
+    from field_notes_ai import _build_cleanup_prompt, validate_structured_notes
+    p = _build_cleanup_prompt("Spray Decis", farmer_ctx={"mode": "advisory"})
+    assert "Put EVERYTHING that is not in 'items' in 'notes'" in p and "never worked out" in p
+    assert "Put EVERYTHING" not in _build_cleanup_prompt("Yellow leaves seen", farmer_ctx={})
+    long = "Water the field lightly in the morning. " * 30
+    assert len(validate_structured_notes({"items": [], "notes": long})["notes"]) > 1000
+
+
+def test_a_product_name_is_never_said_twice():
+    from field_notes_ai import validate_structured_notes
+
+    def names(technical, product, said):
+        i = validate_structured_notes({"items": [{"technical": technical, "product": product}]}, original_notes=said)["items"][0]
+        return i.get("technical", ""), i["product"]
+    assert names("Triplex", "Farm Root Triplex", "spray triplex of farm root") == ("Triplex", "Farm Root")
+    assert names("Calcium", "Calcium nitrate", "use calcium nitrate") == ("", "Calcium nitrate")
+    assert names("Decis", "Decis", "use Decis") == ("", "Decis")
+    assert names("Deltamethrin", "Decis", "deltamethrin, Decis") == ("Deltamethrin", "Decis")
