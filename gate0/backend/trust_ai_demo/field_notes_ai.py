@@ -163,6 +163,18 @@ def _normalize_items(raw_items, flags: list[dict]) -> list[dict]:
     return cleaned
 
 
+def _name_once(item: dict, said: str) -> None:
+    """"Triplex" + "Farm Root Triplex" would be read out as "Triplex of Farm Root Triplex": keep each word once."""
+    tech, prod = item.get("technical") or "", item.get("product") or ""
+    if not tech or not re.search(rf"(?<!\w){re.escape(tech)}(?!\w)", prod, re.I):
+        return
+    company = re.sub(rf"\s*(?<!\w){re.escape(tech)}$", "", prod, flags=re.I).strip()
+    if company and company != prod and re.search(rf"\b(?:of|from|by)\s+{re.escape(company)}(?!\w)", said, re.I):
+        item["product"] = company                          # he said "Triplex of Farm Root"
+    else:
+        item.pop("technical")                              # the brand already holds the whole name
+
+
 def validate_structured_notes(payload: dict, *, original_notes: str = "", provider: str = "gemini", model: str = "") -> dict:
     """Strictly validate and normalize AI-structured field notes before returning them to the form."""
     if not isinstance(payload, dict):
@@ -173,9 +185,11 @@ def validate_structured_notes(payload: dict, *, original_notes: str = "", provid
 
     observation = _clean_text(payload.get("observation"), field_name="observation", max_len=1000)
     diagnosis = _clean_text(payload.get("diagnosis"), field_name="diagnosis", max_len=250)
-    notes = _clean_text(payload.get("notes"), field_name="notes", max_len=500)
+    notes = _clean_text(payload.get("notes"), field_name="notes", max_len=2000)      # as long as the message box
     flags = _normalize_review_flags(payload.get("review_flags"))
     items = _normalize_items(payload.get("items"), flags)
+    for it in items:
+        _name_once(it, str(original_notes or ""))
 
     return {
         "original_notes": str(original_notes or ""),
@@ -194,6 +208,18 @@ ADVICE_RULE = (
     "THIS TEXT IS ADVICE FOR THE FARMER, not an observation. Put the cleaned advice in 'notes' as short, polite "
     "instructions to the farmer, keeping every number, day and time (e.g. 'harvest in 5 days' -> 'Harvest the crop "
     "within 5 days.'). Never turn it into a statement such as 'Harvest is scheduled'. Leave 'observation' empty.\n\n"
+)
+
+
+# the one advisory box (user, 23 Dec 2026): products to the table, and nothing else he said may be lost
+ADVISORY_RULE = (
+    "THIS TEXT IS ADVICE FOR THE FARMER, not an observation. Put every product to buy or apply in 'items', in the order given, "
+    "also when no dose is given (then 'dose' is ''). A dose is copied as given, never worked out, "
+    "written with digits like '10 ml per litre' or '2 litre per acre' ('one gram per litre' -> '1 g per litre'). 'X from Y', 'X of Y' or 'Y's X', "
+    "where Y is a company: 'technical' is X and 'product' is Y; never leave the company out. When a dose, method or timing is said for "
+    "several products together, repeat it for each. Work without a product ('remove the affected plants', 'water less') is not an item. "
+    "Put EVERYTHING that is not in 'items' in 'notes', as short, polite instructions to the farmer, keeping every number, day, time and "
+    "warning; do not repeat the items there. 'notes' is '' when nothing is left. Leave 'observation' and 'diagnosis' empty.\n\n"
 )
 
 
@@ -240,7 +266,7 @@ def _build_cleanup_prompt(raw_notes: str, *, farmer_ctx: dict | None = None) -> 
         '  "notes": "",\n'
         '  "review_flags": []\n'
         "}\n\n"
-        + (ADVICE_RULE if ctx.get("mode") == "advice" else "")
+        + {"advice": ADVICE_RULE, "advisory": ADVISORY_RULE}.get(ctx.get("mode"), "")
         + f"Plot context (reference only):\n{context_block}\n\n"
         f"<field_notes>\n{raw_notes}\n</field_notes>"
     )

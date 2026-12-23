@@ -32,6 +32,8 @@
   const state = {
     farmerId: '',
     plotId: '',
+    reading: false,
+    undoneText: '',
     notesByFarmer: {},
     previewByFarmer: {},
     visitPreviewByFarmer: {},
@@ -130,7 +132,7 @@
   // fewer clicks (MoM 13 Dec 2026): stopping the dictation polishes it and puts it straight in the form, still editable
   function afterDictation(targetKey) {
     if (targetKey === 'visit') polishVisitObservation();
-    else if (targetKey === 'advisory') polishNotes();
+    else if (targetKey === 'advisory') fillFromMessage('spoken');
   }
 
   function toggleMic(targetKey) {
@@ -676,68 +678,63 @@
   // a one-way call plays the text exactly as it was typed or pasted: nothing may rewrite it (user, 20 Dec 2026)
   const isOneWay = () => typeof window.oneWay === 'function' && window.oneWay();
 
-  // toTable: the products and doses in the message go to the product table, the rest stays as the message
-  async function polishNotes(toTable = false) {
-    if (isOneWay()) return;
-    const custom = toTable !== true;
+  const isCustom = () => window.advKind() === 'custom';
+
+  // Product advisory: the products in the message go to the table, everything else stays as the message; by itself after speaking,
+  // typing or pasting. Custom advisory: only polished, and only after speaking or with the star, so a pasted script stays as it is
+  // (user, 23 Dec 2026).
+  function typedAdvice(box) {
+    if (!isCustom() && state.undoneText !== box.value.trim()) fillFromMessage('typed');
+  }
+
+  async function fillFromMessage(how = '') {
     const box = document.getElementById('rxadvice');
     const btn = document.getElementById('polishNotesBtn');
-    const msg = document.getElementById('polishMsg');
     const raw = box ? String(box.value || '').trim() : '';
-    if (!raw) {
-      if (msg) {
-        msg.style.color = 'var(--red)';
-        msg.textContent = '';
-      }
-      return;
-    }
+    if (!raw || isOneWay() || state.reading) return;
+    const farmer = state.farmerId;
+    const custom = isCustom();
+    const say = (text, color = 'var(--muted)') => { const m = document.getElementById('polishMsg'); if (m) { m.style.color = color; m.textContent = text; } };
+    state.reading = true;
     if (btn) btn.disabled = true;
-    if (msg) {
-      msg.style.color = 'var(--muted)';
-      msg.textContent = 'Polishing…';
-    }
-    const diagEl = document.getElementById('rxdiagnosis');
+    say(custom ? 'Polishing…' : 'Reading the products…');
     try {
-      const data = await requestPolishNotes(raw, custom ? 'advice' : '');
-      if (custom) {
-        if (isOneWay() || box.value.trim() !== raw) {      // switched to one-way, or typed on, while it was polishing
-          if (msg) msg.textContent = '';
-          return;
-        }
-        const before = { advice: box.value, diag: diagEl ? diagEl.value : '' };
-        box.value = String((data && (data.notes || data.observation)) || raw).trim();   // advice mode: in notes
-        if (data && data.diagnosis && diagEl) diagEl.value = data.diagnosis;
-        askOkay('polishMsg', 'Polished.', () => { box.value = before.advice; if (diagEl) diagEl.value = before.diag; });
-        return;
-      }
+      const data = await requestPolishNotes(raw, custom ? 'advice' : 'advisory');
+      if (state.farmerId !== farmer) return;               // another farmer is open now
+      const now = document.getElementById('rxadvice');
       const stepsEl = document.getElementById('steps');
-      if (isOneWay() || box.value.trim() !== raw) {        // typed on while it was reading
-        if (msg) msg.textContent = '';
+      if (!now || !stepsEl || isOneWay() || isCustom() !== custom || now.value.trim() !== raw) {      // typed on, or another kind chosen
+        say('The message was changed while it was read. Press the star to read it again.', 'var(--amber)');
         return;
       }
-      const notesEl = box;
-      const before = { steps: stepsEl ? stepsEl.innerHTML : '', notes: notesEl ? notesEl.value : '', diag: diagEl ? diagEl.value : '', raw };
+      const rest = String((data && data.notes) || '').trim();
+      if (custom) {
+        if (!rest) { say('Nothing was changed.'); return; }
+        now.value = rest;
+        askOkay('polishMsg', 'Polished.', () => { now.value = raw; });
+        return;
+      }
       const items = Array.isArray(data && data.items) ? data.items : [];
-      if (!items.length || !stepsEl) {
-        if (msg) { msg.style.color = 'var(--amber)'; msg.textContent = 'No product was found in the message; nothing was changed.'; }
+      if (!items.length) {
+        if (how === 'typed' || !rest) { say(how === 'typed' && window.stepsNow().length ? '' : 'No product was found in it; nothing was changed.', 'var(--amber)'); return; }
+        now.value = rest;
+        askOkay('polishMsg', 'Polished. No product was found in it.', () => { state.undoneText = raw; now.value = raw; });
         return;
       }
-      const typed = window.stepsNow ? window.stepsNow() : [];
-      before.typed = typed;                                 // added after the products already there
+      const typed = window.stepsNow();                     // added after the products already there
       stepsEl.insertAdjacentHTML('beforeend', items.map((it) => window.stepRow(it)).join(''));
-      box.value = String((data && data.notes) || '').trim();
-      askOkay('polishMsg', `Moved ${items.length} product${items.length === 1 ? '' : 's'} to the table. Check each name and dose, and what is left in the message.`, () => {
-        if (stepsEl) stepsEl.innerHTML = before.typed.map((it) => window.stepRow(it)).join('');
-        if (notesEl) notesEl.value = before.notes;
-        if (diagEl) diagEl.value = before.diag;
+      now.value = rest;
+      askOkay('polishMsg', `Filled ${items.length} product${items.length === 1 ? '' : 's'} in the table. Check each name and dose, and what is left in the message.`, () => {
+        state.undoneText = raw;                             // taken back: this text is not moved by itself again
+        stepsEl.innerHTML = typed.map((it) => window.stepRow(it)).join('');
+        now.value = raw;
       });
     } catch (e) {
-      if (msg) {
-        msg.style.color = 'var(--red)';
-        msg.textContent = e.message || 'Polishing failed; nothing was changed.';
-      }
+      say(`${e.message || 'The products could not be read.'} Nothing was changed.`, 'var(--red)');
     } finally {
-      if (btn) btn.disabled = false;
+      state.reading = false;
+      const b = document.getElementById('polishNotesBtn');
+      if (b) b.disabled = false;
     }
   }
 
@@ -785,7 +782,7 @@
         <div style="margin:0 0 4px 0">
           <div class="tools" id="advTools">
             <button type="button" id="micBtn" class="iconbtn ghost" aria-label="Speak the advisory"></button>
-            <button type="button" id="polishNotesBtn" class="iconbtn polishbtn" title="Polish" aria-label="Polish the advisory">${POLISH_ICON}</button>
+            <button type="button" id="polishNotesBtn" class="iconbtn polishbtn" title="Fill the products and polish" aria-label="Fill the products and polish the message">${POLISH_ICON}</button>
           </div>
           <div id="micInterim" class="muted" style="font-size:12px;font-style:italic;display:none"></div>
           <span id="micListeningBadge" class="pill bad" style="display:none">● Listening (English)…</span>
@@ -795,9 +792,11 @@
         </div>`;
 
       document.getElementById('micBtn').onclick = () => toggleMic('advisory');
-      document.getElementById('polishNotesBtn').onclick = () => polishNotes();
+      document.getElementById('polishNotesBtn').onclick = () => fillFromMessage();
       const adviceBox = document.getElementById('rxadvice');
-      if (adviceBox) adviceBox.onchange = null;            // a pasted or typed custom script is never polished by itself
+      if (adviceBox) {
+        adviceBox.onchange = () => typedAdvice(adviceBox);
+      }
       renderPreview(state.previewByFarmer[state.farmerId] || null);
     }
 
@@ -823,7 +822,8 @@
   }
 
   window.FieldNotes = {
-    toTable: () => polishNotes(true),
+    toTable: () => fillFromMessage(),
+    busy: () => !!state.reading,
     stopMic,
     placeTools,
     renderForFarmer,

@@ -1323,7 +1323,7 @@ class MockTrustAI:
             "plot_id": expected_plot,
             "crop": (rec.get("crop_cycle") or {}).get("crop") or "",
             "stage": (rec.get("crop_cycle") or {}).get("stage") or "",
-            "mode": "advice" if mode == "advice" else "",     # a custom advisory: keep it an instruction to the farmer
+            "mode": mode if mode in ("advice", "advisory") else "",     # a custom advisory: keep it an instruction to the farmer
         }
         if self._ai_notes_fn is not None:
             raw_out = self._ai_notes_fn(raw, farmer_ctx=farmer_ctx)
