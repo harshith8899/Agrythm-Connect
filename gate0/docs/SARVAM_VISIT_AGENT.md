@@ -427,6 +427,7 @@ opening; without it a farmer we call would hear the incoming greeting.
 - New input `ask_when` (`yes` / `no`, custom advisories): asks once on which day he will do it.
 - `planned_spray_at` is now also filled on custom advisories, and on a spray_check call when he has not done it yet.
 - spray_check: "apply" or "do" instead of "spray" for drip products and custom advice; asks for the new day when it is not done.
-- "We will call you tomorrow morning" is now "the morning after that day" when he gave a day.
+- "We will call you tomorrow morning" is now "We will call you after that": the wait is a setting, so no day or hour is named.
+- `planned_spray_at`: morning = 08:00, afternoon = 14:00, evening = 17:00, night = 19:00; only the date when he gave no time.
 - To switch on: commit the draft, set `SARVAM_VISIT_APP_VERSION` to it and `SARVAM_VISIT_FOLLOWUP=on`. An older version refuses a call with
   `ask_when`, so set both together. To go back: version 45, and the second one empty.

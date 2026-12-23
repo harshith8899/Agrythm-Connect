@@ -31,7 +31,7 @@ HOURS = {"visit_hours": ("Visit and advisory call hours", "06:00", "21:00"),
 LABELS = {**{k: v[0] for k, v in HOURS.items()}, "weather_time": "Daily weather call time", "attempts": "Tries per call",
           "retry_gaps": "Wait between tries", "call_mode": "Call timing mode",
           "visit_delay_min": "Observation call delay", "advisory_delay_min": "Advisory FPO wait",
-          "spray_delay_min": "After-spray check delay", "fpo_followup_min": "FPO delivery follow-up delay",
+          "spray_delay_min": "\"Did you spray?\" call", "fpo_followup_min": "FPO delivery follow-up delay",
           "fpo_retry_min": "FPO delivery retry delay", "fast_retries_3m": "3-minute retry gaps (testing)",
           "weather_calls": "Weather calls", "weather_messages": "Weather messages",
           "visit_calls": "Observation calls", "visit_messages": "Visit messages", "advisory_calls": "Advisory calls",
@@ -53,7 +53,7 @@ MODE_PRESETS = {
     },
     "production": {
         "visit_hours": ["08:00", "20:00"], "visit_delay_min": 240, "advisory_delay_min": -1,
-        "spray_delay_min": -1, "fpo_followup_min": 720, "fpo_retry_min": 360,
+        "spray_delay_min": 360, "fpo_followup_min": 720, "fpo_retry_min": 360,
         "attempts": 3, "retry_gaps": [30, 60], "fast_retries_3m": False,
     },
 }
@@ -66,7 +66,7 @@ GETS = ("own", "all", "backup")             # own: their own farmers; backup: on
 MAX_CONTACTS, MAX_TRIES = 20, 3
 MIN_GAP, MAX_GAP = 10, 240                  # minutes between two tries
 MIN_DELAY_MIN, MAX_DELAY_MIN = 0, 1440      # 0 (immediate) to 24 hours, for visit ack / advisory FPO wait
-MIN_SPRAY_MIN = -1                          # -1 = next morning at visit_hours start (production GR-11)
+MIN_SPRAY_MIN = -1                          # -1 = the morning after; else minutes after the time he said (360 in production)
 ALERTS = ("advisory_not_understood", "incoming_escalation", "visit_farmer_issue")   # escalations that are only an alert
 _EMAIL = re.compile(r"[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[A-Za-z]{2,}")
 _TECHNICAL = re.compile(r"fail|error|interrupted|dropped|unavailable|uncallable|missing|not found|fallback", re.I)
@@ -307,7 +307,7 @@ class AppSettings:
         if name == "retry_gaps":
             return f"{v[0]} then {v[1]} minutes"
         if name == "spray_delay_min":
-            return "next morning" if v < 0 else ("immediate (0 min)" if v == 0 else f"{v} min")
+            return "the next morning" if v <= 0 else f"{v // 60} hour{'s' if v > 60 else ''} after" if v % 60 == 0 else f"{v} min after"
         if name == "advisory_delay_min" and v < 0:
             return "T+1 (bill by 9 PM next day, check call 8 AM the day after)"
         if name in ("visit_delay_min", "advisory_delay_min", *BILL_DELAYS):
@@ -348,6 +348,7 @@ class AppSettings:
                 c.fpo_delay = timedelta(minutes=v["advisory_delay_min"])
             if s._get_setting("cfg:spray_delay_min") is not None:
                 c.spray_delay = None if v["spray_delay_min"] < 0 else timedelta(minutes=v["spray_delay_min"])
+            c.check_from_call = v.get("call_mode") == "testing"
             if fast:
                 c.retry_gaps = (3, 3)
                 c.failure_retry_gaps = (3,)

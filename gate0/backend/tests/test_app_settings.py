@@ -479,7 +479,7 @@ def test_test_mode_3min_covers_spray_check_retries_and_fpo_followups(tmp_path):
     bills = FpoBillStore(w.svc.db, w.svc.lock, lambda: w.now, lambda *_: None, env={})
     w.cfg.bind_bills(bills)
 
-    assert w.cfg.values()["spray_delay_min"] == -1
+    assert w.cfg.values()["spray_delay_min"] == 360
     assert w.cfg.values()["fpo_followup_min"] == 720 and w.cfg.values()["fpo_retry_min"] == 360
     assert w.cfg.values()["fast_retries_3m"] is False
 
@@ -489,7 +489,7 @@ def test_test_mode_3min_covers_spray_check_retries_and_fpo_followups(tmp_path):
 
     ev_sc = w.event("EV-ADV", etype="prescription_approved")
     due_prod = w.visits._plan_spray_check({"event_id": ev_sc, "farmer_id": "F1", "cycle_id": "C1", "visit_id": "V1"})
-    assert due_prod.date() > w.now.date()
+    assert due_prod == w.visits._window_fit(w.now + timedelta(hours=6))
 
     # Enable 3-minute testing mode across all calls
     w.cfg.save({
@@ -505,7 +505,7 @@ def test_test_mode_3min_covers_spray_check_retries_and_fpo_followups(tmp_path):
 
     # Restore production rules via call_mode="production"
     w.cfg.save({"call_mode": "production"}, by="tester")
-    assert w.visits.spray_delay is None
+    assert w.visits.spray_delay == timedelta(hours=6)
     assert w.visits.retry_gaps == (30, 60)
     assert w.visits.bypass_window is False
     assert bills.followup_delay_min == 720 and bills.followup_retry_min == 360

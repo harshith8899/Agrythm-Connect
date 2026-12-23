@@ -232,8 +232,10 @@ PROCURE_MAX_CHECKS = 3
 FARMER_CALLBACK = "farmer_callback"     # visit_retries.error of a call back the farmer asked for
 CALLBACK_MAX = 2
 _IN_TIME = re.compile(r"\b(?:in|after)?\s*(\d{1,3})\s*(min|minute|minutes|mins|hour|hours|hr|hrs)\b", re.I)
-# After an advisory the farmer understood, Agrythm Connect calls him the next morning at the start of the call window to
-# ask whether he sprayed and how the crop looks (user, 10 Dec 2026; guardrail GR-11: never a fixed 2 or 3 hours later).
+# After an advisory the farmer understood, Agrythm Connect calls him to ask whether he sprayed and how the crop looks: 6
+# hours after the time he said, or after the advisory call when he said none (user, 23 Dec 2026; a setting. Before, GR-11:
+# always the next morning). The agent never names the hour of that call.
+CHECK_AFTER_MIN = 360
 BATCH = "batch"                          # visit_calls.waited: sent with others by 'Call all' (23 Dec 2026)
 EVENING = "evening_call_planned"         # visit_retries.error: held for the one call at the set time (17 Dec 2026)
 WEATHER_FROM_VERSION = 25                # the advisory agent has the weather variables from this version on
@@ -264,6 +266,14 @@ def _said_day(text, today: date) -> date | None:
     except ValueError:
         return None
     return day if day and today <= day <= today + timedelta(days=FOLLOW_MAX_DAYS) else None
+
+
+def _said_at(text, today: date) -> dtime | None:
+    """The clock time in it ('2026-12-25 17:00'); None when he only gave a day (midnight counts as no time)."""
+    m = re.search(r"\d{4}-\d{2}-\d{2}[ T](\d{1,2}):(\d{2})", str(text or ""))
+    if not m or _said_day(text, today) is None or int(m[1]) > 23 or int(m[2]) > 59:
+        return None
+    return dtime(int(m[1]), int(m[2])) if int(m[1]) or int(m[2]) else None
 
 
 def barrier_of(out: dict) -> str:
@@ -481,8 +491,9 @@ class VisitCalls:
         self._on_phone: set[str] = set()       # calls this process is placing now
         self._found: dict[str, object] = {}    # a call found again at Sarvam after a restart -> its result
         self._merged: dict[str, list] = {}     # the lead call's event -> [(event_id, packet)] told in the same call
-        raw_spray = str(e.get("GATE0_SPRAY_DELAY_MIN") or "").strip().lower()
-        if raw_spray in ("", "morning", "next_day", "-1"):
+        raw_spray = str(e.get("GATE0_SPRAY_DELAY_MIN") or CHECK_AFTER_MIN).strip().lower()
+        self.check_from_call = False           # Testing mode: the wait counts from the advisory call, whatever time he says
+        if raw_spray in ("morning", "next_day", "-1"):
             self.spray_delay: timedelta | None = None
         else:
             try:
@@ -1622,12 +1633,11 @@ class VisitCalls:
             not understood and str(out.get("acknowledged") or "").strip().lower() == "yes")
 
     def _plan_spray_check(self, ev: dict, out: dict | None = None, packet: CallPacket | None = None) -> datetime | None:
-        """The "did you do it?" call of this advisory: the morning after the day the farmer said, at the start of the call
-        window; no day said: the next morning (user, 23 Dec 2026; GR-11: never hours after spraying). Planned once per
+        """The "did you do it?" call of this advisory (when: _check_due). Planned once per
         advisory (its id is SC-<advisory event>); None when it was already planned. A farmer who has no products yet (out)
         and names no day is asked the morning after he will have them; not even that day said: not planned."""
         out, now = out or {}, self._now()
-        day = _said_day(out.get("planned_spray_at"), now.date())
+        day, at = _said_day(out.get("planned_spray_at"), now.date()), _said_at(out.get("planned_spray_at"), now.date())
         if day is None and str(out.get("procured") or "").strip().lower() == "no" and (packet is None or packet.advisory_kind != "custom"):
             if not _farmer_time(out):
                 return None
@@ -1637,24 +1647,33 @@ class VisitCalls:
         about = {"of": ev["event_id"], "round": 1}
         if others and packet is not None:                   # one call told several plots: one call asks about them
             about.update({"with": [eid for eid, _ in others], "text": f"Advice: {packet.advice_only or packet.prescription_text.removeprefix('Advice: ')}"[:6000]})
-        return self._queue_check("SC-" + ev["event_id"], ev, day or now.date(), about, [p.farmer_id for _, p in others])
+        return self._queue_check("SC-" + ev["event_id"], ev, day, at, about, [p.farmer_id for _, p in others])
 
     def _plan_again(self, ev: dict, out: dict) -> datetime | None:
-        """Not done yet, and he said when he will: asked once more the morning after that day, FOLLOW_ROUNDS times in all. No
+        """Not done yet, and he said when he will: asked once more after that, FOLLOW_ROUNDS times in all. No
         new day said: a person decides, he is not rung every morning."""
         about = self._about(ev["event_id"])
         first = about.get("of") or ev["event_id"].removeprefix("SC-")
         n, day = int(about.get("round") or 1) + 1, _said_day(out.get("planned_spray_at"), self._now().date())
         if n > FOLLOW_ROUNDS or day is None:
             return None
-        return self._queue_check(f"SC-{first}-{n}", ev, day, {**about, "of": first, "round": n})
+        return self._queue_check(f"SC-{first}-{n}", ev, day, _said_at(out.get("planned_spray_at"), self._now().date()), {**about, "of": first, "round": n})
 
-    def _queue_check(self, sc_id: str, ev: dict, day: date, about: dict, others: list | None = None) -> datetime | None:
+    def _check_due(self, asked: datetime, day: date | None, at: dtime | None) -> datetime:
+        """When to ask "did you do it?" (user, 23 Dec 2026). He gave a day and a time: spray_delay after it. Only a day: the
+        morning after, because he may do it in the evening. Nothing: spray_delay after the call in which he was asked. With
+        the setting on "next morning": the morning after his day, or after that call. Always inside the calling hours."""
+        if self.spray_delay and (self.check_from_call or day is None):
+            return self._window_fit(asked + self.spray_delay)
+        if self.spray_delay and at is not None:
+            return self._window_fit(max(asked, datetime.combine(day, at, tzinfo=asked.tzinfo)) + self.spray_delay)
+        return datetime.combine(max(day or asked.date(), asked.date()) + timedelta(days=1), self.plan_from, tzinfo=asked.tzinfo)
+
+    def _queue_check(self, sc_id: str, ev: dict, day: date | None, at: dtime | None, about: dict, others: list | None = None) -> datetime | None:
         now = self._now()
-        morning = datetime.combine(max(day, now.date()) + timedelta(days=1), self.plan_from, tzinfo=now.tzinfo)
-        due = self._window_fit(now + self.spray_delay) if self.spray_delay else morning     # minutes: Testing mode only
+        due = self._check_due(now, day, at)
         stamp = now.isoformat(timespec="seconds")
-        about = {**about, "due": morning.isoformat(timespec="seconds")}
+        about = {**about, "day": day.isoformat() if day else "", "at": f"{at:%H:%M}" if at else ""}
         with self.lock:
             new = self.db.execute(
                 "INSERT OR IGNORE INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, agronomist, "
@@ -2005,12 +2024,9 @@ class VisitCalls:
             if kind == VISIT_DELAY:
                 due = self._planned_time(received) if self.call_delay else self._window_fit(now)
             elif kind == SPRAY_WAIT:
-                if self.spray_delay:
-                    due = self._window_fit(received + self.spray_delay)
-                elif self._about(event_id).get("due"):      # the farmer's own day stays
-                    due = max(self._window_fit(now), datetime.fromisoformat(self._about(event_id)["due"]))
-                else:
-                    due = datetime.combine(received.date() + timedelta(days=1), self.plan_from, tzinfo=now.tzinfo)
+                a = self._about(event_id)                  # the farmer's own day and time stay
+                due = max(self._window_fit(now), self._check_due(
+                    received, date.fromisoformat(a["day"]) if a.get("day") else None, dtime.fromisoformat(a["at"]) if a.get("at") else None))
             else:
                 due = self._fpo_deadline(received) or self._window_fit(now)
             self._set_due(event_id, attempt_no, due, "Call delay changed")

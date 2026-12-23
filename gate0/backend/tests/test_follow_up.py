@@ -43,16 +43,35 @@ def _custom(tmp_path, out=None, dial=None, env=None, **ctx):
     return v, dial, clock
 
 
-@pytest.mark.parametrize("said, due", [("2026-12-05 17:00", 6), ("2026-12-02", 3), ("tomorrow evening", 4), ("", 3), ("2025-12-05", 3), ("2027-12-05", 3)])
-def test_the_call_goes_the_morning_after_the_day_he_said(tmp_path, said, due):
+AT = lambda d, h, m=0: datetime(2026, 12, d, h, m, tzinfo=IST)      # noqa: E731
+
+
+@pytest.mark.parametrize("said, due", [
+    ("2026-12-05 08:30", AT(5, 14, 30)),                # a day and a time: 6 hours after it
+    ("2026-12-05 17:00", AT(6, 8)),                     # 23:00 is outside the calling hours: their next start
+    ("2026-12-02 08:00", AT(2, 17, 30)),                # a time already past: from the call (11:30)
+    ("2026-12-05", AT(6, 8)), ("2026-12-02", AT(3, 8)), ("2026-12-05 00:00", AT(6, 8)), ("tomorrow", AT(4, 8)),     # only a day
+    ("", AT(2, 17, 30)), ("2025-12-05 10:00", AT(2, 17, 30)), ("2027-12-05", AT(2, 17, 30)), ("2026-12-05 31:00", AT(6, 8))])
+def test_the_call_goes_six_hours_after_the_time_he_said(tmp_path, said, due):
     v, dial, clock = _product(tmp_path, planned_spray_at=said)
-    assert row(v, "SC-EV-RX")["next_try_at"] == DAY(due).isoformat()
-    clock.at = DAY(due) - timedelta(minutes=1)
+    assert row(v, "SC-EV-RX")["next_try_at"] == due.isoformat()
+    clock.at = due - timedelta(minutes=1)
     v.run_due_retries()
     assert len(dial.placed) == 1
-    clock.at = DAY(due)
+    clock.at = due
     v.run_due_retries()
     assert [p[2]["call_type"] for p in dial.placed] == ["prescription", "spray_check"]
+
+
+def test_the_wait_is_a_setting_and_waiting_calls_follow_it(tmp_path):
+    v, _, _ = _product(tmp_path, planned_spray_at="2026-12-05 08:30")
+    for wait, due in ((timedelta(hours=2), AT(5, 10, 30)), (None, AT(6, 8)), (timedelta(0), AT(6, 8)), (timedelta(hours=24), AT(6, 8, 30))):
+        v.spray_delay = wait                             # None: "the next morning"; 0 (Immediate mode): never straight after the advice
+        v.reschedule_delays()
+        assert row(v, "SC-EV-RX")["next_try_at"] == due.isoformat()
+    v.spray_delay, v.check_from_call = timedelta(minutes=3), True      # Testing mode: nobody waits for the farmer's day
+    v.reschedule_delays()
+    assert row(v, "SC-EV-RX")["next_try_at"] == AT(2, 11, 33).isoformat()
 
 
 def test_his_day_counts_also_when_he_still_has_to_buy(tmp_path):
@@ -86,15 +105,6 @@ def test_a_newer_advisory_replaces_the_waiting_question(tmp_path):
     assert row(v, "SC-EV-RX")["status"] == "cancelled" and row(v, "SC-EV-RX2")["status"] == "waiting"
 
 
-def test_a_changed_delay_setting_keeps_his_day(tmp_path):
-    v, _, _ = _product(tmp_path, planned_spray_at="2026-12-05")
-    v.reschedule_delays()
-    assert row(v, "SC-EV-RX")["next_try_at"] == DAY(6).isoformat()
-    v.spray_delay = timedelta(0)                             # Immediate mode: never "did you spray?" straight after the advice
-    v.reschedule_delays()
-    assert row(v, "SC-EV-RX")["next_try_at"] == DAY(6).isoformat()
-
-
 # ---- custom advisories -------------------------------------------------------------------------------------------------------
 def test_a_ticked_custom_advisory_is_followed_up_and_does_not_speak_of_spraying(tmp_path):
     v, dial, clock = _custom(tmp_path, out=heard(understood="yes", planned_spray_at="2026-12-04"))
@@ -112,10 +122,10 @@ def test_without_the_tick_nobody_calls_again(tmp_path):
     assert not v._row("SC-EV-RX")
 
 
-def test_a_one_way_call_is_followed_the_next_morning(tmp_path):
+def test_a_one_way_call_is_followed_six_hours_later(tmp_path):
     v, dial, clock = _custom(tmp_path, one_way=True)
-    assert dial.placed[0][2]["_one_way"] is True and row(v, "SC-EV-RX")["next_try_at"] == DAY(3).isoformat()
-    clock.at = DAY(3)
+    assert dial.placed[0][2]["_one_way"] is True and row(v, "SC-EV-RX")["next_try_at"] == AT(2, 17, 30).isoformat()
+    clock.at = AT(2, 17, 30)
     v.run_due_retries()
     assert "_one_way" not in dial.placed[-1][2] and dial.placed[-1][2]["call_type"] == "spray_check"
 

@@ -44,7 +44,7 @@ def can_wait(reason: str) -> bool:
 VISIT_ACK = "visit_acknowledgement"
 PRESCRIPTION = "prescription"
 FPO_READY = "fpo_ready"          # ACK-118: the FPO has the products ready: a short call with the bill
-SPRAY_CHECK = "spray_check"      # the next morning after an understood advisory: did he spray, how is the crop (GR-11)
+SPRAY_CHECK = "spray_check"      # after an understood advisory, some hours after the time he said: did he spray, how is the crop (GR-11)
 CUSTOM_ADVISORY = "custom_advisory"   # what the agent hears for a custom advisory (advice only, no products)
 ADVISORY_TYPES = (PRESCRIPTION, FPO_READY, SPRAY_CHECK)   # calls about one approved prescription
 

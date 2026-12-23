@@ -943,8 +943,8 @@ function syncFollow() {
   $('#rxFollow').hidden = advKind() !== 'custom';
   if (!box.dataset.saved && !box.dataset.chosen) box.checked = !oneWay() && AMOUNT.test($('#rxadvice').value);
   $('#rxFollowNote').textContent = !box.checked ? 'No second call.' : oneWay()
-    ? 'A two-way call goes the next morning, because this call cannot ask for a day.'
-    : 'The call asks when he will do it. The second call goes the morning after that day.';
+    ? 'A two-way call goes some hours later. The wait is in Settings.'
+    : 'The call asks when he will do it. The second call goes some hours after that. The wait is in Settings.';
 }
 function showHeard() {
   const items = advKind() === 'product' ? rxSteps().filter((i) => productName(i)) : [];
