@@ -80,3 +80,54 @@ A recommendation with no recommended application date or unique INDEX link remai
 held for review. Confirm these fields with the workbook owner; the simulator will not
 infer dates or farmers. Real callback extraction, dispatch, production consent,
 pilot reconciliation and the final manual test are deliberately outside this rehearsal.
+
+## Approved-advisory dosage calculator (offline-tested)
+
+The calculator uses exact rational arithmetic, not a language model. It scales one
+uniquely identified product from a structured, approved rate such as `2 L/200 L`
+or `2 mL/L` to a confirmed water quantity. It supports L/mL, kg/g, per-acre rates
+within a verified plot area, and exact output-unit changes within the same dimension.
+No mass-to-volume conversion, ranges, bare amounts, assumed barrel capacities,
+new products, new methods, mixing instructions, or guessed/rounded rates are permitted.
+A water-based method must be explicit in the source. Example with synthetic data:
+2 L per 200 L -> 150 mL for 15 L of water; 50 mL per 200 L -> 3.75 mL.
+These are arithmetic examples, not crop recommendations.
+
+Run the local tests without a provider account or real phone:
+
+    python -m unittest discover -s tests -p test_dose_conversion.py -v
+
+The new backend endpoint is POST /api/agent/dose-conversion. It is disabled
+by default. Only a provider integration using the configured
+GATE0_AGENT_TOOL_TOKEN in X-Agent-Token and the reference of a currently
+active two-way approved-advisory call can request a conversion. The server
+reads the current prescription, not an agent-supplied rate. A separate tool
+configuration and manual test are required before setting
+SARVAM_ADVISORY_DOSE_TOOL=on. Do not enable on the shared agent until reviewed.
+The agent must declare call_ref before this flag is enabled.
+
+The tool request schema is:
+```json
+{"call_ref":"<call reference>", "product":"<exact approved product name>", "quantity":"15", "unit":"L", "confirmed":true}
+```
+Optional output_unit can request a particular compatible unit. confirmed must
+be set only after the farmer and plot have been verified and the farmer has
+confirmed the actual quantity and unit. Ask whether they mean tank water,
+total water, or area; never assume that a barrel is 200 L or a tank is 15 L.
+For multiple products, request each product independently. Use the approved
+technical/brand name exactly; never infer an unfamiliar name or authorize tank
+mixing. On decision=Approved say the returned amount and basis exactly, with
+the approved application method kept unchanged. On Clarify do not give a
+quantity: acknowledge the question, state the reason and offer agronomist review.
+Do not call general-purpose AI for a dosage instead.
+
+The existing transcript guardrail remains conservative: only an exact recorded
+calculator utterance for the same call attempt and unchanged structured
+prescription is recognized as a verified conversion. Extra instructions,
+different quantities, changed advisories, translations, and paraphrases still
+go through the normal guardrail. Validate English first; multilingual spoken
+outputs and provider tool execution remain manual integration tests. The
+spreadsheet review workflow does not automatically treat unreviewed workbook
+rows as an approved structured prescription. Import/approval mapping, real
+callback extraction and voice tool configuration are separate steps. Nothing here
+changes an original workbook, dials a farmer or updates the shared agent.
