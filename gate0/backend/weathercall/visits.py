@@ -234,6 +234,7 @@ CALLBACK_MAX = 2
 _IN_TIME = re.compile(r"\b(?:in|after)?\s*(\d{1,3})\s*(min|minute|minutes|mins|hour|hours|hr|hrs)\b", re.I)
 # After an advisory the farmer understood, Agrythm Connect calls him the next morning at the start of the call window to
 # ask whether he sprayed and how the crop looks (user, 10 Dec 2026; guardrail GR-11: never a fixed 2 or 3 hours later).
+BATCH = "batch"                          # visit_calls.waited: sent with others by 'Call all' (23 Dec 2026)
 EVENING = "evening_call_planned"         # visit_retries.error: held for the one call at the set time (17 Dec 2026)
 WEATHER_FROM_VERSION = 25                # the advisory agent has the weather variables from this version on
 BUY_AT_FPO = "If you do not have these products yet, you can buy them from your FPO."   # product advice, evening call
@@ -599,11 +600,30 @@ class VisitCalls:
             event_source="trust_ai_webhook",
             provider_event_id=fields["event_id"],
         )
+        at = self._batch_time(ev.get("call_at")) if etype == "prescription_approved" else None
+        if at is not None:                                   # one of many sent together: kept in the database until its time
+            self._queue(fields["event_id"], 1, at, EVENING)
+            self._update(fields["event_id"], status=WAITING, outcome=UNRESOLVED, next_try_at=at.isoformat(timespec="seconds"),
+                         waited=BATCH, next_action=f"Calling from {at:%d %b %H:%M} with the other advisories, {self.call_lines} at a time")
+            return 202, {"status": "accepted", "event_id": fields["event_id"]}
         if self.background:
             threading.Thread(target=self.process, args=(fields["event_id"],), daemon=True).start()
         else:
             self.process(fields["event_id"])
         return 202, {"status": "accepted", "event_id": fields["event_id"]}
+
+    def _batch_time(self, call_at) -> datetime | None:
+        """When advisories approved together are called ('Call all', user, 23 Dec 2026): the same moment for all, so that the plots of
+        one farmer are told in one call. A real call outside the calling hours waits for them."""
+        try:
+            at = datetime.fromisoformat(str(call_at or ""))
+        except ValueError:
+            return None
+        if at.tzinfo is None:
+            return None
+        now = self._now()
+        at = min(max(at.astimezone(now.tzinfo), now), now + timedelta(minutes=15))
+        return at if self._sim() else self._window_fit(at)
 
     def _already_called_for(self, etype: str, fields: dict, details: str) -> str:
         """The call that already covers this event, or '' (user, 19 Dec 2026: pressing twice must not ring twice).
@@ -1308,6 +1328,11 @@ class VisitCalls:
         obs = " ".join(f"{tag(x)}{x['obs'].rstrip('.')}." for x in plots.values() if x["obs"])
         do = lambda x: (x["rx"].removeprefix("Advice: ") if x.get("custom") else _spoken_advice(x["rx"])) + (f" {x['bill']}" if x["bill"] else f" {x['buy']}" if x.get("buy") else "")
         rx = " ".join(f"{tag(x)}{do(x)}" for x in plots.values() if x["rx"])
+        same = many and not obs and len({do(x) for x in plots.values() if x["rx"]}) == 1 and all(x["rx"] and x["plot"] for x in plots.values())
+        if same:                                             # the same products for every plot: said once (Call all, 23 Dec 2026)
+            rx = f"For plots {' and '.join(x['plot'] for x in plots.values())}: {do(only)}"
+            return replace(packet, call_type=PRESCRIPTION, advisory_kind="custom", prescription_text=f"Advice: {rx}"[:6000],
+                           advice_only=rx, prescription_status="approved")
         if rx:
             # One plain 'Advice:' text, plot by plot: what was seen, then what to do. The agent reads an 'Advice:' text
             # out whole; given numbered product steps and a second plot's advice it read only the advice line, and
@@ -2160,6 +2185,8 @@ class VisitCalls:
             items, lead = rest, lead_of(rest)
             self._merged[lead[0]] = [(it[0], it[3]) for it in items if it[3] is not None]
             for it in items:
+                if len(items) > 1 and self._waited_how(it[0]) == BATCH:
+                    self._update(it[0], waited="evening")       # several plots: read out in one call. One alone: the usual product call
                 if it[0] != lead[0]:
                     self._update(it[0], status=WAITING, next_action=f"In the evening call with the farmer's other plots ({lead[0]})")
             jobs.append([lead] + alone)                     # one after the other: it is one phone

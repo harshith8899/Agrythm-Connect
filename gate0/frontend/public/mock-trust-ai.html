@@ -349,7 +349,7 @@
   <div class="row" style="justify-content:space-between;margin-bottom:12px"><h2>Import farmers from Excel</h2><button type="button" class="ghost" id="importclose">Close</button></div>
   <p class="sm-t" style="margin-bottom:10px">The agronomist's workbook: the INDEX sheet and one sheet per plot. Every farmer in INDEX is imported, whatever the row's colour. A farmer with two plots gets one record per plot (survey/hissa) and one call for both.</p>
   <div class="two">
-    <label class="lb">Workbook (.xlsx)<input type="file" id="importfile" accept=".xlsx,.xlsm"></label>
+    <label class="lb">Workbook (.xlsx). Leave empty to read the live Google Sheet<input type="file" id="importfile" accept=".xlsx,.xlsm"></label>
     <label class="lb">Only these Sl No. (optional)<input id="importrows" placeholder="e.g. 3, 8, 9 (empty: every farmer)"></label>
     <label class="lb">Agronomist<select id="importagro"></select></label>
     <label class="lb" id="importagroNewWrap" hidden>New agronomist<input id="importagroNew" maxlength="60" placeholder="Name"></label>
@@ -358,6 +358,15 @@
   </div>
   <div class="row mt"><span class="msg" id="importmsg"></span><span class="sp"></span><button type="button" id="importcheck">Check the sheet</button></div>
   <div id="importpreview"></div>
+</section>
+
+<!-- every product advisory of the agronomist's sheet, called together after one confirmation (user, 23 Dec 2026) -->
+<section class="addcard" id="sheetcard" aria-label="Call the advisories of the sheet" hidden>
+  <div class="row" style="justify-content:space-between;margin-bottom:12px"><h2>Call the advisories of the sheet</h2><button type="button" class="ghost" id="sheetclose">Close</button></div>
+  <p class="sm-t" style="margin-bottom:10px">The newest product table of each plot is read, without prices. Nobody is called before you confirm the list.</p>
+  <div class="row"><button type="button" id="sheetread">Read the Google Sheet</button><label class="lb">Or choose the downloaded workbook (.xlsx)<input type="file" id="sheetfile" accept=".xlsx,.xlsm"></label></div>
+  <p class="msg mt" id="sheetmsg" role="status"></p>
+  <div id="sheetlist"></div>
 </section>
 
 <div class="shell" id="shell">
@@ -395,8 +404,19 @@ const api = async (path, body) => {
   if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
   return j;
 };
+// Render lets a sleeping server be woken only by a page opened in the browser, never by a request from another page (23 Dec 2026)
+function asleep(on) {
+  let box = document.getElementById('asleep');
+  if (!on) { if (box) box.remove(); return; }
+  if (box) return;
+  box = document.createElement('div'); box.id = 'asleep'; box.className = 'addcard'; box.setAttribute('role', 'status');
+  box.innerHTML = `<div class="row"><b>The server is asleep.</b><span>Open it, wait until it shows "ok", then come back here.</span><span class="sp"></span>
+    <a href="/api/wake?open=1" style="font-weight:600" target="_blank" rel="noreferrer">Open server</a><button type="button" class="ghost" onclick="location.reload()">Try again</button></div>`;
+  document.body.prepend(box);
+}
 const call = async (path, headers, body) => {
   const r = await fetch((HOSTED ? '/api/mock-trust-ai' : '') + path, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers });
+  if (HOSTED) asleep([429, 502, 504].includes(r.status) && !(r.headers.get('content-type') || '').includes('json') || r.status === 502);
   if (HOSTED && r.status === 401) { signIn(); throw new Error('Please sign in to Agrythm Connect'); }
   return r;
 };
@@ -1168,7 +1188,7 @@ let importBody = null;
 function openImport(open = true) {
   $('#importcard').hidden = !open;
   if (!open) return;
-  openAdd(false);
+  openAdd(false); openSheet(false);
   const meta = window.Panels ? window.Panels.getState().rolesMeta : {};
   const opts = (list) => (list || []).map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
   fillAgro('importagro', meta.agronomists);
@@ -1191,10 +1211,9 @@ async function newFpo(box) {
 $('#importfile').onchange = $('#importrows').oninput = () => { $('#importpreview').innerHTML = ''; importBody = null; };
 $('#importcheck').onclick = async () => {
   const file = $('#importfile').files[0];
-  if (!file) { $('#importmsg').textContent = 'Choose the workbook first.'; return; }
   $('#importmsg').textContent = 'Reading the workbook…';
   try {
-    importBody = { file: await base64(file), rows: $('#importrows').value };
+    importBody = { ...(file ? { file: await base64(file) } : { from_sheet: true }), rows: $('#importrows').value };
     const r = await api('/api/import/preview', importBody);
     const n = r.plots.length, gaps = r.plots.filter((p) => p.missing.length).length, gone = (p, k) => p.missing.includes(k);
     const notes = (p) => p.problems.filter((x) => !/^no (mobile number|language)/.test(x));     // the boxes say these
@@ -1240,7 +1259,60 @@ $('#importcheck').onclick = async () => {
   } catch (e) { $('#importmsg').textContent = e.message; }
 };
 
-function openAdd(open = true) { $('#addcard').hidden = !open; if (open) { $('#importcard').hidden = true; window.scrollTo(0, 0); $('#addform').name.focus(); } }
+// ---- call every advisory of the sheet, after one confirmation (user, 23 Dec 2026) ----
+let sheetFrom = {};
+function openSheet(open = true) {
+  $('#sheetcard').hidden = !open;
+  if (!open) return;
+  openAdd(false); $('#importcard').hidden = true;
+  $('#sheetlist').innerHTML = ''; $('#sheetmsg').textContent = ''; $('#sheetfile').value = ''; sheetFrom = {};
+  window.scrollTo(0, 0);
+}
+window.openSheet = openSheet;
+$('#sheetclose').onclick = () => openSheet(false);
+$('#sheetread').onclick = () => readSheet({});
+$('#sheetfile').onchange = async () => { const f = $('#sheetfile').files[0]; if (f) readSheet({ file: await base64(f) }); };
+async function readSheet(from) {
+  sheetFrom = from;
+  $('#sheetlist').innerHTML = ''; $('#sheetmsg').textContent = 'Reading the sheet…'; $('#sheetread').disabled = true;
+  try {
+    const r = await api('/api/sheet-advisories', from);
+    $('#sheetmsg').textContent = r.count ? '' : 'No product table was found in the sheet.';
+    if (r.count) showSheet(r);
+  } catch (e) { $('#sheetmsg').textContent = e.message; } finally { $('#sheetread').disabled = false; }
+}
+function showSheet(r) {
+  const state = (a) => a.why_not ? `<span class="pill warn">${esc(a.why_not)}</span>${a.problems.length ? `<br><small>${a.problems.map(esc).join('<br>')}</small>` : ''}`
+    : a.replaces_draft ? '<span class="pill warn">Replaces the draft here</span>' : '<span class="pill ok">Ready</span>';
+  $('#sheetlist').innerHTML = `<div class="tw mt"><table class="at"><thead><tr><th>Call</th><th>Farmer</th><th>Date</th><th>Products</th><th>Status</th></tr></thead><tbody>
+    ${r.advisories.map((a, i) => `<tr><td data-l="Call"><input type="checkbox" class="sheetpick" value="${esc(a.farmer_id)}" ${a.why_not ? 'disabled' : a.replaces_draft ? '' : 'checked'} aria-label="Call ${esc(a.name)}, row ${i + 1}"></td>
+      <td data-l="Farmer"><span><b>${esc(a.name)}</b><br><small class="muted">${esc([a.village, a.plot && 'Sy ' + a.plot].filter(Boolean).join(', '))}</small></span></td><td data-l="Date">${esc(a.date || '-')}</td>
+      <td data-l="Products"><small>${a.steps.map((s) => `${esc(productName(s))}, ${s.dose ? esc(s.dose) : '<b>no dose</b>'}`).join('<br>')}</small></td><td data-l="Status"><span>${state(a)}</span></td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="row mt"><b id="sheetsum"></b><span class="sp"></span><button type="button" id="sheetgo"></button></div>
+    <div class="row mt" id="sheetsure" hidden><span id="sheetask"></span><span class="sp"></span><button type="button" class="ghost" id="sheetno">Go back</button><button type="button" id="sheetyes">Approve and call</button></div>`;
+  const picks = () => [...document.querySelectorAll('.sheetpick:checked')].map((x) => x.value);
+  const sum = () => { const n = picks().length; $('#sheetsure').hidden = true; $('#sheetgo').hidden = false; $('#sheetgo').disabled = !n;
+    $('#sheetgo').textContent = `Call ${n} advisor${n === 1 ? 'y' : 'ies'}`; $('#sheetsum').textContent = r.real ? 'Real calls' : 'Simulated calls: no phone rings'; };
+  document.querySelectorAll('.sheetpick').forEach((x) => { x.onchange = sum; }); sum();
+  $('#sheetno').onclick = sum;
+  $('#sheetgo').onclick = () => { const n = picks().length; $('#sheetgo').hidden = true; $('#sheetsure').hidden = false;
+    $('#sheetask').textContent = `${n} advisor${n === 1 ? 'y is' : 'ies are'} approved now and the calls start in about a minute${r.real ? ': the farmers\' phones ring' : ', simulated'}. Plots with the same phone number get one call.`; $('#sheetyes').focus(); };
+  $('#sheetyes').onclick = async () => {
+    const ids = picks();
+    $('#sheetyes').disabled = $('#sheetno').disabled = true; $('#sheetask').textContent = 'Approving…';
+    document.querySelectorAll('.sheetpick').forEach((x) => { x.disabled = true; });
+    try {
+      const out = await api('/api/sheet-advisories/call', { ...sheetFrom, farmer_ids: ids, confirmed: true });
+      $('#sheetlist').innerHTML = `<p class="mt"><b>${out.called.length} approved.</b> ${out.called.length ? `The calls start at ${esc(out.call_at.slice(11, 16))}, or when the calling hours begin. Follow them in Agrythm Connect.` : 'Nobody is called.'}</p>
+        ${out.left_out.length ? `<p class="mt">Left out:</p><ul>${out.left_out.map((x) => `<li><b>${esc(x.name)}</b>: ${esc(x.why)}</li>`).join('')}</ul>` : ''}`;
+      if (window.Panels) window.Panels.invalidateOverview();
+      loadList();
+    } catch (e) { $('#sheetask').textContent = `${e.message} Read the sheet again to see what was sent.`; $('#sheetno').hidden = true; }
+  };
+}
+
+function openAdd(open = true) { $('#addcard').hidden = !open; if (open) { $('#importcard').hidden = true; openSheet(false); window.scrollTo(0, 0); $('#addform').name.focus(); } }
 window.openAdd = openAdd;
 
 async function addFarmer(ev) {

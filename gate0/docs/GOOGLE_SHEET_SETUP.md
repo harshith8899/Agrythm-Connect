@@ -45,6 +45,16 @@ Say: "Which advisories are new in the sheet?" and then "Prepare the one for <far
 - What the farmer hears is made from the table, not from the script. Names are searched only as written in English letters.
 - Spray rows next to each other count as one tank, in the order of the table. Check this in the draft.
 
+## Call all advisories with one button (23 Dec 2026)
+Trust AI page, Admin, **Call advisories**. It reads the live Google Sheet once the set-up above is done; until then choose the
+downloaded workbook (.xlsx).
+1. New farmers first: **Import from Excel** (without a file it also reads the live sheet).
+2. Check the list: products and doses, and what is left out with the reason. A row that would replace a draft is not ticked.
+3. **Call N advisories**, then **Approve and call**. The calls start about a minute later, or when the calling hours begin.
+
+Two calls run at the same time (`GATE0_CALL_LINES`), the others follow. Two plots with the same phone number are told in one call.
+In the chat: "Call all advisories of the sheet"; it lists them and asks for one yes.
+
 ## Good to know
 - Say a date ("19 December"), or "recent" for the last 14 days.
 - Farmers must be imported first. A visit of a farmer who is not in the dashboard is shown, and says so.

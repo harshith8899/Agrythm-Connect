@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Server } from 'lucide-react';
 import { SliderLoader } from './SliderLoader';
+import { WakeServerControls } from './WakeServerControls';
 
 const SHOW_AFTER_S = 4;      // a normal first load is quicker than this, so no banner flashes by
 const GIVE_UP_AFTER_S = 120; // after this long without an answer it is an error, not just a slow start
@@ -32,8 +33,9 @@ export const ServerBanner = ({ isOnline, loading, hasConnected, waitingSince, on
           <div>
             <div className="text-xs sm:text-sm font-bold text-rose-950">Backend API Disconnected</div>
             <div className="text-xs text-rose-700 mt-0.5 leading-relaxed">
-              No answer after {Math.floor(seconds / 60)} minutes. Check that the Render service shows Live, then press Retry.
+              No answer after {Math.floor(seconds / 60)} minutes. Press Open server, wait until the new tab shows "ok", then press Retry.
             </div>
+            <div className="mt-2"><WakeServerControls /></div>
           </div>
         </div>
         <button
@@ -56,8 +58,9 @@ export const ServerBanner = ({ isOnline, loading, hasConnected, waitingSince, on
           <div className="text-xs sm:text-sm font-bold">{hasConnected ? 'Reconnecting to the server…' : 'Waking up the server…'}</div>
           <div className="text-xs text-amber-800 mt-0.5 leading-relaxed">
             The server runs on a free plan and sleeps when it is idle, so the first load can take up to a minute. This page fills in by
-            itself when it is ready. Waiting {seconds} s.
+            itself when it is ready. Waiting {seconds} s. If it stays asleep, press Open server and wait until the new tab shows "ok".
           </div>
+          <div className="mt-2"><WakeServerControls /></div>
         </div>
       </div>
       <SliderLoader tone="amber" />

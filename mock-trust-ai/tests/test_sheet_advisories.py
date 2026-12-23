@@ -14,7 +14,7 @@ from openpyxl.comments import Comment  # noqa: E402
 HERE_T = Path(__file__).resolve()
 BACKEND_T = HERE_T.parents[2] / "gate0" / "backend"
 sys.path[:0] = [str(BACKEND_T / "trust_ai_demo"), str(BACKEND_T), str(HERE_T.parents[1]), str(HERE_T.parent)]
-from server import route_get  # noqa: E402
+from server import route_get, route_post  # noqa: E402
 from sheet_advisories import advisories_in, script_check, tidy_dose  # noqa: E402
 from sheet_import import read_workbook  # noqa: E402
 from sheet_notes import visits_in  # noqa: E402
@@ -156,4 +156,53 @@ def test_the_day_it_was_advised_for_is_said_and_a_passed_day_stops_it(tmp_path):
     assert len(got["problems"]) == 1 and "3 kg per acre" in got["problems"][0]      # the script under the short table is read too
     a.sheet.data = with_day(datetime(2026, 12, 16))
     assert "has passed" in get()["problems"][-1]
+    a.close()
+
+
+# ---- 'Call all' (user, 23 Dec 2026) ----------------------------------------------------------------------------------------
+def test_call_all_approves_and_sends_the_ready_ones_after_one_yes(tmp_path):
+    a = ready(tmp_path, sheet())
+    fid = a.import_plots(read_workbook(sheet()), "Kavya Hegde")["farmer_ids"][0]
+    post = lambda path, body, who=ADMIN: route_post(a, path, body, headers=who)                     # noqa: E731
+    assert "confirm the list" in post("/api/sheet-advisories/call", {"farmer_ids": [fid]})[1]["error"]
+    assert post("/api/sheet-advisories/call", {"farmer_ids": [fid], "confirmed": True}, {"X-Mock-Role": "fpo", "X-Mock-Actor": "Basavaraj K"})[0] == 403
+    assert not (a._record(fid)["prescription"] or {}).get("items")
+    code, out = post("/api/sheet-advisories/call", {"farmer_ids": [fid, "TA-F999"], "confirmed": True})
+    assert code == 200 and [c["farmer_id"] for c in out["called"]] == [fid] and out["left_out"][0]["farmer_id"] == "TA-F999"
+    rx = a._record(fid)["prescription"]
+    sent = [e for e in a._logged("mock_trust_ai_events", fid) if e["type"] == "prescription_approved"]
+    assert rx["status"] == "approved" and len(rx["items"]) == 3 and len(sent) == 1 and sent[0]["call_at"] == out["call_at"]
+    again = post("/api/sheet-advisories/call", {"farmer_ids": [fid], "confirmed": True})[1]
+    assert again["called"] == [] and "Already approved" in again["left_out"][0]["why"]
+    a.close()
+
+
+def test_call_all_leaves_out_what_the_sheet_has_wrong_and_reads_a_file_too(tmp_path):
+    import base64
+    a = ready(tmp_path, sheet())
+    fid = a.import_plots(read_workbook(sheet()), "Kavya Hegde")["farmer_ids"][0]
+    body = {"file": base64.b64encode(sheet(dose=None)).decode(), "farmer_ids": [fid], "confirmed": True}
+    assert route_post(a, "/api/sheet-advisories", body, headers=ADMIN)[1]["advisories"][0]["why_not"] == "The sheet needs a correction."
+    out = route_post(a, "/api/sheet-advisories/call", body, headers=ADMIN)[1]
+    assert out["called"] == [] and "has no dose" in out["left_out"][0]["why"] and not a._logged("mock_trust_ai_events", fid)
+    a.save_advisory(fid, [{"product": "Demo Oil", "dose": "2 ml per litre"}], "")
+    assert route_get(a, "/api/sheet-advisories", "", ADMIN, {})[1]["advisories"][0]["replaces_draft"] is True
+    a.close()
+
+
+def test_the_chat_lists_first_and_calls_only_the_farmers_it_listed(tmp_path):
+    a = ready(tmp_path, sheet())
+    fid = a.import_plots(read_workbook(sheet()), "Kavya Hegde")["farmer_ids"][0]
+    f = wire(a)
+    asked = sc(call(f, "call_sheet_advisories", confirmed=True))              # a yes without the list is no yes
+    assert asked["status"] == "needs_confirmation" and asked["call_again_with"]["farmer_ids"] == fid
+    assert not a._logged("mock_trust_ai_events", fid)
+    done = sc(call(f, "call_sheet_advisories", farmer_ids=fid, confirmed=True))
+    assert [c["farmer_id"] for c in done["called"]] == [fid]
+    a.close()
+
+
+def test_the_farmers_can_be_imported_from_the_live_sheet(tmp_path):
+    a = ready(tmp_path, sheet())
+    assert route_post(a, "/api/import/preview", {"from_sheet": True}, headers=ADMIN)[1]["plots"]
     a.close()
