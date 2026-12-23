@@ -433,6 +433,8 @@ class VisitCalls:
             self.send_weather = False
         self.send_call_ref = str(e.get("SARVAM_VISIT_WEATHER_TOOL") or "").strip().lower() in ("1", "on", "true", "yes")
         self.tool_token = (e.get("GATE0_AGENT_TOOL_TOKEN") or "").strip()
+        # Disabled until the advisory agent tool is configured and manually verified.
+        self.dose_tool_enabled = str(e.get("SARVAM_ADVISORY_DOSE_TOOL") or "").strip().lower() in ("1", "on", "true", "yes")
         # ACK-114: the incoming line is answered by the advisory agent (set once the line is moved to it)
         self.inbound_line = str(e.get("SARVAM_INBOUND_ADVISORY") or "").strip().lower() in ("1", "on", "true", "yes")
         if self.inbound_line:
@@ -476,6 +478,8 @@ class VisitCalls:
         self.background = background
         with self.lock:
             self.db.executescript(_SCHEMA)
+            from .dose_conversion import ensure_schema
+            ensure_schema(self.db)
             have = table_columns(self.db, "visit_calls")
             for col in ("source TEXT", "packet TEXT", "attempts INT", "next_try_at TEXT", "occurred_at TEXT",
                         "details TEXT", "procure_checks INT", "waited TEXT", "understood TEXT", "callbacks INT", "spray TEXT",
@@ -826,7 +830,7 @@ class VisitCalls:
                 variables.update(_opening=message, _one_way=True)
             elif self.call_scripts and call_type == CALL_TYPE:
                 variables.update(self._script_variables(event_id, packet))
-            if self.send_call_ref and not demo:
+            if (self.send_call_ref or (self.dose_tool_enabled and call_type == PRESCRIPTION and not message)) and not demo:
                 variables["call_ref"] = event_id            # for the weather tool; never a name or a number
             consult = getattr(self._service, "consult", None)
             if consult is not None and consult.send_ref and not demo:
@@ -2562,6 +2566,11 @@ class VisitCalls:
                 last_farmer = text
                 continue
             if speaker in ("agent", "bot", "assistant", "sarvam"):
+                # Only this call's exact, verified calculator reply may bypass literal dose matching.
+                # Any added instructions or paraphrase still receive the normal guardrail audit.
+                from .dose_conversion import verified_reply
+                if verified_reply(self, event_id, ctx, text):
+                    continue
                 if ctx.get("plain_advice"):
                     if wrong not in text:
                         continue
