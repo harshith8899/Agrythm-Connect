@@ -262,3 +262,30 @@ def test_a_key_pasted_with_real_line_breaks_is_accepted():
     text = '{"client_email": "bot@example.com", "private_key": "-----BEGIN\nLINE\n"}'
     s = GoogleSheet({"GOOGLE_SHEETS_KEY": "\n" + text + "\n", "FIELD_SHEET": "a" * 30})
     assert s.ready and not s.problem
+
+
+def test_empty_cells_are_dropped_before_reading_and_nothing_else_changes():
+    """23 Dec 2026: over 700,000 empty, formatted cells made Fetch take minutes on the server."""
+    import io
+    import zipfile
+
+    import openpyxl
+    from openpyxl.comments import Comment
+    from openpyxl.styles import Font
+    from sheet_import import _without_empty_cells, open_book
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws["A1"], ws["B1"], ws["C1"] = "Observation", 0, "=1+1"
+    for r in range(2, 60):
+        for c in range(1, 20):
+            ws.cell(r, c).font = Font(bold=True)
+    ws["B9"].comment = Comment("a note on an empty cell", "x")
+    ws["B12"].hyperlink = "https://example.com"
+    ws["B12"].value = None
+    out = io.BytesIO()
+    wb.save(out)
+    small = _without_empty_cells(out.getvalue())
+    sheet = zipfile.ZipFile(io.BytesIO(small)).read("xl/worksheets/sheet1.xml")
+    got = open_book(out.getvalue()).active
+    assert sheet.count(b"<c ") < 6 and got["A1"].value == "Observation" and got["B1"].value == 0
+    assert got["B9"].comment.text == "a note on an empty cell" and got["B12"].hyperlink.target == "https://example.com"

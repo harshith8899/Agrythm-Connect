@@ -15,7 +15,6 @@ What is written in the sheet is data for a person to check: nothing here records
 from __future__ import annotations
 
 import base64
-import io
 import json
 import re
 import time
@@ -24,7 +23,7 @@ import urllib.parse
 import urllib.request
 from datetime import date, datetime
 
-from sheet_import import _txt, read_workbook
+from sheet_import import _txt, open_book, read_workbook
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 TOKEN_URL = "https://oauth2.googleapis.com/token"          # fixed: never the address inside the key
@@ -218,12 +217,11 @@ def _new_lines(have: str, text: str) -> str:
 
 def visits_in(data: bytes) -> list[dict]:
     """Every dated visit of every plot tab, newest first: {date, tab, sl_no, name, village, plot, observations, message}."""
-    import openpyxl
     by_tab: dict[str, dict] = {}
     for p in read_workbook(data):
         if p["sheet"]:
             by_tab.setdefault(p["sheet"], p)
-    wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
+    wb = open_book(data)
     out: dict[tuple, dict] = {}
     for title, p in by_tab.items():
         in_table = {n for t in product_tables(wb[title]) for n in range(t["first"], t["last"] + 1)}
