@@ -8,8 +8,6 @@ per barrel]". The new phone number had been typed but was saved 76 seconds after
 
 ## What it does
 - **Blanks:** an advisory with `[amount]`, `____`, `XX`, `??` or `TBD` cannot be approved, and is never called.
-- **Who is rung:** before a real call, Approve shows the name, the last 4 digits, the language, one-way or two-way and how the script
-  begins. It points out when an English script greets another name.
 - **Unsaved number:** a number changed but not saved stops Approve and Mark visit done.
 - **Calling hours:** real calls outside the hours in Settings wait for the next morning. The Call button still rings at any time.
 - **Telugu one-way:** held, choose Two-way. In the recordings all 4 full Telugu one-way calls were mixed up.
@@ -18,5 +16,5 @@ per barrel]". The new phone number had been typed but was saved 76 seconds after
 On Simulated: approve a custom advisory with `[amount]` in it, then one for a Telugu farmer as One-way. Both are refused.
 
 ## For developers
-`call_script.blanks`, `mock_trust_ai.approve_advisory`, `visits.process` and `_why_not`, `call_switch.status` (hours),
-`mock-trust-ai.html` (`unsavedNumber`, `sureToCall`).
+`call_script.blanks`, `mock_trust_ai.approve_advisory`, `visits.process` and `_why_not`,
+`mock-trust-ai.html` (`unsavedNumber`).

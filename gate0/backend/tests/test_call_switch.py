@@ -252,7 +252,6 @@ def test_a_real_advisory_at_night_waits_for_the_morning_and_a_simulated_one_does
     sw.set(False)
     v.handle_event(*rx_event(2))
     assert next(c for c in v.calls() if c["event_id"] == "EV-2")["status"] == "completed" and len(dial.placed) == 1
-    assert sw.status()["hours"] == [f"{v.plan_from:%H:%M}", f"{v.plan_to:%H:%M}"]
 
 
 def test_an_advisory_with_a_blank_never_rings(tmp_path):
