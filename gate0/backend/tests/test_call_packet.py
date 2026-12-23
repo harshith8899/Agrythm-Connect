@@ -215,7 +215,7 @@ def test_a_network_drop_is_retried_after_5_minutes_without_counting(tmp_path):
 
 
 def test_a_retry_after_the_call_window_moves_to_the_next_morning(tmp_path):
-    v = make(tmp_path, Dial(status=A.NO_ANSWER), now=lambda: T0.replace(hour=21, minute=45), env=HOURS)
+    v = make(tmp_path, Dial(status=A.NO_ANSWER), now=lambda: T0.replace(hour=19, minute=45), env=HOURS)
     v.handle_event(*event())                                      # user, 9 Dec 2026: retries stay inside 09:00-18:00
     c = v.calls()[0]
     assert c["status"] == "retrying" and c["next_try_at"] == "2026-12-03T08:00:00+05:30"
@@ -248,13 +248,13 @@ def test_trust_ai_hears_the_result_once_after_the_last_attempt(tmp_path):
 
 
 # ---- Gate 0 calling hours ----------------------------------------------------------------------------------------------
-def test_an_event_at_night_is_called_at_05_00(tmp_path):
+def test_an_event_at_night_is_called_in_the_morning(tmp_path):
     clock, dial = Clock(T0.replace(hour=23)), Dial()
     v = make(tmp_path, dial, now=clock, env=HOURS)
     v.handle_event(*event())
     row = v.calls()[0]
-    assert dial.placed == [] and row["status"] == "waiting" and row["next_try_at"].startswith("2026-12-03T05:00")
-    _run(v, clock, T0.replace(day=3, hour=5, minute=1))
+    assert dial.placed == [] and row["status"] == "waiting" and row["next_try_at"].startswith("2026-12-03T08:00")
+    _run(v, clock, T0.replace(day=3, hour=8, minute=1))
     assert len(dial.placed) == 1 and v.calls()[0]["status"] == "completed"
 
 
@@ -272,12 +272,12 @@ def test_the_call_button_calls_at_any_hour(tmp_path):
     assert len(dial.placed) == 1
 
 
-def test_calling_hours_are_off_until_production(tmp_path):
+def test_at_night_only_the_call_button_rings(tmp_path):
+    """Real calls wait for the calling hours (22 Dec 2026; until then they went out at any hour)."""
     dial = Dial()
-    v = make(tmp_path, dial, now=lambda: T0.replace(hour=23))      # no GATE0_VISIT_CALL_HOURS: calls at any hour
-    v.handle_event(*event())
-    v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1", again=True)
-    assert len(dial.placed) == 2 and v.calls()[0]["status"] == "completed"
+    v = make(tmp_path, dial, now=lambda: T0.replace(hour=23))
+    v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1")
+    assert len(dial.placed) == 1 and v.calls()[0]["status"] == "completed"
 
 
 def test_visit_retries_run_on_the_dashboard_tick(tmp_path):

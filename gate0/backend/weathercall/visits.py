@@ -64,7 +64,7 @@ from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F4
 from .advisory_guardrail import evaluate_advisory_reply
 from .call_openings import call_opening
 from . import one_way as ow
-from .call_script import Script, ScriptError, goodbye, write_script
+from .call_script import Script, ScriptError, blanks, goodbye, write_script
 def _farmer_time(out: dict) -> str:
     """When to call the farmer back about the products: when he said he will have them, as before, unless that is only a
     date and an agreed call-back time has a clock time: a date alone loses to a time (Ganesh, 13 Dec 2026: procure_date
@@ -797,6 +797,14 @@ class VisitCalls:
                 self._update(event_id, status=WAITING, outcome=UNRESOLVED, next_try_at=at.isoformat(timespec="seconds"),
                              next_action=f"Products ready: calling the farmer at {at:%d %b %H:%M} (calls {self.plan_from:%H:%M} to {self.plan_to:%H:%M})")
                 return WAITING
+            if (attempt_no == 1 and not demo and not by_hand and not evening and not self._sim()
+                    and not self._in_plan_window(self._now())):             # a farmer was rung at 22:20 (21 Dec 2026)
+                at = self._window_fit(self._now())
+                self._queue(event_id, 1, at, IN_WINDOW)
+                self._update(event_id, status=WAITING, outcome=UNRESOLVED, next_try_at=at.isoformat(timespec="seconds"),
+                             next_action=f"Outside calling hours: calling at {at:%d %b %H:%M} "
+                                         f"(calls {self.plan_from:%H:%M} to {self.plan_to:%H:%M})")
+                return WAITING
             if not demo and not by_hand and not self._in_hours(self._now()):
                 return self._hold(ev, attempt_no)           # Gate 0: what the system places itself, 05:00 to 22:00 only
             if not by_hand and self._is_paused(ev):
@@ -1138,6 +1146,8 @@ class VisitCalls:
         return self._service.confirmed_calls(farmer_id, exclude_event)
 
     def _why_not(self, ev: dict, packet: CallPacket | None) -> str:
+        if packet is not None and EVENT_CALLS.get(ev["event_type"]) == PRESCRIPTION and blanks(packet.prescription_text):
+            return f"The advisory is not filled in: {', '.join(blanks(packet.prescription_text)[:3])}"
         return check_packet(packet, event_farmer_id=ev["farmer_id"], event_cycle_id=ev["cycle_id"], event_ref=ev["visit_id"],
                             call_type=EVENT_CALLS.get(ev["event_type"], CALL_TYPE), today=self._now().date(),
                             max_age_days=self.max_visit_age,

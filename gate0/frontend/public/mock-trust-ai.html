@@ -919,9 +919,17 @@ async function saveAdvisory() {
 // after Save or Approve the advisory shows as saved; an unsent observation is kept
 function forgetAdvisoryDraft() { const d = drafts[current]; drafts[current] = d ? { obs: d.obs } : undefined; }
 
+// a number typed but not saved is not the one that rings: a farmer was called by mistake that way (21 Dec 2026)
+const digits10 = (v) => String(v || '').replace(/\D/g, '').slice(-10);
+function unsavedNumber() {
+  const boxes = [$('#phone'), $('#editpanel') && !$('#editpanel').hidden ? $('#editpanel [data-path="phone"]') : null].filter(Boolean);
+  return lastFarmer && boxes.some((b) => digits10(b.value) !== digits10(lastFarmer.phone))
+    ? `The phone number was changed but not saved. The saved number ends in ${digits10(lastFarmer.phone).slice(-4) || '(none)'}. Press Save next to the number first. Nobody is called.` : '';
+}
 async function approveAdvisory() {
   if ($('#approverx')) $('#approverx').disabled = true;      // a double click is one approval
   try {
+    if (unsavedNumber()) throw new Error(unsavedNumber());
     const fpoChk = $('#fpoAvailChk');
     const fpoSel = $('#fpoOpSel');
     const custom = advKind() === 'custom';
@@ -1020,6 +1028,7 @@ async function savePhone() {
 
 async function completeVisit() {
   const btn = $('#visit');
+  if (unsavedNumber()) { $('#visitmsg').textContent = unsavedNumber(); return; }
   btn.disabled = true;
   $('#visitmsg').textContent = 'Recording…';
   const noObs = !$('#obs').value.trim();

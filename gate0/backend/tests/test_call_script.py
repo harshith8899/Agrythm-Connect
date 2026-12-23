@@ -139,3 +139,12 @@ def test_words_that_are_only_true_on_one_day_are_found_in_every_language():
     for fine in ("On 19 December the vines were growing well. No water for 2 days.", "ಡಿಸೆಂಬರ್ 19ರಂದು ನೋಡಿದ್ರು. ಹೊಲದಿಂದ ನೀರು ತೆಗೆಯಿರಿ.",
                  "నిన్ను చూశారు. డిసెంబర్ 19న.", "आजकल अच्छी बढ़त है।"):
         assert day_words(fine) == []
+
+
+@pytest.mark.parametrize("text, found", [
+    ("Wetter: [confirmed amount per barrel]", ["[confirmed amount per barrel]"]), ("ವೆಟರ್: [ಪ್ರಮಾಣ]", ["[ಪ್ರಮಾಣ]"]), ("Give ____ ml", ["____"]),
+    ("XX ml and ?? g", ["XX", "??"]), ("Hello {{name}}", ["{{name}}"]), ("Dose TBD", ["TBD"]), ("<amount> per litre", ["<amount>"]),
+    ("19:19:19, 2.5 ml per litre (75% WP). pH < 7 and > 5? Yes.", []), ("ನೀರು 10 ml. ಏಕೆ?", [])])
+def test_what_is_still_to_be_filled_in(text, found):
+    from weathercall.call_script import blanks
+    assert blanks(text) == found
