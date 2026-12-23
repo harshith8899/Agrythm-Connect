@@ -49,13 +49,31 @@ class GoogleSheet:
         link = str(env.get("FIELD_SHEET") or "").strip()
         m = re.search(r"/d/([A-Za-z0-9_-]{20,})", link)
         self.sheet_id = m.group(1) if m else (link if re.fullmatch(r"[A-Za-z0-9_-]{20,}", link) else "")
+        text = str(env.get("GOOGLE_SHEETS_KEY") or "").strip()
         try:
-            key = json.loads(env.get("GOOGLE_SHEETS_KEY") or "{}")
+            key = json.loads(text or "{}", strict=False)     # a key pasted with real line breaks is fine too
         except ValueError:
-            key = {}
+            key = None
         self._key = key if isinstance(key, dict) else {}
+        self.problem = self._what_is_wrong(link, text, key)
         self.email = str(self._key.get("client_email") or "")
         self._token, self._until = "", 0.0
+
+    def _what_is_wrong(self, link: str, text: str, key) -> str:
+        """For the person who set it up: which of the two values, and what to do. Never quotes either."""
+        if not text and not link:
+            return "GOOGLE_SHEETS_KEY and FIELD_SHEET are not set on the server."
+        if not text:
+            return "GOOGLE_SHEETS_KEY is empty on the server."
+        if not isinstance(key, dict):
+            return "GOOGLE_SHEETS_KEY is not the whole text of the JSON file. Paste all of it, from the first { to the last }."
+        if key.get("installed") or key.get("web"):
+            return "GOOGLE_SHEETS_KEY is an OAuth client file. It must be the JSON key of a service account (Keys, Add key, JSON)."
+        if not key.get("client_email") or not key.get("private_key"):
+            return "GOOGLE_SHEETS_KEY has no service account in it. Use the JSON key of a service account (Keys, Add key, JSON)."
+        if not link:
+            return "FIELD_SHEET is empty on the server."
+        return "" if self.sheet_id else "FIELD_SHEET is not a Google Sheet link. It looks like https://docs.google.com/spreadsheets/d/..."
 
     @property
     def ready(self) -> bool:
@@ -88,7 +106,7 @@ class GoogleSheet:
 
     def download(self) -> bytes:
         if not self.ready:
-            raise SheetError("The agronomist's Google Sheet is not connected yet: GOOGLE_SHEETS_KEY and FIELD_SHEET are not set on the server.")
+            raise SheetError(f"The Google Sheet is not connected yet: {self.problem}")
         url = f"https://www.googleapis.com/drive/v3/files/{self.sheet_id}/export?{urllib.parse.urlencode({'mimeType': XLSX})}"
         try:
             with self._open(urllib.request.Request(url, headers={"Authorization": f"Bearer {self._access()}"}), timeout=40) as r:
