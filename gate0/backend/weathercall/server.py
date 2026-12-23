@@ -476,7 +476,7 @@ def make_handler(
         def _denied(self, path: str) -> bool:
             """True (after answering 401) when a token is required and the request does not carry it."""
             if path in ("/api/health", "/api/auth/login", "/api/trust-ai/events", "/api/agent/weather",
-                        "/api/agent/consultation"):                                  # own signature / token
+                        "/api/agent/consultation", "/api/agent/dose-conversion"):                                  # own signature / token
                 return False
             if not require_auth:
                 return False
@@ -830,6 +830,10 @@ def make_handler(
                     return self._send(500, {"error": "server error"})
             try:
                 body = self._body()
+                if path == "/api/agent/dose-conversion":
+                    from .dose_conversion import calculate_for_call
+                    fields = json.loads(body or "{}")
+                    return self._send(*calculate_for_call(visits, fields, self.headers.get("X-Agent-Token", "") or self._extract_token()))
                 if path == "/api/agent/consultation":        # the Sarvam agent, during a call: the farmer's signed reference
                     fields = json.loads(body or "{}")
                     if not isinstance(fields, dict):
@@ -1209,3 +1213,4 @@ def run(port: int | None = None) -> None:
 
 if __name__ == "__main__":
     run()
+
