@@ -243,3 +243,22 @@ def test_a_sheet_shared_as_viewer_says_what_to_change():
         raise urllib.error.HTTPError(req.full_url, 403, "no", {}, io.BytesIO(b"{}"))
     with pytest.raises(SheetError, match="Share the sheet as Editor.*Google Sheets API"):
         _writer(no).upsert("Agrythm calls", ["Call no."], [["EV-1"]])
+
+
+@pytest.mark.parametrize("key, link, says", [
+    ("", "", "are not set"), ("", "L", "GOOGLE_SHEETS_KEY is empty"), ("AIzaNOTAKEY", "L", "not the whole text"), ('{"type": "x"', "L", "not the whole text"),
+    ('{"web": {"client_id": "SECRET"}}', "L", "OAuth client file"), ('{"client_email": "bot@example.com"}', "L", "no service account"),
+    ("K", "", "FIELD_SHEET is empty"), ("K", "https://example.com/SECRET", "not a Google Sheet link")])
+def test_a_wrong_set_up_says_which_value_is_wrong_and_never_quotes_it(key, link, says):
+    good = json.dumps({"client_email": "bot@example.com", "private_key": "SECRET"})
+    s = GoogleSheet({"GOOGLE_SHEETS_KEY": good if key == "K" else key,
+                     "FIELD_SHEET": "https://docs.google.com/spreadsheets/d/" + "a" * 30 if link == "L" else link})
+    with pytest.raises(SheetError, match=says) as e:
+        s.download()
+    assert not s.ready and "SECRET" not in str(e.value) and "NOTAKEY" not in str(e.value)
+
+
+def test_a_key_pasted_with_real_line_breaks_is_accepted():
+    text = '{"client_email": "bot@example.com", "private_key": "-----BEGIN\nLINE\n"}'
+    s = GoogleSheet({"GOOGLE_SHEETS_KEY": "\n" + text + "\n", "FIELD_SHEET": "a" * 30})
+    assert s.ready and not s.problem
