@@ -200,7 +200,7 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
             if not isinstance(ids, list) or not ids or len(ids) > 500:
                 raise ValueError("choose at least one")
             return (200, app.remove_farmers(ids) if path == "/api/farmers/remove" else app.delete_call_logs(ids, actor))
-        if path in ("/api/sheet-advisories", "/api/sheet-advisories/call"):    # from the live sheet, or the workbook as a file
+        if path in ("/api/sheet-advisories", "/api/sheet-advisories/call", "/api/sheet/fetch", "/api/sheet/trigger"):    # from the live sheet, or the workbook as a file
             import base64                                    # 'Call all' approves and calls the chosen ones (user, 23 Dec 2026)
             import zipfile
             from sheet_notes import SheetError
@@ -210,8 +210,14 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
                 data = base64.b64decode(str(body.get("file") or ""), validate=False) or None
                 if path == "/api/sheet-advisories":
                     return (200, app.sheet_advisories(data, role=role))
+                if path == "/api/sheet/fetch":
+                    return (200, app.fetch_sheet(data, role=role))
                 if body.get("confirmed") is not True:
                     raise ValueError("confirm the list first: the farmers are called")
+                if path == "/api/sheet/trigger":
+                    if body.get("real") is not (app._calls_simulated() is False):      # confirmed as simulated must never ring a farmer
+                        raise ValueError("calls were switched between Simulated and Real after the list was fetched.")
+                    return (200, app.trigger_sheet(body.get("visits"), body.get("advisories"), str(body.get("approved_by") or ""), data, role=role, actor=actor))
                 return (200, app.call_sheet_advisories(body.get("farmer_ids"), str(body.get("approved_by") or ""), data, role=role, actor=actor))
             except zipfile.BadZipFile:
                 return (400, {"error": "the file could not be read: choose the .xlsx workbook"})

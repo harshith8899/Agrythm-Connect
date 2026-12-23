@@ -360,11 +360,13 @@
   <div id="importpreview"></div>
 </section>
 
-<!-- every product advisory of the agronomist's sheet, called together after one confirmation (user, 23 Dec 2026) -->
-<section class="addcard" id="sheetcard" aria-label="Call the advisories of the sheet" hidden>
-  <div class="row" style="justify-content:space-between;margin-bottom:12px"><h2>Call the advisories of the sheet</h2><button type="button" class="ghost" id="sheetclose">Close</button></div>
-  <p class="sm-t" style="margin-bottom:10px">The newest product table of each plot is read, without prices. Nobody is called before you confirm the list.</p>
-  <div class="row"><button type="button" id="sheetread">Read the Google Sheet</button><label class="lb">Or choose the downloaded workbook (.xlsx)<input type="file" id="sheetfile" accept=".xlsx,.xlsm"></label></div>
+<!-- Fetch: what the agronomist wrote in his Google Sheet. Trigger: call the ticked ones together, after one confirmation (user, 23 Dec 2026) -->
+<section class="addcard" id="sheetcard" aria-label="From the Google Sheet" hidden>
+  <div class="row" style="justify-content:space-between;margin-bottom:12px"><h2>From the Google Sheet</h2><button type="button" class="ghost" id="sheetclose">Close</button></div>
+  <p class="sm-t" style="margin-bottom:10px">The newest observations and products of each plot, without prices. Nobody is called before you confirm.</p>
+  <div class="row"><button type="button" id="sheetread">Fetch</button>
+    <label class="lb">Show<select id="sheetshow"><option value="">Observations and advisories</option><option value="visit">Observations</option><option value="adv">Advisories</option></select></label>
+    <label class="lb">Or choose the downloaded workbook (.xlsx)<input type="file" id="sheetfile" accept=".xlsx,.xlsm"></label></div>
   <p class="msg mt" id="sheetmsg" role="status"></p>
   <div id="sheetlist"></div>
 </section>
@@ -1278,57 +1280,82 @@ $('#importcheck').onclick = async () => {
   } catch (e) { $('#importmsg').textContent = e.message; }
 };
 
-// ---- call every advisory of the sheet, after one confirmation (user, 23 Dec 2026) ----
-let sheetFrom = {};
+// ---- Fetch the agronomist's sheet, then Trigger the calls after one confirmation (user, 23 Dec 2026) ----
+let sheetFrom = {}, sheetGot = null;
 function openSheet(open = true) {
   $('#sheetcard').hidden = !open;
   if (!open) return;
   openAdd(false); $('#importcard').hidden = true;
-  $('#sheetlist').innerHTML = ''; $('#sheetmsg').textContent = ''; $('#sheetfile').value = ''; sheetFrom = {};
   window.scrollTo(0, 0);
 }
+function clearSheet(text = '') { sheetGot = null; $('#sheetlist').innerHTML = ''; $('#sheetmsg').textContent = text; }
+window.fetchSheet = () => { openSheet(); $('#sheetfile').value = ''; return readSheet({}); };
+window.triggerSheet = async () => {              // nothing fetched yet: fetch first, so that the list is always seen
+  openSheet();
+  if (!sheetGot) { await readSheet({}); return; }
+  if ($('#sheetgo') && !$('#sheetgo').disabled) $('#sheetgo').click(); else $('#sheetmsg').textContent = 'Tick who should be called.';
+};
 window.openSheet = openSheet;
-$('#sheetclose').onclick = () => openSheet(false);
-$('#sheetread').onclick = () => readSheet({});
+$('#sheetclose').onclick = () => { openSheet(false); clearSheet(); };
+$('#sheetread').onclick = window.fetchSheet;
+$('#sheetshow').onchange = () => { if (sheetGot) showSheet(sheetGot); };
 $('#sheetfile').onchange = async () => { const f = $('#sheetfile').files[0]; if (f) readSheet({ file: await base64(f) }); };
+let sheetTurn = 0;
 async function readSheet(from) {
+  const turn = ++sheetTurn;
   sheetFrom = from;
-  $('#sheetlist').innerHTML = ''; $('#sheetmsg').textContent = 'Reading the sheet…'; $('#sheetread').disabled = true;
+  clearSheet('Fetching from the sheet…'); $('#sheetread').disabled = true;
   try {
-    const r = await api('/api/sheet-advisories', from);
-    $('#sheetmsg').textContent = r.count ? '' : 'No product table was found in the sheet.';
-    if (r.count) showSheet(r);
-  } catch (e) { $('#sheetmsg').textContent = e.message; } finally { $('#sheetread').disabled = false; }
+    const r = await api('/api/sheet/fetch', from);
+    if (turn !== sheetTurn) return;                 // fetched again, or a file chosen, in between
+    sheetGot = r; $('#sheetmsg').textContent = '';
+    showSheet(r);
+  } catch (e) { if (turn === sheetTurn) $('#sheetmsg').textContent = e.message; } finally { if (turn === sheetTurn) $('#sheetread').disabled = false; }
 }
 function showSheet(r) {
-  const state = (a) => a.why_not ? `<span class="pill warn">${esc(a.why_not)}</span>${a.problems.length ? `<br><small>${a.problems.map(esc).join('<br>')}</small>` : ''}`
-    : (a.replaces_draft ? '<span class="pill warn">Replaces the draft here</span>' : a.not_said.length ? '<span class="pill warn">Check, then tick</span>' : '<span class="pill ok">Ready</span>')
-      + (a.notes.length ? `<br><small>${a.notes.map(esc).join('<br>')}</small>` : '');
-  $('#sheetlist').innerHTML = `<div class="tw mt"><table class="at"><thead><tr><th>Call</th><th>Farmer</th><th>Date</th><th>Products</th><th>Status</th></tr></thead><tbody>
-    ${r.advisories.map((a, i) => `<tr><td data-l="Call"><input type="checkbox" class="sheetpick" value="${esc(a.farmer_id)}" ${a.why_not ? 'disabled' : a.replaces_draft || a.not_said.length ? '' : 'checked'} aria-label="Call ${esc(a.name)}, row ${i + 1}"></td>
-      <td data-l="Farmer"><span><b>${esc(a.name)}</b><br><small class="muted">${esc([a.village, a.plot && 'Sy ' + a.plot].filter(Boolean).join(', '))}</small></span></td><td data-l="Date">${esc(a.date || '-')}</td>
-      <td data-l="Products"><small>${a.steps.map((s) => `${esc(productName(s))}, ${s.dose ? esc(s.dose) : '<b>no dose</b>'}`).join('<br>')}</small></td><td data-l="Status"><span>${state(a)}</span></td></tr>`).join('')}
+  const want = $('#sheetshow').value, note = (list) => (list.length ? `<br><small>${list.map(esc).join('<br>')}</small>` : '');
+  const pill = (kind, text) => `<span class="pill ${kind}">${esc(text)}</span>`;
+  const rows = [
+    ...(want === 'adv' ? [] : r.visits.map((v) => ({ ...v, what: 'visit', label: 'Observations', tick: !v.old,
+      text: `<span style="white-space:pre-line">${esc(v.observations)}</span>`,
+      state: v.why_not ? pill('warn', v.why_not) : v.old ? pill('warn', 'Older visit: check, then tick') : pill('ok', 'Ready') }))),
+    ...(want === 'visit' ? [] : r.advisories.map((a) => ({ ...a, what: 'adv', label: 'Advisory', tick: !a.replaces_draft && !a.not_said.length,
+      text: a.steps.map((s) => `${esc(productName(s))}, ${s.dose ? esc(s.dose) : '<b>no dose</b>'}`).join('<br>'),
+      state: a.why_not ? pill('warn', a.why_not) + note(a.problems)
+        : (a.replaces_draft ? pill('warn', 'Replaces the draft here') : a.not_said.length ? pill('warn', 'Check, then tick') : pill('ok', 'Ready')) + note(a.notes) }))),
+  ].map((x, n) => [x, n]).sort(([a, n], [b, m]) => a.name.localeCompare(b.name) || String(a.plot).localeCompare(String(b.plot)) || n - m).map(([x]) => x);
+  if (!rows.length) { $('#sheetlist').innerHTML = ''; $('#sheetmsg').textContent = want === 'visit' ? 'No observations of the last 14 days are in the sheet.' : want === 'adv' ? 'No product table was found in the sheet.' : 'Nothing to call was found in the sheet.'; return; }
+  $('#sheetmsg').textContent = '';
+  $('#sheetlist').innerHTML = `<div class="tw mt"><table class="at"><thead><tr><th>Call</th><th>Farmer</th><th>What</th><th>Date</th><th>From the sheet</th><th>Status</th></tr></thead><tbody>
+    ${rows.map((x, i) => `<tr><td data-l="Call"><input type="checkbox" class="sheetpick" data-what="${x.what}" value="${esc(x.farmer_id)}" ${x.why_not ? 'disabled' : x.tick ? 'checked' : ''} aria-label="Call ${esc(x.name)}, ${x.label}, row ${i + 1}"></td>
+      <td data-l="Farmer"><span><b>${esc(x.name)}</b><br><small class="muted">${esc([x.village, x.plot && 'Sy ' + x.plot].filter(Boolean).join(', '))}</small></span></td><td data-l="What">${x.label}</td><td data-l="Date">${esc(x.date || '-')}</td>
+      <td data-l="From the sheet"><small>${x.text}</small></td><td data-l="Status"><span>${x.state}</span></td></tr>`).join('')}
     </tbody></table></div>
-    <div class="row mt"><b id="sheetsum"></b><span class="sp"></span><button type="button" id="sheetgo"></button></div>
-    <div class="row mt" id="sheetsure" hidden><span id="sheetask"></span><span class="sp"></span><button type="button" class="ghost" id="sheetno">Go back</button><button type="button" id="sheetyes">Approve and call</button></div>`;
-  const picks = () => [...document.querySelectorAll('.sheetpick:checked')].map((x) => x.value);
-  const sum = () => { const n = picks().length; $('#sheetsure').hidden = true; $('#sheetgo').hidden = false; $('#sheetgo').disabled = !n;
-    $('#sheetgo').textContent = `Call ${n} advisor${n === 1 ? 'y' : 'ies'}`; $('#sheetsum').textContent = r.real ? 'Real calls' : 'Simulated calls: no phone rings'; };
+    <div class="row mt"><b id="sheetsum"></b><span class="sp"></span><button type="button" id="sheetgo">Trigger</button></div>
+    <div class="row mt" id="sheetsure" hidden><span id="sheetask"></span><span class="sp"></span><button type="button" class="ghost" id="sheetno">Go back</button><button type="button" id="sheetyes">Yes, call them</button></div>`;
+  const picks = (what) => [...document.querySelectorAll(`.sheetpick[data-what=${what}]:checked`)].map((x) => x.value);
+  const count = (n, one, many) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
+  const chosen = () => [...count(picks('visit').length, 'observation', 'observations'), ...count(picks('adv').length, 'advisory', 'advisories')].join(' and ');
+  const sum = () => { $('#sheetsure').hidden = true; $('#sheetgo').hidden = false; $('#sheetgo').disabled = !chosen();
+    $('#sheetsum').textContent = `${chosen() || 'Nobody'} ticked. ${r.real ? 'Real calls' : 'Simulated calls: no phone rings'}.`; };
   document.querySelectorAll('.sheetpick').forEach((x) => { x.onchange = sum; }); sum();
   $('#sheetno').onclick = sum;
-  $('#sheetgo').onclick = () => { const n = picks().length; $('#sheetgo').hidden = true; $('#sheetsure').hidden = false;
-    $('#sheetask').textContent = `${n} advisor${n === 1 ? 'y is' : 'ies are'} approved now and the calls start in about a minute${r.real ? ': the farmers\' phones ring' : ', simulated'}. Plots with the same phone number get one call.`; $('#sheetyes').focus(); };
+  $('#sheetgo').onclick = () => { $('#sheetgo').hidden = true; $('#sheetsure').hidden = false; $('#sheetmsg').textContent = '';
+    const names = [...new Set(rows.filter((x) => picks(x.what).includes(x.farmer_id)).map((x) => x.name))];
+    $('#sheetask').textContent = `Call ${names.join(', ')}? ${chosen()}. The calls start in about a minute${r.real ? ' and the farmers\' phones ring' : ', simulated'}. ${picks('adv').length ? 'The advisories are approved with this. ' : ''}One phone number gets one call.`; $('#sheetsure').scrollIntoView({ block: 'nearest' }); $('#sheetyes').focus(); };
   $('#sheetyes').onclick = async () => {
-    const ids = picks();
-    $('#sheetyes').disabled = $('#sheetno').disabled = true; $('#sheetask').textContent = 'Approving…';
+    const body = { ...sheetFrom, visits: picks('visit'), advisories: picks('adv'), real: r.real, confirmed: true };
+    $('#sheetyes').disabled = $('#sheetno').disabled = $('#sheetshow').disabled = $('#sheetread').disabled = $('#sheetfile').disabled = true; $('#sheetask').textContent = 'Sending…';
     document.querySelectorAll('.sheetpick').forEach((x) => { x.disabled = true; });
     try {
-      const out = await api('/api/sheet-advisories/call', { ...sheetFrom, farmer_ids: ids, confirmed: true });
-      $('#sheetlist').innerHTML = `<p class="mt"><b>${out.called.length} approved.</b> ${out.called.length ? `The calls start at ${esc(out.call_at.slice(11, 16))}, or when the calling hours begin. Follow them in Agrythm Connect.` : 'Nobody is called.'}</p>
-        ${out.left_out.length ? `<p class="mt">Left out:</p><ul>${out.left_out.map((x) => `<li><b>${esc(x.name)}</b>: ${esc(x.why)}</li>`).join('')}</ul>` : ''}`;
+      const out = await api('/api/sheet/trigger', body);
+      clearSheet();
+      $('#sheetlist').innerHTML = `<p class="mt"><b>${out.called.length} sent.</b> ${out.called.length ? `The calls start at ${esc(out.call_at.slice(11, 16))}, or when the calling hours begin. Follow them in Agrythm Connect.` : 'Nobody is called.'}</p>
+        ${out.left_out.length ? `<p class="mt">Left out:</p><ul>${out.left_out.map((x) => `<li><b>${esc(x.name)}</b>, ${esc(x.what)}: ${esc(x.why)}</li>`).join('')}</ul>` : ''}`;
       if (window.Panels) window.Panels.invalidateOverview();
       loadList();
-    } catch (e) { $('#sheetask').textContent = `${e.message} Read the sheet again to see what was sent.`; $('#sheetno').hidden = true; }
+    } catch (e) { clearSheet(`${e.message} Fetch again to see what was sent.`); }
+    finally { $('#sheetshow').disabled = $('#sheetread').disabled = $('#sheetfile').disabled = false; }
   };
 }
 

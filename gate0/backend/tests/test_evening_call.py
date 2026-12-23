@@ -199,9 +199,9 @@ def test_product_advice_is_read_anyway_and_says_where_to_buy_custom_advice_does_
 
 
 
-def test_at_most_two_calls_ring_at_once(tmp_path):
-    """Six calls at the same moment: the line took two, the other four came back busy or no answer without ringing
-    (field test, 18 Dec 2026). Calls go two at a time; GATE0_CALL_LINES changes it."""
+def test_at_most_four_calls_ring_at_once(tmp_path):
+    """Six calls at the same moment go four at a time, the most Sarvam's basic plan allows (user, 23 Dec 2026; before: two);
+    GATE0_CALL_LINES changes it."""
     v, dial, clock = setup(tmp_path)
     for n in range(21, 26):
         fid = f"TA-F0{n}"
@@ -210,7 +210,7 @@ def test_at_most_two_calls_ring_at_once(tmp_path):
     send(v, "EV-V20", "visit_completed", "TA-F020", "C20")
     clock.at = SEVEN
     v.run_due_retries(SEVEN)
-    assert len(dial.placed) == 6 and dial.most == 2
+    assert len(dial.placed) == 6 and 2 < dial.most <= 4
 
 
 def test_not_reached_says_why_on_the_dashboard(tmp_path):

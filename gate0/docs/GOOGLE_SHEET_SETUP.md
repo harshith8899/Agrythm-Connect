@@ -47,15 +47,15 @@ Say: "Which advisories are new in the sheet?" and then "Prepare the one for <far
 - What the farmer hears is made from the table, not from the script. Names are searched only as written in English letters.
 - Spray rows next to each other count as one tank, in the order of the table. Check this in the draft.
 
-## Call all advisories with one button (23 Dec 2026)
-Trust AI page, Admin, **Call advisories**. It reads the live Google Sheet once the set-up above is done; until then choose the
-downloaded workbook (.xlsx).
+## Fetch and Trigger (23 Dec 2026)
+Trust AI page, Admin. Both read the live Google Sheet once the set-up above is done; until then choose the downloaded workbook (.xlsx).
 1. New farmers first: **Import from Excel** (without a file it also reads the live sheet).
-2. Check the list: products and doses, and what is left out with the reason. A row that would replace a draft is not ticked.
-3. **Call N advisories**, then **Approve and call**. The calls start about a minute later, or when the calling hours begin.
+2. **Fetch:** the newest observations and products of each plot. Nothing is saved. **Show** chooses observations, advisories or both.
+3. Check the list and the ticks. What cannot be called says why. An older visit, or a row that would replace a draft, is not ticked.
+4. **Trigger**, then **Yes, call them**. The calls start about a minute later, or when the calling hours begin.
 
-Two calls run at the same time (`GATE0_CALL_LINES`), the others follow. Two plots with the same phone number are told in one call.
-In the chat: "Call all advisories of the sheet"; it lists them and asks for one yes.
+Four calls run at the same time (`GATE0_CALL_LINES`), the others follow. A farmer with observations and an advisory, or with two plots,
+gets one call. A visit older than 7 days is not called. In the chat: "Call all advisories of the sheet" (advisories only).
 
 ## Good to know
 - Say a date ("19 December"), or "recent" for the last 14 days.
@@ -66,5 +66,5 @@ In the chat: "Call all advisories of the sheet"; it lists them and asks for one 
 
 ## For developers
 `trust_ai_demo/sheet_notes.py`, `mock_trust_ai.py` (`field_notes`, `visit_date`), `GET /api/field-notes`, `mock-trust-ai/mcp_server.py`
-(`read_field_notes`). Advisories: `sheet_advisories.py`, `GET /api/sheet-advisories`, `read_sheet_advisories`, `draft_sheet_advisory`.
+(`read_field_notes`). Advisories: `sheet_advisories.py`, `GET /api/sheet-advisories`, `POST /api/sheet/fetch`, `POST /api/sheet/trigger`, `read_sheet_advisories`, `draft_sheet_advisory`.
 Tests: `test_sheet_notes.py`, `test_sheet_advisories.py` in `mock-trust-ai/tests`.

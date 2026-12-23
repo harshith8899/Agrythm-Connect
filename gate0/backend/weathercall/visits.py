@@ -239,8 +239,8 @@ EVENING = "evening_call_planned"         # visit_retries.error: held for the one
 WEATHER_FROM_VERSION = 25                # the advisory agent has the weather variables from this version on
 BUY_AT_FPO = "If you do not have these products yet, you can buy them from your FPO."   # product advice, evening call
 INTERRUPTED = timedelta(minutes=10)      # still 'calling' after this long, and not by this process: lost to a restart
-EVENING_WORKERS = 2                      # calls ringing at the same time: our line took 2 (field test, 18 Dec 2026);
-                                         # GATE0_CALL_LINES changes it once the provider confirms more
+EVENING_WORKERS = 4                      # calls ringing at the same time: what Sarvam's basic plan allows (user, 23 Dec 2026: the most
+                                         # available; before: 2). GATE0_CALL_LINES changes it, for example on a bigger plan
 SPRAY_WAIT = "spray_check_planned"     # visit_retries.error of the planned after-spray check call
 SPRAYED = {"yes": (COMPLETED, "Farmer sprayed as advised and reported no problem"),
            "no": (FOLLOW_UP, "Farmer has not sprayed yet: check with him when he will")}
@@ -600,11 +600,11 @@ class VisitCalls:
             event_source="trust_ai_webhook",
             provider_event_id=fields["event_id"],
         )
-        at = self._batch_time(ev.get("call_at")) if etype == "prescription_approved" else None
+        at = self._batch_time(ev.get("call_at")) if etype in ("prescription_approved", "visit_completed") else None
         if at is not None:                                   # one of many sent together: kept in the database until its time
             self._queue(fields["event_id"], 1, at, EVENING)
             self._update(fields["event_id"], status=WAITING, outcome=UNRESOLVED, next_try_at=at.isoformat(timespec="seconds"),
-                         waited=BATCH, next_action=f"Calling from {at:%d %b %H:%M} with the other advisories, {self.call_lines} at a time")
+                         waited=BATCH, next_action=f"Calling from {at:%d %b %H:%M} with the others, {self.call_lines} at a time")
             return 202, {"status": "accepted", "event_id": fields["event_id"]}
         if self.background:
             threading.Thread(target=self.process, args=(fields["event_id"],), daemon=True).start()
@@ -775,7 +775,7 @@ class VisitCalls:
                                                            "products, every plot of the farmer, in one call")
                 return WAITING
             evening = self._waited_how(event_id) == "evening"
-            if EVENT_CALLS.get(ev["event_type"]) == CALL_TYPE and attempt_no == 1 and not by_hand and self.call_delay and not evening:
+            if EVENT_CALLS.get(ev["event_type"]) == CALL_TYPE and attempt_no == 1 and not by_hand and self.call_delay and self._waited_how(event_id) not in ("evening", BATCH):
                 planned = self._planned_time(self._received(event_id))       # ACK-80: not at once
                 if self._now() < planned:
                     self._queue(event_id, 1, planned, VISIT_DELAY)

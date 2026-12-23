@@ -302,7 +302,7 @@ def test_call_all_rings_each_phone_once_and_does_not_wait_for_the_fpo(tmp_path):
     clock = Clock()
     clock.at = clock.at.replace(hour=11)
     v, dial = sent_together(tmp_path, clock)
-    assert dial.placed == [] and all(c["status"] == "waiting" and "2 at a time" in c["next_action"] for c in v.calls())
+    assert dial.placed == [] and all(c["status"] == "waiting" and "4 at a time" in c["next_action"] for c in v.calls())
     v.run_due_retries()
     assert dial.placed == []                                    # not before its time
     clock.at += timedelta(seconds=41)
@@ -327,3 +327,31 @@ def test_call_all_at_night_waits_for_the_morning(tmp_path):
 def test_a_strange_call_time_is_an_ordinary_advisory(tmp_path):
     v = make_visits(tmp_path, Dial(), Plots())
     assert [v._batch_time(x) for x in ("", None, "soon", "2026-12-02T11:00:00")] == [None] * 4
+
+
+# ---- 'Trigger': observations go together too (user, 23 Dec 2026) ----------------------------------------------------------
+def test_observations_sent_together_ring_at_their_time_and_both_kinds_are_one_call(tmp_path):
+    from datetime import timedelta
+
+    class Seen(Plots):
+        def context(self, fid):
+            c = {**super().context(fid), "observations": f"Whiteflies seen on plot {fid[-1]}", "visit_id": f"V-{fid[-1]}"}
+            return c if fid == "TA-F001" else {**c, "prescription_text": "", "prescription_status": ""}
+    clock = Clock()
+    clock.at = clock.at.replace(hour=11)
+    dial = Dial()
+    v = make_visits(tmp_path, dial, Seen(), env={"GATE0_VISIT_CALL_DELAY_HOURS": "4", "SARVAM_VISIT_OBSERVATIONS": "on"}, now=clock)
+    at = (clock.at + timedelta(seconds=40)).isoformat()
+
+    def visit(n):
+        return event(event_id=f"EV-V{n}", type="visit_completed", farmer_id=f"TA-F00{n}", cycle_id=f"C-{n}", visit_id=f"V-{n}", call_at=at)
+    for body in (visit(1), batch_event("1", at), visit(3)):
+        assert v.handle_event(*body)[0] == 202
+    v.run_due_retries()
+    assert dial.placed == []
+    clock.at += timedelta(seconds=41)
+    v.run_due_retries()
+    said = {p[-4:]: x for p, _, x in dial.placed}
+    assert len(dial.placed) == 2, [(c["event_id"], c["status"], c["next_action"]) for c in v.calls()]
+    assert "Triplex" in json.dumps(said["0001"]) and "plot 1" in json.dumps(said["0001"])     # both in one call
+    assert "plot 3" in json.dumps(said["0003"]) and "Triplex" not in json.dumps(said["0003"])
