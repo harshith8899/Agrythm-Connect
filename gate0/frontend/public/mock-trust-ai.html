@@ -1283,9 +1283,10 @@ async function readSheet(from) {
 }
 function showSheet(r) {
   const state = (a) => a.why_not ? `<span class="pill warn">${esc(a.why_not)}</span>${a.problems.length ? `<br><small>${a.problems.map(esc).join('<br>')}</small>` : ''}`
-    : a.replaces_draft ? '<span class="pill warn">Replaces the draft here</span>' : '<span class="pill ok">Ready</span>';
+    : (a.replaces_draft ? '<span class="pill warn">Replaces the draft here</span>' : a.not_said.length ? '<span class="pill warn">Check, then tick</span>' : '<span class="pill ok">Ready</span>')
+      + (a.notes.length ? `<br><small>${a.notes.map(esc).join('<br>')}</small>` : '');
   $('#sheetlist').innerHTML = `<div class="tw mt"><table class="at"><thead><tr><th>Call</th><th>Farmer</th><th>Date</th><th>Products</th><th>Status</th></tr></thead><tbody>
-    ${r.advisories.map((a, i) => `<tr><td data-l="Call"><input type="checkbox" class="sheetpick" value="${esc(a.farmer_id)}" ${a.why_not ? 'disabled' : a.replaces_draft ? '' : 'checked'} aria-label="Call ${esc(a.name)}, row ${i + 1}"></td>
+    ${r.advisories.map((a, i) => `<tr><td data-l="Call"><input type="checkbox" class="sheetpick" value="${esc(a.farmer_id)}" ${a.why_not ? 'disabled' : a.replaces_draft || a.not_said.length ? '' : 'checked'} aria-label="Call ${esc(a.name)}, row ${i + 1}"></td>
       <td data-l="Farmer"><span><b>${esc(a.name)}</b><br><small class="muted">${esc([a.village, a.plot && 'Sy ' + a.plot].filter(Boolean).join(', '))}</small></span></td><td data-l="Date">${esc(a.date || '-')}</td>
       <td data-l="Products"><small>${a.steps.map((s) => `${esc(productName(s))}, ${s.dose ? esc(s.dose) : '<b>no dose</b>'}`).join('<br>')}</small></td><td data-l="Status"><span>${state(a)}</span></td></tr>`).join('')}
     </tbody></table></div>

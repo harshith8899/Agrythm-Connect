@@ -42,6 +42,25 @@ def tidy_dose(v) -> str:
     return f"{m.group(1)} {_UNITS[m.group(2).lower()]} per {_UNITS.get(m.group(3).lower(), m.group(3).lower())}"
 
 
+_PACK = re.compile(r"\s+\d+(?:\.\d+)?\s*(?:kgs?|gms?|g|ml|ltrs?|lts?|litres?|l)\.?$", re.I)
+AS_ADVISED = "as per the advised schedule"
+IN_FIELD = "in the field"                    # traps: no '-', which would take them off the FPO's list
+
+
+def _plain(text: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", str(text or "").lower()).split())
+
+
+def as_in_script(step: dict, script: str) -> str:
+    """The dose of a product that has none in the table, in the words of the agronomist's script (user, 23 Dec 2026: what the script
+    says is right). '' when the script does not say it: a dose is never made up."""
+    name = _plain(step["technical"] or step["product"])
+    said = [s for x in re.split(r"\n|(?<=[.!?])\s", script) if f" {name} " in f" {(s := _plain(x))} "] if name else []
+    if any("schedule" in s for s in said):
+        return AS_ADVISED
+    return IN_FIELD if said and re.search(r"trap|install", f"{name} {step['method']}", re.I) else ""
+
+
 def script_check(script: str, products: list[dict]) -> tuple[list[str], str]:
     """(what differs between the script and the table, one line on what was compared)."""
     if not script.strip():
@@ -73,7 +92,8 @@ def script_check(script: str, products: list[dict]) -> tuple[list[str], str]:
 
 
 def advisories_in(data: bytes) -> list[dict]:
-    """The newest product advisory of every plot: {tab, sl_no, name, village, plot, title, date, steps, script, script_check, problems}."""
+    """The newest product advisory of every plot: {tab, sl_no, name, village, plot, title, date, steps, script, script_check,
+    problems, notes, not_said}. problems stop the call; notes are shown; not_said are products left out of it."""
     import openpyxl
     wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True)
     out = []
@@ -88,32 +108,45 @@ def advisories_in(data: bytes) -> list[dict]:
         if t is None:
             continue
         day = t["day"]
-        problems, steps, last_on = [], [], None
+        written = [_PHONE.sub("(number left out)", c.comment.text).strip() for r in range(t["first"], t["last"] + 1)
+                 if _kind(_txt(ws.cell(r, 1).value)) == "message" for c in (ws.cell(r, 1), ws.cell(r, 2)) if c.comment and c.comment.text]
+        script = "\n".join(written)
+        problems, shown, no_dose, not_said = [], [], [], []
+        steps, last_on = [], None
         for r in t["rows"]:
             technical, brand, method, dose = (_txt(r.get(k)) for k in ("technical", "product", "method", "dose"))
             if not (technical or brand):
                 problems.append(f"Row {r['row']} has no product name.")
                 continue
             on = _day(r.get("day"))
+            technical = _PACK.sub("", technical)              # '19:19:19 25Kg': heard as 25 kg to apply, and amounts are for the FPO
             step = {"technical": technical, "product": brand, "dose": tidy_dose(r.get("dose")), "method": method,
                     "timing": f"on {on.day} {on:%B %Y}" if on else ""}
             last_on = max(on, last_on or on) if on else last_on
-            if not dose:
-                problems.append(f"{product_name(step)} has no dose.")
-            elif re.fullmatch(r"[\d.]+", dose):
+            number = bool(re.fullmatch(r"[\d.]+", dose))
+            if (not dose or number) and (words := as_in_script(step, script)):
+                step["dose"] = words
+                shown.append(f"{product_name(step)}: " + (f"the table has {dose}, without saying for how much. " if number else "")
+                             + f'The call says "{words}", as in the script.')
+            elif not dose:
+                no_dose.append(step)
+            elif number:
                 problems.append(f"{product_name(step)} has only the number {dose} as its dose. Of what, and for how much?")
             # sprays under each other are one tank, in the order of the table (Chetan, 21 Dec 2026)
             if steps and re.search(r"spray", method, re.I) and method.lower() == steps[-1]["method"].lower() and step["timing"] == steps[-1]["timing"]:
                 step["same_tank"] = True
             steps.append(step)
+        if shown and no_dose:                                # the script goes for this table, and it does not have this product
+            not_said = [product_name(s) for s in no_dose]
+            steps = [s for s in steps if s not in no_dose]
+            shown += [f"{n} is not said: it has no dose and the script does not name it." for n in not_said]
+        else:
+            problems += [f"{product_name(s)} has no dose." for s in no_dose]
         if not steps:
             continue
-        notes = [_PHONE.sub("(number left out)", c.comment.text).strip() for r in range(t["first"], t["last"] + 1)
-                 if _kind(_txt(ws.cell(r, 1).value)) == "message" for c in (ws.cell(r, 1), ws.cell(r, 2)) if c.comment and c.comment.text]
-        script = "\n".join(notes)
         differs, said = script_check(script, steps)
         out.append({"tab": title.strip(), "sl_no": p["sl_no"], "name": p["name"], "village": p["village"], "plot": p["plot"],
                     "sheet_phone": p["phone"], "title": t["title"], "date": day.isoformat() if day else "",
                     "advised_for": last_on.isoformat() if last_on else "", "steps": steps,
-                    "script": script, "script_check": said, "problems": problems + differs})
+                    "script": script, "script_check": said, "problems": problems + differs, "notes": shown, "not_said": not_said})
     return sorted(out, key=lambda a: (a["date"], -a["sl_no"]), reverse=True)

@@ -309,7 +309,7 @@ class Field:
                     "message": "This advisory is already here and " + ("approved." if a["status"] == "approved" else "saved as a draft. approve_advisory is next.")}
         if not confirmed:
             return confirm(f"Save {a['name']}'s advisory of {a['date'] or 'no date'} from the sheet as a draft: \"{steps_text(a['steps'])}\"? "
-                           f"{a['script_check']} It replaces the draft there now, and nobody is called yet.")
+                           f"{' '.join([a['script_check'], *a['notes']])} It replaces the draft there now, and nobody is called yet.")
         rx = self._m("POST", f"/api/farmers/{urllib.parse.quote(a['farmer_id'])}/advisory/save",
                      {"kind": "product", "notes": "", "items": a["steps"]})
         return {"saved": True, "farmer_id": a["farmer_id"], "advisory": rx, "next": "Read it back. approve_advisory only after the person says it is approved: it starts the call."}
@@ -319,8 +319,8 @@ class Field:
         only = [x for x in re.split(r"[,\s]+", farmer_ids.strip()) if x]
         read = self._m("GET", "/api/sheet-advisories")
         got = [a for a in read["advisories"] if not only or a["farmer_id"] in only]
-        ready = [a for a in got if not a["why_not"] and (only or not a["replaces_draft"])]
-        left = [{"name": a["name"], "plot": a["plot"], "why": " ".join(a["problems"]) or a["why_not"] or "A different draft is already written for this farmer."}
+        ready = [a for a in got if not a["why_not"] and (only or not (a["replaces_draft"] or a["not_said"]))]
+        left = [{"name": a["name"], "plot": a["plot"], "why": " ".join(a["problems"]) or a["why_not"] or " ".join(a["notes"] if a["not_said"] else []) or "A different draft is already written for this farmer."}
                 for a in got if a not in ready]
         if not ready:
             return {"called": [], "left_out": left, "message": "No advisory in the sheet is ready to be called."}
@@ -328,7 +328,7 @@ class Field:
             mode = "REAL calls: their phones ring and it costs credits" if read["real"] else "Simulated calls: nobody is rung"
             return {**confirm(f"Approve and call these {len(ready)} advisories together? {mode}."), "left_out": left,
                     "call_again_with": {"farmer_ids": ",".join(a["farmer_id"] for a in ready), "confirmed": True},
-                    "advisories": [{"name": a["name"], "plot": a["plot"], "date": a["date"], "he_hears": steps_text(a["steps"])} for a in ready]}
+                    "advisories": [{"name": a["name"], "plot": a["plot"], "date": a["date"], "he_hears": steps_text(a["steps"]), "notes": a["notes"]} for a in ready]}
         return self._m("POST", "/api/sheet-advisories/call", {"farmer_ids": [a["farmer_id"] for a in ready], "confirmed": True})
 
     def record_visit(self, farmer: str = "", observations: str = "", agronomist: str = "", visit_date: str = "",

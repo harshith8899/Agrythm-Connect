@@ -206,3 +206,38 @@ def test_the_farmers_can_be_imported_from_the_live_sheet(tmp_path):
     a = ready(tmp_path, sheet())
     assert route_post(a, "/api/import/preview", {"from_sheet": True}, headers=ADMIN)[1]["plots"]
     a.close()
+
+
+# ---- a product without a dose is said as the script says it (user, 23 Dec 2026) ------------------------------------------------
+VISIT_SCRIPT = ("Hello Asha. Two points.\nFirst, apply nineteen-all (19:19:19) and calcium nitrate as per the advised schedule.\n"
+                "Second, install fruit-fly traps and sticky traps.\nThank you.")
+
+
+def row(name, dose=None, method="Fertigation in drip"):
+    return [None, None, method, "Demo Co", name, dose, 5, 777, 3885]
+
+
+def test_a_product_without_a_dose_is_said_in_the_words_of_the_script():
+    (a,) = advisories_in(sheet(VISIT_SCRIPT, rows=[row("19;19;19 25Kg"), row("Calcium 25Kg"), row("Fruit fly Traps", 10, "Installations"),
+                                                   row("Sticky traps", None, "Install")]))
+    assert a["problems"] == [] and a["not_said"] == []
+    assert [(s["technical"], s["dose"]) for s in a["steps"][3:]] == [
+        ("19;19;19", "as per the advised schedule"), ("Calcium", "as per the advised schedule"),      # the pack size is not heard as a dose
+        ("Fruit fly Traps", "in the field"), ("Sticky traps", "in the field")]
+    assert any("the table has 10" in n for n in a["notes"])
+
+
+def test_a_product_with_no_dose_that_the_script_does_not_name_is_left_out_and_shown():
+    (a,) = advisories_in(sheet(VISIT_SCRIPT, rows=[row("Calcium 25Kg"), row("Boron 500Gm")]))
+    assert a["not_said"] == ["Boron of Demo Co"] and "Boron" not in json.dumps(a["steps"]) and not a["problems"]
+
+
+def test_a_spray_without_a_dose_still_stops_when_the_script_only_names_it():
+    (a,) = advisories_in(sheet("Hello Asha. Spray Triplex today.", dose=None))
+    assert a["problems"] == ["Triplex of Farm Root has no dose."]
+
+
+def test_each_farmer_hears_the_unit_of_his_own_table():
+    doses = [next(s["dose"] for s in advisories_in(sheet(None, rows=[row("Silwet", d, "Drip")]))[0]["steps"] if s["technical"] == "Silwet")
+             for d in ("0.25 gm / ltr", "0.25 ml / ltr")]
+    assert doses == ["0.25 g per litre", "0.25 ml per litre"]
