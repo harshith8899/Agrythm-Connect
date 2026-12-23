@@ -1,6 +1,6 @@
 # Call all advisories, and wake the server
 
-**Sprint 2 · 23 Dec 2026 · Harshith · Status: built and tested with simulated calls; not live**
+**Sprint 2 · 23 Dec 2026 · Harshith · Status: live since 23 Dec 2026; tested with simulated calls, not yet with a real one**
 
 ## Why
 The agronomist should not start every call by hand. And when the server slept, the buttons to wake it could not be found.

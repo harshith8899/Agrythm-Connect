@@ -395,16 +395,16 @@ opening; without it a farmer we call would hear the incoming greeting.
 - Chat-tested in Kannada with the same dispute. Pressed a second time it once said "my information shows today", and noted it.
 - To go back: `SARVAM_VISIT_APP_VERSION=42`, deployment to 40.
 
-## Next version (23 Dec 2026): product advisory. Not live yet, waits for the user's yes
-- Tried on a copy, `Product-adv-7b38995c-cd58` ("Product advisory test"), by text chat in English and Kannada. The same text goes into
-  the outgoing version (from 43) and the incoming one (from 44).
+## Versions 45 and 46 (23 Dec 2026): product advisory
+- **45 is for calls we make** (before: 43), **46 is for the incoming line** (before: 44). Live since 23 Dec 2026.
+- Tried on a copy, `Product-adv-7b38995c-cd58` ("Product advisory test"), by text chat in English, Kannada and Telugu. Not yet on a real call.
 - **Not bought yet:** the steps are read anyway, then it asks once when he will have the products. `procured = no` with
   `understood = yes` completes the call.
-- **Each product:** technical name, brand, dose, dose for a 15-litre tank when written, how, when; then the mixing order. It never works
-  out an amount or translates a name.
-- **Still to put in before it goes live:** the product text now reads "1. Triplex of Farm Root; 10 ml per litre; 2 litres per 200 litre
-  barrel; 150 ml per 15 litre tank; Foliar spray". Say the name as written, the dose, then the barrel dose. Say the 15-litre dose only
-  when he asks or uses a tank. The incoming agent refers to "FIRST CHECK THE PRODUCTS": the new heading is "FIRST ASK ABOUT THE PRODUCTS".
+- **Each product:** the name as written ("Triplex of Farm Root"), the dose per litre, the dose for a 200-litre barrel, how, when; then the
+  mixing order. The dose for a 15-litre tank only when he asks or uses a tank. It never works out an amount or translates a name.
+- "As per the advised schedule" is said in place of a dose; asked how much, it has no amount and notes the question.
+- Changing the incoming greeting translates it again in all languages. The Hindi one then said "Agridam": the old text was put back.
+- To go back: `SARVAM_VISIT_APP_VERSION=43`, deployment to 44.
 - **"Sticker":** a word that is not in the advisory is never taken for one of the products. It names them and asks which one.
   One general rule was not enough: it also stands in LAST CHECK BEFORE EVERY REPLY (points 3 and 4).
 - **"Did you understand?"** once in the whole call. Not understood: that part is explained once more, without asking again.
