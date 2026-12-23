@@ -78,17 +78,32 @@ def test_a_dose_as_it_is_read_out(typed, said):
     (dict(script=SCRIPT.replace("8.5 ml", "10 ml")), "The script says 10 ml per l, the table says Bacillus of Farm Root: 8.5 ml per litre."),
     (dict(script=SCRIPT.replace("2 litres per barrel", "3 litres per barrel")), "The script says 3 l per barrel"),
     (dict(script=SCRIPT.replace("3. Silicon wetter of Barrix, 0.25 ml per litre.\n", "")), "Silicon wetter of Barrix is in the table but not in the script."),
-    (dict(dose=None), "Triplex of Farm Root has no dose."),
+    (dict(dose=None), "Triplex of Farm Root has no dose."), (dict(dose=10.0), "has only the number 10 as its dose"),
     (dict(rows=[[None, None, "Foliar Spray", None, None, "2 ml / ltr"]]), "has no product name")])
 def test_what_is_wrong_is_said(change, problem):
     assert any(problem in p for p in advisories_in(sheet(**change))[0]["problems"])
 
 
 def test_a_script_without_products_does_not_stop_the_advisory():
-    for script in ("Hello Asha. Your advisory is being prepared.", ""):
+    for script in ("Hello Asha. Your advisory is being prepared.", "", "Asha: apply the Bacillus as advised, on your 5 acres.",
+                   "1. Plants are 43 days old.\n2. Put Triplex as per the schedule.\nಧನ್ಯವಾದಗಳು"):
         (a,) = advisories_in(sheet(script=script))
         assert a["problems"] == [] and "made from the table" in a["script_check"]
-    assert "only searched in English" in script_check("ನಮಸ್ಕಾರ", [{"technical": "Triplex", "product": "Farm Root", "dose": "10 ml per litre"}])[1]
+    row = [{"technical": "Triplex", "product": "Farm Root", "dose": "10 ml per litre"}]
+    assert "gives no doses" in script_check("ನಮಸ್ಕಾರ", row)[1]
+    for amount in ("ಪ್ರತಿ ಲೀಟರ್‌ಗೆ 10 ಮಿ.ಲೀ", "లీటరుకు 10 మి.లీ", "प्रति लीटर 10 मिली"):
+        assert "Read them yourself" in script_check(amount, row)[1]
+
+
+def test_the_visit_says_whether_its_message_has_product_doses(tmp_path):
+    for script, has in ((SCRIPT, True), ("Hello Asha. Your crop is 43 days old. Continue 19-19-19.", False)):
+        folder = tmp_path / str(has)
+        folder.mkdir()
+        a = ready(folder, sheet(script=script))
+        a.import_plots(read_workbook(sheet()))
+        v = route_get(a, "/api/field-notes", "date=2026-12-19", ADMIN, {})[1]["visits"][0]
+        assert v["message_has_product_doses"] is has
+        a.close()
 
 
 def test_the_chat_makes_a_draft_from_the_sheet_after_a_yes(tmp_path):

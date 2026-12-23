@@ -1085,6 +1085,7 @@ class MockTrustAI:
 
     def field_notes(self, day: str = "", *, role: str = "") -> dict:
         """The visits of one day (today when empty; 'recent': the last 14 days), each with its farmer here and whether it is recorded."""
+        from sheet_advisories import has_amounts
         from sheet_import import read_workbook
         from sheet_notes import visits_in
         if str(role or "").strip().lower() not in ("", "admin"):
@@ -1108,6 +1109,7 @@ class MockTrustAI:
             one = hits[0] if len(hits) == 1 else None
             done = bool(one and self._one("SELECT visit_id FROM visits WHERE farmer_id=? AND visited_on=?", (one["farmer_id"], v["date"])))
             out.append({**v, "farmer_id": one["farmer_id"] if one else "", "already_recorded": done,
+                        "message_has_product_doses": has_amounts(v["message"]),
                         "has_phone": bool(one and one["has_phone"]),
                         "problem": "" if one else "this farmer is not in the dashboard yet: import the sheet first" if not hits
                         else "more than one plot has this name: ask which one",

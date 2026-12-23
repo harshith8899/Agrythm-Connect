@@ -39,6 +39,8 @@ Say: "Which advisories are new in the sheet?" and then "Prepare the one for <far
   and billing are never read.**
 - The agronomist's script ("Farmer-call script") is compared with the table. A different dose, a product missing in the script, an empty
   dose or a date that has passed stops it, and it says what to correct in the sheet.
+- A script that is only about the visit (no doses) does not stop it, also when it names a product in passing. In the sheet of
+  23 Dec 2026 all scripts are like this. Send that one as the visit call; the products are a call of their own.
 - After your yes a **draft** is saved in Mock Trust AI. It never approves and never calls. The call goes out when the draft is approved.
 - What the farmer hears is made from the table, not from the script. Names are searched only as written in English letters.
 - Spray rows next to each other count as one tank, in the order of the table. Check this in the draft.

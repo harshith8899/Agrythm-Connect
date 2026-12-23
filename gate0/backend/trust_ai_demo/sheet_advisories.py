@@ -24,6 +24,15 @@ _DOSE = re.compile(r"(\d+(?:\.\d+)?)\s*([a-z]+)\.?\s*(?:/|per)\s*([a-z]+)\.?", r
 _INDIC = re.compile(r"[\u0900-\u097F\u0C00-\u0C7F\u0C80-\u0CFF]")
 
 
+# an amount of a product in a script: 10 ml, 500 g, and as written in Telugu, Kannada and Hindi
+_AMOUNT = re.compile(r"\d\s*(?:(?:ml|gms?|grams?|g|kgs?|litres?|liters?|ltrs?|l)\b|మి\.?\s*లీ|మిల్లీ|గ్రా|కిలో|కేజీ|లీట|ಮಿ\.?\s*ಲೀ|ಮಿಲಿ|ಗ್ರಾ|ಕೆಜಿ|ಕಿಲೋ|ಲೀಟ|मि\.?\s*ली|मिली|ग्राम|किलो|लीटर)", re.I)
+
+
+def has_amounts(text: str) -> bool:
+    """A script that tells amounts is a product script; without them it is about the visit (the real sheet, 23 Dec 2026: all of them)."""
+    return bool(_AMOUNT.search(str(text or "")))
+
+
 def tidy_dose(v) -> str:
     """As it is read out: '10ml / ltr' -> '10 ml per litre', '2kgs / acre' -> '2 kg per acre'. Anything else stays as typed."""
     text = _txt(v)
@@ -55,9 +64,10 @@ def script_check(script: str, products: list[dict]) -> tuple[list[str], str]:
                 per = f" per {d.denom_unit}" if d.denom_unit else ""
                 table = "; ".join(f"{i.product}: {i.raw.get('dose')}" for i in here) or "no product with that dose"
                 wrong.append(f"The script says {d.qty:g} {d.unit}{per}, the table says {table}.")
-    if not named and not given:
-        other = " It was only searched in English." if _INDIC.search(script) and not english.strip() else ""
-        return [], f"The script does not name these products or their doses. The call is made from the table.{other}"
+    if not given:                                            # about the visit: it may name a product in passing (EPN, sticky traps)
+        if has_amounts(script):
+            return [], "The script has amounts that could not be compared with the table. Read them yourself. The call is made from the table."
+        return [], "The script is about the visit and gives no doses. The call is made from the table."
     wrong += [f"{i.product} is in the table but not in the script." for i in items if i.product not in named]
     return list(dict.fromkeys(wrong)), "The script agrees with the table." if not wrong else "The script and the table differ."
 
@@ -90,6 +100,8 @@ def advisories_in(data: bytes) -> list[dict]:
             last_on = max(on, last_on or on) if on else last_on
             if not dose:
                 problems.append(f"{product_name(step)} has no dose.")
+            elif re.fullmatch(r"[\d.]+", dose):
+                problems.append(f"{product_name(step)} has only the number {dose} as its dose. Of what, and for how much?")
             # sprays under each other are one tank, in the order of the table (Chetan, 21 Dec 2026)
             if steps and re.search(r"spray", method, re.I) and method.lower() == steps[-1]["method"].lower() and step["timing"] == steps[-1]["timing"]:
                 step["same_tank"] = True
