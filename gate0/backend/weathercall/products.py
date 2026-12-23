@@ -3,6 +3,7 @@ for one 200-litre barrel and one 15-litre tank, and products that go in the same
 from __future__ import annotations
 
 import re
+from datetime import date, datetime
 
 TANK_L = 15
 BARREL_L = 200
@@ -73,5 +74,54 @@ def missing_doses(items: list) -> list[str]:
 
 
 def spoken_steps(text: str) -> list[str]:
-    """'1. A; 2 g. 2. B; 3 ml. Mixing order: ... Also: ...' as separate lines."""
-    return [x.strip() for x in re.split(r"\n|(?:^|(?<=\s))(?=\d+\.\s)|(?=\bMixing order:)|(?=\bAlso:)", str(text or "")) if x.strip()]
+    """'1. A; 2 g. 2. B; 3 ml. Mixing order: ... Also: ...' as separate lines. A year ("2026.") is not a step's number."""
+    return [x.strip() for x in re.split(r"\n|(?:^|(?<=\s))(?=\d{1,2}\.\s)|(?=\bFor all of them:)|(?=\bMixing order:)|(?=\bAlso:)|(?=\bOnly when he asks about a tank:)", str(text or "")) if x.strip()]
+
+
+RECOMMENDED = "Recommended products: "      # the agent's text starts with this on a recommendation call (version 48)
+_ON_DAY = re.compile(r"on (\d{1,2} [A-Z][a-z]+ \d{4})")
+
+
+def day_of(now_text: str) -> date | None:
+    """The day in 'Thursday, 5 November 2026, 09:05 AM' (script.format_now)."""
+    m = re.search(r"\d{1,2} [A-Z][a-z]+ \d{4}", str(now_text or ""))
+    return datetime.strptime(m[0], "%d %B %Y").date() if m else None
+
+
+def _is_over(bit: str, today) -> bool:
+    """'on 23 December 2026', when that is today or before: he is asked when he will do it, the day helps nobody any more."""
+    m = _ON_DAY.fullmatch(bit.strip())
+    try:
+        return bool(m and today) and datetime.strptime(m[1], "%d %B %Y").date() <= today
+    except ValueError:
+        return False
+
+
+def for_call(text: str, today=None, tank: bool = True) -> str:
+    """The approved products as the call says them: nothing is said twice (real call, 23 Dec 2026: 3 minutes for a few products).
+    How and when, when they are the same for every product, are said once after the last one. The doses for a 15-litre tank go
+    to the end, for when he asks (tank False: left out). No product, dose or unit is changed."""
+    lines = spoken_steps(text)
+    steps = [x for x in lines if re.match(r"\d{1,2}\.\s", x)]
+    if not steps:
+        return str(text or "")
+    rest = [x for x in lines if x not in steps]
+    is_tank = lambda b: b.endswith(f" per {TANK_L} litre tank")      # noqa: E731
+    bits, tanks_said = [], []
+    for st in steps:
+        cut = [b.strip() for b in st.rstrip(".").split(";")]
+        tanks_said += [f"{re.sub(r'^\d+[.] +', '', cut[0])}: {b}" for b in cut[1:] if is_tank(b)]
+        bits.append([b for b in cut if not is_tank(b) and not _is_over(b, today)])
+    same: list[str] = []
+    # a dose is never moved: it starts with a number, or has "per" in it ("as per the advised schedule")
+    while (len(bits) > 1 and min(map(len, bits)) > 2 and len({b[-1] for b in bits}) == 1
+           and " per " not in bits[0][-1] and not bits[0][-1][:1].isdigit()):
+        same.insert(0, bits[0][-1])
+        bits = [b[:-1] for b in bits]
+    out = ["; ".join(b) + "." for b in bits]
+    if same:
+        out.append("For all of them: " + "; ".join(same) + ".")
+    out += [x if x.endswith((".", "!", "?")) else x + "." for x in rest]
+    if tanks_said and tank:
+        out.append("Only when he asks about a tank: " + "; ".join(tanks_said) + ".")
+    return " ".join(out)

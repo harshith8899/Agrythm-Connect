@@ -273,3 +273,19 @@ def test_trigger_sends_both_for_the_same_moment_only_after_the_yes(tmp_path):
     assert again["called"] == [] and "Already" in again["left_out"][0]["why"] and "Already" in again["left_out"][1]["why"]
     assert "at least one" in post({"visits": [], "advisories": [], "confirmed": True})[1]["error"]
     a.close()
+
+
+def test_a_new_one_is_a_recommendation_unless_the_box_is_not_ticked(tmp_path):
+    a = ready(tmp_path, sheet())
+    fid = a.import_plots(read_workbook(sheet()), "Kavya Hegde")["farmer_ids"][0]
+    steps, rx = [{"product": "Neem oil", "dose": "2 ml per litre", "method": "Spray"}], lambda: a._record(fid)["prescription"]
+    save = lambda **b: route_post(a, f"/api/farmers/{fid}/advisory/save", {"items": steps, **b}, headers=ADMIN)[1]      # noqa: E731
+    first = save()
+    assert first["recommendation"] is True and save()["version"] == first["version"]
+    no = save(recommendation=False)
+    assert no["recommendation"] is False and no["version"] == first["version"] + 1 and save()["recommendation"] is False
+    assert save(kind="custom", notes="Harvest now.", recommendation=True)["recommendation"] is False
+    body = {"visits": [], "advisories": [fid], "real": a._calls_simulated() is False, "confirmed": True}
+    assert route_post(a, "/api/sheet/trigger", {**body, "recommendation": False}, headers=ADMIN)[1]["called"]
+    assert rx()["status"] == "approved" and rx()["recommendation"] is False
+    a.close()

@@ -217,7 +217,8 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
                 if path == "/api/sheet/trigger":
                     if body.get("real") is not (app._calls_simulated() is False):      # confirmed as simulated must never ring a farmer
                         raise ValueError("calls were switched between Simulated and Real after the list was fetched.")
-                    return (200, app.trigger_sheet(body.get("visits"), body.get("advisories"), str(body.get("approved_by") or ""), data, role=role, actor=actor))
+                    return (200, app.trigger_sheet(body.get("visits"), body.get("advisories"), str(body.get("approved_by") or ""), data, role=role, actor=actor,
+                                                   recommendation=body.get("recommendation") is not False))
                 return (200, app.call_sheet_advisories(body.get("farmer_ids"), str(body.get("approved_by") or ""), data, role=role, actor=actor))
             except zipfile.BadZipFile:
                 return (400, {"error": "the file could not be read: choose the .xlsx workbook"})
@@ -284,6 +285,7 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
                 role=role, actor=actor, kind=str(body.get("kind") or "product"),
                 spoken=str(body.get("spoken") or ""), one_way=body.get("one_way") is True,
                 follow_up=body["follow_up"] if isinstance(body.get("follow_up"), bool) else None,
+                recommendation=body["recommendation"] if isinstance(body.get("recommendation"), bool) else None,
             ))
         if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "translate"]:
             return (200, app.translate_advisory(parts[2], str(body.get("notes") or ""), save=body.get("save") is True, role=role, actor=actor))

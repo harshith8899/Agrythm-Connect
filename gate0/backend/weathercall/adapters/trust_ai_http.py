@@ -164,6 +164,7 @@ def to_context(raw: dict) -> dict:
             "one_way": advisory_kind(rx) == "custom" and bool(rx.get("one_way")),
             "advisory_kind": advisory_kind(rx),
             "follow_up": advisory_kind(rx) == "custom" and bool(rx.get("follow_up")),     # call back to ask if it was done
+            "recommendation": advisory_kind(rx) == "product" and bool(rx.get("recommendation")),     # "these products are recommended"
             # when the agronomist finished the last visit (ISO time), for the WhatsApp after a visit call
             "visit_date": str(last_visit.get("completed_at") or "")[:10],
             "visit_id": str(last_visit.get("visit_id") or ""),

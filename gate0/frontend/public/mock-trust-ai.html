@@ -367,6 +367,8 @@
   <div class="row"><button type="button" id="sheetread">Fetch</button>
     <label class="lb">Show<select id="sheetshow"><option value="">Observations and advisories</option><option value="visit">Observations</option><option value="adv">Advisories</option></select></label>
     <label class="lb">Or choose the downloaded workbook (.xlsx)<input type="file" id="sheetfile" accept=".xlsx,.xlsm"></label></div>
+  <div class="mt"><label class="tick"><input type="checkbox" id="sheetrec" checked> <b>Recommendation</b></label>
+    <p class="sm-t">Ticked: a short call that says these products are recommended and approved by the agronomist. Not ticked: the longer advisory call.</p></div>
   <p class="msg mt" id="sheetmsg" role="status"></p>
   <div id="sheetlist"></div>
 </section>
@@ -585,7 +587,7 @@ function formDraft() {
   const val = (sel) => ($(sel) ? $(sel).value : undefined);
   return { advice: val('#rxadvice'), obs: val('#obs'), kind: $('input[name=advkind]') ? advKind() : undefined,
     spoken: val('#rxspoken'), spokenOf: $('#rxspoken') ? $('#rxspoken').dataset.of : undefined, followUp: $('#rxFollowUp') && $('#rxFollowUp').dataset.chosen ? $('#rxFollowUp').checked : undefined, oneWay: $('input[name=rxway]') ? $('input[name=rxway]:checked').value === 'one' : undefined,
-    steps: $('#steps') ? stepsNow() : undefined };
+    recommend: $('#rxRecommend') ? $('#rxRecommend').checked : undefined, steps: $('#steps') ? stepsNow() : undefined };
 }
 function restoreDraft(d) {
   if (!d) return;
@@ -593,6 +595,7 @@ function restoreDraft(d) {
   if (d.kind && $('input[name=advkind]')) $(`input[name=advkind][value=${d.kind}]`).checked = true;
   put('#rxadvice', d.advice); put('#obs', d.obs);
   if (d.followUp !== undefined && $('#rxFollowUp')) { $('#rxFollowUp').checked = d.followUp; $('#rxFollowUp').dataset.chosen = '1'; }
+  if (d.recommend !== undefined && $('#rxRecommend')) $('#rxRecommend').checked = d.recommend;
   put('#rxspoken', d.spoken); if (d.spokenOf !== undefined && $('#rxspoken')) $('#rxspoken').dataset.of = d.spokenOf; if (d.oneWay !== undefined && $('input[name=rxway]')) $(`input[name=rxway][value=${d.oneWay ? 'one' : 'two'}]`).checked = true;
   if (d.steps !== undefined && $('#steps')) $('#steps').innerHTML = d.steps.map(stepRow).join('');
   syncAdvKind();
@@ -784,6 +787,7 @@ async function show(id, opts = {}) {
       syncAdvKind(); keepDraft();
     }; });
     document.querySelectorAll('input[name=rxway]').forEach((r) => { r.onchange = () => { syncAdvKind(); keepDraft(); }; });
+    $('#rxRecommend').onclick = () => { syncRecommend(); document.querySelector('.sec.advisory')?.classList.add('edited'); keepDraft(); };
     $('#rxFollowUp').onclick = () => { $('#rxFollowUp').dataset.chosen = '1'; syncFollow(); document.querySelector('.sec.advisory')?.classList.add('edited'); keepDraft(); };
     $('#detail').oninput = (e) => {               // a change to an approved advisory is no longer the approved one
       if (e.target.closest('.advisory')) document.querySelector('.sec.advisory')?.classList.add('edited');
@@ -887,6 +891,9 @@ function advisoryCard(f) {
       <div class="row mt" id="rxLangRow" hidden><span class="sm-t" id="rxLangNote"></span><button type="button" class="ghost" id="rxTranslateBtn">Translate</button></div>
     </div>
     <div id="advProduct">
+      <!-- a recommendation is told in fewer words than an advisory (user, 23 Dec 2026) -->
+      <div class="mt" id="rxRec"><label class="tick"><input type="checkbox" id="rxRecommend" ${custom || !rx.items.length || rx.recommendation ? 'checked' : ''}> <b>Recommendation</b></label>
+        <p class="sm-t" id="rxRecNote"></p></div>
       <h3>Products</h3>
       <p class="sm-t">Put them in the order they go in the tank. The farmer hears them in this order, with the names as you type them.</p>
       <div id="steps">${rx.items.map(stepRow).join('')}</div>
@@ -931,13 +938,17 @@ function advisoryBody() {
   if (advKind() === 'product' && !rxSteps().some(filled)) throw new Error('There is no product in the table. Add one, or choose Custom advisory to send only your words.');
   const custom = advKind() === 'custom';
   return { kind: advKind(), items: custom ? [] : rxSteps(), notes: $('#rxadvice').value,
-    spoken: custom && !oneWay() && otherLanguage() ? spokenNow() : '', one_way: oneWay(), follow_up: custom && $('#rxFollowUp').checked,
+    spoken: custom && !oneWay() && otherLanguage() ? spokenNow() : '', one_way: oneWay(), follow_up: custom && $('#rxFollowUp').checked, recommendation: !custom && $('#rxRecommend').checked,
     diagnosis: $('#rxdiagnosis') ? $('#rxdiagnosis').value : '', observation: $('#obs') ? $('#obs').value : '' };
 }
 // a dose typed in the message is not checked and has no barrel or tank dose: it is offered for the table (team meeting, 21 Dec 2026)
 const doseInMessage = () => !oneWay() && /\d\s*(?:ml|gms?|grams?|g|kgs?|l|litres?|liters?|ltrs?)\s*(?:\/|per|in)\s*(?:an?\s+|one\s+)?(?:\d+\s*)?(?:l|litres?|liters?|ltrs?|barrel|tank|pump|acre)\b/i.test(($('#rxadvice') || {}).value || '');
 // "did you do it?" after a custom advisory: ticked by itself when a two-way text has an amount in it, until someone chooses
 const AMOUNT = /\d\s*(?:(?:ml|gms?|grams?|g|kgs?|litres?|liters?|ltrs?|l)\b|ಮಿಲಿ|ಗ್ರಾಂ|ಲೀಟರ್|ಕೆಜಿ|ಎಂಎಲ್|मिली|ग्राम|लीटर|किलो|मि\.?ली|మిల్లీ|మి\.?లీ|గ్రాము|లీటర|కిలో|ఎంఎల్)/i;
+function syncRecommend() {
+  $('#rxRecNote').textContent = $('#rxRecommend').checked ? 'A short call: these are the products the agronomist recommends and has approved, how to use them, and when he will do it.'
+    : 'The longer advisory call: it first asks whether he has the products, then explains them one at a time.';
+}
 function syncFollow() {
   const box = $('#rxFollowUp'); if (!box) return;
   $('#rxFollow').hidden = advKind() !== 'custom';
@@ -997,7 +1008,7 @@ function syncAdvKind() {
   if (!products && written) $('#rxWayNote').textContent += ' The products in the table are not part of a custom advisory.';
   $('#rxadvice').placeholder = oneWay() ? 'The whole call, from the greeting to the goodbye' : products ? 'Products, dose, when, and anything else to tell the farmer' : 'Your message, or paste the ready script';
   $('#rxDoseRow').hidden = !doseInMessage();
-  showHeard(); syncFollow();
+  showHeard(); syncFollow(); syncRecommend();
   if (window.FieldNotes && window.FieldNotes.placeTools) window.FieldNotes.placeTools();
   syncLanguage();
 }
@@ -1352,14 +1363,14 @@ function showSheet(r) {
   const chosen = () => [...count(picks('visit').length, 'observation', 'observations'), ...count(picks('adv').length, 'advisory', 'advisories')].join(' and ');
   const sum = () => { $('#sheetsure').hidden = true; $('#sheetgo').hidden = false; $('#sheetgo').disabled = !chosen();
     $('#sheetsum').textContent = `${chosen() || 'Nobody'} ticked. ${r.real ? 'Real calls' : 'Simulated calls: no phone rings'}.`; };
-  document.querySelectorAll('.sheetpick').forEach((x) => { x.onchange = sum; }); sum();
+  document.querySelectorAll('.sheetpick').forEach((x) => { x.onchange = sum; }); $('#sheetrec').onchange = sum; sum();
   $('#sheetno').onclick = sum;
   $('#sheetgo').onclick = () => { $('#sheetgo').hidden = true; $('#sheetsure').hidden = false; $('#sheetmsg').textContent = '';
     const names = [...new Set(rows.filter((x) => picks(x.what).includes(x.farmer_id)).map((x) => x.name))];
-    $('#sheetask').textContent = `Call ${names.join(', ')}? ${chosen()}. The calls start in about a minute${r.real ? ' and the farmers\' phones ring' : ', simulated'}. ${picks('adv').length ? 'The advisories are approved with this. ' : ''}One phone number gets one call.`; $('#sheetsure').scrollIntoView({ block: 'nearest' }); $('#sheetyes').focus(); };
+    $('#sheetask').textContent = `Call ${names.join(', ')}? ${chosen()}. The calls start in about a minute${r.real ? ' and the farmers\' phones ring' : ', simulated'}. ${picks('adv').length ? `The advisories are approved with this and told as ${$('#sheetrec').checked ? 'a recommendation' : 'an advisory'}. ` : ''}One phone number gets one call.`; $('#sheetsure').scrollIntoView({ block: 'nearest' }); $('#sheetyes').focus(); };
   $('#sheetyes').onclick = async () => {
-    const body = { ...sheetFrom, visits: picks('visit'), advisories: picks('adv'), real: r.real, confirmed: true };
-    $('#sheetyes').disabled = $('#sheetno').disabled = $('#sheetshow').disabled = $('#sheetread').disabled = $('#sheetfile').disabled = true; $('#sheetask').textContent = 'Sending…';
+    const body = { ...sheetFrom, visits: picks('visit'), advisories: picks('adv'), recommendation: $('#sheetrec').checked, real: r.real, confirmed: true };
+    $('#sheetyes').disabled = $('#sheetno').disabled = $('#sheetshow').disabled = $('#sheetread').disabled = $('#sheetfile').disabled = $('#sheetrec').disabled = true; $('#sheetask').textContent = 'Sending…';
     document.querySelectorAll('.sheetpick').forEach((x) => { x.disabled = true; });
     try {
       const out = await api('/api/sheet/trigger', body);
@@ -1369,7 +1380,7 @@ function showSheet(r) {
       if (window.Panels) window.Panels.invalidateOverview();
       loadList();
     } catch (e) { clearSheet(`${e.message} Fetch again to see what was sent.`); }
-    finally { $('#sheetshow').disabled = $('#sheetread').disabled = $('#sheetfile').disabled = false; }
+    finally { $('#sheetshow').disabled = $('#sheetread').disabled = $('#sheetfile').disabled = $('#sheetrec').disabled = false; }
   };
 }
 
