@@ -167,6 +167,7 @@ The advice for a farmer after a visit. The agent reads out only an `approved` ad
 | `spoken` | Custom advisory only: the translation the agronomist approved, when the farmer speaks another language than the advice was typed in. |
 | `one_way` | Custom advisory only: 1 when the text is the whole call, played once with nothing added or asked. |
 | `follow_up` | Custom advisory only: 1 when Agrythm Connect calls again to ask whether it was done. A product advisory is always asked about. |
+| `recommendation` | Product advisory only: 1 when it is told as what the agronomist recommends and has approved, in a shorter call. |
 | `approved_by` | Who approved it (the agronomist). |
 | `approved_on` | Date it was approved. |
 | `source` | See above. |

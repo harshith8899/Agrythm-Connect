@@ -63,7 +63,7 @@ from .weather_said import weather_given
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .advisory_guardrail import evaluate_advisory_reply
 from .call_openings import call_opening
-from .products import spoken_steps
+from .products import for_call, spoken_steps
 from . import one_way as ow
 from .call_script import Script, ScriptError, blanks, goodbye, write_script
 def _farmer_time(out: dict) -> str:
@@ -97,7 +97,7 @@ def _spoken_advice(text: str) -> str:
     '1. Mancozeb 75% WP; 2.5 g per litre; spray; today evening.' -> 'Use Mancozeb 75% WP, 2.5 g per litre, spray, today
     evening.' (field test, 18 Dec 2026: numbered steps were skipped)."""
     t = re.sub(r"^\s*Advice:\s*", "", str(text or "").strip())
-    steps = [m.strip() for m in re.split(r"(?:^|\s)\d+\.\s+", t) if m.strip()]
+    steps = [m.strip() for m in re.split(r"(?:^|\s)\d{1,2}\.\s+", t) if m.strip()]
     if len(steps) > 1 or re.match(r"^\s*1\.\s", t):
         out = []
         for st in steps:
@@ -129,7 +129,7 @@ def _not_reached_why(res) -> str:
 
 
 NEXT_MORNING = dtime(8, 0)      # "tomorrow morning" for a time already past, whatever the call hours (13 Dec 2026)
-from .call_packet import (RECENT_CALLS, SPRAY_CHECK, CallPacket, RecentCall, can_wait, check as check_packet,
+from .call_packet import (RECENT_CALLS, RECOMMENDATION, SPRAY_CHECK, CallPacket, RecentCall, can_wait, check as check_packet,
                           from_profile, from_trust_ai, visit_max_age_days, with_event)
 from .call_states import CallStateStore, migrate_call_states
 from .contracts import AttemptStatus, CallOutcome, CallState, Language
@@ -725,7 +725,7 @@ class VisitCalls:
     def _opening_kind(call_type: str, packet: CallPacket) -> str:
         """A follow-up of advice that is not a spray (harvest, water, drip) must not open with "how the spraying went"."""
         if call_type != SPRAY_CHECK:
-            return call_type
+            return RECOMMENDATION if packet.recommends else call_type
         text = packet.prescription_text.lower()
         other = packet.advisory_kind == "custom" or re.search(r"\bdrip|fertigation|drench", text)
         return PRESCRIPTION if other and "spray" not in text else SPRAY_CHECK
@@ -1374,6 +1374,7 @@ class VisitCalls:
             if (p.call_type in (PRESCRIPTION, FPO_READY) and p.prescription_status == "approved"
                     and p.prescription_text.strip()):
                 cur["rx"], cur["custom"] = p.prescription_text.strip(), p.advisory_kind == "custom"
+                cur["by"] = f"These products are recommended and approved by {p.agronomist_spoken}. " if p.recommends else ""
                 if p.advisory_kind != "custom":       # the advice is read anyway; the products can be bought (user, 18 Dec)
                     cur["buy"] = BUY_AT_FPO
             if p.call_type == FPO_READY and str(p.bill_amount or "").strip():     # the FPO's bill came in the day
@@ -1386,7 +1387,8 @@ class VisitCalls:
             return next(p for _, p in group if p.prescription_text.strip() == only["rx"])     # nothing to join: the approved words as they are
         tag = lambda x: (f"Plot {x['plot']}: " if many and x["plot"] else "")
         obs = " ".join(f"{tag(x)}{x['obs'].rstrip('.')}." for x in plots.values() if x["obs"])
-        do = lambda x: (x["rx"].removeprefix("Advice: ") if x.get("custom") else _spoken_advice(x["rx"])) + (f" {x['bill']}" if x["bill"] else f" {x['buy']}" if x.get("buy") else "")
+        today = self._now().date()
+        do = lambda x: (x["rx"].removeprefix("Advice: ") if x.get("custom") else x["by"] + _spoken_advice(for_call(x["rx"], today, tank=False))) + (f" {x['bill']}" if x["bill"] else f" {x['buy']}" if x.get("buy") else "")
         rx = " ".join(f"{tag(x)}{do(x)}" for x in plots.values() if x["rx"])
         same = many and not obs and len({do(x) for x in plots.values() if x["rx"]}) == 1 and all(x["rx"] and x["plot"] for x in plots.values())
         if same:                                             # the same products for every plot: said once (Call all, 23 Dec 2026)

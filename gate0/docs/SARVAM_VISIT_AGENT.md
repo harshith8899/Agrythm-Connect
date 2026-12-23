@@ -431,3 +431,17 @@ opening; without it a farmer we call would hear the incoming greeting.
 - `planned_spray_at`: morning = 08:00, afternoon = 14:00, evening = 17:00, night = 19:00; only the date when he gave no time.
 - To switch on: commit the draft, set `SARVAM_VISIT_APP_VERSION` to it and `SARVAM_VISIT_FOLLOWUP=on`. An older version refuses a call with
   `ask_when`, so set both together. To go back: version 45, and the second one empty.
+
+## Draft of 23 Dec 2026 (night): recommendation call (tried on a copy, not live)
+- Tried by text chat in Kannada, Telugu, Hindi and English on the copy `Recommendat-56c2752e-1f24` ("Recommendation test"). No real call yet.
+- No new input. When `prescription_text` begins with "Recommended products:", the section RECOMMENDATION is used: one turn with every
+  product (dose per litre and per 200 litre barrel), how to use them and the mixing order once, then "Did you understand?", when he will
+  do it, "Anything else?". It does not ask whether he has the products, nor whether there is anything for the team.
+- Numbers are always written in digits, for every call: on the real call of 23 Dec the Kannada word for 200 (ಇನ್ನೂರು) came out as "still"
+  (ಇನ್ನೂ), so the barrel dose could not be understood.
+- "Only when he asks about a tank:" holds the doses for a 15-litre tank.
+- **Testing by chat:** the chat uses the agent's own greeting, which is the incoming one ("thank you for calling"), and then the agent acts
+  as if the farmer called us. Give the test copy the opening of an outgoing call first.
+- **No gaps:** all products or points in one turn, never one per turn, and no line breaks (each one is spoken as a separate piece of audio).
+- To switch on: put the same changes on the calling agent, commit, and set `SARVAM_VISIT_APP_VERSION` to that version. An older version reads
+  the text as a normal advisory, so nothing breaks in between. To go back: version 47.

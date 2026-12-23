@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 
 from .contracts import FarmerProfile, Language
+from .products import RECOMMENDED, day_of, for_call
 
 VISIT_MAX_AGE_DAYS = 7          # team, 6 Dec 2026: a visit older than this is not acknowledged by phone (GATE0_VISIT_MAX_AGE_DAYS)
 OUR_AGRONOMIST = "our agronomist"   # said when the agronomist's name is missing: never a made-up name
@@ -43,6 +44,7 @@ def can_wait(reason: str) -> bool:
 
 VISIT_ACK = "visit_acknowledgement"
 PRESCRIPTION = "prescription"
+RECOMMENDATION = "recommendation"   # a prescription call told as a recommendation: only our wording; the agent still gets "prescription"
 FPO_READY = "fpo_ready"          # ACK-118: the FPO has the products ready: a short call with the bill
 SPRAY_CHECK = "spray_check"      # after an understood advisory, some hours after the time he said: did he spray, how is the crop (GR-11)
 CUSTOM_ADVISORY = "custom_advisory"   # what the agent hears for a custom advisory (advice only, no products)
@@ -94,6 +96,7 @@ class CallPacket:
     one_way: bool = False           # custom: the approved text is the whole call, played once and nothing asked (one_way.py)
     follow_up: bool = True          # call back to ask whether it was done; custom: the agronomist's tick (24 Dec 2026)
     ask_when: bool = False          # tell the agent to ask on a custom advisory when he will do it (follow-up agents only)
+    recommendation: bool = False    # products only: told as what the agronomist recommends, in a short call (user, 23 Dec 2026)
     has_fpo: bool = True            # False: this farmer has no FPO, so the advisory does not wait for one (19 Dec 2026)
     advice_only: str = ""           # the evening call: the advice without what was seen, for the message (not spoken)
     # FPO products-ready call only (ACK-118): from the FPO's bill_ready event
@@ -106,6 +109,10 @@ class CallPacket:
     @property
     def place(self) -> str:
         return self.village or self.district
+
+    @property
+    def recommends(self) -> bool:
+        return self.recommendation and self.call_type == PRESCRIPTION and self.advisory_kind == "product"
 
     @property
     def agronomist_spoken(self) -> str:
@@ -123,7 +130,7 @@ class CallPacket:
         if self.call_type == FPO_READY:
             extra.update(bill_amount=self.bill_amount, fulfilment_text=self.fulfilment_text)
         if identity_check is not None:
-            extra.update(identity_check="yes" if identity_check else "no", call_topic=call_topic(self.call_type, self.crop))
+            extra.update(identity_check="yes" if identity_check else "no", call_topic=call_topic(RECOMMENDATION if self.recommends else self.call_type, self.crop))
         if self.ask_when:
             extra.update(ask_when="yes" if self.follow_up else "no")
         return {**extra, "farmer_name": self.name, "agronomist_name": self.agronomist_spoken, "crop_name": self.crop or "crop",
@@ -131,7 +138,13 @@ class CallPacket:
                 # the agent reads a custom advisory as advice, with no products check (MoM 13 Dec 2026)
                 "call_type": CUSTOM_ADVISORY if self.call_type == PRESCRIPTION and self.advisory_kind == "custom"
                 else self.call_type,
-                "prescription_text": self.prescription_text if self.call_type in ADVISORY_TYPES else ""}
+                "prescription_text": self._said(now_text) if self.call_type in ADVISORY_TYPES else ""}
+
+    def _said(self, now_text: str) -> str:
+        """The advisory as this call says it: a product call says nothing twice, a recommendation starts with that word."""
+        if self.call_type != PRESCRIPTION or self.advisory_kind != "product":
+            return self.prescription_text
+        return (RECOMMENDED if self.recommends else "") + for_call(self.prescription_text, day_of(now_text))
 
     def record(self) -> dict:
         """What is saved with the call and shown on the dashboard. Never the phone: only whether one is on file."""
@@ -154,6 +167,8 @@ def call_topic(call_type: str, crop: str) -> str:
     crop = (crop or "crop").strip().lower()
     if call_type == FPO_READY:
         return f"the products for your {crop} crop"
+    if call_type == RECOMMENDATION:                        # the agent knows a recommendation by these words (version 48)
+        return f"the products recommended for your {crop} crop"
     if call_type == PRESCRIPTION:
         return f"the advisory for your {crop} crop"
     if call_type == SPRAY_CHECK:
@@ -183,7 +198,7 @@ def from_trust_ai(ctx: dict, call_type: str, recent: tuple = ()) -> CallPacket:
         prescription_text=str(ctx.get("prescription_text") or ""), phone=str(ctx.get("phone") or ""),
         advisory_kind="custom" if ctx.get("advisory_kind") == "custom" else "product", plot=str(ctx.get("plot") or ""),
         one_way=bool(ctx.get("one_way")), follow_up=ctx.get("advisory_kind") != "custom" or bool(ctx.get("follow_up")),
-        has_fpo=bool(ctx.get("has_fpo", True)))
+        recommendation=bool(ctx.get("recommendation")), has_fpo=bool(ctx.get("has_fpo", True)))
 
 
 def from_profile(p: FarmerProfile, call_type: str, recent: tuple = (), prescription_text: str = "") -> CallPacket:

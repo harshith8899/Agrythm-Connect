@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from ..call_openings import call_opening
 from ..contracts import AttemptStatus, ProviderCallResult
 from ..one_way import in_one_go
-from ..products import spoken_steps
+from ..products import RECOMMENDED, one_paragraph, spoken_steps
 from .mock import MockTelephony
 from .sarvam_agent import BASE, OFFLINE, SarvamAgentTelephony, _result_from, is_test_call, to_e164
 from .sarvam_campaign import scrub
@@ -242,6 +242,7 @@ class SarvamDialler(SarvamAgentTelephony):
             # Sarvam says the agent's own per-language greeting, not initial_bot_message, and the advisory agent's greeting
             # was the incoming-line one. Since agent v27 that greeting is {{call_opening}}, filled here (13 Dec 2026)
             variables["call_opening"] = opening
+        variables.update({k: one_paragraph(variables[k]) for k in ("prescription_text", "call_script") if variables.get(k)})      # no gaps
         created = self._request(f"{BASE}/outbounds/v1/orgs/{self.org}/workspaces/{self.ws}/outbounds", {
             "app_config": {
                 "app_id": self.app, "app_version": self.app_version,
@@ -412,8 +413,8 @@ VISIT_OUTPUT_VARS = ("call_summary", "acknowledged", "farmer_issue", "callback_t
 def _products(prescription_text: str) -> str:
     """'Mancozeb 75% WP and Neem oil 1500 ppm' from numbered items 'product; dose; method; timing'."""
     names = []
-    for line in spoken_steps(prescription_text):
-        if line.lower().startswith(("also", "mixing order")):
+    for line in spoken_steps(str(prescription_text or "").removeprefix(RECOMMENDED)):
+        if line.lower().startswith(("also", "mixing order", "for all of them", "only when he asks")):
             continue
         name = line.split(";")[0].strip()
         name = name.split(".", 1)[1].strip() if name[:1].isdigit() and "." in name[:4] else name
@@ -488,6 +489,13 @@ def simulated_transcript(v: dict, scenario: str = "completed") -> list[dict]:
                   ("Farmer", "Yes, I sprayed yesterday evening."),
                   ("Agent", "Very good. How does the crop look now? Have you seen any problem after spraying?")]
         turns += [("Farmer", "One thing.")] + issue if scenario == "farmer_issue" else [("Farmer", "No, it looks fine.")]
+    elif ct == "prescription" and str(v.get("prescription_text") or "").startswith(RECOMMENDED):       # short (user, 23 Dec 2026)
+        said = [_spoken_step(s) for s in spoken_steps(v["prescription_text"].removeprefix(RECOMMENDED)) if not s.startswith("Only when he asks")]
+        turns += [("Agent", f"These are the recommended products for your {crop}, approved by {agro}. {' '.join(said)} Did you understand?"),
+                  ("Farmer", "Yes, I understood."),
+                  ("Agent", "When will you use them?"), ("Farmer", "Tomorrow morning."),
+                  ("Agent", "Okay. We will call you after that to ask how it went. Is there anything else?")]
+        turns += [("Farmer", "Yes, one more thing.")] + issue if scenario == "farmer_issue" else [("Farmer", "No, that is all.")]
     elif ct == "prescription":
         steps = spoken_steps(v.get("prescription_text"))
         turns += [("Agent", f"{agro} has approved the advisory for your {crop}. It needs "

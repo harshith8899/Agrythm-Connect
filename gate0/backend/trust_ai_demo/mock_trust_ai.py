@@ -425,6 +425,7 @@ class MockTrustAI:
                 # said to the farmer on the day of the call: 'today' may be wrong by then (a warning before approving)
                 "day_words": day_words(f"{rx['notes'] or ''}\n{rx.get('spoken') or ''}") if (rx.get("kind") or "") == "custom" else [],
                 "spoken": rx.get("spoken") or "", "one_way": bool(rx.get("one_way")), "follow_up": bool(rx.get("follow_up")),
+                "recommendation": bool(rx.get("recommendation")),
                 "diagnosis": meta.get("diagnosis") or "",
                 "status": rx["status"], "version": rx["version"], "approved_by": rx["approved_by"] or "",
                 "approved_on": rx["approved_on"] or ""},
@@ -1147,7 +1148,7 @@ class MockTrustAI:
         return {"visits": self.sheet_visits(data, role=role), **self.sheet_advisories(data, role=role)}
 
     def trigger_sheet(self, visits: list, advisories: list, approved_by: str = "", data: bytes | None = None, *,
-                      role: str = "", actor: str = "") -> dict:
+                      role: str = "", actor: str = "", recommendation: bool = True) -> dict:
         """'Trigger' (user, 23 Dec 2026): the chosen observations are recorded and the chosen advisories approved, and all are called at
         the same moment. The sheet is read again. A farmer with both is told both in one call."""
         visits, advisories = ([str(x) for x in dict.fromkeys(w)] if isinstance(w, list) else [] for w in (visits, advisories))
@@ -1170,7 +1171,7 @@ class MockTrustAI:
                     why = str(exc)
             left_out.append({**who, "why": why})
         if advisories:
-            got = self.call_sheet_advisories(advisories, approved_by, data, role=role, actor=actor, at=at)
+            got = self.call_sheet_advisories(advisories, approved_by, data, role=role, actor=actor, at=at, recommendation=recommendation)
             called += [{**c, "what": "advisory"} for c in got["called"]]
             left_out += [{**c, "what": "advisory"} for c in got["left_out"]]
         return {"called": called, "left_out": left_out, "call_at": at if called else "", "real": self._calls_simulated() is False}
@@ -1206,7 +1207,7 @@ class MockTrustAI:
         return {"advisories": out, "count": len(out), "real": self._calls_simulated() is False}
 
     def call_sheet_advisories(self, farmer_ids: list, approved_by: str = "", data: bytes | None = None, *,
-                              role: str = "", actor: str = "", at: str = "") -> dict:
+                              role: str = "", actor: str = "", at: str = "", recommendation: bool = True) -> dict:
         """'Call all' (user, 23 Dec 2026): the chosen advisories of the sheet are saved, approved by the person who confirmed the list,
         and called together. The sheet is read again, so what is called is what is written there now. One that is not right is left
         out with the reason; the others go."""
@@ -1223,8 +1224,8 @@ class MockTrustAI:
             why = " ".join(a["problems"]) or a["why_not"]
             if not why:
                 try:
-                    if a["status"] == "new":
-                        self.save_advisory(fid, a["steps"], "", role=role, actor=actor)
+                    saved = {"items": a["steps"], "notes": ""} if a["status"] == "new" else self._record(fid)["prescription"]
+                    self.save_advisory(fid, saved["items"], saved["notes"], role=role, actor=actor, recommendation=recommendation)   # unchanged: nothing is saved
                     self.approve_advisory(fid, approved_by, role=role, actor=actor, call_at=at)
                     called.append(who)
                     continue
@@ -1283,12 +1284,15 @@ class MockTrustAI:
 
     def save_advisory(self, fid: str, items: list, notes: str = "", *, diagnosis: str | None = None,
                       observation: str | None = None, role: str = "", actor: str = "", kind: str = "product",
-                      spoken: str = "", one_way: bool = False, follow_up: bool | None = None) -> dict:
+                      spoken: str = "", one_way: bool = False, follow_up: bool | None = None,
+                      recommendation: bool | None = None) -> dict:
         """The advisory as typed. A change makes it a new draft version: it must be approved again before a call.
         kind 'product': steps with products, bought at the FPO, and maybe a message in notes; 'custom': only the message, no
         FPO (harvest in time, irrigation, fertigation; MoM 13 Dec 2026). The page has one form for both (23 Dec 2026). spoken: its translation, when the farmer speaks
         another language; one_way: the text is the whole call, only played (20 Dec 2026). follow_up: custom only,
-        call the farmer again to ask whether he did it; not said: yes when a two-way text has an amount in it (23 Dec 2026)."""
+        call the farmer again to ask whether he did it; not said: yes when a two-way text has an amount in it (23 Dec 2026).
+        recommendation: products only, the farmer is told what the agronomist recommends, in a shorter call; not said: as it was, and
+        yes for a new one (user, 23 Dec 2026)."""
         rec = self._authorize(fid, role=role, actor=actor, write_kind="advisory")
         kind = "custom" if str(kind or "").strip().lower() == "custom" else "product"
         if kind == "custom":
@@ -1338,6 +1342,9 @@ class MockTrustAI:
         if _PHONE_IN_TEXT.search(spoken):
             raise ValueError("no phone numbers in an advisory")
         was = rec["prescription"] or {}
+        if recommendation is None:
+            recommendation = was["recommendation"] if was.get("kind") == "product" and was["items"] else True   # an import makes an empty one
+        recommendation = kind == "product" and bool(recommendation)
         if spoken and spoken == was.get("spoken") and notes != was.get("notes"):
             spoken = ""                                     # the advice changed: the old translation is not of these words
         diag = rec.get("draft_diagnosis") or "" if diagnosis is None else str(diagnosis).strip()[:250]
@@ -1357,13 +1364,14 @@ class MockTrustAI:
         old = [{**({"dose_tank": tank_dose(i.get("dose"))} if tank_dose(i.get("dose")) else {}), **i} for i in (cur or {}).get("items") or []]
         if (cur and old == clean and cur["notes"] == notes and cur.get("diagnosis", "") == diag
                 and cur.get("kind", "product") == kind and cur.get("spoken", "") == spoken and cur.get("one_way", False) == one_way
-                and cur.get("follow_up", False) == follow_up):
+                and cur.get("follow_up", False) == follow_up and cur.get("recommendation", False) == recommendation):
             return self._record(fid)["prescription"]
         rx_id = cur["prescription_id"] if cur else "RX-" + fid.rsplit("-F", 1)[-1]
         new_ver = (cur["version"] + 1) if cur else 1
         self._upsert("advisories", {"advisory_id": rx_id, "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"],
                                     "items": json.dumps(clean, ensure_ascii=False), "notes": notes, "status": "draft",
                                     "kind": kind, "spoken": spoken, "one_way": int(one_way), "follow_up": int(follow_up),
+                                    "recommendation": int(recommendation),
                                     "version": new_ver, "approved_by": "", "approved_on": "",
                                     "source": "connect"})
         self.bills.mark_advisory_version_changed(fid, rx_id, new_ver)

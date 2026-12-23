@@ -8,17 +8,21 @@ call's initial_bot_message. No honorific ("ji", "avare", "garu") after any name 
 Telugu wording is a draft until a native speaker has reviewed it (rule 6 in gate0/CLAUDE.md)."""
 from __future__ import annotations
 
-from .call_packet import FPO_READY, PRESCRIPTION, SPRAY_CHECK
+from .call_packet import FPO_READY, PRESCRIPTION, RECOMMENDATION, SPRAY_CHECK
 
 # what the call is about, per language ({c} is the crop, in lower case)
 _TOPIC = {
     "English": {"visit": "the visit to your {c} field", PRESCRIPTION: "the advisory for your {c} crop",
+                RECOMMENDATION: "the products recommended for your {c} crop",
                 FPO_READY: "the products for your {c} crop", SPRAY_CHECK: "how the spraying went on your {c} crop"},
     "Hindi": {"visit": "आपके {c} खेत की विज़िट", PRESCRIPTION: "आपकी {c} फ़सल की सलाह",
+              RECOMMENDATION: "आपकी {c} फ़सल के लिए सुझाई गई दवाओं",
               FPO_READY: "आपकी {c} फ़सल के सामान", SPRAY_CHECK: "आपकी {c} फ़सल पर छिड़काव कैसा रहा"},
     "Kannada": {"visit": "ನಿಮ್ಮ {c} ಹೊಲಕ್ಕೆ ಆದ ವಿಸಿಟ್", PRESCRIPTION: "ನಿಮ್ಮ {c} ಬೆಳೆಯ ಸಲಹೆ",
+                RECOMMENDATION: "ನಿಮ್ಮ {c} ಬೆಳೆಗೆ ಶಿಫಾರಸು ಮಾಡಿದ ಔಷಧಿಗಳ",
                 FPO_READY: "ನಿಮ್ಮ {c} ಬೆಳೆಗೆ ಬೇಕಾದ ಔಷಧಿಗಳ", SPRAY_CHECK: "ನಿಮ್ಮ {c} ಬೆಳೆಗೆ ಸಿಂಪಡಣೆ ಹೇಗಾಯಿತು ಅನ್ನೋದರ"},
-    "Telugu": {"visit": "మీ {c} పొలం విజిట్", PRESCRIPTION: "మీ {c} పంట సలహా", FPO_READY: "మీ {c} పంటకు కావాల్సిన మందుల",
+    "Telugu": {"visit": "మీ {c} పొలం విజిట్", PRESCRIPTION: "మీ {c} పంట సలహా",
+               RECOMMENDATION: "మీ {c} పంటకు సిఫార్సు చేసిన మందుల", FPO_READY: "మీ {c} పంటకు కావాల్సిన మందుల",
                SPRAY_CHECK: "మీ {c} పంటపై పిచికారీ ఎలా జరిగిందో"},
 }
 # {a} the agronomist, {t} the topic, {n} the farmer
@@ -45,7 +49,7 @@ _TIME = {
 def lead_text(call_type: str, language_name: str, agronomist: str, crop: str) -> str:
     """Who is calling and what about, without a question."""
     lang = language_name if language_name in _LEAD else "English"
-    kind = call_type if call_type in (PRESCRIPTION, FPO_READY, SPRAY_CHECK) else "visit"
+    kind = call_type if call_type in (PRESCRIPTION, RECOMMENDATION, FPO_READY, SPRAY_CHECK) else "visit"
     topic = _TOPIC[lang][kind].format(c=(crop or "crop").strip().lower())
     return _LEAD[lang].format(a=(agronomist or "Agrythm").strip(), t=topic)
 
