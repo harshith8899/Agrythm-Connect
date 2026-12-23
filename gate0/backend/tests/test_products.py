@@ -6,7 +6,7 @@ from test_fpo_calls import ev, heard, row, setup
 from weathercall.adapters.dialers import _products
 from weathercall.adapters.trust_ai_http import _normalize_prescription_items, prescription_text
 from weathercall.advisory_guardrail import evaluate_advisory_reply
-from weathercall.products import missing_doses, spoken_steps, tank_dose
+from weathercall.products import barrel_dose, missing_doses, product_name, spoken_steps, tank_dose
 from weathercall.visits import _spoken_advice
 
 ITEMS = [{"technical": "Mancozeb 75% WP", "product": "Demo Shield", "dose": "2.5 g per litre", "dose_tank": "37.5 g", "method": "spray"},
@@ -24,15 +24,42 @@ def test_the_dose_for_a_15_litre_tank(dose, tank):
     assert tank_dose(dose) == tank
 
 
+@pytest.mark.parametrize("dose, barrel", [
+    ("10 ml per litre", "2 litres"), ("5 ml per litre", "1 litre"), ("0.25 ml per litre", "50 ml"), ("1 g per litre", "200 g"), ("6 g per litre", "1.2 kg"),
+    ("500 g per 200 litre barrel", ""), ("2 kg per acre", ""), ("500 g per barrel", ""), ("2 to 3 ml per litre", ""), ("-", "")])
+def test_the_dose_for_a_200_litre_barrel(dose, barrel):
+    assert barrel_dose(dose) == barrel
+
+
+def test_the_technical_name_is_said_first_then_the_company():
+    assert product_name({"technical": "Triplex", "product": "Farm Root"}) == "Triplex of Farm Root"
+    assert product_name({"product": "Demo Wet"}) == "Demo Wet" and product_name({"technical": "Triplex"}) == "Triplex"
+
+
+FARM_ROOT = _normalize_prescription_items([
+    {"technical": "Triplex", "product": "Farm Root", "dose": "10 ml per litre", "timing": "Morning"},
+    {"technical": "Bacillus amyloliquefaciens", "product": "Farm Root", "dose": "8.5 ml per litre", "timing": "Morning", "same_tank": True}])
+
+
+@pytest.mark.parametrize("said, dose_ok", [
+    ("Triplex of Farm Root: 10 ml per litre, that is 2 litres per barrel.", True), ("Triplex: 2000 ml per barrel.", True),
+    ("Triplex: 3 litres per barrel.", False), ("Triplex: 2 litres per litre.", False),
+    ("Bacillus amyloliquefaciens: 1.7 litres per barrel.", True), ("Bacillus amyloliquefaciens: 2 litres per barrel.", False)])
+def test_two_products_of_one_company_are_checked_apart(said, dose_ok):
+    rx = {"status": "approved", "approved_by": "Demo Agronomist", "prescription_id": "RX-1", "items": FARM_ROOT}
+    wrong = [x for x in evaluate_advisory_reply(said, rx).violations if x.dimension in ("dose", "units")]
+    assert bool(wrong) is not dose_ok
+
+
 def test_what_the_agent_is_given_to_read():
     text = prescription_text(ITEMS, "Wear gloves.")
-    assert text == ("1. Demo Shield; technical name Mancozeb 75% WP; 2.5 g per litre; 37.5 g per 15 litre tank; spray. "
-                    "2. Demo Wet; 0.5 ml per litre; 7.5 ml per 15 litre tank. "
-                    "Mixing order: in the same tank, first Demo Shield, then Demo Wet. Also: Wear gloves.")
-    assert _products(text) == "Demo Shield and Demo Wet"
-    assert spoken_steps(text)[2:] == ["Mixing order: in the same tank, first Demo Shield, then Demo Wet.", "Also: Wear gloves."]
-    assert _spoken_advice(text).endswith("Use Demo Wet, 0.5 ml per litre, 7.5 ml per 15 litre tank. "
-                                         "Mixing order: in the same tank, first Demo Shield, then Demo Wet. Wear gloves.")
+    assert text == ("1. Mancozeb 75% WP of Demo Shield; 2.5 g per litre; 500 g per 200 litre barrel; 37.5 g per 15 litre tank; spray. "
+                    "2. Demo Wet; 0.5 ml per litre; 100 ml per 200 litre barrel; 7.5 ml per 15 litre tank. "
+                    "Mixing order: in the same tank, first Mancozeb 75% WP of Demo Shield, then Demo Wet. Also: Wear gloves.")
+    assert _products(text) == "Mancozeb 75% WP of Demo Shield and Demo Wet"
+    assert spoken_steps(text)[2:] == ["Mixing order: in the same tank, first Mancozeb 75% WP of Demo Shield, then Demo Wet.", "Also: Wear gloves."]
+    assert _spoken_advice(text).endswith("Use Demo Wet, 0.5 ml per litre, 100 ml per 200 litre barrel, 7.5 ml per 15 litre tank. "
+                                         "Mixing order: in the same tank, first Mancozeb 75% WP of Demo Shield, then Demo Wet. Wear gloves.")
 
 
 def test_products_not_mixed_have_no_mixing_order():
@@ -63,7 +90,7 @@ def test_the_agronomists_own_words_are_not_taken_for_another_product():
 
 def test_mixing_is_approved_only_for_products_in_one_tank():
     a, b = _normalize_prescription_items(ITEMS)
-    assert a["tank_mix"] == "approved with Demo Wet" and b["tank_mix"] == "approved with Demo Shield" and a["technical"] == "Mancozeb 75% WP"
+    assert a["tank_mix"] == "approved with Demo Wet" and b["tank_mix"] == "approved with Mancozeb 75% WP of Demo Shield" and a["technical"] == "Mancozeb 75% WP"
     assert not _normalize_prescription_items([ITEMS[0]])[0]["tank_mix"]
 
 

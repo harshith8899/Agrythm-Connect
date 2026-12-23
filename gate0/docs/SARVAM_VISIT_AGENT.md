@@ -402,6 +402,9 @@ opening; without it a farmer we call would hear the incoming greeting.
   `understood = yes` completes the call.
 - **Each product:** technical name, brand, dose, dose for a 15-litre tank when written, how, when; then the mixing order. It never works
   out an amount or translates a name.
+- **Still to put in before it goes live:** the product text now reads "1. Triplex of Farm Root; 10 ml per litre; 2 litres per 200 litre
+  barrel; 150 ml per 15 litre tank; Foliar spray". Say the name as written, the dose, then the barrel dose. Say the 15-litre dose only
+  when he asks or uses a tank. The incoming agent refers to "FIRST CHECK THE PRODUCTS": the new heading is "FIRST ASK ABOUT THE PRODUCTS".
 - **"Sticker":** a word that is not in the advisory is never taken for one of the products. It names them and asks which one.
   One general rule was not enough: it also stands in LAST CHECK BEFORE EVERY REPLY (points 3 and 4).
 - **"Did you understand?"** once in the whole call. Not understood: that part is explained once more, without asking again.

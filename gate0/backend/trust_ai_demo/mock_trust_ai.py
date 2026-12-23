@@ -1114,6 +1114,35 @@ class MockTrustAI:
                         **({} if one or not hits else {"which": [{"farmer_id": f["farmer_id"], "plot": f["plot"]} for f in hits]})})
         return {"from": first.isoformat(), "to": last.isoformat(), "visits": out, "count": len(out)}
 
+    def sheet_advisories(self, *, role: str = "") -> dict:
+        """The newest product advisory of each plot in the agronomist's sheet, checked, with its farmer here. Nothing is saved."""
+        from sheet_advisories import advisories_in
+        from sheet_import import read_workbook
+        if str(role or "").strip().lower() not in ("", "admin"):
+            raise PermissionError("Only Admin can read the agronomist's sheet")
+        farmers, out = self.summaries(), []
+        data = self.sheet.download()
+        known = {p["sheet"].strip(): p["known_id"] for p in self.find_imported(read_workbook(data), guess=False) if p["sheet"]}
+        for a in advisories_in(data):
+            hits = self._farmer_of_row({**a, "known_id": known.get(a["tab"], "")}, farmers)
+            a.pop("sheet_phone")
+            one = hits[0] if len(hits) == 1 else None
+            if not one:
+                a["problems"].insert(0, "More than one plot here has this name: ask which one." if hits
+                                     else "This farmer is not in the dashboard yet: import the sheet first.")
+            if a["advised_for"] and a["advised_for"] < self._now().date().isoformat():
+                a["problems"].append(f"It was advised for {a['advised_for']}, which has passed.")
+            now = (self._record(one["farmer_id"]).get("prescription") or {}) if one else {}
+            same = now.get("kind") != "custom" and [self._step_key(i) for i in now.get("items") or []] == [self._step_key(i) for i in a["steps"]]
+            out.append({**a, "farmer_id": one["farmer_id"] if one else "", "has_phone": bool(one and one["has_phone"]),
+                        "status": (now.get("status") or "draft") if same else "new"})
+        return {"advisories": out, "count": len(out)}
+
+    @staticmethod
+    def _step_key(i: dict) -> tuple:
+        technical, brand = str(i.get("technical") or ""), str(i.get("product") or "")
+        return (technical or brand, brand if technical else "", *(str(i.get(k) or "") for k in ("dose", "method", "timing")), i.get("same_tank") is True)
+
     def _visit_time(self, visit_date: str) -> str:
         """When the visit was: now, or the day given (a visit written down later keeps its own date)."""
         now = self._now()
@@ -1160,8 +1189,8 @@ class MockTrustAI:
                       observation: str | None = None, role: str = "", actor: str = "", kind: str = "product",
                       spoken: str = "", one_way: bool = False) -> dict:
         """The advisory as typed. A change makes it a new draft version: it must be approved again before a call.
-        kind 'product': steps with products, bought at the FPO; 'custom': advice in plain words in notes, no products,
-        no FPO (harvest in time, irrigation, fertigation; MoM 13 Dec 2026). spoken: its translation, when the farmer speaks
+        kind 'product': steps with products, bought at the FPO, and maybe a message in notes; 'custom': only the message, no
+        FPO (harvest in time, irrigation, fertigation; MoM 13 Dec 2026). The page has one form for both (23 Dec 2026). spoken: its translation, when the farmer speaks
         another language; one_way: the text is the whole call, only played (20 Dec 2026)."""
         rec = self._authorize(fid, role=role, actor=actor, write_kind="advisory")
         kind = "custom" if str(kind or "").strip().lower() == "custom" else "product"
@@ -1199,7 +1228,7 @@ class MockTrustAI:
                 raise ValueError(f"product {n} has no name")
         if kind == "product" and not clean:
             raise ValueError("an advisory needs at least one step with a product")
-        notes = str(notes or "").strip()[:ADVICE_MAX if kind == "custom" else 500]
+        notes = str(notes or "").strip()[:ADVICE_MAX]
         if kind == "custom" and not notes:
             raise ValueError("write the advice for the farmer first")
         if _PHONE_IN_TEXT.search(notes):

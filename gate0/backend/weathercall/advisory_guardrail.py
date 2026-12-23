@@ -23,7 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import re
 
-from .products import TANK_L
+from .products import BARREL_L, TANK_L
 
 DECISION_APPROVED = "Approved"
 DECISION_CLARIFY = "Clarify"
@@ -47,6 +47,7 @@ _DENOM_MAP = {
     "acre": "acre", "acres": "acre", "ac": "acre",
     "ha": "ha", "hectare": "ha", "hectares": "ha",
     "tank": "tank", "tanks": "tank", "pump": "tank", "pumps": "tank", "knapsack": "tank",
+    "barrel": "barrel", "barrels": "barrel", "drum": "barrel", "drums": "barrel",
     "plant": "plant", "plants": "plant", "clump": "plant", "clumps": "plant",
 }
 
@@ -499,6 +500,7 @@ def _build_approved_items(prescription: dict) -> list[_ApprovedItem]:
         or prescription.get("phi_days")
         or prescription.get("phi")
     )
+    brands = [_clean_text(i.get("brand") or "").lower() for i in prescription.get("items") or [] if isinstance(i, dict)]
     for idx, raw in enumerate(prescription.get("items") or []):
         if not isinstance(raw, dict):
             continue
@@ -510,6 +512,9 @@ def _build_approved_items(prescription: dict) -> list[_ApprovedItem]:
         if _clean_text(raw.get("technical") or ""):
             technical = _product_tokens(_clean_text(raw["technical"]))
             extra += [technical[0].lower(), *technical[1]]
+        brand = _clean_text(raw.get("brand") or "").lower()
+        if brand and brands.count(brand) == 1:          # a company with two products here does not tell which one is meant
+            extra.append(brand)
         aliases = list(dict.fromkeys(auto_aliases + extra))
         dose_text = _clean_text(raw.get("dose") or "")
         unit_text = _clean_text(raw.get("units") or raw.get("unit") or "")
@@ -523,6 +528,12 @@ def _build_approved_items(prescription: dict) -> list[_ApprovedItem]:
             t = tank_doses[0]
             doses = [*doses, t, DoseSpec(t.qty, t.unit, None, "tank"), DoseSpec(t.qty, t.unit, float(TANK_L), "l")]
             carriers = [*carriers, DoseSpec(float(TANK_L), "l", None, "")]
+        barrel_doses, _ = _parse_doses(_clean_text(raw.get("dose_barrel") or ""))
+        for b in barrel_doses[:1]:                      # '2 litres' for one 200-litre barrel, also said as 2000 ml
+            small = {"l": "ml", "kg": "g"}.get(b.unit)
+            for qty, unit in [(b.qty, b.unit)] + ([(b.qty * 1000, small)] if small else []):
+                doses = [*doses, DoseSpec(qty, unit, None, ""), DoseSpec(qty, unit, None, "barrel"), DoseSpec(qty, unit, float(BARREL_L), "l")]
+            carriers = [*carriers, DoseSpec(float(BARREL_L), "l", None, "")]
         timing_raw = _clean_text(raw.get("timing") or "")
         tm_val = raw.get("tank_mix")
         tm_low = str(tm_val or "").strip().lower()
@@ -562,9 +573,17 @@ def _match_items_in_text(text: str, approved: list[_ApprovedItem]) -> tuple[list
     if not low:
         return [], False
     matched: list[_ApprovedItem] = []
-    # Prefer exact full product name matches first
+    # Prefer exact full product name matches first: 'Triplex of Farm Root', then the technical name or the brand alone
+    brands = [str(i.raw.get("brand") or "").lower() for i in approved]
     for item in approved:
         if re.search(rf"\b{re.escape(item.product.lower())}\b", low):
+            matched.append(item)
+    if matched:
+        return matched, False
+    for item in approved:
+        brand = str(item.raw.get("brand") or "").lower()
+        alone = [_clean_text(item.raw.get("technical") or "").lower(), brand if brands.count(brand) == 1 else ""]
+        if any(n and re.search(rf"\b{re.escape(n)}\b", low) for n in alone):
             matched.append(item)
     if matched:
         return matched, False

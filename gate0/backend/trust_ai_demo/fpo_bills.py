@@ -14,6 +14,8 @@ import urllib.request
 import uuid
 from datetime import datetime, timedelta, timezone
 
+from weathercall.products import product_name
+
 IST = timezone(timedelta(hours=5, minutes=30))
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 ALLOWED_MIMES = {"image/png", "image/jpeg", "image/webp"}
@@ -536,16 +538,23 @@ def parse_printed_bill_text(raw_text: str) -> dict:
     }
 
 
+def _bill_line(exp: dict, by_name: dict) -> str | None:
+    """The bill's own name for an approved product: the technical name, the brand or both may be printed on it."""
+    keys = [k for k in map(norm_product, exp.get("names") or [exp["product"]]) if k]
+    return next((k for k in keys if k in by_name), None) or next((b for k in keys for b in by_name if b and (k in b or b in k)), None)
+
+
 def normalize_advisory_purchase_items(advisory: dict | None) -> tuple[list[dict], list[str]]:
     """Return (items_with_explicit_purchase_qty, missing_reasons). Spray doses NEVER count as purchase qty."""
     if not advisory or not advisory.get("items"):
         return [], ["Farmer has no approved advisory items"]
     out: list[dict] = []
     missing: list[str] = []
+    brands = [norm_product(i.get("product")) for i in advisory["items"] if isinstance(i, dict)]
     for raw in advisory["items"]:
         if not isinstance(raw, dict):
             continue
-        prod = str(raw.get("product") or "").strip()
+        prod = product_name(raw)
         if not prod:
             continue
         dose_text = str(raw.get("dose") or "").strip().lower()
@@ -565,6 +574,9 @@ def normalize_advisory_purchase_items(advisory: dict | None) -> tuple[list[dict]
             )
         else:
             out.append({"product": prod, "quantity": qty_val, "unit": unit_norm})
+            if raw.get("technical"):                    # a company with two products here does not tell which line is meant
+                alone = brands.count(norm_product(raw.get("product"))) == 1
+                out[-1]["names"] = [prod, str(raw["technical"]), *([str(raw["product"])] if alone else [])]
     if not out and not missing:
         missing.append("Approved advisory lists no purchasable input items")
     return out, missing
@@ -617,15 +629,8 @@ def verify_bill_against_advisory(
         ext_by_name = {norm_product(it["product"]): it for it in ext_items}
         matched_ext_keys: set[str] = set()
         for exp in expected_items:
-            exp_key = norm_product(exp["product"])
+            exp_key = _bill_line(exp, ext_by_name)
             hit = ext_by_name.get(exp_key)
-            if not hit:
-                # Partial/substring fallback within reason
-                for k, v in ext_by_name.items():
-                    if k and (exp_key in k or k in exp_key):
-                        hit = v
-                        exp_key = k
-                        break
             if not hit:
                 reasons.append(f"Approved product '{exp['product']}' is missing from bill")
                 continue
@@ -654,8 +659,7 @@ def check_manual_items_match_advisory(items: list[dict], advisory: dict | None) 
     if expected_items:
         matched: set[str] = set()
         for exp in expected_items:
-            key = norm_product(exp["product"])
-            hit = by_name.get(key) or next((v for k, v in by_name.items() if k and (key in k or k in key)), None)
+            hit = by_name.get(_bill_line(exp, by_name))
             if not hit:
                 diffs.append(f"Missing approved product '{exp['product']}'")
                 continue
@@ -742,7 +746,7 @@ def build_delivery_advisory_script(
     adv_items = list((advisory or {}).get("items") or items or [])
     steps = []
     for idx, it in enumerate(adv_items, 1):
-        prod = str(it.get("product") or "").strip()
+        prod = product_name(it)
         if not prod:
             continue
         bits = [str(it.get(k) or "").strip() for k in ("dose", "method", "timing")]
@@ -1482,7 +1486,7 @@ class FpoBillStore:
 
         parts = []
         for it in (advisory.get("items") or []):
-            prod = str(it.get("product") or "").strip()
+            prod = product_name(it)
             if not prod:
                 continue
             pq = it.get("purchase_quantity")

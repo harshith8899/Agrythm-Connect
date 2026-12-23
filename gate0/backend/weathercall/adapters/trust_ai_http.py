@@ -14,7 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from ..products import TANK_L, tanks
+from ..products import BARREL_L, TANK_L, barrel_dose, product_name, tanks
 
 
 class TrustAIError(RuntimeError):
@@ -73,15 +73,16 @@ def prescription_text(items: list, notes: str = "", kind: str = "product", spoke
         if not isinstance(i, dict) or not str(i.get("product") or "").strip():
             continue
         said = lambda k, form="{}": form.format(str(i[k]).strip()) if str(i.get(k) or "").strip() else ""
-        bits = [said("product"), said("technical", "technical name {}"), said("dose"),
+        barrel = barrel_dose(i.get("dose"))
+        bits = [product_name(i), said("dose"), f"{barrel} per {BARREL_L} litre barrel" if barrel else "",
                 said("dose_tank", f"{{}} per {TANK_L} litre tank"), said("method"), said("timing")]
         parts.append(f"{n}. " + "; ".join(b for b in bits if b and b != "-") + ".")
     for group in tanks(items):
-        first, *then = [str(i["product"]).strip() for i in group]
+        first, *then = [product_name(i) for i in group]
         parts.append(f"Mixing order: in the same tank, first {first}, then {', then '.join(then)}.")
     if str(notes or "").strip():
         parts.append("Also: " + str(notes).strip())
-    return " ".join(parts)[:4000]
+    return " ".join(parts)[:6000]
 
 
 def advisory_kind(rx: dict) -> str:
@@ -90,13 +91,14 @@ def advisory_kind(rx: dict) -> str:
 
 
 def _normalize_prescription_items(items: list) -> list[dict]:
+    """The products as the checks know them. "product" is the name the farmer hears; two products of one company are two names."""
     out = []
-    mixed = {id(i): ", ".join(str(x["product"]) for x in g if x is not i) for g in tanks(items) for i in g}
+    mixed = {id(i): ", ".join(product_name(x) for x in g if x is not i) for g in tanks(items) for i in g}
     for i in items or []:
         if not isinstance(i, dict) or not str(i.get("product") or "").strip():
             continue
         item = {
-            "product": str(i.get("product") or "").strip(),
+            "product": product_name(i),
             "dose": str(i.get("dose") or "").strip(),
             "units": str(i.get("units") or i.get("unit") or "").strip(),
             "method": str(i.get("method") or "").strip(),
@@ -113,6 +115,10 @@ def _normalize_prescription_items(items: list) -> list[dict]:
         for k in ("technical", "dose_tank"):
             if str(i.get(k) or "").strip():
                 item[k] = str(i[k]).strip()
+        if item.get("technical"):
+            item["brand"] = str(i["product"]).strip()
+        if barrel_dose(i.get("dose")):
+            item["dose_barrel"] = barrel_dose(i.get("dose"))
         if i.get("field_id") or i.get("plot_id"):
             item["field_id"] = str(i.get("field_id") or i.get("plot_id") or "").strip()
         if isinstance(i.get("aliases"), list):

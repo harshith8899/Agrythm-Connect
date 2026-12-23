@@ -103,6 +103,12 @@ def route_get(app: MockTrustAI, path: str, auth: str = "", headers: dict | None 
                 return (200, app.field_notes(str(raw[0] if isinstance(raw, list) and raw else raw or ""), role=role))
             except SheetError as exc:
                 return (503, {"error": str(exc)})
+        if path == "/api/sheet-advisories":                  # the product tables of the same sheet, without prices (user, 23 Dec 2026)
+            from sheet_notes import SheetError
+            try:
+                return (200, app.sheet_advisories(role=role))
+            except SheetError as exc:
+                return (503, {"error": str(exc)})
         if path == "/api/admin/overview":
             return (200, app.admin_overview(role=role, actor=actor))
         if path == "/api/farmers":

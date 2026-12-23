@@ -1,0 +1,144 @@
+"""The product tables in the agronomist's Google Sheet (user, 23 Dec 2026): read without prices, compared with his script, and made
+a draft only when nothing is wrong. Nobody is called."""
+import io
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+openpyxl = pytest.importorskip("openpyxl")
+from openpyxl.comments import Comment  # noqa: E402
+
+HERE_T = Path(__file__).resolve()
+BACKEND_T = HERE_T.parents[2] / "gate0" / "backend"
+sys.path[:0] = [str(BACKEND_T / "trust_ai_demo"), str(BACKEND_T), str(HERE_T.parents[1]), str(HERE_T.parent)]
+from server import route_get  # noqa: E402
+from sheet_advisories import advisories_in, script_check, tidy_dose  # noqa: E402
+from sheet_import import read_workbook  # noqa: E402
+from sheet_notes import visits_in  # noqa: E402
+from test_mcp_server import call, sc, wire  # noqa: E402
+from test_sheet_notes import ADMIN, book, ready  # noqa: E402
+
+DAY = datetime(2026, 12, 19)
+HEAD = ["1 Barrel 200 lts", "Application Method", "Brand", "Technical / Trade name", "Dosage", "Total Qty (pcs)", "Amount", "Total", "Billing"]
+SCRIPT = ("English\nHello Asha.\n1. Triplex of Farm Root, 10 ml per litre, that is 2 litres per barrel of 200 litres.\n"
+          "2. Bacillus of Farm Root, 8.5 ml per litre.\n3. Silicon wetter of Barrix, 0.25 ml per litre.\nಧನ್ಯವಾದಗಳು")
+
+
+def sheet(script=SCRIPT, dose="10ml / ltr", rows=None):
+    """Asha's tab with an old table and a new one, as the agronomist writes them: the visit's rows are the table's own rows."""
+    wb = openpyxl.load_workbook(io.BytesIO(book(datetime(2026, 12, 18))))
+    ws = wb["Asha"]
+    ws.append([])
+    ws.append(["2nd Advisory", *HEAD])
+    ws.append(["Field observation", datetime(2026, 12, 9), "Foliar Spray", "Dhanuka", "Decide", "1gm / Ltr", 1, 800, 800])
+    ws.append([])
+    ws.append(["3rd Advisory", *HEAD])
+    ws.append(["Agronomy observations", DAY, "Foliar Spray", "Farm Root", "Triplex", dose, 10, 4321, 43210])
+    ws.cell(ws.max_row, 2).comment = Comment("1. Whiteflies seen.", "x")
+    ws.append(["Farmer-call script", DAY, "Foliar Spray", "Farm Root", "Bacillus", "8.5ml /ltr", 2, 1500, 3000])
+    ws.cell(ws.max_row, 2).comment = Comment(script, "x") if script else None
+    ws.append([None, None, "Foliar Spray", "Barrix", "Silicon wetter", "0.25 ml / ltr", 1, 98765, 98765])
+    for r in rows or []:
+        ws.append(r)
+    ws.append([None, None, None, None, None, None, 13, 55555, 55555, "YES"])
+    ws.append([])
+    ws.append(["Agronomy observations", DAY])
+    ws.cell(ws.max_row, 2).comment = Comment("1. Whiteflies seen.\n2. Traps missing.", "x")
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_the_newest_table_is_read_and_never_a_price():
+    (a,) = advisories_in(sheet())
+    assert (a["name"], a["title"], a["date"], a["problems"]) == ("Asha Patil", "3rd Advisory", "2026-12-19", [])
+    assert [(s["technical"], s["product"], s["dose"], s.get("same_tank", False)) for s in a["steps"]] == [
+        ("Triplex", "Farm Root", "10 ml per litre", False), ("Bacillus", "Farm Root", "8.5 ml per litre", True),
+        ("Silicon wetter", "Barrix", "0.25 ml per litre", True)]
+    assert a["script_check"] == "The script agrees with the table."
+    assert not any(p in json.dumps(a) for p in ("4321", "1500", "3000", "98765", "55555"))
+
+
+def test_a_visit_has_only_the_notes_not_the_products_beside_them():
+    v = visits_in(sheet())[0]
+    assert v["date"] == "2026-12-19" and v["observations"] == "1. Whiteflies seen.\n2. Traps missing."      # the same line once
+    assert v["message"].startswith("English\nHello Asha.")                  # "Farmer-call script" is the message
+
+
+@pytest.mark.parametrize("typed, said", [("10ml / ltr", "10 ml per litre"), ("1gm/ltr", "1 g per litre"), ("2kgs / acre", "2 kg per acre"),
+                                         (10.0, "10"), ("500 g per barrel", "500 g per barrel"), ("2-3 ml / ltr", "2-3 ml / ltr")])
+def test_a_dose_as_it_is_read_out(typed, said):
+    assert tidy_dose(typed) == said
+
+
+@pytest.mark.parametrize("change, problem", [
+    (dict(script=SCRIPT.replace("8.5 ml", "10 ml")), "The script says 10 ml per l, the table says Bacillus of Farm Root: 8.5 ml per litre."),
+    (dict(script=SCRIPT.replace("2 litres per barrel", "3 litres per barrel")), "The script says 3 l per barrel"),
+    (dict(script=SCRIPT.replace("3. Silicon wetter of Barrix, 0.25 ml per litre.\n", "")), "Silicon wetter of Barrix is in the table but not in the script."),
+    (dict(dose=None), "Triplex of Farm Root has no dose."),
+    (dict(rows=[[None, None, "Foliar Spray", None, None, "2 ml / ltr"]]), "has no product name")])
+def test_what_is_wrong_is_said(change, problem):
+    assert any(problem in p for p in advisories_in(sheet(**change))[0]["problems"])
+
+
+def test_a_script_without_products_does_not_stop_the_advisory():
+    for script in ("Hello Asha. Your advisory is being prepared.", ""):
+        (a,) = advisories_in(sheet(script=script))
+        assert a["problems"] == [] and "made from the table" in a["script_check"]
+    assert "only searched in English" in script_check("ನಮಸ್ಕಾರ", [{"technical": "Triplex", "product": "Farm Root", "dose": "10 ml per litre"}])[1]
+
+
+def test_the_chat_makes_a_draft_from_the_sheet_after_a_yes(tmp_path):
+    a = ready(tmp_path, sheet())
+    f = wire(a)
+    assert "import the sheet first" in sc(call(f, "draft_sheet_advisory", farmer="asha"))["problems"][0]
+    fid = a.import_plots(read_workbook(sheet()))["farmer_ids"][0]
+    got = sc(call(f, "read_sheet_advisories"))
+    assert got["count"] == 1 and got["advisories"][0]["farmer_id"] == fid and got["advisories"][0]["status"] == "new"
+    asked = sc(call(f, "draft_sheet_advisory", farmer="asha"))
+    assert "Triplex of Farm Root, 10 ml per litre" in json.dumps(asked) and not (a._record(fid)["prescription"] or {}).get("items")
+    saved = sc(call(f, "draft_sheet_advisory", farmer="asha", confirmed=True))
+    assert saved["saved"] and a._record(fid)["prescription"]["status"] == "draft" and len(a._record(fid)["prescription"]["items"]) == 3
+    assert not a.farmer(fid)["events"]                                    # nobody is called
+    again = sc(call(f, "draft_sheet_advisory", farmer="asha", confirmed=True))
+    assert again["saved"] is False and again["status"] == "draft"
+    a.close()
+
+
+def test_a_difference_or_a_passed_date_stops_the_draft(tmp_path):
+    a = ready(tmp_path, sheet(script=SCRIPT.replace("8.5 ml", "10 ml")))
+    fid = a.import_plots(read_workbook(sheet()))["farmer_ids"][0]
+    f = wire(a)
+    out = sc(call(f, "draft_sheet_advisory", farmer="asha", confirmed=True))
+    assert "8.5 ml per litre" in out["problems"][0] and not (a._record(fid)["prescription"] or {}).get("items")
+    assert route_get(a, "/api/sheet-advisories", "", {"X-Mock-Role": "fpo", "X-Mock-Actor": "Basavaraj K"}, {})[0] == 403
+    assert route_get(a, "/api/sheet-advisories", "", ADMIN, {})[0] == 200
+    a.close()
+
+
+def test_the_day_it_was_advised_for_is_said_and_a_passed_day_stops_it(tmp_path):
+    """Some tabs have one more column: Recmd application date."""
+    def with_day(day):
+        wb = openpyxl.load_workbook(io.BytesIO(book(datetime(2026, 12, 18))))
+        ws = wb["Asha"]
+        ws.append([])
+        ws.append(["3rd Advisory", "1 Barrel 200 lts", "Recmd application date", *HEAD[1:5], "Unit Packing", "Amount"])
+        ws.append(["Agronomy observations", DAY, day, "Drip Application", "Econema", "EPN HI", "2kgs / acre", "1 Ltr", 650])
+        ws.append(["Farmer-call script", DAY])
+        ws.cell(ws.max_row, 2).comment = Comment("Asha: EPN HI of Econema, 3 kg per acre.", "x")
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue()
+    a = ready(tmp_path, with_day(datetime(2026, 12, 20)))
+    a.import_plots(read_workbook(book()))
+    get = lambda: route_get(a, "/api/sheet-advisories", "", ADMIN, {})[1]["advisories"][0]          # noqa: E731
+    got = get()
+    assert got["steps"] == [{"technical": "EPN HI", "product": "Econema", "dose": "2 kg per acre", "method": "Drip Application",
+                             "timing": "on 20 December 2026"}]
+    assert len(got["problems"]) == 1 and "3 kg per acre" in got["problems"][0]      # the script under the short table is read too
+    a.sheet.data = with_day(datetime(2026, 12, 16))
+    assert "has passed" in get()["problems"][-1]
+    a.close()

@@ -33,6 +33,16 @@ At the bottom of the farmer's tab, as now:
 
 Text typed in the cells beside the date is read too. The farmer's name in INDEX must link to the farmer's tab.
 
+## Product advisories from the sheet (23 Dec 2026)
+Say: "Which advisories are new in the sheet?" and then "Prepare the one for <farmer>."
+- The newest product table of the farmer's tab is read: application method, brand, technical name and dosage. **Prices, pieces, totals
+  and billing are never read.**
+- The agronomist's script ("Farmer-call script") is compared with the table. A different dose, a product missing in the script, an empty
+  dose or a date that has passed stops it, and it says what to correct in the sheet.
+- After your yes a **draft** is saved in Mock Trust AI. It never approves and never calls. The call goes out when the draft is approved.
+- What the farmer hears is made from the table, not from the script. Names are searched only as written in English letters.
+- Spray rows next to each other count as one tank, in the order of the table. Check this in the draft.
+
 ## Good to know
 - Say a date ("19 December"), or "recent" for the last 14 days.
 - Farmers must be imported first. A visit of a farmer who is not in the dashboard is shown, and says so.
@@ -42,4 +52,5 @@ Text typed in the cells beside the date is read too. The farmer's name in INDEX 
 
 ## For developers
 `trust_ai_demo/sheet_notes.py`, `mock_trust_ai.py` (`field_notes`, `visit_date`), `GET /api/field-notes`, `mock-trust-ai/mcp_server.py`
-(`read_field_notes`), tests `mock-trust-ai/tests/test_sheet_notes.py`.
+(`read_field_notes`). Advisories: `sheet_advisories.py`, `GET /api/sheet-advisories`, `read_sheet_advisories`, `draft_sheet_advisory`.
+Tests: `test_sheet_notes.py`, `test_sheet_advisories.py` in `mock-trust-ai/tests`.

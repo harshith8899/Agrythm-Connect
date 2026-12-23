@@ -554,25 +554,23 @@ window.openFarmer = openFarmer;
 function openFarmers() { setPage('farmer', 'list'); if (!current && farmerList.length) show(farmerList[0].farmer_id); else if (current) show(current); }
 
 // what is typed or spoken but not saved is kept per farmer until Save, Approve or Visit done: it survives the page
-// looking again, switching Product/Custom and switching panels (user, 14 Dec 2026)
+// looking again, switching two-way/one-way and switching panels (user, 14 Dec 2026)
 const drafts = {};
 function keepDraft() { if (current && $('#advisoryWrap')) { drafts[current] = formDraft(); syncLanguage(); } }      // also after speaking
 window.keepDraft = keepDraft;
 function formDraft() {
   if (!$('#advisoryWrap')) return null;
   const val = (sel) => ($(sel) ? $(sel).value : undefined);
-  return { kind: advKind(), advice: val('#rxadvice'), notes: val('#rxnotes'), obs: val('#obs'), said: val('#fieldNotesInput'),
+  return { advice: val('#rxadvice'), obs: val('#obs'),
     spoken: val('#rxspoken'), spokenOf: $('#rxspoken') ? $('#rxspoken').dataset.of : undefined, oneWay: $('input[name=rxway]') ? oneWay() : undefined,
     steps: $('#steps') ? stepsNow() : undefined };
 }
 function restoreDraft(d) {
   if (!d) return;
   const put = (sel, v) => { if (v !== undefined && $(sel)) $(sel).value = v; };
-  const radio = document.querySelector(`input[name=advkind][value=${d.kind}]`);
-  if (radio) radio.checked = true;
-  put('#rxadvice', d.advice); put('#rxnotes', d.notes); put('#obs', d.obs); put('#fieldNotesInput', d.said);
+  put('#rxadvice', d.advice); put('#obs', d.obs);
   put('#rxspoken', d.spoken); if (d.spokenOf !== undefined && $('#rxspoken')) $('#rxspoken').dataset.of = d.spokenOf; if (d.oneWay !== undefined && $('input[name=rxway]')) $(`input[name=rxway][value=${d.oneWay ? 'one' : 'two'}]`).checked = true;
-  if (d.steps !== undefined && $('#steps')) $('#steps').innerHTML = (d.steps.length ? d.steps : [{}]).map(stepRow).join('');
+  if (d.steps !== undefined && $('#steps')) $('#steps').innerHTML = d.steps.map(stepRow).join('');
   syncAdvKind();
 }
 // typing or speaking: do not redraw the farmer now
@@ -605,7 +603,7 @@ function journey(f) {
     { h: 'Advisory', done: approved, dots: dots(['prescription_approved']),
       p: approved ? `Approved v${rx.version}${rx.approved_on ? ', ' + rx.approved_on : ''}` : visited ? 'Write and approve' : 'After the visit' },
     { h: 'FPO', skip: approved && (custom || !hasFpo), done: approved && !custom && hasFpo && ready, dots: dots(['fpo_bill_ready', 'fpo_delivery_advisory']),
-      p: custom ? 'Not needed: advice only' : !hasFpo && approved ? 'No FPO for this farmer' : ready ? 'Products ready'
+      p: custom ? 'Not needed: no products' : !hasFpo && approved ? 'No FPO for this farmer' : ready ? 'Products ready'
         : !approved ? 'After approval' : review ? 'Bill to review' : rejected ? 'Bill rejected: new bill due' : bills.length ? 'Bill saved' : 'Waiting for the FPO bill' },
     { h: 'Spray check', done: false, dots: [], p: 'After the farmer sprays (not built yet)' },
   ];
@@ -744,10 +742,10 @@ async function show(id, opts = {}) {
       $('#editpanel').hidden = false;
       document.querySelectorAll('#editpanel [data-path]').forEach((el) => { if (el.dataset.path in typed) el.value = typed[el.dataset.path]; });
     }
-    $('#addstep').onclick = () => { $('#steps').insertAdjacentHTML('beforeend', stepRow({})); keepDraft(); };
-    $('#steps').onclick = (e) => { const d = e.target.closest('.delstep'); if (d && document.querySelectorAll('#steps .step').length > 1) { d.closest('.step').remove(); firstTank(); keepDraft(); }
+    $('#addstep').onclick = () => { $('#steps').insertAdjacentHTML('beforeend', stepRow({})); syncAdvKind(); keepDraft(); };
+    $('#steps').onclick = (e) => { const d = e.target.closest('.delstep'); if (d) { d.closest('.step').remove(); firstTank(); document.querySelector('.sec.advisory')?.classList.add('edited'); syncAdvKind(); keepDraft(); }
       const u = e.target.closest('.upstep'), row = u && u.closest('.step'); if (row && row.previousElementSibling) { const [a, b] = [row, row.previousElementSibling].map((x) => x.querySelector('[data-k=same_tank]')); [a.checked, b.checked] = [b.checked, a.checked];      // the tick belongs to the place in the order
-        row.previousElementSibling.before(row); firstTank(); document.querySelector('.sec.advisory')?.classList.add('edited'); keepDraft(); } };
+        row.previousElementSibling.before(row); firstTank(); syncAdvKind(); document.querySelector('.sec.advisory')?.classList.add('edited'); keepDraft(); } };
     $('#saverx').onclick = saveAdvisory;
     $('#approverx').onclick = approveAdvisory;
     $('#rxTranslateBtn').onclick = translateAdvice;
@@ -756,15 +754,12 @@ async function show(id, opts = {}) {
       try { await api('/api/fpo/email', { operator: op, email: $('#fpoEmail').value }); $('#fpoAvailHint').textContent = 'Email saved'; }
       catch (e) { $('#fpoAvailHint').textContent = e.message; }
     };
-    document.querySelectorAll('input[name=advkind]').forEach((r) => { r.onchange = () => {
-      if (window.FieldNotes && window.FieldNotes.stopMic) window.FieldNotes.stopMic();   // the words stay in their own box
-      syncAdvKind(); keepDraft();
-    }; });
+    $('#rxToTable').onclick = () => window.FieldNotes && window.FieldNotes.toTable();
     document.querySelectorAll('input[name=rxway]').forEach((r) => { r.onchange = () => { syncAdvKind(); keepDraft(); }; });
     $('#detail').oninput = (e) => {               // a change to an approved advisory is no longer the approved one
       if (e.target.closest('.advisory')) document.querySelector('.sec.advisory')?.classList.add('edited');
       if (e.target.dataset.k === 'dose') syncTank(e.target);
-      if (e.target.id === 'rxadvice') syncLanguage();     // the translation was of the old words
+      if (e.target.closest('.advisory')) syncAdvKind();     // products or not, what is heard, and a translation of older words
       keepDraft();
     };
     syncAdvKind();
@@ -785,20 +780,29 @@ window.show = show;
 
 const RX_CLASS = { approved: 'ok', draft: 'warn', withdrawn: 'bad' };
 // the order of the team's product table (21 Dec 2026). Names are kept as typed, never translated.
-const STEP_FIELDS = [['technical', 'Technical name', 'e.g. Mancozeb 75% WP'], ['product', 'Brand', 'As written on the pack'], ['dose', 'Dose', 'e.g. 2.5 g per litre'],
+const STEP_FIELDS = [['technical', 'Technical name', 'e.g. Triplex'], ['product', 'Brand (company)', 'e.g. Farm Root'], ['dose', 'Dose', 'e.g. 2.5 g per litre'],
   ['dose_tank', 'For a 15 litre tank', 'Worked out from the dose'], ['method', 'How to use it', 'e.g. spray, drench, drip'], ['timing', 'When', ''],
   ['purchase_quantity', 'Quantity to buy', ''], ['purchase_unit', 'Unit', 'g, kg, ml, litre']];
-// the dose for one 15 litre tank, or '' when the dose does not say for how much water: the same rule as weathercall/products.py
-function tankDose(dose) {
+// the dose for so many litres of water, or null when the dose does not say for how much water: the same rule as weathercall/products.py
+function doseFor(dose, forLitres) {
   const litre = '(?:litres?|liters?|ltrs?|lts?|l)\\b';
   const m = String(dose || '').match(new RegExp(`^\\s*(\\d+(?:\\.\\d+)?)\\s*(kg|grams?|gms?|gm|g|ml|${litre})\\b`, 'i'));
-  if (!m) return '';
+  if (!m) return null;
   const rest = dose.slice(m[0].length), water = new RegExp(`(?:per|/|in|of)\\s*(?:an?\\s+|one\\s+)?(\\d+(?:\\.\\d+)?)?[\\s-]*${litre}`, 'gi');
   const found = [...rest.matchAll(water)];
-  if (found.length !== 1 || /^\s*(?:-|to\b|or\b)/i.test(rest) || /\d/.test(rest.replace(water, ' '))) return '';
-  const litres = Number(found[0][1] || 1), amount = litres > 0 ? Math.round(Number(m[1]) * 1500 / litres) / 100 : 0;
-  return amount > 0 && amount < 100000 ? `${amount} ${m[2]}` : '';
+  if (found.length !== 1 || /^\s*(?:-|to\b|or\b)/i.test(rest) || /\d/.test(rest.replace(water, ' '))) return null;
+  const litres = Number(found[0][1] || 1), amount = litres > 0 ? Math.round(Number(m[1]) * forLitres * 100 / litres) / 100 : 0;
+  return amount > 0 && amount < 100000 ? { amount, unit: m[2], litres } : null;
 }
+const tankDose = (dose) => { const d = doseFor(dose, 15); return d ? `${d.amount} ${d.unit}` : ''; };
+function barrelDose(dose) {                      // 10 ml per litre: 2 litres. Nothing when it is already written for a barrel
+  const d = doseFor(dose, 200);
+  if (!d || d.litres === 200) return '';
+  const big = /^kg$/i.test(d.unit) ? '' : { m: 'litre', g: 'kg' }[d.unit[0].toLowerCase()];
+  if (!big || d.amount < 1000) return `${d.amount} ${d.unit}`;
+  return `${Math.round(d.amount) / 1000} ${big === 'litre' && d.amount !== 1000 ? 'litres' : big}`;
+}
+const productName = (i) => { const [t, b] = [i.technical, i.product].map((x) => String(x || '').trim()); return t && b ? `${t} of ${b}` : t || b; };
 const stepRow = (i) => { const tank = tankDose(i.dose); return `<div class="stepcard step">
   <div class="stephead"><b class="stepno"></b><button type="button" class="lnk upstep">Move up</button><button type="button" class="lnk delstep">Remove</button></div>
   <label class="tick sametank"><input type="checkbox" data-k="same_tank" ${i.same_tank === true ? 'checked' : ''}> Goes in the same tank, after the product above</label>
@@ -824,37 +828,32 @@ function advisoryCard(f) {
   return `<section class="sec advisory ${approved ? 'is-approved' : ''}">
     <div class="sechead"><h2>Advisory</h2><span class="pill ${RX_CLASS[rx.status] || 'info'}">${approved ? `✓ Approved v${esc(rx.version)}` : rx.status === 'draft' ? `Draft${rx.version ? ' v' + esc(rx.version) : ''}` : esc(rx.status)}</span>
       <span class="msg">${approved ? 'by ' + esc(rx.approved_by) + (rx.approved_on ? ' on ' + esc(rx.approved_on) : '') : ''}</span></div>
-    <!-- two kinds (CEO, MoM 13 Dec 2026): a product advisory goes through the FPO; a custom advisory is advice only -->
-    <div class="kind" role="radiogroup" aria-label="Kind of advisory">
-      <label class="advkind"><input type="radio" name="advkind" value="product" ${custom ? '' : 'checked'}>
-        <span><b>Product advisory</b><small>Products from the FPO</small></span></label>
-      <label class="advkind"><input type="radio" name="advkind" value="custom" ${custom ? 'checked' : ''}>
-        <span><b>Custom advisory</b><small>Advice only, no products or FPO</small></span></label>
+    <!-- one two-way advisory (user, 23 Dec 2026): a message, products, or both. One-way is chosen here, for this advisory only (20 Dec 2026) -->
+    <div class="kind way" role="radiogroup" aria-label="Kind of call">
+      <label><input type="radio" name="rxway" value="two" ${rx.one_way ? '' : 'checked'}>
+        <span><b>Two-way call</b><small>The agent greets, tells the advice and answers questions</small></span></label>
+      <label><input type="radio" name="rxway" value="one" ${rx.one_way ? 'checked' : ''}>
+        <span><b>One-way call</b><small>Only your text is played, then the call ends</small></span></label>
     </div>
-    <div id="fieldNotesSlot"></div><!-- the advisory by voice, like the visit observation (user, 13 Dec 2026) -->
     <div id="advFpoNote" class="muted" hidden>FPO view: the approved advisory, to check the bill against.</div>
-    <div id="advCustom" ${custom ? '' : 'hidden'}>
-      <!-- one-way is chosen here, for this advisory only (user, 20 Dec 2026); everything else is two-way -->
-      <div class="kind way" role="radiogroup" aria-label="Kind of call">
-        <label><input type="radio" name="rxway" value="two" ${rx.one_way ? '' : 'checked'}>
-          <span><b>Two-way call</b><small>The agent greets, says your words and answers questions</small></span></label>
-        <label><input type="radio" name="rxway" value="one" ${rx.one_way ? 'checked' : ''}>
-          <span><b>One-way call</b><small>Only your text is played, then the call ends</small></span></label>
-      </div>
-      <div class="composer" id="adviceComposer"><textarea id="rxadvice" rows="3" maxlength="2000" aria-label="Advice for the farmer" placeholder="Advice for the farmer">${esc(custom ? rx.notes : '')}</textarea></div>
+    <div id="advCustom">
+      <h3 id="rxMessageHead">Message</h3>
+      <div class="composer" id="adviceComposer"><textarea id="rxadvice" rows="3" maxlength="2000" aria-label="Message for the farmer" placeholder="Message for the farmer">${esc(rx.notes || '')}</textarea></div>
+      <div id="fieldNotesSlot"></div><!-- the advisory by voice, like the visit observation (user, 13 Dec 2026) -->
       <p class="sm-t mt" id="rxWayNote"></p>
+      <div class="row mt" id="rxDoseRow" hidden><span class="sm-t">This message has a dose in it. In the product table it is checked, and given per barrel and per tank.</span><button type="button" class="ghost" id="rxToTable">Move to the table</button></div>
       <div id="rxTranslate" class="mt" ${rx.spoken ? '' : 'hidden'}>
         <label class="lb" for="rxspoken">What the farmer will hear in ${esc(langName(f.language))}. Read it, and correct it if needed.</label>
         <div class="composer"><textarea id="rxspoken" rows="4" maxlength="4000" data-of="${esc(rx.notes || '')}">${esc(rx.spoken || '')}</textarea></div>
       </div>
       <div class="row mt" id="rxLangRow" hidden><span class="sm-t" id="rxLangNote"></span><button type="button" class="ghost" id="rxTranslateBtn">Translate</button></div>
     </div>
-    <div id="advProduct" ${custom ? 'hidden' : ''}>
+    <div id="advProduct">
       <h3>Products</h3>
-      <p class="sm-t">Put them in the order they go in the tank. The farmer hears them in this order, with the names as you type them.</p>
-      <div id="steps">${(rx.items.length ? rx.items : [{}]).map(stepRow).join('')}</div>
-      <div class="row mt"><button type="button" class="ghost" id="addstep">+ Product</button>
-        <label class="lb" style="flex:1;min-width:180px">Also<input id="rxnotes" placeholder="Anything else to tell the farmer" value="${esc(custom ? '' : rx.notes)}"></label></div>
+      <p class="sm-t">Leave this empty when there is nothing to buy. Put them in the order they go in the tank. The farmer hears them in this order, with the names as you type them.</p>
+      <div id="steps">${rx.items.map(stepRow).join('')}</div>
+      <div class="row mt"><button type="button" class="ghost" id="addstep">+ Product</button></div>
+      <div id="rxHeard" class="mt" hidden><b>What the farmer hears</b><ol id="rxHeardList"></ol><p class="sm-t" id="rxHeardNote"></p></div>
       <div class="fporow row" id="advFpoRow">
         <label class="tick"><input type="checkbox" id="fpoAvailChk" ${hasFpo ? 'checked' : ''}> <b>FPO</b> available for this farmer</label>
         <select id="fpoOpSel" aria-label="FPO operator" ${hasFpo ? '' : 'disabled'}><option value="${esc(fpoOp)}">${esc(fpoOp || 'Choose the FPO')}</option></select>
@@ -885,15 +884,25 @@ const rxSteps = () => [...document.querySelectorAll('#steps .step')].map((el) =>
   return row;
 });
 
-// Product or Custom advisory (MoM 13 Dec 2026): what is saved for each
-const oneWay = () => (document.querySelector('input[name=rxway]:checked') || {}).value === 'one';      // a custom advisory that is only played
+// what is saved: 'product' as soon as one product is written, else 'custom' (words only, said exactly as approved)
+const oneWay = () => (document.querySelector('input[name=rxway]:checked') || {}).value === 'one';      // only played
 window.oneWay = oneWay;
-const advKind = () => (document.querySelector('input[name=advkind]:checked') || {}).value || 'product';
+const filled = (i) => Object.entries(i).some(([k, v]) => k !== 'same_tank' && String(v ?? '').trim());
+const advKind = () => (!oneWay() && rxSteps().some(filled) ? 'product' : 'custom');
 function advisoryBody() {
   const custom = advKind() === 'custom';
-  return { kind: advKind(), items: custom ? [] : rxSteps(), notes: custom ? $('#rxadvice').value : $('#rxnotes').value,
-    spoken: custom && !oneWay() && otherLanguage() ? spokenNow() : '', one_way: custom && oneWay(),
+  return { kind: advKind(), items: custom ? [] : rxSteps(), notes: $('#rxadvice').value,
+    spoken: custom && !oneWay() && otherLanguage() ? spokenNow() : '', one_way: oneWay(),
     diagnosis: $('#rxdiagnosis') ? $('#rxdiagnosis').value : '', observation: $('#obs') ? $('#obs').value : '' };
+}
+// a dose typed in the message is not checked and has no barrel or tank dose: it is offered for the table (team meeting, 21 Dec 2026)
+const doseInMessage = () => !oneWay() && /\d\s*(?:ml|gms?|grams?|g|kgs?|l|litres?|liters?|ltrs?)\s*(?:\/|per|in)\s*(?:an?\s+|one\s+)?(?:\d+\s*)?(?:l|litres?|liters?|ltrs?|barrel|tank|pump|acre)\b/i.test(($('#rxadvice') || {}).value || '');
+function showHeard() {
+  const items = advKind() === 'product' ? rxSteps().filter((i) => productName(i)) : [];
+  $('#rxHeard').hidden = !items.length;
+  $('#rxHeardList').innerHTML = items.map((i) => { const dose = String(i.dose || '').trim(), barrel = barrelDose(dose);
+    return `<li>${esc(productName(i))}, ${dose ? esc(dose) : '<b>no dose yet</b>'}${barrel ? `, that is ${esc(barrel)} per barrel` : ''}${i.method ? `. ${esc(i.method)}` : ''}${i.timing ? `, ${esc(i.timing)}` : ''}.${i.same_tank ? ' In the same tank, after the one above.' : ''}</li>`; }).join('');
+  $('#rxHeardNote').textContent = `${$('#rxadvice').value.trim() ? 'Then your message. ' : ''}The agent says this in ${langName((lastFarmer || {}).language)}. The names and doses stay as written. The dose for a 15 litre tank is given when he asks.`;
 }
 // the farmer hears the approved words exactly: typed in another language, they need a translation that is read first (20 Dec 2026)
 const LANG_NAMES = { kn: 'Kannada', te: 'Telugu', hi: 'Hindi', en: 'English' };
@@ -908,7 +917,7 @@ const otherLanguage = () => { const t = ($('#rxadvice') || {}).value || ''; retu
 const spokenNow = () => { const s = $('#rxspoken'); return s && s.dataset.of.trim() === $('#rxadvice').value.trim() ? s.value.trim() : ''; };
 function syncLanguage() {
   if (!$('#rxLangRow')) return;
-  const other = otherLanguage();
+  const other = otherLanguage() && advKind() === 'custom';      // with products the agent tells it in his language
   $('#rxLangRow').hidden = !other;
   $('#rxTranslate').hidden = !other || oneWay() || !spokenNow();      // one-way: played as typed, never translated
   $('#rxTranslateBtn').hidden = oneWay();
@@ -927,21 +936,21 @@ async function translateAdvice() {
   finally { if (current === id && $('#rxTranslateBtn')) $('#rxTranslateBtn').disabled = false; }
 }
 function syncAdvKind() {
-  const custom = advKind() === 'custom';
-  if ($('#advCustom')) $('#advCustom').hidden = !custom;
-  if ($('#advProduct')) $('#advProduct').hidden = custom;
-  document.querySelectorAll('.advkind').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+  if (!$('#rxadvice')) return;
+  const products = advKind() === 'product', written = [...document.querySelectorAll('#steps .step')].length > 0;
+  $('#advProduct').hidden = oneWay();
+  $('#advFpoRow').hidden = !products;                     // words only: the call is direct, no FPO is told
   document.querySelectorAll('.way label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
-  if ($('#rxWayNote')) {
-    $('#rxWayNote').textContent = oneWay()
-      ? 'The call is exactly this text and nothing else, so write the greeting and the goodbye too. The farmer cannot ask anything.'
-      : 'The farmer hears these words exactly as you approve them. The call is direct, no FPO is told.';
-    $('#rxadvice').placeholder = oneWay() ? 'The whole call, from the greeting to the goodbye' : 'Advice for the farmer';
-  }
+  $('#rxWayNote').textContent = oneWay()
+    ? `The call is exactly this text and nothing else, so write the greeting and the goodbye too. The farmer cannot ask anything.${written ? ' The products are not part of a one-way call.' : ''}`
+    : products ? 'The farmer hears the products first, then this message.' : 'The farmer hears these words exactly as you approve them.';
+  $('#rxadvice').placeholder = oneWay() ? 'The whole call, from the greeting to the goodbye' : products ? 'Anything else to tell the farmer' : 'Message for the farmer';
+  $('#rxDoseRow').hidden = !doseInMessage();
+  showHeard();
   if (window.FieldNotes && window.FieldNotes.placeTools) window.FieldNotes.placeTools();
   syncLanguage();
 }
-window.advKind = advKind;
+window.advKind = advKind; window.syncAdvKind = syncAdvKind; window.stepsNow = stepsNow;
 
 async function saveAdvisory() {
   try {
@@ -972,6 +981,11 @@ async function approveAdvisory() {
       await translateAdvice();
       if ($('#rxspoken') && spokenNow()) $('#advmsg').textContent = `Read what the farmer will hear in ${langName(lastFarmer.language)}, then press Approve again.`;
       if ($('#approverx')) $('#approverx').disabled = false;
+      return;
+    }
+    if (doseInMessage() && !confirm('The message has a dose in it, so it is not checked against the product table.\n\nOK: say it as it is written.\nCancel: go back, then press Move to the table.')) {
+      $('#advmsg').textContent = 'Not approved, nobody is called.';
+      $('#approverx').disabled = false;
       return;
     }
     const saved = await api(`/api/farmers/${encodeURIComponent(current)}/advisory/save`, advisoryBody());
