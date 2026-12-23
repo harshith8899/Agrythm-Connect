@@ -104,6 +104,8 @@ CREATE TABLE IF NOT EXISTS mock_settings(k TEXT PRIMARY KEY, v TEXT);
 CREATE TABLE IF NOT EXISTS mock_agronomists(name TEXT PRIMARY KEY, added_at TEXT);
 CREATE TABLE IF NOT EXISTS mock_fpos(name TEXT PRIMARY KEY, added_at TEXT);
 """
+# an amount of a product, in the languages the advice is written in: "10 ml", "2 ಲೀಟರ್"
+_AN_AMOUNT = re.compile(r"\d\s*(?:(?:ml|gms?|grams?|g|kgs?|litres?|liters?|ltrs?|l)\b|ಮಿಲಿ|ಗ್ರಾಂ|ಲೀಟರ್|ಕೆಜಿ|ಎಂಎಲ್|मिली|ग्राम|लीटर|किलो|मि\.?ली|మిల్లీ|మి\.?లీ|గ్రాము|లీటర|కిలో|ఎంఎల్)", re.I)
 _PHONE_IN_TEXT = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{9}(?!\d)")
 
 
@@ -422,7 +424,7 @@ class MockTrustAI:
                 "kind": "custom" if (rx.get("kind") or "") == "custom" else "product",
                 # said to the farmer on the day of the call: 'today' may be wrong by then (a warning before approving)
                 "day_words": day_words(f"{rx['notes'] or ''}\n{rx.get('spoken') or ''}") if (rx.get("kind") or "") == "custom" else [],
-                "spoken": rx.get("spoken") or "", "one_way": bool(rx.get("one_way")),
+                "spoken": rx.get("spoken") or "", "one_way": bool(rx.get("one_way")), "follow_up": bool(rx.get("follow_up")),
                 "diagnosis": meta.get("diagnosis") or "",
                 "status": rx["status"], "version": rx["version"], "approved_by": rx["approved_by"] or "",
                 "approved_on": rx["approved_on"] or ""},
@@ -1281,11 +1283,12 @@ class MockTrustAI:
 
     def save_advisory(self, fid: str, items: list, notes: str = "", *, diagnosis: str | None = None,
                       observation: str | None = None, role: str = "", actor: str = "", kind: str = "product",
-                      spoken: str = "", one_way: bool = False) -> dict:
+                      spoken: str = "", one_way: bool = False, follow_up: bool | None = None) -> dict:
         """The advisory as typed. A change makes it a new draft version: it must be approved again before a call.
         kind 'product': steps with products, bought at the FPO, and maybe a message in notes; 'custom': only the message, no
         FPO (harvest in time, irrigation, fertigation; MoM 13 Dec 2026). The page has one form for both (23 Dec 2026). spoken: its translation, when the farmer speaks
-        another language; one_way: the text is the whole call, only played (20 Dec 2026)."""
+        another language; one_way: the text is the whole call, only played (20 Dec 2026). follow_up: custom only,
+        call the farmer again to ask whether he did it; not said: yes when a two-way text has an amount in it (23 Dec 2026)."""
         rec = self._authorize(fid, role=role, actor=actor, write_kind="advisory")
         kind = "custom" if str(kind or "").strip().lower() == "custom" else "product"
         if kind == "custom":
@@ -1329,6 +1332,7 @@ class MockTrustAI:
             raise ValueError("no phone numbers in an advisory")
         spoken = str(spoken or "").strip()[:2 * ADVICE_MAX] if kind == "custom" else ""
         one_way = bool(one_way) and kind == "custom"
+        follow_up = kind == "custom" and (bool(_AN_AMOUNT.search(notes)) and not one_way if follow_up is None else bool(follow_up))
         if one_way:
             spoken = ""                                     # played as typed, in the language it was typed in
         if _PHONE_IN_TEXT.search(spoken):
@@ -1352,13 +1356,14 @@ class MockTrustAI:
         cur = rec["prescription"]
         old = [{**({"dose_tank": tank_dose(i.get("dose"))} if tank_dose(i.get("dose")) else {}), **i} for i in (cur or {}).get("items") or []]
         if (cur and old == clean and cur["notes"] == notes and cur.get("diagnosis", "") == diag
-                and cur.get("kind", "product") == kind and cur.get("spoken", "") == spoken and cur.get("one_way", False) == one_way):
+                and cur.get("kind", "product") == kind and cur.get("spoken", "") == spoken and cur.get("one_way", False) == one_way
+                and cur.get("follow_up", False) == follow_up):
             return self._record(fid)["prescription"]
         rx_id = cur["prescription_id"] if cur else "RX-" + fid.rsplit("-F", 1)[-1]
         new_ver = (cur["version"] + 1) if cur else 1
         self._upsert("advisories", {"advisory_id": rx_id, "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"],
                                     "items": json.dumps(clean, ensure_ascii=False), "notes": notes, "status": "draft",
-                                    "kind": kind, "spoken": spoken, "one_way": int(one_way),
+                                    "kind": kind, "spoken": spoken, "one_way": int(one_way), "follow_up": int(follow_up),
                                     "version": new_ver, "approved_by": "", "approved_on": "",
                                     "source": "connect"})
         self.bills.mark_advisory_version_changed(fid, rx_id, new_ver)
@@ -1471,7 +1476,8 @@ class MockTrustAI:
         except ScriptError as exc:
             raise ValueError(f"It could not be translated ({exc}). Try again, or type the advice in {LANGUAGE_NAMES.get(lang, 'his language')}.") from None
         if save and rx.get("kind") == "custom":
-            self.save_advisory(fid, [], rx["notes"], kind="custom", spoken=spoken, one_way=rx.get("one_way", False), role=role, actor=actor)
+            self.save_advisory(fid, [], rx["notes"], kind="custom", spoken=spoken, one_way=rx.get("one_way", False),
+                               follow_up=rx.get("follow_up", False), role=role, actor=actor)
         return {"needed": True, "language": LANGUAGE_NAMES.get(lang, ""), "spoken": spoken}
 
     def _calls_simulated(self) -> bool | None:

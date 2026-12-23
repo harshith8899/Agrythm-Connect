@@ -349,7 +349,7 @@ class Field:
                        {"agronomist": agronomist, "observations": observations.strip(), "visit_date": visit_date.strip()})
 
     def save_advisory(self, farmer: str = "", kind: str = "", advice: str = "", steps: list | None = None,
-                      one_way: bool = False, confirmed: bool = False) -> dict:
+                      one_way: bool = False, follow_up: bool | None = None, confirmed: bool = False) -> dict:
         rec, question = self._find(farmer)
         if question:
             return question
@@ -363,9 +363,12 @@ class Field:
         if not confirmed:
             what = advice.strip() if kind == "custom" else steps_text(steps) + (f". Also: {advice.strip()}" if advice.strip() else "")
             how = " It is a one-way call: only these words are played, then the call ends." if one_way and kind == "custom" else ""
+            if kind == "custom" and follow_up is not None:
+                how += " We call again to ask whether it was done." if follow_up else " No call afterwards to ask whether it was done."
             return confirm(f"Save this {kind} advisory for {label(rec)} as a draft: \"{what}\"?{how}")
         return self._m("POST", f"/api/farmers/{urllib.parse.quote(rec['farmer_id'])}/advisory/save",
-                       {"kind": kind, "notes": advice, "items": steps or [], "one_way": bool(one_way) and kind == "custom"})
+                       {"kind": kind, "notes": advice, "items": steps or [], "one_way": bool(one_way) and kind == "custom",
+                        **({"follow_up": follow_up} if isinstance(follow_up, bool) else {})})
 
     def approve_advisory(self, farmer: str = "", approved_by: str = "", confirmed: bool = False) -> dict:
         rec, question = self._find(farmer)
@@ -772,11 +775,12 @@ TOOLS = [
                     "in mixing order; same_tank=true when it goes in the tank with the one before; dose_tank (for 15 litres) "
                     "only when the dose does not say per how much water. Never translate a name. Ask the person for "
                     "anything missing; confirmed=true only after they say yes. one_way=true only when the person asks for a "
-                    "one-way call (words only): the advice is then the whole call, greeting and goodbye included.",
+                    "one-way call (words only): the advice is then the whole call, greeting and goodbye included. follow_up (words only): call the farmer again to ask whether it was done; leave it "
+                    "out unless the person says so (then: yes when the words have a dose).",
      "inputSchema": _schema({"farmer": S, "kind": {"type": "string", "enum": ["custom", "product"]}, "advice": S,
                              "steps": {"type": "array", "items": _schema(
                                  {"technical": S, "product": S, "dose": S, "dose_tank": S, "method": S, "timing": S, "same_tank": B}, [])},
-                             "one_way": B, "confirmed": B}, []),
+                             "one_way": B, "follow_up": B, "confirmed": B}, []),
      "annotations": {"readOnlyHint": False, "destructiveHint": False}},
     {"name": "approve_advisory", "title": "Approve the advisory",
      "description": "Approves a plot's saved advisory, which starts the farmer's advisory call. confirmed=true only "

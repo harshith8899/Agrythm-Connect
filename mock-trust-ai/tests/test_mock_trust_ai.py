@@ -723,3 +723,16 @@ def test_a_telugu_one_way_is_approved(tmp_path):
     a.update_farmer("TA-F001", {"farmers.language": "te"})
     a.save_advisory("TA-F001", [], "నీరు తక్కువ ఇవ్వండి.", kind="custom", one_way=True)
     assert a.approve_advisory("TA-F001", "Chetan Dabke")["status"] == "approved"
+
+
+def test_a_custom_advisory_with_a_dose_is_asked_about_later_unless_someone_unticks_it(tmp_path):
+    """User, 23 Dec 2026: custom advisories may hold products too, so they get the "did you do it?" call as well."""
+    a = app(tmp_path)
+    save = lambda text, **kw: a.save_advisory("TA-F001", [], text, kind="custom", **kw)["follow_up"]      # noqa: E731
+    assert save("Spray Demo Shield, 10 ml per litre.") is True and save("ಪ್ರತಿ ಲೀಟರ್ ನೀರಿಗೆ 10 ಮಿಲಿ ಹಾಕಿ.") is True
+    assert save("Harvest within 5 days.") is False and save("Harvest within 5 days.", follow_up=True) is True
+    assert save("Spray Demo Shield, 10 ml per litre.", one_way=True) is False
+    assert save("Spray Demo Shield, 10 ml per litre.", follow_up=False) is False
+    v = a.save_advisory("TA-F001", [], "Harvest now.", kind="custom", follow_up=False)["version"]
+    assert a.save_advisory("TA-F001", [], "Harvest now.", kind="custom", follow_up=True)["version"] == v + 1       # a change: approve again
+    assert a.save_advisory("TA-F001", STEPS, "", kind="product", follow_up=True)["follow_up"] is False

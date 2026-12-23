@@ -60,6 +60,7 @@ COLUMNS: dict[str, dict[str, str]] = {
         # custom only: the approved translation when the farmer speaks another language than the advice was typed in, and
         # whether it is played one-way: the text is the whole call and nothing is asked (20 Dec 2026)
         "spoken": "TEXT", "one_way": "INT DEFAULT 0",
+        "follow_up": "INT DEFAULT 0",       # custom only: call the farmer again to ask whether it was done (24 Dec 2026)
         "approved_by": "TEXT", "approved_on": "TEXT", "source": "TEXT DEFAULT 'connect'", "source_id": "TEXT", **_STAMPS},
 }
 

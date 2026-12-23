@@ -584,7 +584,7 @@ function formDraft() {
   if (!$('#advisoryWrap')) return null;
   const val = (sel) => ($(sel) ? $(sel).value : undefined);
   return { advice: val('#rxadvice'), obs: val('#obs'), kind: $('input[name=advkind]') ? advKind() : undefined,
-    spoken: val('#rxspoken'), spokenOf: $('#rxspoken') ? $('#rxspoken').dataset.of : undefined, oneWay: $('input[name=rxway]') ? $('input[name=rxway]:checked').value === 'one' : undefined,
+    spoken: val('#rxspoken'), spokenOf: $('#rxspoken') ? $('#rxspoken').dataset.of : undefined, followUp: $('#rxFollowUp') && $('#rxFollowUp').dataset.chosen ? $('#rxFollowUp').checked : undefined, oneWay: $('input[name=rxway]') ? $('input[name=rxway]:checked').value === 'one' : undefined,
     steps: $('#steps') ? stepsNow() : undefined };
 }
 function restoreDraft(d) {
@@ -592,6 +592,7 @@ function restoreDraft(d) {
   const put = (sel, v) => { if (v !== undefined && $(sel)) $(sel).value = v; };
   if (d.kind && $('input[name=advkind]')) $(`input[name=advkind][value=${d.kind}]`).checked = true;
   put('#rxadvice', d.advice); put('#obs', d.obs);
+  if (d.followUp !== undefined && $('#rxFollowUp')) { $('#rxFollowUp').checked = d.followUp; $('#rxFollowUp').dataset.chosen = '1'; }
   put('#rxspoken', d.spoken); if (d.spokenOf !== undefined && $('#rxspoken')) $('#rxspoken').dataset.of = d.spokenOf; if (d.oneWay !== undefined && $('input[name=rxway]')) $(`input[name=rxway][value=${d.oneWay ? 'one' : 'two'}]`).checked = true;
   if (d.steps !== undefined && $('#steps')) $('#steps').innerHTML = d.steps.map(stepRow).join('');
   syncAdvKind();
@@ -783,6 +784,7 @@ async function show(id, opts = {}) {
       syncAdvKind(); keepDraft();
     }; });
     document.querySelectorAll('input[name=rxway]').forEach((r) => { r.onchange = () => { syncAdvKind(); keepDraft(); }; });
+    $('#rxFollowUp').onclick = () => { $('#rxFollowUp').dataset.chosen = '1'; syncFollow(); document.querySelector('.sec.advisory')?.classList.add('edited'); keepDraft(); };
     $('#detail').oninput = (e) => {               // a change to an approved advisory is no longer the approved one
       if (e.target.closest('.advisory')) document.querySelector('.sec.advisory')?.classList.add('edited');
       if (e.target.dataset.k === 'dose') syncTank(e.target);
@@ -875,6 +877,8 @@ function advisoryCard(f) {
       <div class="composer" id="adviceComposer"><textarea id="rxadvice" rows="3" maxlength="2000" aria-label="Message for the farmer" placeholder="Message for the farmer">${esc(rx.notes || '')}</textarea></div>
       <div id="fieldNotesSlot"></div><!-- the advisory by voice, like the visit observation (user, 13 Dec 2026) -->
       <p class="sm-t mt" id="rxWayNote"></p>
+      <div class="mt" id="rxFollow" hidden><label class="tick"><input type="checkbox" id="rxFollowUp" data-saved="${rx.version && custom ? '1' : ''}" ${rx.follow_up ? 'checked' : ''}> <b>Call back to ask if it was done</b></label>
+        <p class="sm-t" id="rxFollowNote"></p></div>
       <div class="row mt" id="rxDoseRow" hidden><span class="sm-t">This message has a dose in it. In the product table it is checked, and given per barrel and per tank.</span><button type="button" class="ghost" id="rxToTable">Move to the table</button></div>
       <div id="rxTranslate" class="mt" ${rx.spoken ? '' : 'hidden'}>
         <label class="lb" for="rxspoken">What the farmer will hear in ${esc(langName(f.language))}. Read it, and correct it if needed.</label>
@@ -927,11 +931,21 @@ function advisoryBody() {
   if (advKind() === 'product' && !rxSteps().some(filled)) throw new Error('There is no product in the table. Add one, or choose Custom advisory to send only your words.');
   const custom = advKind() === 'custom';
   return { kind: advKind(), items: custom ? [] : rxSteps(), notes: $('#rxadvice').value,
-    spoken: custom && !oneWay() && otherLanguage() ? spokenNow() : '', one_way: oneWay(),
+    spoken: custom && !oneWay() && otherLanguage() ? spokenNow() : '', one_way: oneWay(), follow_up: custom && $('#rxFollowUp').checked,
     diagnosis: $('#rxdiagnosis') ? $('#rxdiagnosis').value : '', observation: $('#obs') ? $('#obs').value : '' };
 }
 // a dose typed in the message is not checked and has no barrel or tank dose: it is offered for the table (team meeting, 21 Dec 2026)
 const doseInMessage = () => !oneWay() && /\d\s*(?:ml|gms?|grams?|g|kgs?|l|litres?|liters?|ltrs?)\s*(?:\/|per|in)\s*(?:an?\s+|one\s+)?(?:\d+\s*)?(?:l|litres?|liters?|ltrs?|barrel|tank|pump|acre)\b/i.test(($('#rxadvice') || {}).value || '');
+// "did you do it?" after a custom advisory: ticked by itself when a two-way text has an amount in it, until someone chooses
+const AMOUNT = /\d\s*(?:(?:ml|gms?|grams?|g|kgs?|litres?|liters?|ltrs?|l)\b|ಮಿಲಿ|ಗ್ರಾಂ|ಲೀಟರ್|ಕೆಜಿ|ಎಂಎಲ್|मिली|ग्राम|लीटर|किलो|मि\.?ली|మిల్లీ|మి\.?లీ|గ్రాము|లీటర|కిలో|ఎంఎల్)/i;
+function syncFollow() {
+  const box = $('#rxFollowUp'); if (!box) return;
+  $('#rxFollow').hidden = advKind() !== 'custom';
+  if (!box.dataset.saved && !box.dataset.chosen) box.checked = !oneWay() && AMOUNT.test($('#rxadvice').value);
+  $('#rxFollowNote').textContent = !box.checked ? 'No second call.' : oneWay()
+    ? 'A two-way call goes the next morning, because this call cannot ask for a day.'
+    : 'The call asks when he will do it. The second call goes the morning after that day.';
+}
 function showHeard() {
   const items = advKind() === 'product' ? rxSteps().filter((i) => productName(i)) : [];
   $('#rxHeard').hidden = !items.length;
@@ -983,7 +997,7 @@ function syncAdvKind() {
   if (!products && written) $('#rxWayNote').textContent += ' The products in the table are not part of a custom advisory.';
   $('#rxadvice').placeholder = oneWay() ? 'The whole call, from the greeting to the goodbye' : products ? 'Products, dose, when, and anything else to tell the farmer' : 'Your message, or paste the ready script';
   $('#rxDoseRow').hidden = !doseInMessage();
-  showHeard();
+  showHeard(); syncFollow();
   if (window.FieldNotes && window.FieldNotes.placeTools) window.FieldNotes.placeTools();
   syncLanguage();
 }

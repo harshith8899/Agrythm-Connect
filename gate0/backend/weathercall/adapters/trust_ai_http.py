@@ -163,6 +163,7 @@ def to_context(raw: dict) -> dict:
             "prescription_text": prescription_text(rx.get("items") or [], rx_notes, advisory_kind(rx), str(rx.get("spoken") or "")),
             "one_way": advisory_kind(rx) == "custom" and bool(rx.get("one_way")),
             "advisory_kind": advisory_kind(rx),
+            "follow_up": advisory_kind(rx) == "custom" and bool(rx.get("follow_up")),     # call back to ask if it was done
             # when the agronomist finished the last visit (ISO time), for the WhatsApp after a visit call
             "visit_date": str(last_visit.get("completed_at") or "")[:10],
             "visit_id": str(last_visit.get("visit_id") or ""),

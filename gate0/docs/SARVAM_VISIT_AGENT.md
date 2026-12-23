@@ -422,3 +422,11 @@ opening; without it a farmer we call would hear the incoming greeting.
 - First live set (one version per number of parts, up to 6 parts with 3 s between each): 4,5,6,9,8, then 12,13,14,10,11. The user
   found the pauses too many. Versions 1, 2, 3, 15 and 16 are tests with a made-up text inside: never use them.
 - The one-way agent copy "One-way parts test" (`One-way-par-ea28c1ad-533d`) is not used and can be deleted.
+
+## Draft of 23 Dec 2026: "when will you do it?" and "did you do it?" (not committed, not live)
+- New input `ask_when` (`yes` / `no`, custom advisories): asks once on which day he will do it.
+- `planned_spray_at` is now also filled on custom advisories, and on a spray_check call when he has not done it yet.
+- spray_check: "apply" or "do" instead of "spray" for drip products and custom advice; asks for the new day when it is not done.
+- "We will call you tomorrow morning" is now "the morning after that day" when he gave a day.
+- To switch on: commit the draft, set `SARVAM_VISIT_APP_VERSION` to it and `SARVAM_VISIT_FOLLOWUP=on`. An older version refuses a call with
+  `ask_when`, so set both together. To go back: version 45, and the second one empty.

@@ -242,6 +242,8 @@ INTERRUPTED = timedelta(minutes=10)      # still 'calling' after this long, and 
 EVENING_WORKERS = 4                      # calls ringing at the same time: what Sarvam's basic plan allows (user, 23 Dec 2026: the most
                                          # available; before: 2). GATE0_CALL_LINES changes it, for example on a bigger plan
 SPRAY_WAIT = "spray_check_planned"     # visit_retries.error of the planned after-spray check call
+FOLLOW_ROUNDS = 3                      # "did you do it?" at most this many times: the first call and two more (user, 23 Dec 2026)
+FOLLOW_MAX_DAYS = 60                   # a day further away than this was misheard
 SPRAYED = {"yes": (COMPLETED, "Farmer sprayed as advised and reported no problem"),
            "no": (FOLLOW_UP, "Farmer has not sprayed yet: check with him when he will")}
 # ACK-89: why a farmer has not sprayed (anything else is saved as "other"). Only "did_not_understand" notifies a person
@@ -250,6 +252,18 @@ BARRIERS = ("input_unavailable", "labour", "weather", "money", "did_not_understa
 # deviation: only a higher dose or another product mixed in (escalated); spray_notes: smaller differences, recorded only
 # (user, 10 Dec 2026: do not escalate every small detail)
 SPRAY_FIELDS = ("planned_spray_at", "spray_time", "deviation", "spray_notes", "barrier")
+
+
+def _said_day(text, today: date) -> date | None:
+    """The day the farmer plans to do it ('2026-12-25 17:00', 'tomorrow evening'); None when none was said, or it cannot be right."""
+    t = str(text or "").strip().lower()
+    m = re.search(r"(\d{4})-(\d{2})-(\d{2})", t)
+    try:
+        day = (date(*map(int, m.groups())) if m else today + timedelta(days=2) if "day after tomorrow" in t
+               else today + timedelta(days=1) if "tomorrow" in t else today if "today" in t or "tonight" in t else None)
+    except ValueError:
+        return None
+    return day if day and today <= day <= today + timedelta(days=FOLLOW_MAX_DAYS) else None
 
 
 def barrier_of(out: dict) -> str:
@@ -434,6 +448,10 @@ class VisitCalls:
         except ValueError:
             self.send_weather = False
         self.send_call_ref = str(e.get("SARVAM_VISIT_WEATHER_TOOL") or "").strip().lower() in ("1", "on", "true", "yes")
+        # custom advisories: the agent asks when he will do it, and later whether he did. Only an agent that knows this
+        # (it declares ask_when) may get such a call: SARVAM_VISIT_FOLLOWUP=on
+        self.send_follow_up = str(e.get("SARVAM_VISIT_FOLLOWUP") or "").strip().lower() in ("1", "on", "true", "yes")
+        self.sheet = None                                   # the agronomist's Google Sheet: the answers go there (follow_sheet.py)
         self.tool_token = (e.get("GATE0_AGENT_TOOL_TOKEN") or "").strip()
         # ACK-114: the incoming line is answered by the advisory agent (set once the line is moved to it)
         self.inbound_line = str(e.get("SARVAM_INBOUND_ADVISORY") or "").strip().lower() in ("1", "on", "true", "yes")
@@ -475,6 +493,7 @@ class VisitCalls:
         if hasattr(service, "tick_jobs"):                  # visit retries run on the dashboard service's tick
             service.tick_jobs.append(self.run_due_retries)
             service.tick_jobs.append(self.run_fpo_reminders)
+            service.tick_jobs.append(self.push_sheet)
         self.background = background
         with self.lock:
             self.db.executescript(_SCHEMA)
@@ -482,7 +501,7 @@ class VisitCalls:
             for col in ("source TEXT", "packet TEXT", "attempts INT", "next_try_at TEXT", "occurred_at TEXT",
                         "details TEXT", "procure_checks INT", "waited TEXT", "understood TEXT", "callbacks INT", "spray TEXT",
                         "fpo_deadline TEXT", "fpo_reminders INT", "fpo_reminded_at TEXT",
-                        "weather TEXT", "script TEXT", "simulated INT", "one_way INT"):
+                        "weather TEXT", "script TEXT", "simulated INT", "one_way INT", "about TEXT", "sheet TEXT"):
                 if col.split()[0] not in have:             # source: where the event came from; the rest: ACK-79
                     self.db.execute(f"ALTER TABLE visit_calls ADD COLUMN {col}")
             self.db.execute("UPDATE visit_calls SET simulated=1 WHERE simulated IS NULL AND (call_id LIKE ? OR call_id LIKE ?)",
@@ -691,6 +710,15 @@ class VisitCalls:
         return {"started": True, "event_id": event_id, "call_type": call_type}
 
     # -- the call -----------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _opening_kind(call_type: str, packet: CallPacket) -> str:
+        """A follow-up of advice that is not a spray (harvest, water, drip) must not open with "how the spraying went"."""
+        if call_type != SPRAY_CHECK:
+            return call_type
+        text = packet.prescription_text.lower()
+        other = packet.advisory_kind == "custom" or re.search(r"\bdrip|fertigation|drench", text)
+        return PRESCRIPTION if other and "spray" not in text else SPRAY_CHECK
+
     def _was_one_way(self, event_id: str) -> bool:
         with self.lock:
             r = self.db.execute("SELECT one_way FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()
@@ -847,7 +875,7 @@ class VisitCalls:
             # the whole greeting, in the farmer's language, like the weather call's: who, why, and one question (user,
             # 9 Dec 2026). Always sent: since agent v27 the agent's greeting is this opening (13 Dec 2026)
             variables["_opening"] = call_opening(
-                call_type, _LANG_NAMES[language], packet.name, packet.agronomist_spoken, packet.crop, bool(identity))
+                self._opening_kind(call_type, packet), _LANG_NAMES[language], packet.name, packet.agronomist_spoken, packet.crop, bool(identity))
             self._update(event_id, one_way=1 if message else 0)
             if message:                                     # the approved text is the whole call (one_way.py)
                 self._update(event_id, script=json.dumps({"text": message}, ensure_ascii=False))
@@ -1034,13 +1062,17 @@ class VisitCalls:
                 moved = self._move_advisory(ev, _farmer_time(out))
                 if moved:
                     next_action = f"{next_action}; advisory call at {moved:%d %b %H:%M}"
-            if (call_type == PRESCRIPTION and res.status is AttemptStatus.ANSWERED and packet.advisory_kind != "custom"
-                    and str(out.get("understood") or "").strip().lower() in ("yes", "after_repeat")):
-                check_at = self._plan_spray_check(ev, out)
-                if str(out.get("procured") or "").strip().lower() == "no":      # the doses were explained anyway (23 Dec 2026)
+            if call_type == PRESCRIPTION and res.status is AttemptStatus.ANSWERED and packet.follow_up and self._advice_heard(packet, out, told):
+                check_at = self._plan_spray_check(ev, out, packet)
+                if packet.advisory_kind != "custom" and str(out.get("procured") or "").strip().lower() == "no":      # the doses were explained anyway (23 Dec 2026)
                     next_action = f"{next_action}; he still has to get the products"
                 if check_at:
-                    next_action = f"{next_action}; after-spray check call at {check_at:%d %b %H:%M}"
+                    next_action = f"{next_action}; {'after-spray check' if packet.advisory_kind != 'custom' else 'follow-up'} call at {check_at:%d %b %H:%M}"
+            if call_type == SPRAY_CHECK and str(out.get("sprayed") or "").strip().lower() == "no":
+                again = self._plan_again(ev, out)
+                if again:
+                    next_action = f"{next_action}; asking again at {again:%d %b %H:%M}"
+            self._sheet_due(ev["event_id"], call_type, packet)
             if res.status is not AttemptStatus.ANSWERED and next_action.startswith("Farmer not reached:"):
                 next_action = next_action.replace("not reached:", f"not reached ({_not_reached_why(res)}):", 1)   # the last try too
             return self._finish(ev, status, outcome, next_action, error=res.error)
@@ -1137,7 +1169,23 @@ class VisitCalls:
             how = ("It will be delivered to your farm" if d.get("fulfilment") == "delivery"
                    else "You can collect them at the FPO")
             packet = replace(packet, bill_amount=str(d.get("bill_amount") or ""), fulfilment_text=how)
+        if call_type == SPRAY_CHECK:                            # several plots told in one call: asked about in one call
+            packet = replace(packet, prescription_text=self._about(ev["event_id"]).get("text") or packet.prescription_text)
+        if packet.advisory_kind == "custom":
+            knows = self.send_follow_up or not getattr(self.dialler, "live", False)
+            packet = replace(packet, follow_up=packet.follow_up and knows)
+        if call_type == PRESCRIPTION:
+            packet = replace(packet, ask_when=self.send_follow_up)
         return with_event(packet, ev.get("agronomist") or "")
+
+    def _about(self, event_id: str) -> dict:
+        """What a follow-up call is about: {of: the advisory's event, round, due, text, with: [other plots' events]}."""
+        with self.lock:
+            r = self.db.execute("SELECT about FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()
+        try:
+            return json.loads(r[0]) if r and r[0] else {}
+        except ValueError:
+            return {}
 
     def _recent_calls(self, farmer_id: str, exclude_event: str, name: str = "") -> tuple:
         """The farmer's last RECENT_CALLS finished calls of any kind (weather, visit, advisory), newest first. Calls made to
@@ -1320,6 +1368,7 @@ class VisitCalls:
             if p.call_type == FPO_READY and str(p.bill_amount or "").strip():     # the FPO's bill came in the day
                 where = " ".join(str(p.fulfilment_text or "").split()).rstrip(".")
                 cur["bill"] = f"The products are ready at the FPO, bill Rs {p.bill_amount}" + (f": {where}." if where else ".")
+        follow = any(p.follow_up for _, p in group if p.call_type in (PRESCRIPTION, FPO_READY) and p.prescription_status == "approved")
         many = len(plots) > 1
         only = next(iter(plots.values()))
         if not many and only.get("custom") and not only["obs"] and not only["bill"]:
@@ -1332,7 +1381,7 @@ class VisitCalls:
         if same:                                             # the same products for every plot: said once (Call all, 23 Dec 2026)
             rx = f"For plots {' and '.join(x['plot'] for x in plots.values())}: {do(only)}"
             return replace(packet, call_type=PRESCRIPTION, advisory_kind="custom", prescription_text=f"Advice: {rx}"[:6000],
-                           advice_only=rx, prescription_status="approved")
+                           follow_up=follow, ask_when=self.send_follow_up, advice_only=rx, prescription_status="approved")
         if rx:
             # One plain 'Advice:' text, plot by plot: what was seen, then what to do. The agent reads an 'Advice:' text
             # out whole; given numbered product steps and a second plot's advice it read only the advice line, and
@@ -1342,6 +1391,7 @@ class VisitCalls:
                 + (f"What to do: {do(x)}" if x["rx"] else "The advice for this plot is being prepared.")
                 for x in plots.values() if x["obs"] or x["rx"])
             return replace(packet, call_type=PRESCRIPTION, advisory_kind="custom", observations=obs or packet.observations,
+                           follow_up=follow, ask_when=self.send_follow_up,
                            prescription_text=spoken[:6000], advice_only=rx, prescription_status="approved")
         return replace(packet, observations=obs or packet.observations)
 
@@ -1543,6 +1593,8 @@ class VisitCalls:
             t = str(out.get(k) or "").strip()[:25]
             rec[k] = t if re.fullmatch(r"[0-9A-Za-z :/.,-]+", t) and not re.search(r"\d{10}", t) else ""
         rec["barrier"] = barrier_of(out)
+        if call_type == SPRAY_CHECK and str(out.get("sprayed") or "").strip().lower() in SPRAYED:
+            rec["done"] = str(out["sprayed"]).strip().lower()
         rec = {k: v for k, v in rec.items() if v}
         if rec:
             self._update(ev["event_id"], spray=json.dumps(rec, ensure_ascii=False))
@@ -1559,41 +1611,93 @@ class VisitCalls:
         except Exception:
             pass
 
-    def _plan_spray_check(self, ev: dict, out: dict | None = None) -> datetime | None:
-        """The after-spray check call for this advisory: the next morning at the start of the call window (GR-11).
-        Planned once per advisory (its id is SC-<advisory event>); None when it was already planned, or when all the
-        day's calls go at one time: no after-spray call then, from any path (field test, 18 Dec 2026). A farmer who has no
-        products yet (out) is asked the morning after the day he said he will have them; no day said: not planned."""
-        if self.evening_at:
-            return None
-        sc_id = "SC-" + ev["event_id"]
-        now = self._now()
-        if str((out or {}).get("procured") or "").strip().lower() == "no":
+    @staticmethod
+    def _advice_heard(packet: CallPacket, out: dict, told: bool) -> bool:
+        """A product advisory: he understood. Plain advice (custom, or several plots in one call): understood or confirmed,
+        or, one-way, played to the end."""
+        understood = str(out.get("understood") or "").strip().lower()
+        if packet.advisory_kind != "custom":
+            return understood in ("yes", "after_repeat")
+        return told or understood in ("yes", "after_repeat") or (
+            not understood and str(out.get("acknowledged") or "").strip().lower() == "yes")
+
+    def _plan_spray_check(self, ev: dict, out: dict | None = None, packet: CallPacket | None = None) -> datetime | None:
+        """The "did you do it?" call of this advisory: the morning after the day the farmer said, at the start of the call
+        window; no day said: the next morning (user, 23 Dec 2026; GR-11: never hours after spraying). Planned once per
+        advisory (its id is SC-<advisory event>); None when it was already planned. A farmer who has no products yet (out)
+        and names no day is asked the morning after he will have them; not even that day said: not planned."""
+        out, now = out or {}, self._now()
+        day = _said_day(out.get("planned_spray_at"), now.date())
+        if day is None and str(out.get("procured") or "").strip().lower() == "no" and (packet is None or packet.advisory_kind != "custom"):
             if not _farmer_time(out):
                 return None
-            now = max(now, self._when_farmer_said(_farmer_time(out)))
-        if self.spray_delay is not None:
-            due = self._window_fit(now + self.spray_delay)
-        else:
-            due = datetime.combine(now.date() + timedelta(days=1), self.plan_from, tzinfo=now.tzinfo)
-        stamp = self._now().isoformat(timespec="seconds")
+            day = max(now, self._when_farmer_said(_farmer_time(out))).date()
+        others = [(eid, p) for eid, p in self._group_of(ev["event_id"]) if eid != ev["event_id"]
+                  and p.call_type in (PRESCRIPTION, FPO_READY) and p.follow_up]
+        about = {"of": ev["event_id"], "round": 1}
+        if others and packet is not None:                   # one call told several plots: one call asks about them
+            about.update({"with": [eid for eid, _ in others], "text": f"Advice: {packet.advice_only or packet.prescription_text.removeprefix('Advice: ')}"[:6000]})
+        return self._queue_check("SC-" + ev["event_id"], ev, day or now.date(), about, [p.farmer_id for _, p in others])
+
+    def _plan_again(self, ev: dict, out: dict) -> datetime | None:
+        """Not done yet, and he said when he will: asked once more the morning after that day, FOLLOW_ROUNDS times in all. No
+        new day said: a person decides, he is not rung every morning."""
+        about = self._about(ev["event_id"])
+        first = about.get("of") or ev["event_id"].removeprefix("SC-")
+        n, day = int(about.get("round") or 1) + 1, _said_day(out.get("planned_spray_at"), self._now().date())
+        if n > FOLLOW_ROUNDS or day is None:
+            return None
+        return self._queue_check(f"SC-{first}-{n}", ev, day, {**about, "of": first, "round": n})
+
+    def _queue_check(self, sc_id: str, ev: dict, day: date, about: dict, others: list | None = None) -> datetime | None:
+        now = self._now()
+        morning = datetime.combine(max(day, now.date()) + timedelta(days=1), self.plan_from, tzinfo=now.tzinfo)
+        due = self._window_fit(now + self.spray_delay) if self.spray_delay else morning     # minutes: Testing mode only
+        stamp = now.isoformat(timespec="seconds")
+        about = {**about, "due": morning.isoformat(timespec="seconds")}
         with self.lock:
             new = self.db.execute(
                 "INSERT OR IGNORE INTO visit_calls(event_id, received_at, event_type, farmer_id, cycle_id, visit_id, agronomist, "
-                "status, call_state, updated_at, source, note, simulated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "status, call_state, updated_at, source, note, simulated, about) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (sc_id, stamp, "spray_check", ev["farmer_id"], ev["cycle_id"], ev["visit_id"], ev.get("agronomist") or "",
-                 WAITING, CallState.SCHEDULED.value, stamp, "agrythm_connect", f"after the advisory call {ev['event_id']}",
-                 self._sim())).rowcount
+                 WAITING, CallState.SCHEDULED.value, stamp, "agrythm_connect", f"after the advisory call {about['of']}",
+                 self._sim(), json.dumps(about, ensure_ascii=False))).rowcount
+            who = [ev["farmer_id"], *(others or [])]        # an older advisory of the same plot is not asked about any more
+            old = [r[0] for r in self.db.execute(
+                "SELECT c.event_id FROM visit_calls c JOIN visit_retries r ON r.event_id=c.event_id WHERE r.status='pending' "
+                f"AND c.event_type='spray_check' AND c.event_id<>? AND COALESCE(c.simulated, 0)=? AND c.farmer_id IN ({','.join('?' * len(who))})",
+                (sc_id, self._sim(), *who)).fetchall()] if new == 1 else []
+            for eid in old:
+                self.db.execute("UPDATE visit_retries SET status='cancelled', note='a newer advisory' WHERE event_id=? AND status='pending'", (eid,))
             self.db.commit()
         if new != 1:
             return None
+        for eid in old:
+            self._safe_state(eid, CallState.CLOSED, "precheck_skipped: newer advisory")
+            self._update(eid, status="cancelled", next_try_at="", next_action="Not called: the farmer heard a newer advisory")
         self.state_store.ensure_case(sc_id, source_table="visit_calls", farmer_id=ev["farmer_id"], call_date=stamp[:10],
                                      record_kind="spray_check", initial_state=CallState.SCHEDULED,
                                      reason="spray_check_planned", actor_id="system", actor_role="scheduler")
         self._queue(sc_id, 1, due, SPRAY_WAIT)
         self._update(sc_id, outcome=UNRESOLVED, next_try_at=due.isoformat(timespec="seconds"),
-                     next_action=f"After-spray check: calling at {due:%d %b %H:%M} to ask whether he sprayed and how the crop looks")
+                     next_action=f"Follow-up: calling at {due:%d %b %H:%M} to ask whether it was done and how the crop looks")
         return due
+
+    def push_sheet(self, now: datetime | None = None) -> int:
+        """The answers still to be written in the agronomist's Google Sheet."""
+        from .follow_sheet import push
+        return push(self)
+
+    def _sheet_due(self, event_id: str, call_type: str, packet: CallPacket) -> None:
+        """This advisory's line in the agronomist's sheet has news. Real farmers and real calls only."""
+        if call_type not in (PRESCRIPTION, SPRAY_CHECK) or packet.is_demo or not packet.follow_up or self._was_simulated(event_id):
+            return
+        about = self._about(event_id) if call_type == SPRAY_CHECK else {}
+        ids = [about.get("of") or event_id, *(about.get("with") or [])]
+        if call_type == PRESCRIPTION:
+            ids += [eid for eid, p in self._group_of(event_id) if p.call_type in (PRESCRIPTION, FPO_READY)]
+        for eid in dict.fromkeys(ids):
+            self._update(eid, sheet="due", **({"about": json.dumps({"lead": event_id})} if call_type == PRESCRIPTION and eid != event_id else {}))
 
     # -- ACK-114: the incoming line ------------------------------------------------------------------------------------
     def _advisory_rows(self, farmer_id: str) -> list[str]:
@@ -1901,8 +2005,10 @@ class VisitCalls:
             if kind == VISIT_DELAY:
                 due = self._planned_time(received) if self.call_delay else self._window_fit(now)
             elif kind == SPRAY_WAIT:
-                if self.spray_delay is not None:
+                if self.spray_delay:
                     due = self._window_fit(received + self.spray_delay)
+                elif self._about(event_id).get("due"):      # the farmer's own day stays
+                    due = max(self._window_fit(now), datetime.fromisoformat(self._about(event_id)["due"]))
                 else:
                     due = datetime.combine(received.date() + timedelta(days=1), self.plan_from, tzinfo=now.tzinfo)
             else:
@@ -2090,6 +2196,10 @@ class VisitCalls:
         if evening:
             placed += self._run_evening(evening)
             due = [d for d in due if d[3] != EVENING]
+        checks = [d for d in due if d[3] == SPRAY_WAIT]
+        if len(checks) > 1:                                 # everyone called together is due the same morning (23 Dec 2026)
+            placed += self._run_checks(checks)
+            due = [d for d in due if d[3] != SPRAY_WAIT]
         for event_id, attempt_no, due_at, kind in due:
             with self.lock:                         # still waiting? one call rings for minutes: it may be cancelled meanwhile
                 r = self.db.execute("SELECT status FROM visit_retries WHERE event_id=? AND attempt_no=?",
@@ -2134,6 +2244,36 @@ class VisitCalls:
             self._settle_merged(event_id)
             placed += 1
         return placed
+
+    def _run_checks(self, rows: list) -> int:
+        """The follow-up calls of one morning, call_lines at a time; two for one phone go one after the other."""
+        from concurrent.futures import ThreadPoolExecutor
+        by_phone: dict[str, list] = {}
+        for event_id, attempt_no, _, kind in rows:
+            ev = self._row(event_id)
+            try:
+                packet = self._packet(ev) if ev else None
+            except Exception:
+                packet = None
+            by_phone.setdefault(re.sub(r"\D", "", (packet.phone if packet else "") or "")[-10:] or event_id, []).append((event_id, attempt_no, kind))
+
+        def ring(calls) -> int:
+            n = 0
+            for event_id, attempt_no, kind in calls:
+                with self.lock:                             # cancelled while the others were ringing?
+                    r = self.db.execute("SELECT status FROM visit_retries WHERE event_id=? AND attempt_no=?", (event_id, attempt_no)).fetchone()
+                ev = self._row(event_id)
+                if not r or r[0] != "pending" or not ev:
+                    continue
+                if self._is_paused(ev):
+                    self._wait_paused(ev, attempt_no, kind)
+                    continue
+                self._retry_set(event_id, attempt_no, "done", "follow-up call")
+                n += int(self.process(event_id, attempt_no) not in (WAITING, "skipped", "failed"))
+            return n
+
+        with ThreadPoolExecutor(max_workers=min(self.call_lines, len(by_phone))) as pool:
+            return sum(pool.map(ring, by_phone.values()))
 
     # -- the one call at the set time (CEO, 17 Dec 2026) ----------------------------------------------------------------
     def _run_evening(self, rows: list) -> int:
@@ -2231,7 +2371,7 @@ class VisitCalls:
         if not group:
             return
         cols = ("status", "outcome", "call_id", "acknowledged", "understood", "summary", "farmer_issue", "duration_s",
-                "transcript")
+                "transcript", "spray")
         with self.lock:
             r = self.db.execute(f"SELECT {', '.join(cols)} FROM visit_calls WHERE event_id=?", (lead_id,)).fetchone()
         lead = dict(zip(cols, r)) if r else {}
@@ -2247,6 +2387,7 @@ class VisitCalls:
             self._update(eid, call_id=lead.get("call_id") or "", acknowledged=lead.get("acknowledged") or "",
                          understood=lead.get("understood") or "", summary=lead.get("summary") or "",
                          farmer_issue=lead.get("farmer_issue") or "", duration_s=lead.get("duration_s") or 0,
+                         spray=lead.get("spray") or "",
                          transcript=lead.get("transcript") or "", next_try_at="")   # the same call: its words too
             self._safe_state(eid, CallState.CLOSED, f"told_in_evening_call: {lead_id}")
             self._finish(ev, lead.get("status") or "completed", lead.get("outcome") or UNRESOLVED,

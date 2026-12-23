@@ -7,15 +7,16 @@ In ChatGPT or Claude, with the Agrythm connect MCP, say: "Read today's field vis
 Google Sheet and shows each farmer's observations and the message for the farmer. It also reads the notes behind the cells, which
 the chat apps' own Google connectors may not show.
 
-It only reads. A visit is recorded, or a farmer called, only after you say yes.
+The agronomist's tabs are only read. A visit is recorded, or a farmer called, only after you say yes. What the farmers answer is written
+to a tab of its own, **Agrythm calls** (see below).
 
 ## Set it up once (about 15 minutes)
 1. Open https://console.cloud.google.com with the Agrythm account. Create a project, for example "Agrythm Connect".
-2. **APIs & Services, Library:** search for **Google Drive API** and press **Enable**.
-3. **IAM & Admin, Service Accounts, Create service account:** name it "agrythm-sheet-reader". It needs no role. Press Done.
+2. **APIs & Services, Library:** search for **Google Drive API** and press **Enable**. Do the same for **Google Sheets API**.
+3. **IAM & Admin, Service Accounts, Create service account:** name it "agrythm-sheet". It needs no role. Press Done.
 4. Open it, **Keys, Add key, Create new key, JSON**. A file is downloaded. It is a secret: do not send it in a chat or put it in git.
 5. The sheet's owner opens the sheet, presses **Share**, adds the service account's address (it ends in
-   `iam.gserviceaccount.com`) and chooses **Viewer**.
+   `iam.gserviceaccount.com`) and chooses **Editor**. (With Viewer the sheet is read, but no answers are written.)
 6. **Render, Agrythm-Connect, Environment:** add
    - `GOOGLE_SHEETS_KEY`: the whole text of the downloaded file
    - `FIELD_SHEET`: the sheet's link
@@ -56,6 +57,14 @@ Trust AI page, Admin. Both read the live Google Sheet once the set-up above is d
 
 Four calls run at the same time (`GATE0_CALL_LINES`), the others follow. A farmer with observations and an advisory, or with two plots,
 gets one call. A visit older than 7 days is not called. In the chat: "Call all advisories of the sheet" (advisories only).
+
+## The tab "Agrythm calls" (23 Dec 2026)
+Made by itself with the first answer. One line per advisory, updated after every call:
+Call no., Farmer, Village, Plot, Advice given on, Understood, Will do it on, Done?, Done on, Problem or reason, Next call, Last update.
+- The agronomist's own tabs are never written to: other charts stand right beside his product tables.
+- The line is found by its call number, so do not change column A. Sorting is fine. Notes of your own go to the right of the last column.
+- Real calls only. No phone numbers and no prices.
+- If Google does not answer, or the key is not set yet, the lines wait and are written later. An alert says why.
 
 ## Good to know
 - Say a date ("19 December"), or "recent" for the last 14 days.

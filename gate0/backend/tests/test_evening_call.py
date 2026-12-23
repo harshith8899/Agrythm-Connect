@@ -150,8 +150,8 @@ def test_products_ready_waits_for_the_set_time_and_goes_in_the_same_call(tmp_pat
     assert rows["EV-B20"]["status"] == "completed" and rows["EV-B20"]["call_id"] == rows["EV-A20"]["call_id"]
 
 
-def test_no_after_spray_call_follows_the_evening_call(tmp_path):
-    """The evening call reads the advice out; no after-spray check call is planned after it (field test, 18 Dec 2026)."""
+def test_the_joined_call_is_followed_by_one_did_you_do_it_call(tmp_path):
+    """Replaces the rule of the field test (18 Dec 2026: no call after a joined call): CEO, 23 Dec 2026."""
     v, dial, clock = setup(tmp_path)
     v.trust_ai.ctx["TA-F020"].update(prescription_status="approved", prescription_id="RX-1",
                                      prescription_text="1. Neem oil 3 ml per litre; spray in the evening.")
@@ -162,13 +162,7 @@ def test_no_after_spray_call_follows_the_evening_call(tmp_path):
     assert len(dial.placed) == 1
     rows = {r["event_id"]: r for r in v.calls()}
     assert rows["EV-A20"]["status"] == "completed"
-    assert not any(e.startswith("SC-") for e in rows)
-    assert "after-spray" not in rows["EV-A20"]["next_action"]
-
-
-def test_no_after_spray_call_from_any_path_while_the_time_is_set(tmp_path):
-    v, _, _ = setup(tmp_path)
-    assert v._plan_spray_check({"event_id": "EV-X", "farmer_id": "TA-F020", "cycle_id": "C20", "visit_id": "V-1"}) is None
+    assert [e for e in rows if e.startswith("SC-")] == ["SC-EV-A20"] and "follow-up call at 20 Dec 08:00" in rows["EV-A20"]["next_action"]
 
 
 def test_each_simulated_call_has_its_own_id_and_says_what_call_it_was():
@@ -267,7 +261,7 @@ def test_call_logs_show_one_line_per_farmer_from_queue_to_result(tmp_path):
     assert names() == ["Observation + Advisory call", "Observation call"]           # queued: two farmers, two logs
     clock.at = SEVEN
     v.run_due_retries(SEVEN)
-    assert names() == ["Observation + Advisory call", "Observation call"]           # and the same two when done
+    assert names() == ["After-spray check call", "Observation + Advisory call", "Observation call"]      # the same two when done, and the call-back
 
 
 def test_cancelling_a_retry_cancels_the_other_plots_too(tmp_path):
