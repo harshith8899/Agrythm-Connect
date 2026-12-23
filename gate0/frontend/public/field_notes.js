@@ -416,7 +416,7 @@
 
   // -- Advisory Field Notes Polish & Apply ---------------------------------------------------------------------------
   function previewStepRow(it) {
-    const cols = ['product', 'dose', 'purchase_quantity', 'purchase_unit', 'method', 'timing'];
+    const cols = ['technical', 'product', 'dose', 'purchase_quantity', 'purchase_unit', 'method', 'timing'];
     return `<tr class="prev-step">
       ${cols.map((k) => {
         const ph = k === 'purchase_quantity' ? 'qty' : (k === 'purchase_unit' ? 'unit' : '');
@@ -445,8 +445,9 @@
           row[k] = v;
         }
       });
-      if (row.product || row.dose || row.method || row.timing || row.purchase_quantity != null) {
+      if (row.product || row.technical || row.dose || row.method || row.timing || row.purchase_quantity != null) {
         items.push({
+          ...(row.technical ? { technical: row.technical } : {}),
           product: row.product || '',
           dose: row.dose || '',
           ...(row.purchase_quantity != null ? { purchase_quantity: row.purchase_quantity } : {}),
@@ -478,7 +479,7 @@
     document.querySelectorAll('#steps .step').forEach((tr) => {
       const row = {};
       let any = false;
-      tr.querySelectorAll('input').forEach((inp) => {
+      tr.querySelectorAll('input:not([type=checkbox])').forEach((inp) => {
         const k = inp.dataset.k;
         const v = String(inp.value || '').trim();
         if (v) any = true;
@@ -491,7 +492,7 @@
 
   function sameSteps(a, b) {
     if (a.length !== b.length) return false;
-    const keys = ['product', 'dose', 'purchase_quantity', 'purchase_unit', 'method', 'timing'];
+    const keys = ['technical', 'product', 'dose', 'purchase_quantity', 'purchase_unit', 'method', 'timing'];
     return a.every((rowA, idx) => {
       const rowB = b[idx];
       return keys.every((k) => String(rowA[k] ?? '').trim() === String(rowB[k] ?? '').trim());
@@ -631,7 +632,7 @@
           </div>
           <div id="prevStepsEmpty" class="muted" style="font-size:12px;margin-bottom:4px;display:${items.length ? 'none' : 'block'}">No treatment steps extracted from notes (existing advisory steps in the form will be left untouched).</div>
           <table>
-            <thead><tr><th>What</th><th>Spray dose</th><th>Purchase qty</th><th>Unit</th><th>How</th><th>When</th><th></th></tr></thead>
+            <thead><tr><th>Technical name</th><th>Brand</th><th>Spray dose</th><th>Purchase qty</th><th>Unit</th><th>How</th><th>When</th><th></th></tr></thead>
             <tbody id="prevSteps">${items.map(previewStepRow).join('')}</tbody>
           </table>
         </div>

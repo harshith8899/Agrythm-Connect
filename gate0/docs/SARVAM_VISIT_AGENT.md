@@ -395,6 +395,17 @@ opening; without it a farmer we call would hear the incoming greeting.
 - Chat-tested in Kannada with the same dispute. Pressed a second time it once said "my information shows today", and noted it.
 - To go back: `SARVAM_VISIT_APP_VERSION=42`, deployment to 40.
 
+## Next version (23 Dec 2026): product advisory. Not live yet, waits for the user's yes
+- Tried on a copy, `Product-adv-7b38995c-cd58` ("Product advisory test"), by text chat in English and Kannada. The same text goes into
+  the outgoing version (from 43) and the incoming one (from 44).
+- **Not bought yet:** the steps are read anyway, then it asks once when he will have the products. `procured = no` with
+  `understood = yes` completes the call.
+- **Each product:** technical name, brand, dose, dose for a 15-litre tank when written, how, when; then the mixing order. It never works
+  out an amount or translates a name.
+- **"Sticker":** a word that is not in the advisory is never taken for one of the products. It names them and asks which one.
+  One general rule was not enough: it also stands in LAST CHECK BEFORE EVERY REPLY (points 3 and 4).
+- **"Did you understand?"** once in the whole call. Not understood: that part is explained once more, without asking again.
+
 ## One-way player (20 Dec 2026): an agent of its own, replaces version 41
 - Agent `Agrythm-one-9bd024b7-da42`. Render: `SARVAM_ONE_WAY_APP_ID=Agrythm-one-9bd024b7-da42`,
   `SARVAM_ONE_WAY_APP_VERSIONS=12`. Both are needed, else one-way goes two-way.

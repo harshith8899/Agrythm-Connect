@@ -108,6 +108,7 @@ def _normalize_items(raw_items, flags: list[dict]) -> list[dict]:
         if not isinstance(raw, dict):
             raise AiProviderError("AI returned invalid item inside 'items'")
         product = _clean_text(raw.get("product"), field_name="product", max_len=160)
+        technical = _clean_text(raw.get("technical"), field_name="technical", max_len=160)
         dose = _clean_text(raw.get("dose"), field_name="dose", max_len=160)
         method = _clean_text(raw.get("method"), field_name="method", max_len=160)
         timing = _clean_text(raw.get("timing"), field_name="timing", max_len=160)
@@ -142,9 +143,9 @@ def _normalize_items(raw_items, flags: list[dict]) -> list[dict]:
                 "reason": "Purchase quantity stated without a clear unit",
                 "field": "purchase_unit",
             })
-        if not any([product, dose, method, timing]) and pq_val is None:
+        if not any([product, technical, dose, method, timing]) and pq_val is None:
             continue
-        if (dose or method or timing or pq_val is not None) and not product:
+        if (dose or method or timing or pq_val is not None) and not (product or technical):
             flags.append({
                 "phrase": dose or timing or method or str(pq_val or ""),
                 "reason": "Treatment details mentioned without an explicit product name; verify before saving",
@@ -157,6 +158,7 @@ def _normalize_items(raw_items, flags: list[dict]) -> list[dict]:
             "purchase_unit": pu_norm,
             "method": method,
             "timing": timing,
+            **({"technical": technical} if technical else {}),
         })
     return cleaned
 
@@ -215,7 +217,7 @@ def _build_cleanup_prompt(raw_notes: str, *, farmer_ctx: dict | None = None) -> 
         "1. Fix grammar and punctuation, remove filler words (um, uh, like, you know), and write clear concise English.\n"
         "2. Preserve exact meaning, negation (e.g. didn't see insects -> No insects were observed), uncertainty "
         "(e.g. maybe 10 or 12 -> Approximately 10-12), product names, numbers, quantities, units, and timing.\n"
-        "3. Populate 'diagnosis', 'product', 'dose', 'purchase_quantity', 'purchase_unit', 'method', or 'timing' ONLY "
+        "3. Populate 'diagnosis', 'product' (the brand, or the only name given), 'technical' (the active ingredient, only when given besides the brand), 'dose', 'purchase_quantity', 'purchase_unit', 'method', or 'timing' ONLY "
         "when explicitly stated in <field_notes>. Leave missing or ambiguous fields as empty string '' (or null for purchase_quantity) and items as [].\n"
         "4. NEVER infer or guess a diagnosis from symptoms alone, and NEVER invent or add treatment advice.\n"
         "5. If any phrase is vague, incomplete, or needs clarification (for example an unclear dose, unit, or product), add an entry to 'review_flags'.\n"
@@ -224,7 +226,7 @@ def _build_cleanup_prompt(raw_notes: str, *, farmer_ctx: dict | None = None) -> 
         "{\n"
         '  "observation": string,\n'
         '  "diagnosis": string,\n'
-        '  "items": [{"product": string, "dose": string, "purchase_quantity": number | null, "purchase_unit": string, "method": string, "timing": string}],\n'
+        '  "items": [{"product": string, "technical": string, "dose": string, "purchase_quantity": number | null, "purchase_unit": string, "method": string, "timing": string}],\n'
         '  "notes": string,\n'
         '  "review_flags": [{"phrase": string, "reason": string, "field": string}]\n'
         "}\n\n"

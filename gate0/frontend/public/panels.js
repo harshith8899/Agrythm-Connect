@@ -839,9 +839,9 @@
       ${items.length ? `<div class="tw"><table>
         <thead><tr><th>Product</th><th>Buy</th><th>Spray dose</th><th>When</th></tr></thead>
         <tbody>${items.map((it) => `<tr>
-          <td><b>${esc(it.product || '')}</b></td>
+          <td><b>${esc(it.product || '')}</b>${it.technical ? `<br><span class="muted">${esc(it.technical)}</span>` : ''}</td>
           <td>${it.purchase_quantity != null && it.purchase_quantity !== '' ? `${esc(it.purchase_quantity)} ${esc(it.purchase_unit || '')}` : '<span class="pill warn">Not set: needs review</span>'}</td>
-          <td class="muted">${esc(it.dose || '-')}</td>
+          <td class="muted">${esc(it.dose || '-')}${it.dose_tank ? `<br>${esc(it.dose_tank)} per 15 litre tank` : ''}</td>
           <td class="muted">${esc(it.timing || '-')}</td>
         </tr>`).join('')}</tbody>
       </table></div>` : '<p class="muted">No products listed.</p>'}

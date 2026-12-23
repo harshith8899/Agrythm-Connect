@@ -308,7 +308,8 @@ class Field:
             return ask(f"Which products and doses for {label(rec)} (product, dose, how and when)?")
         if not confirmed:
             what = advice.strip() if kind == "custom" else "; ".join(
-                " ".join(str(st.get(k) or "") for k in ("product", "dose", "method", "timing")).strip() for st in steps)
+                " ".join(str(st.get(k) or "") for k in ("technical", "product", "dose", "method", "timing")).strip()
+                + (" (same tank as the one before)" if st.get("same_tank") is True else "") for st in steps)
             how = " It is a one-way call: only these words are played, then the call ends." if one_way and kind == "custom" else ""
             return confirm(f"Save this {kind} advisory for {label(rec)} as a draft: \"{what}\"?{how}")
         return self._m("POST", f"/api/farmers/{urllib.parse.quote(rec['farmer_id'])}/advisory/save",
@@ -684,12 +685,14 @@ TOOLS = [
      "annotations": {"readOnlyHint": False, "destructiveHint": False}},
     {"name": "save_advisory", "title": "Save an advisory draft",
      "description": "Saves an advisory draft for a farmer's plot (approve_advisory is needed before any call). kind "
-                    "'custom': advice in words; 'product': steps with product, dose, method, timing. Ask the person for "
+                    "'custom': advice in words; 'product': steps with technical (technical name), product (brand), dose, method, timing, "
+                    "in mixing order; same_tank=true when it goes in the tank with the one before; dose_tank (for 15 litres) "
+                    "only when the dose does not say per how much water. Never translate a name. Ask the person for "
                     "anything missing; confirmed=true only after they say yes. one_way=true only when the person asks for a "
                     "one-way call (custom only): the advice is then the whole call, greeting and goodbye included.",
      "inputSchema": _schema({"farmer": S, "kind": {"type": "string", "enum": ["custom", "product"]}, "advice": S,
                              "steps": {"type": "array", "items": _schema(
-                                 {"product": S, "dose": S, "method": S, "timing": S}, ["product"])},
+                                 {"technical": S, "product": S, "dose": S, "dose_tank": S, "method": S, "timing": S, "same_tank": B}, ["product"])},
                              "one_way": B, "confirmed": B}, []),
      "annotations": {"readOnlyHint": False, "destructiveHint": False}},
     {"name": "approve_advisory", "title": "Approve the advisory",

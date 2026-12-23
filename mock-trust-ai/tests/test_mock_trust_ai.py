@@ -263,7 +263,7 @@ def test_events_are_not_sent_unsigned_and_failures_are_recorded(tmp_path):
 
 
 # ---- advisory: draft -> approve -> call -------------------------------------------------------------------------------
-STEPS = [{"product": "Demo product", "dose": "2 g per litre", "method": "Spray on leaves", "timing": "Morning"}]
+STEPS = [{"product": "Demo product", "dose": "2 g per litre", "method": "Spray on leaves", "timing": "Morning", "dose_tank": "30 g"}]
 
 
 def test_an_advisory_is_only_sent_once_approved_and_an_edit_makes_it_a_new_draft(tmp_path):
@@ -283,6 +283,36 @@ def test_an_advisory_is_only_sent_once_approved_and_an_edit_makes_it_a_new_draft
     for bad in ([], [{"product": ""}], [{"product": "call 9876543210"}]):
         with pytest.raises(ValueError):
             a.save_advisory("TA-F001", bad, "")
+
+
+def test_the_product_table_is_kept_as_typed_with_the_tank_dose_worked_out(tmp_path):
+    a = app(tmp_path)
+    rx = a.save_advisory("TA-F001", [
+        {"technical": "Mancozeb 75% WP", "product": "Demo Shield", "dose": "2.5 g per litre", "dose_tank": "99 g", "same_tank": True},
+        {"technical": "Silicone wetter", "product": "", "dose": "100 ml per barrel", "dose_tank": "8 ml", "same_tank": True},
+        {"product": "", "dose": ""}], "")
+    assert rx["items"] == [
+        {"product": "Demo Shield", "dose": "2.5 g per litre", "method": "", "timing": "", "technical": "Mancozeb 75% WP", "dose_tank": "37.5 g"},
+        {"product": "Silicone wetter", "dose": "100 ml per barrel", "method": "", "timing": "", "dose_tank": "8 ml", "same_tank": True}]
+    with pytest.raises(ValueError, match="product 2 has no name"):          # not dropped without a word
+        a.save_advisory("TA-F001", [{"product": "Demo Shield", "dose": "2 g"}, {"dose": "3 g per litre"}], "")
+
+
+def test_a_product_with_no_dose_is_not_approved(tmp_path):
+    op = Opener()
+    a = app(tmp_path, opener=op)
+    a.save_advisory("TA-F001", [{"product": "Demo Shield", "dose": "2 g per litre"}, {"product": "Demo Wet", "dose": " "}], "")
+    with pytest.raises(ValueError, match="dose is empty for Demo Wet"):
+        a.approve_advisory("TA-F001", "Demo Agronomist")
+    assert a.farmer("TA-F001")["prescription"]["status"] == "draft" and not op.requests
+
+
+def test_an_advisory_saved_before_the_tank_dose_stays_approved(tmp_path):
+    a = app(tmp_path)
+    items = [{"product": "Demo Shield", "dose": "2 g per litre", "method": "", "timing": ""}]
+    rx = a.save_advisory("TA-F001", items, "")
+    a._upsert("advisories", {"advisory_id": rx["prescription_id"], "items": json.dumps(items), "status": "approved"})
+    assert a.save_advisory("TA-F001", items, "")["status"] == "approved"
 
 
 def test_the_demo_advisory_is_approved_and_carried_in_context(tmp_path):

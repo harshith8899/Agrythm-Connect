@@ -57,6 +57,7 @@ from weathercall import db  # noqa: E402
 from weathercall.adapters import farm_data as fd  # noqa: E402
 from fpo_bills import FpoBillStore, normalize_unit  # noqa: E402
 from field_notes_ai import polish_notes_with_gemini, validate_structured_notes  # noqa: E402
+from weathercall.products import missing_doses, tank_dose  # noqa: E402
 from weathercall.call_script import ScriptError, blanks, day_words, text_language, translate_advice, translation_problem  # noqa: E402
 from weathercall.consultation_text import LANGUAGE_NAMES  # noqa: E402
 from sheet_notes import GoogleSheet  # noqa: E402
@@ -1167,10 +1168,17 @@ class MockTrustAI:
         if kind == "custom":
             items = []
         clean = []
-        for i in items or []:
+        for n, i in enumerate(items or [], 1):
             if not isinstance(i, dict):
                 continue
             step = {k: str(i.get(k) or "").strip()[:160] for k in ("product", "dose", "method", "timing")}
+            technical = str(i.get("technical") or "").strip()[:160]
+            if technical and not step["product"]:           # no brand: the technical name is the product's name
+                step["product"], technical = technical, ""
+            tank = tank_dose(step["dose"]) or str(i.get("dose_tank") or "").strip()[:40]    # worked out when it can be
+            step.update({k: v for k, v in (("technical", technical), ("dose_tank", tank)) if v})
+            if i.get("same_tank") is True and clean:        # goes in the tank after the one before it
+                step["same_tank"] = True
             pq = i.get("purchase_quantity")
             pu = str(i.get("purchase_unit") or "").strip()[:30]
             if pq not in (None, ""):
@@ -1187,6 +1195,8 @@ class MockTrustAI:
                 raise ValueError("no phone numbers in an advisory")
             if step["product"]:
                 clean.append(step)
+            elif any(step.values()):                        # it was left out of the call without a word
+                raise ValueError(f"product {n} has no name")
         if kind == "product" and not clean:
             raise ValueError("an advisory needs at least one step with a product")
         notes = str(notes or "").strip()[:ADVICE_MAX if kind == "custom" else 500]
@@ -1217,7 +1227,8 @@ class MockTrustAI:
                 (fid, diag, obs, now),
             )
         cur = rec["prescription"]
-        if (cur and cur["items"] == clean and cur["notes"] == notes and cur.get("diagnosis", "") == diag
+        old = [{**({"dose_tank": tank_dose(i.get("dose"))} if tank_dose(i.get("dose")) else {}), **i} for i in (cur or {}).get("items") or []]
+        if (cur and old == clean and cur["notes"] == notes and cur.get("diagnosis", "") == diag
                 and cur.get("kind", "product") == kind and cur.get("spoken", "") == spoken and cur.get("one_way", False) == one_way):
             return self._record(fid)["prescription"]
         rx_id = cur["prescription_id"] if cur else "RX-" + fid.rsplit("-F", 1)[-1]
@@ -1288,6 +1299,9 @@ class MockTrustAI:
         text = "\n".join([rx["notes"] or "", rx.get("spoken") or "", *(str(v) for i in rx["items"] for v in i.values())])
         if blanks(text):                                    # a farmer was read "[confirmed amount per barrel]" (21 Dec 2026)
             raise ValueError(f"This is not filled in yet: {', '.join(blanks(text)[:4])}. Fill it in, then approve. Nobody is called.")
+        if missing_doses(rx["items"]):
+            raise ValueError(f"The dose is empty for {', '.join(missing_doses(rx['items'])[:4])}. Fill it in, then approve "
+                             "(write - for a step that has no dose). Nobody is called.")
         if custom and not rx.get("one_way"):                # one-way: the script is played as it is, whatever is in it
             self._check_language(rec)
         if fpo_available is not None and not custom:

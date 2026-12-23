@@ -159,8 +159,14 @@
   .kind b { display:block; font-family:'Bricolage Grotesque', sans-serif; font-weight:600; }
   .kind small { font-size:12.5px; color:var(--muted); }
   .stepcard { border:1px solid var(--line); border-radius:10px; padding:10px; background:#FBFCFA; margin-top:8px; position:relative; }
-  .stepcard .delstep { position:absolute; top:4px; right:6px; }
-  .stepcard:only-child .delstep { display:none; }
+  #steps { counter-reset:product; }
+  .stepcard { counter-increment:product; }
+  .stephead { display:flex; gap:14px; align-items:center; margin-bottom:8px; }
+  .stepno { flex:1; }
+  .stepno::before { content:"Product " counter(product); }
+  .sametank { margin-bottom:8px; }
+  .stepcard:only-child .delstep, .stepcard:first-child .upstep, .stepcard:first-child .sametank { display:none; }
+  .stepcard input[readonly] { background:var(--side); }
   .fporow { border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:var(--side); margin-top:12px; }
 
   /* tables, records, calls */
@@ -739,7 +745,9 @@ async function show(id, opts = {}) {
       document.querySelectorAll('#editpanel [data-path]').forEach((el) => { if (el.dataset.path in typed) el.value = typed[el.dataset.path]; });
     }
     $('#addstep').onclick = () => { $('#steps').insertAdjacentHTML('beforeend', stepRow({})); keepDraft(); };
-    $('#steps').onclick = (e) => { const d = e.target.closest('.delstep'); if (d && document.querySelectorAll('#steps .step').length > 1) { d.closest('.step').remove(); keepDraft(); } };
+    $('#steps').onclick = (e) => { const d = e.target.closest('.delstep'); if (d && document.querySelectorAll('#steps .step').length > 1) { d.closest('.step').remove(); firstTank(); keepDraft(); }
+      const u = e.target.closest('.upstep'), row = u && u.closest('.step'); if (row && row.previousElementSibling) { const [a, b] = [row, row.previousElementSibling].map((x) => x.querySelector('[data-k=same_tank]')); [a.checked, b.checked] = [b.checked, a.checked];      // the tick belongs to the place in the order
+        row.previousElementSibling.before(row); firstTank(); document.querySelector('.sec.advisory')?.classList.add('edited'); keepDraft(); } };
     $('#saverx').onclick = saveAdvisory;
     $('#approverx').onclick = approveAdvisory;
     $('#rxTranslateBtn').onclick = translateAdvice;
@@ -755,6 +763,7 @@ async function show(id, opts = {}) {
     document.querySelectorAll('input[name=rxway]').forEach((r) => { r.onchange = () => { syncAdvKind(); keepDraft(); }; });
     $('#detail').oninput = (e) => {               // a change to an approved advisory is no longer the approved one
       if (e.target.closest('.advisory')) document.querySelector('.sec.advisory')?.classList.add('edited');
+      if (e.target.dataset.k === 'dose') syncTank(e.target);
       if (e.target.id === 'rxadvice') syncLanguage();     // the translation was of the old words
       keepDraft();
     };
@@ -775,12 +784,36 @@ async function show(id, opts = {}) {
 window.show = show;
 
 const RX_CLASS = { approved: 'ok', draft: 'warn', withdrawn: 'bad' };
-const STEP_FIELDS = [['product', 'Product'], ['dose', 'Spray dose'], ['purchase_quantity', 'Buy'], ['purchase_unit', 'Unit'], ['method', 'How'], ['timing', 'When']];
-const stepRow = (i) => `<div class="stepcard step"><button type="button" class="lnk delstep" aria-label="Remove this step" title="Remove this step">Remove</button><div class="two">${STEP_FIELDS.map(([k, l]) =>
-  `<label class="lb">${l}<input data-k="${k}" value="${esc(i[k] ?? '')}" placeholder="${k === 'purchase_quantity' ? 'Qty' : (k === 'purchase_unit' ? 'g, kg, ml, litre' : '')}"></label>`).join('')}</div></div>`;
+// the order of the team's product table (21 Dec 2026). Names are kept as typed, never translated.
+const STEP_FIELDS = [['technical', 'Technical name', 'e.g. Mancozeb 75% WP'], ['product', 'Brand', 'As written on the pack'], ['dose', 'Dose', 'e.g. 2.5 g per litre'],
+  ['dose_tank', 'For a 15 litre tank', 'Worked out from the dose'], ['method', 'How to use it', 'e.g. spray, drench, drip'], ['timing', 'When', ''],
+  ['purchase_quantity', 'Quantity to buy', ''], ['purchase_unit', 'Unit', 'g, kg, ml, litre']];
+// the dose for one 15 litre tank, or '' when the dose does not say for how much water: the same rule as weathercall/products.py
+function tankDose(dose) {
+  const litre = '(?:litres?|liters?|ltrs?|lts?|l)\\b';
+  const m = String(dose || '').match(new RegExp(`^\\s*(\\d+(?:\\.\\d+)?)\\s*(kg|grams?|gms?|gm|g|ml|${litre})\\b`, 'i'));
+  if (!m) return '';
+  const rest = dose.slice(m[0].length), water = new RegExp(`(?:per|/|in|of)\\s*(?:an?\\s+|one\\s+)?(\\d+(?:\\.\\d+)?)?[\\s-]*${litre}`, 'gi');
+  const found = [...rest.matchAll(water)];
+  if (found.length !== 1 || /^\s*(?:-|to\b|or\b)/i.test(rest) || /\d/.test(rest.replace(water, ' '))) return '';
+  const litres = Number(found[0][1] || 1), amount = litres > 0 ? Math.round(Number(m[1]) * 1500 / litres) / 100 : 0;
+  return amount > 0 && amount < 100000 ? `${amount} ${m[2]}` : '';
+}
+const stepRow = (i) => { const tank = tankDose(i.dose); return `<div class="stepcard step">
+  <div class="stephead"><b class="stepno"></b><button type="button" class="lnk upstep">Move up</button><button type="button" class="lnk delstep">Remove</button></div>
+  <label class="tick sametank"><input type="checkbox" data-k="same_tank" ${i.same_tank === true ? 'checked' : ''}> Goes in the same tank, after the product above</label>
+  <div class="two">${STEP_FIELDS.map(([k, l, ph]) => `<label class="lb">${l}<input data-k="${k}" value="${esc(k === 'dose_tank' && tank ? tank : i[k] ?? '')}" placeholder="${esc(ph)}" ${k === 'dose_tank' && tank ? 'readonly' : ''}></label>`).join('')}</div></div>`; };
 window.stepRow = stepRow;
+// the 15 litre dose follows the dose while it is typed; it is typed by hand only when it cannot be worked out
+function syncTank(el) {
+  const box = el.closest('.step').querySelector('[data-k=dose_tank]'), tank = tankDose(el.value);
+  if (tank || box.readOnly) box.value = tank;
+  box.readOnly = Boolean(tank);
+}
+// the first product has none above it
+const firstTank = () => { const c = document.querySelector('#steps .step [data-k=same_tank]'); if (c) c.checked = false; };
 const stepsNow = () => [...document.querySelectorAll('#steps .step')].map((el) => {
-  const row = {}; el.querySelectorAll('input').forEach((i) => { row[i.dataset.k] = i.value; }); return row;
+  const row = {}; el.querySelectorAll('input').forEach((i) => { row[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value; }); return row;
 });
 function advisoryCard(f) {
   const rx = f.prescription || { items: [], notes: '', diagnosis: '', status: 'draft', version: 0 };
@@ -817,9 +850,10 @@ function advisoryCard(f) {
       <div class="row mt" id="rxLangRow" hidden><span class="sm-t" id="rxLangNote"></span><button type="button" class="ghost" id="rxTranslateBtn">Translate</button></div>
     </div>
     <div id="advProduct" ${custom ? 'hidden' : ''}>
-      <h3>Steps</h3>
+      <h3>Products</h3>
+      <p class="sm-t">Put them in the order they go in the tank. The farmer hears them in this order, with the names as you type them.</p>
       <div id="steps">${(rx.items.length ? rx.items : [{}]).map(stepRow).join('')}</div>
-      <div class="row mt"><button type="button" class="ghost" id="addstep">+ Step</button>
+      <div class="row mt"><button type="button" class="ghost" id="addstep">+ Product</button>
         <label class="lb" style="flex:1;min-width:180px">Also<input id="rxnotes" placeholder="Anything else to tell the farmer" value="${esc(custom ? '' : rx.notes)}"></label></div>
       <div class="fporow row" id="advFpoRow">
         <label class="tick"><input type="checkbox" id="fpoAvailChk" ${hasFpo ? 'checked' : ''}> <b>FPO</b> available for this farmer</label>
@@ -840,6 +874,7 @@ const rxSteps = () => [...document.querySelectorAll('#steps .step')].map((el) =>
   el.querySelectorAll('input').forEach((i) => {
     const k = i.dataset.k;
     const v = i.value;
+    if (k === 'same_tank') { if (i.checked) row[k] = true; return; }
     if ((k === 'purchase_quantity' || k === 'purchase_unit') && !String(v).trim()) return;
     if (k === 'purchase_quantity' && !Number.isNaN(Number(v))) {
       row[k] = Number(v);

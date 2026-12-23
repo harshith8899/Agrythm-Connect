@@ -14,6 +14,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from ..products import TANK_L, tanks
+
 
 class TrustAIError(RuntimeError):
     """Trust AI could not be reached or refused. safe_text is the HTTP code or error type, never a body (it has farmer data)."""
@@ -70,11 +72,16 @@ def prescription_text(items: list, notes: str = "", kind: str = "product", spoke
     for n, i in enumerate(items or [], 1):
         if not isinstance(i, dict) or not str(i.get("product") or "").strip():
             continue
-        bits = [str(i.get(k) or "").strip() for k in ("product", "dose", "method", "timing")]
+        said = lambda k, form="{}": form.format(str(i[k]).strip()) if str(i.get(k) or "").strip() else ""
+        bits = [said("product"), said("technical", "technical name {}"), said("dose"),
+                said("dose_tank", f"{{}} per {TANK_L} litre tank"), said("method"), said("timing")]
         parts.append(f"{n}. " + "; ".join(b for b in bits if b and b != "-") + ".")
+    for group in tanks(items):
+        first, *then = [str(i["product"]).strip() for i in group]
+        parts.append(f"Mixing order: in the same tank, first {first}, then {', then '.join(then)}.")
     if str(notes or "").strip():
         parts.append("Also: " + str(notes).strip())
-    return " ".join(parts)[:1500]
+    return " ".join(parts)[:4000]
 
 
 def advisory_kind(rx: dict) -> str:
@@ -84,6 +91,7 @@ def advisory_kind(rx: dict) -> str:
 
 def _normalize_prescription_items(items: list) -> list[dict]:
     out = []
+    mixed = {id(i): ", ".join(str(x["product"]) for x in g if x is not i) for g in tanks(items) for i in g}
     for i in items or []:
         if not isinstance(i, dict) or not str(i.get("product") or "").strip():
             continue
@@ -93,7 +101,7 @@ def _normalize_prescription_items(items: list) -> list[dict]:
             "units": str(i.get("units") or i.get("unit") or "").strip(),
             "method": str(i.get("method") or "").strip(),
             "timing": str(i.get("timing") or "").strip(),
-            "tank_mix": i.get("tank_mix") if "tank_mix" in i else "",
+            "tank_mix": f"approved with {mixed[id(i)]}" if id(i) in mixed else i.get("tank_mix") if "tank_mix" in i else "",
             "harvest_waiting_period": str(
                 i.get("harvest_waiting_period")
                 or i.get("waiting_period")
@@ -102,6 +110,9 @@ def _normalize_prescription_items(items: list) -> list[dict]:
                 or ""
             ).strip(),
         }
+        for k in ("technical", "dose_tank"):
+            if str(i.get(k) or "").strip():
+                item[k] = str(i[k]).strip()
         if i.get("field_id") or i.get("plot_id"):
             item["field_id"] = str(i.get("field_id") or i.get("plot_id") or "").strip()
         if isinstance(i.get("aliases"), list):
