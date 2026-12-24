@@ -14,6 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from ..product_script import for_language
 from ..products import BARREL_L, TANK_L, barrel_dose, product_name, tanks
 
 
@@ -165,6 +166,8 @@ def to_context(raw: dict) -> dict:
             "advisory_kind": advisory_kind(rx),
             "follow_up": advisory_kind(rx) == "custom" and bool(rx.get("follow_up")),     # call back to ask if it was done
             "recommendation": advisory_kind(rx) == "product" and bool(rx.get("recommendation")),     # "these products are recommended"
+            # its approved spoken script, said as it is (24 Dec 2026); '' : told from the text above
+            "product_script": for_language(rx.get("spoken") or "", str(f.get("language") or "en")) if advisory_kind(rx) == "product" and rx.get("recommendation") else "",
             # when the agronomist finished the last visit (ISO time), for the WhatsApp after a visit call
             "visit_date": str(last_visit.get("completed_at") or "")[:10],
             "visit_id": str(last_visit.get("visit_id") or ""),

@@ -63,7 +63,7 @@ from .weather_said import weather_given
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .advisory_guardrail import evaluate_advisory_reply
 from .call_openings import call_opening
-from .products import for_call, spoken_steps
+from .products import for_call, one_paragraph, spoken_steps
 from . import one_way as ow
 from .call_script import Script, ScriptError, blanks, goodbye, write_script
 def _farmer_time(out: dict) -> str:
@@ -1374,6 +1374,7 @@ class VisitCalls:
             if (p.call_type in (PRESCRIPTION, FPO_READY) and p.prescription_status == "approved"
                     and p.prescription_text.strip()):
                 cur["rx"], cur["custom"] = p.prescription_text.strip(), p.advisory_kind == "custom"
+                cur["script"] = p.product_script if p.recommends else ""
                 cur["by"] = f"These products are recommended and approved by {p.agronomist_spoken}. " if p.recommends else ""
                 if p.advisory_kind != "custom":       # the advice is read anyway; the products can be bought (user, 18 Dec)
                     cur["buy"] = BUY_AT_FPO
@@ -1388,12 +1389,15 @@ class VisitCalls:
         tag = lambda x: (f"Plot {x['plot']}: " if many and x["plot"] else "")
         obs = " ".join(f"{tag(x)}{x['obs'].rstrip('.')}." for x in plots.values() if x["obs"])
         today = self._now().date()
-        do = lambda x: (x["rx"].removeprefix("Advice: ") if x.get("custom") else x["by"] + _spoken_advice(for_call(x["rx"], today, tank=False))) + (f" {x['bill']}" if x["bill"] else f" {x['buy']}" if x.get("buy") else "")
-        rx = " ".join(f"{tag(x)}{do(x)}" for x in plots.values() if x["rx"])
+        # the approved script is for the voice; the written message is made from the table (written=True)
+        do = lambda x, written=False: (x["rx"].removeprefix("Advice: ") if x.get("custom") else x["by"] + (
+            one_paragraph(x["script"]) if x.get("script") and not written else _spoken_advice(for_call(x["rx"], today, tank=False)))) + (f" {x['bill']}" if x["bill"] else f" {x['buy']}" if x.get("buy") else "")
+        rx = " ".join(f"{tag(x)}{do(x, written=True)}" for x in plots.values() if x["rx"])
         same = many and not obs and len({do(x) for x in plots.values() if x["rx"]}) == 1 and all(x["rx"] and x["plot"] for x in plots.values())
         if same:                                             # the same products for every plot: said once (Call all, 23 Dec 2026)
-            rx = f"For plots {' and '.join(x['plot'] for x in plots.values())}: {do(only)}"
-            return replace(packet, call_type=PRESCRIPTION, advisory_kind="custom", prescription_text=f"Advice: {rx}"[:6000],
+            all_plots = f"For plots {' and '.join(x['plot'] for x in plots.values())}: "
+            rx = all_plots + do(only, written=True)
+            return replace(packet, call_type=PRESCRIPTION, advisory_kind="custom", prescription_text=f"Advice: {all_plots}{do(only)}"[:6000],
                            follow_up=follow, ask_when=self.send_follow_up, advice_only=rx, prescription_status="approved")
         if rx:
             # One plain 'Advice:' text, plot by plot: what was seen, then what to do. The agent reads an 'Advice:' text

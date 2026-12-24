@@ -586,7 +586,7 @@ function formDraft() {
   if (!$('#advisoryWrap')) return null;
   const val = (sel) => ($(sel) ? $(sel).value : undefined);
   return { advice: val('#rxadvice'), obs: val('#obs'), kind: $('input[name=advkind]') ? advKind() : undefined,
-    spoken: val('#rxspoken'), spokenOf: $('#rxspoken') ? $('#rxspoken').dataset.of : undefined, followUp: $('#rxFollowUp') && $('#rxFollowUp').dataset.chosen ? $('#rxFollowUp').checked : undefined, oneWay: $('input[name=rxway]') ? $('input[name=rxway]:checked').value === 'one' : undefined,
+    script: val('#rxscript'), scriptOf: $('#rxscript') ? $('#rxscript').dataset.of : undefined, spoken: val('#rxspoken'), spokenOf: $('#rxspoken') ? $('#rxspoken').dataset.of : undefined, followUp: $('#rxFollowUp') && $('#rxFollowUp').dataset.chosen ? $('#rxFollowUp').checked : undefined, oneWay: $('input[name=rxway]') ? $('input[name=rxway]:checked').value === 'one' : undefined,
     recommend: $('#rxRecommend') ? $('#rxRecommend').checked : undefined, steps: $('#steps') ? stepsNow() : undefined };
 }
 function restoreDraft(d) {
@@ -598,6 +598,7 @@ function restoreDraft(d) {
   if (d.recommend !== undefined && $('#rxRecommend')) $('#rxRecommend').checked = d.recommend;
   put('#rxspoken', d.spoken); if (d.spokenOf !== undefined && $('#rxspoken')) $('#rxspoken').dataset.of = d.spokenOf; if (d.oneWay !== undefined && $('input[name=rxway]')) $(`input[name=rxway][value=${d.oneWay ? 'one' : 'two'}]`).checked = true;
   if (d.steps !== undefined && $('#steps')) $('#steps').innerHTML = d.steps.map(stepRow).join('');
+  if (d.scriptOf !== undefined && $('#rxscript')) { $('#rxscript').value = d.script; $('#rxscript').dataset.of = d.scriptOf; }
   syncAdvKind();
 }
 // typing or speaking: do not redraw the farmer now
@@ -776,6 +777,8 @@ async function show(id, opts = {}) {
     $('#saverx').onclick = saveAdvisory;
     $('#approverx').onclick = approveAdvisory;
     $('#rxTranslateBtn').onclick = translateAdvice;
+    $('#rxScriptBtn').onclick = () => writeScript(!$('#rxScriptBox').hidden);
+    if ($('#rxscript').value.trim()) $('#rxscript').dataset.of = scriptKey();
     if ($('#fpoEmail')) $('#fpoEmail').onchange = async () => {     // where the FPO's bill reminders go (T+1 rule)
       const op = $('#fpoOpSel') ? $('#fpoOpSel').value : '';
       try { await api('/api/fpo/email', { operator: op, email: $('#fpoEmail').value }); $('#fpoAvailHint').textContent = 'Email saved'; }
@@ -787,7 +790,7 @@ async function show(id, opts = {}) {
       syncAdvKind(); keepDraft();
     }; });
     document.querySelectorAll('input[name=rxway]').forEach((r) => { r.onchange = () => { syncAdvKind(); keepDraft(); }; });
-    $('#rxRecommend').onclick = () => { syncRecommend(); document.querySelector('.sec.advisory')?.classList.add('edited'); keepDraft(); };
+    $('#rxRecommend').onclick = () => { syncAdvKind(); document.querySelector('.sec.advisory')?.classList.add('edited'); keepDraft(); };
     $('#rxFollowUp').onclick = () => { $('#rxFollowUp').dataset.chosen = '1'; syncFollow(); document.querySelector('.sec.advisory')?.classList.add('edited'); keepDraft(); };
     $('#detail').oninput = (e) => {               // a change to an approved advisory is no longer the approved one
       if (e.target.closest('.advisory')) document.querySelector('.sec.advisory')?.classList.add('edited');
@@ -898,6 +901,13 @@ function advisoryCard(f) {
       <p class="sm-t">Put them in the order they go in the tank. The farmer hears them in this order, with the names as you type them.</p>
       <div id="steps">${rx.items.map(stepRow).join('')}</div>
       <div class="row mt"><button type="button" class="ghost" id="addstep">+ Product</button></div>
+      <!-- what the agent says about the products, word for word: written by Gemini, checked against the table, read before approving (24 Dec 2026) -->
+      <div id="rxScriptBox" class="mt" hidden>
+        <label class="lb" for="rxscript">What the farmer will hear in ${esc(langName(f.language))}. Read it, and correct it if needed.</label>
+        <div class="composer"><textarea id="rxscript" rows="8" maxlength="4000" style="max-height:420px">${custom ? '' : esc(rx.spoken || '')}</textarea></div>
+        <p class="sm-t">One line for each product. The agent says exactly this. The dose for a 15 litre tank is given when he asks.</p>
+      </div>
+      <div class="row mt" id="rxScriptRow" hidden><span class="sm-t" id="rxScriptNote"></span><button type="button" class="ghost" id="rxScriptBtn">Write the script</button></div>
       <div id="rxHeard" class="mt" hidden><b>What the farmer hears</b><ol id="rxHeardList"></ol><p class="sm-t" id="rxHeardNote"></p></div>
       <div class="fporow row" id="advFpoRow">
         <label class="tick"><input type="checkbox" id="fpoAvailChk" ${hasFpo ? 'checked' : ''}> <b>FPO</b> available for this farmer</label>
@@ -938,7 +948,7 @@ function advisoryBody() {
   if (advKind() === 'product' && !rxSteps().some(filled)) throw new Error('There is no product in the table. Add one, or choose Custom advisory to send only your words.');
   const custom = advKind() === 'custom';
   return { kind: advKind(), items: custom ? [] : rxSteps(), notes: $('#rxadvice').value,
-    spoken: custom && !oneWay() && otherLanguage() ? spokenNow() : '', one_way: oneWay(), follow_up: custom && $('#rxFollowUp').checked, recommendation: !custom && $('#rxRecommend').checked,
+    spoken: custom ? (!oneWay() && otherLanguage() ? spokenNow() : '') : scriptNow(), one_way: oneWay(), follow_up: custom && $('#rxFollowUp').checked, recommendation: !custom && $('#rxRecommend').checked,
     diagnosis: $('#rxdiagnosis') ? $('#rxdiagnosis').value : '', observation: $('#obs') ? $('#obs').value : '' };
 }
 // a dose typed in the message is not checked and has no barrel or tank dose: it is offered for the table (team meeting, 21 Dec 2026)
@@ -956,6 +966,36 @@ function syncFollow() {
   $('#rxFollowNote').textContent = !box.checked ? 'No second call.' : oneWay()
     ? 'A two-way call goes some hours later. The wait is in Settings.'
     : 'The call asks when he will do it. The second call goes some hours after that. The wait is in Settings.';
+}
+// the spoken script belongs to exactly these products and this message: when one of them changes it is written again
+let scriptsOff = false;                          // Gemini is not set up here: the agent tells the products from the table
+const scriptOf = (steps, notes) => JSON.stringify([steps.filter(filled).map((i) => ['technical', 'product', 'dose', 'method', 'timing'].map((k) => String(i[k] || '').trim()).concat(Boolean(i.same_tank))), String(notes || '').trim()]);
+const scriptKey = () => scriptOf(rxSteps(), $('#rxadvice').value);
+const needsScript = () => advKind() === 'product' && $('#rxRecommend').checked && !scriptsOff;
+const scriptNow = () => { const s = $('#rxscript'); return needsScript() && s && s.dataset.of === scriptKey() ? s.value.trim() : ''; };
+function syncScript() {
+  const s = $('#rxscript'); if (!s) return;
+  const on = needsScript() && rxSteps().some(filled), now = on && s.dataset.of === scriptKey();      // emptied by hand: the box stays
+  $('#rxScriptBox').hidden = !now;
+  $('#rxScriptRow').hidden = !on;
+  $('#rxScriptNote').textContent = now ? '' : s.value.trim() ? 'The products or the message changed, so the script has to be written again.' : 'The words of the call are written from the table, for you to read before you approve.';
+  $('#rxScriptBtn').textContent = now ? 'Write again' : 'Write the script';
+  if (now) $('#rxHeard').hidden = true;
+}
+async function writeScript(again = false) {
+  const id = current, items = rxSteps().filter(filled), notes = $('#rxadvice').value, key = scriptKey(), b = $('#rxScriptBtn');
+  b.disabled = true; $('#advmsg').textContent = 'Writing what the farmer will hear…';
+  try {
+    if (readingProducts()) throw new Error(readingProducts());
+    const t = await api(`/api/farmers/${encodeURIComponent(id)}/advisory/script`, { items, notes, again });
+    if (current !== id || scriptKey() !== key) return;      // another farmer, or the products changed meanwhile
+    $('#advmsg').textContent = '';
+    if (!t.needed) { scriptsOff = true; syncAdvKind(); return; }
+    $('#rxscript').value = t.spoken; $('#rxscript').dataset.of = key;
+    document.querySelector('.sec.advisory')?.classList.add('edited');
+    syncAdvKind(); keepDraft();
+  } catch (e) { if (current === id) $('#advmsg').textContent = e.message; }
+  finally { if (current === id && $('#rxScriptBtn')) $('#rxScriptBtn').disabled = false; }
 }
 function showHeard() {
   const items = advKind() === 'product' ? rxSteps().filter((i) => productName(i)) : [];
@@ -1008,7 +1048,7 @@ function syncAdvKind() {
   if (!products && written) $('#rxWayNote').textContent += ' The products in the table are not part of a custom advisory.';
   $('#rxadvice').placeholder = oneWay() ? 'The whole call, from the greeting to the goodbye' : products ? 'Products, dose, when, and anything else to tell the farmer' : 'Your message, or paste the ready script';
   $('#rxDoseRow').hidden = !doseInMessage();
-  showHeard(); syncFollow(); syncRecommend();
+  showHeard(); syncScript(); syncFollow(); syncRecommend();
   if (window.FieldNotes && window.FieldNotes.placeTools) window.FieldNotes.placeTools();
   syncLanguage();
 }
@@ -1048,6 +1088,14 @@ async function approveAdvisory() {
       if ($('#rxspoken') && spokenNow()) $('#advmsg').textContent = `Read what the farmer will hear in ${langName(lastFarmer.language)}, then press Approve again.`;
       if ($('#approverx')) $('#approverx').disabled = false;
       return;
+    }
+    if (needsScript() && !scriptNow()) {                // nobody is called before the script was read
+      await writeScript();
+      if (needsScript()) {
+        if ($('#rxscript') && scriptNow()) $('#advmsg').textContent = 'Read what the farmer will hear, then press Approve again.';
+        if ($('#approverx')) $('#approverx').disabled = false;
+        return;
+      }
     }
     if (doseInMessage() && !confirm('The message has a dose in it, so it is not checked against the product table.\n\nOK: say it as it is written.\nCancel: go back, then press Move to the table.')) {
       $('#advmsg').textContent = 'Not approved, nobody is called.';
@@ -1345,7 +1393,8 @@ function showSheet(r) {
       text: `<span style="white-space:pre-line">${esc(v.observations)}</span>`,
       state: v.why_not ? pill('warn', v.why_not) : v.old ? pill('warn', 'Older visit: check, then tick') : pill('ok', 'Ready') }))),
     ...(want === 'visit' ? [] : r.advisories.map((a) => ({ ...a, what: 'adv', label: 'Advisory', tick: !a.replaces_draft && !a.not_said.length,
-      text: a.steps.map((s) => `${esc(productName(s))}, ${s.dose ? esc(s.dose) : '<b>no dose</b>'}`).join('<br>'),
+      text: a.steps.map((s) => `${esc(productName(s))}, ${s.dose ? esc(s.dose) : '<b>no dose</b>'}`).join('<br>')
+        + (a.why_not ? '' : `<div class="sheetscript mt" data-fid="${esc(a.farmer_id)}"><span class="muted">Writing what the farmer will hear…</span></div>`),
       state: a.why_not ? pill('warn', a.why_not) + note(a.problems)
         : (a.replaces_draft ? pill('warn', 'Replaces the draft here') : a.not_said.length ? pill('warn', 'Check, then tick') : pill('ok', 'Ready')) + note(a.notes) }))),
   ].map((x, n) => [x, n]).sort(([a, n], [b, m]) => a.name.localeCompare(b.name) || String(a.plot).localeCompare(String(b.plot)) || n - m).map(([x]) => x);
@@ -1361,15 +1410,31 @@ function showSheet(r) {
   const picks = (what) => [...document.querySelectorAll(`.sheetpick[data-what=${what}]:checked`)].map((x) => x.value);
   const count = (n, one, many) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
   const chosen = () => [...count(picks('visit').length, 'observation', 'observations'), ...count(picks('adv').length, 'advisory', 'advisories')].join(' and ');
-  const sum = () => { $('#sheetsure').hidden = true; $('#sheetgo').hidden = false; $('#sheetgo').disabled = !chosen();
-    $('#sheetsum').textContent = `${chosen() || 'Nobody'} ticked. ${r.real ? 'Real calls' : 'Simulated calls: no phone rings'}.`; };
-  document.querySelectorAll('.sheetpick').forEach((x) => { x.onchange = sum; }); $('#sheetrec').onchange = sum; sum();
+  // each advisory's words, written one after the other and read here before Trigger; a corrected one is checked again
+  const boxes = [...document.querySelectorAll('.sheetscript')], turn = sheetTurn;
+  let writing = boxes.length;
+  const scripts = () => Object.fromEntries(boxes.map((b) => [b.dataset.fid, b.querySelector('textarea')]).filter(([, t]) => t).map(([id, t]) => [id, t.value.trim()]));
+  const writeOne = async (b) => {
+    const a = r.advisories.find((x) => x.farmer_id === b.dataset.fid);
+    let words = '', why = '';
+    try { const t = await api(`/api/farmers/${encodeURIComponent(a.farmer_id)}/advisory/script`, { items: a.steps, notes: '' });
+      if (!t.needed) { b.innerHTML = ''; return; }
+      words = t.spoken; } catch (e) { why = e.message; }
+    b.innerHTML = `<b>What the farmer will hear</b>${why ? `<br><span class="pill warn">${esc(why)}</span>` : ''}<textarea rows="6" maxlength="4000" aria-label="What ${esc(a.name)} will hear">${esc(words)}</textarea>`;
+  };
+  const queue = [...boxes];
+  const worker = async () => { while (queue.length && turn === sheetTurn) { await writeOne(queue.shift()); writing -= 1; if (turn === sheetTurn && $('#sheetgo')) sum(); } };
+  const sum = () => { boxes.forEach((b) => { b.hidden = !$('#sheetrec').checked; });
+    const wait = writing > 0 && $('#sheetrec').checked && picks('adv').length;
+    $('#sheetsure').hidden = true; $('#sheetgo').hidden = false; $('#sheetgo').disabled = !chosen() || Boolean(wait);
+    $('#sheetsum').textContent = `${wait ? `Writing the scripts, ${writing} to go. ` : ''}${chosen() || 'Nobody'} ticked. ${r.real ? 'Real calls' : 'Simulated calls: no phone rings'}.`; };
+  document.querySelectorAll('.sheetpick').forEach((x) => { x.onchange = sum; }); $('#sheetrec').onchange = sum; sum(); worker(); worker(); worker();
   $('#sheetno').onclick = sum;
   $('#sheetgo').onclick = () => { $('#sheetgo').hidden = true; $('#sheetsure').hidden = false; $('#sheetmsg').textContent = '';
     const names = [...new Set(rows.filter((x) => picks(x.what).includes(x.farmer_id)).map((x) => x.name))];
     $('#sheetask').textContent = `Call ${names.join(', ')}? ${chosen()}. The calls start in about a minute${r.real ? ' and the farmers\' phones ring' : ', simulated'}. ${picks('adv').length ? `The advisories are approved with this and told as ${$('#sheetrec').checked ? 'a recommendation' : 'an advisory'}. ` : ''}One phone number gets one call.`; $('#sheetsure').scrollIntoView({ block: 'nearest' }); $('#sheetyes').focus(); };
   $('#sheetyes').onclick = async () => {
-    const body = { ...sheetFrom, visits: picks('visit'), advisories: picks('adv'), recommendation: $('#sheetrec').checked, real: r.real, confirmed: true };
+    const body = { ...sheetFrom, visits: picks('visit'), advisories: picks('adv'), recommendation: $('#sheetrec').checked, scripts: $('#sheetrec').checked ? scripts() : {}, real: r.real, confirmed: true };
     $('#sheetyes').disabled = $('#sheetno').disabled = $('#sheetshow').disabled = $('#sheetread').disabled = $('#sheetfile').disabled = $('#sheetrec').disabled = true; $('#sheetask').textContent = 'Sending…';
     document.querySelectorAll('.sheetpick').forEach((x) => { x.disabled = true; });
     try {

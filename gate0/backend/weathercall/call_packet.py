@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 
 from .contracts import FarmerProfile, Language
-from .products import RECOMMENDED, day_of, for_call
+from .products import RECOMMENDED, SCRIPT, TANK_DOSES, day_of, for_call, one_paragraph
 
 VISIT_MAX_AGE_DAYS = 7          # team, 6 Dec 2026: a visit older than this is not acknowledged by phone (GATE0_VISIT_MAX_AGE_DAYS)
 OUR_AGRONOMIST = "our agronomist"   # said when the agronomist's name is missing: never a made-up name
@@ -97,6 +97,7 @@ class CallPacket:
     follow_up: bool = True          # call back to ask whether it was done; custom: the agronomist's tick (24 Dec 2026)
     ask_when: bool = False          # tell the agent to ask on a custom advisory when he will do it (follow-up agents only)
     recommendation: bool = False    # products only: told as what the agronomist recommends, in a short call (user, 23 Dec 2026)
+    product_script: str = ""        # the approved spoken script of the products, said as it is (user, 24 Dec 2026)
     has_fpo: bool = True            # False: this farmer has no FPO, so the advisory does not wait for one (19 Dec 2026)
     advice_only: str = ""           # the evening call: the advice without what was seen, for the message (not spoken)
     # FPO products-ready call only (ACK-118): from the FPO's bill_ready event
@@ -144,7 +145,11 @@ class CallPacket:
         """The advisory as this call says it: a product call says nothing twice, a recommendation starts with that word."""
         if self.call_type != PRESCRIPTION or self.advisory_kind != "product":
             return self.prescription_text
-        return (RECOMMENDED if self.recommends else "") + for_call(self.prescription_text, day_of(now_text))
+        text = for_call(self.prescription_text, day_of(now_text))
+        if self.recommends and self.product_script:         # the words the agronomist approved, and the tank doses for when he asks
+            tank = text.partition(TANK_DOSES)
+            return f"{RECOMMENDED}{SCRIPT}{one_paragraph(self.product_script)}" + (f" {tank[1]}{tank[2]}" if tank[1] else "")
+        return (RECOMMENDED if self.recommends else "") + text
 
     def record(self) -> dict:
         """What is saved with the call and shown on the dashboard. Never the phone: only whether one is on file."""
@@ -198,7 +203,7 @@ def from_trust_ai(ctx: dict, call_type: str, recent: tuple = ()) -> CallPacket:
         prescription_text=str(ctx.get("prescription_text") or ""), phone=str(ctx.get("phone") or ""),
         advisory_kind="custom" if ctx.get("advisory_kind") == "custom" else "product", plot=str(ctx.get("plot") or ""),
         one_way=bool(ctx.get("one_way")), follow_up=ctx.get("advisory_kind") != "custom" or bool(ctx.get("follow_up")),
-        recommendation=bool(ctx.get("recommendation")), has_fpo=bool(ctx.get("has_fpo", True)))
+        recommendation=bool(ctx.get("recommendation")), product_script=str(ctx.get("product_script") or ""), has_fpo=bool(ctx.get("has_fpo", True)))
 
 
 def from_profile(p: FarmerProfile, call_type: str, recent: tuple = (), prescription_text: str = "") -> CallPacket:
