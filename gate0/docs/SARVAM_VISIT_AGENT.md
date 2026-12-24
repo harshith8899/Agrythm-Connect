@@ -470,5 +470,10 @@ opening; without it a farmer we call would hear the incoming greeting.
   440 letters instead of 960. Fixed sentences from the code; Gemini only translates a note, a day or a dose typed in words.
 - Names: "Farm Root Triplex" (brand, technical name), as on the calls of 21 Dec, no "of". The use ("Foliar Spray", "Fertigation in drip")
   stays as in the Excel file and is never translated, unless it is a longer sentence (more than 4 words).
+- "What is foliar spray?", "say it in Telugu": the agent gives the meaning in one sentence in his language (mix in water and spray on the
+  leaves; through the drip pipes to the roots; to the soil), then goes on. If he does not follow English, the list is said once more with
+  the use explained; names and amounts stay the same. Tried in Telugu, Kannada and Hindi. After a meaning it sometimes still asks
+  "did you understand?" once more: harmless.
+- Prompt mark (sha) of the tried copy: a4495d5c4a1d24d5.
 - To switch on: the new agent version, `SARVAM_VISIT_APP_VERSION`, then the code. To go back: the code, then version 50.
 
