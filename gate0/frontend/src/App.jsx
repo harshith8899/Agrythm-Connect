@@ -32,7 +32,8 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
     filteredCallLogs,
     refreshing,
     triggeringDemo,
-    lastSynced: _lastSynced,
+    lastSynced,
+    missed,
     syncStatus,
     loading,
     isBackendOnline,
@@ -163,6 +164,8 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
                 isBackendOnline={isBackendOnline}
                 loading={!hasConnected}
                 refreshing={refreshing}
+                lastSynced={lastSynced}
+                missed={missed}
                 onRefresh={() => fetchAllData(false)}
                 onCallBack={handleCallBackFarmer}
               />
