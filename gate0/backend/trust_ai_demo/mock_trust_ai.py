@@ -61,6 +61,7 @@ from weathercall.products import missing_doses, tank_dose  # noqa: E402
 from weathercall.call_script import ScriptError, blanks, day_words, text_language, translate_advice, translation_problem  # noqa: E402
 from weathercall.consultation_text import LANGUAGE_NAMES  # noqa: E402
 from weathercall import product_script  # noqa: E402
+from sheet_import import opens_once  # noqa: E402
 from sheet_notes import GoogleSheet  # noqa: E402
 
 ADVICE_MAX = 2000                # a whole call script fits (20 Dec 2026)
@@ -1089,6 +1090,7 @@ class MockTrustAI:
         same = [f for f in farmers if plain(f["name"]) == plain(v["name"])]
         return [f for f in same if f["plot"] == v["plot"]] if v["plot"] else same
 
+    @opens_once
     def field_notes(self, day: str = "", *, role: str = "", data: bytes | None = None) -> dict:
         """The visits of one day (today when empty; 'recent': the last 14 days), each with its farmer here and whether it is recorded.
         data: the workbook as a file, when it was not read from Google."""
@@ -1145,11 +1147,13 @@ class MockTrustAI:
                        | {"why_not": why, "old": days > 1})
         return out
 
+    @opens_once
     def fetch_sheet(self, data: bytes | None = None, *, role: str = "") -> dict:
         """'Fetch' (user, 23 Dec 2026): the observations and the product advisories of the sheet, to look at. Nothing is saved."""
         data = data or self.sheet.download()
         return {"visits": self.sheet_visits(data, role=role), **self.sheet_advisories(data, role=role)}
 
+    @opens_once
     def trigger_sheet(self, visits: list, advisories: list, approved_by: str = "", data: bytes | None = None, *,
                       role: str = "", actor: str = "", recommendation: bool = True, scripts: dict | None = None) -> dict:
         """'Trigger' (user, 23 Dec 2026): the chosen observations are recorded and the chosen advisories approved, and all are called at
@@ -1179,6 +1183,7 @@ class MockTrustAI:
             left_out += [{**c, "what": "advisory"} for c in got["left_out"]]
         return {"called": called, "left_out": left_out, "call_at": at if called else "", "real": self._calls_simulated() is False}
 
+    @opens_once
     def sheet_advisories(self, data: bytes | None = None, *, role: str = "") -> dict:
         """The newest product advisory of each plot in the agronomist's sheet, checked, with its farmer here. Nothing is saved.
         data: the workbook as a file, when it was not read from Google."""
@@ -1209,6 +1214,7 @@ class MockTrustAI:
                         "replaces_draft": status == "new" and now.get("status") == "draft" and bool(now.get("items") or now.get("notes"))})
         return {"advisories": out, "count": len(out), "real": self._calls_simulated() is False}
 
+    @opens_once
     def call_sheet_advisories(self, farmer_ids: list, approved_by: str = "", data: bytes | None = None, *,
                               role: str = "", actor: str = "", at: str = "", recommendation: bool = True, scripts: dict | None = None) -> dict:
         """'Call all' (user, 23 Dec 2026): the chosen advisories of the sheet are saved, approved by the person who confirmed the list,

@@ -16,6 +16,7 @@ from __future__ import annotations
 import functools
 import io
 import re
+import threading
 import zipfile
 from datetime import date, datetime
 
@@ -137,10 +138,35 @@ def _without_empty_cells(data: bytes) -> bytes:
     return out.getvalue()
 
 
+_open_now = threading.local()
+
+
+def opens_once(work):
+    """Every step of this work reads the same opened workbook. Opening it takes seconds on the server, and one Fetch opened it six
+    times (24 Dec 2026). It is kept for this request only, never shared with another one, and let go at the end."""
+    @functools.wraps(work)
+    def once(*args, **kwargs):
+        if getattr(_open_now, "books", None) is not None:       # inside such work already
+            return work(*args, **kwargs)
+        _open_now.books = []
+        try:
+            return work(*args, **kwargs)
+        finally:
+            _open_now.books = None
+    return once
+
+
 def open_book(data: bytes):
     """The workbook, values only. Notes and links on empty cells are kept: they are in parts of their own."""
     import openpyxl
-    return openpyxl.load_workbook(io.BytesIO(_without_empty_cells(data)), data_only=True)
+    books = getattr(_open_now, "books", None)
+    for known, book in books or ():
+        if known == data:
+            return book
+    book = openpyxl.load_workbook(io.BytesIO(_without_empty_cells(data)), data_only=True)
+    if books is not None:
+        books.append((data, book))
+    return book
 
 
 def read_workbook(data: bytes, rows: list[int] | None = None, today: date | None = None) -> list[dict]:
