@@ -244,6 +244,25 @@ def test_each_farmer_hears_the_unit_of_his_own_table():
 
 
 # ---- Fetch and Trigger (user, 23 Dec 2026) -----------------------------------------------------------------------------------
+def test_one_fetch_opens_the_workbook_once_and_lets_it_go(tmp_path, monkeypatch):
+    """It was opened six times for one Fetch: 26 seconds on the server (24 Dec 2026)."""
+    a = ready(tmp_path, sheet())
+    same, changed = sheet(), sheet(dose="12ml / ltr")
+    a.import_plots(read_workbook(sheet()), "Kavya Hegde")
+    before = {"visits": a.sheet_visits(a.sheet.download()), **a.sheet_advisories(a.sheet.download())}
+    opened, load = [], openpyxl.load_workbook
+    monkeypatch.setattr(openpyxl, "load_workbook", lambda *x, **k: opened.append(1) or load(*x, **k))
+    assert a.fetch_sheet() == before and len(opened) == 1
+    a.sheet = type(a.sheet)(changed)                 # changed in the sheet: the next Fetch shows it
+    assert "12 ml per litre" in json.dumps(a.fetch_sheet()) and len(opened) == 2
+    a.sheet = type(a.sheet)(b"not a workbook")
+    with pytest.raises(ValueError):
+        a.fetch_sheet()
+    a.sheet = type(a.sheet)(same)
+    assert a.fetch_sheet() == before and len(opened) == 3             # let go after an error too
+    a.close()
+
+
 def test_fetch_shows_observations_and_advisories_and_saves_nothing(tmp_path):
     a = ready(tmp_path, sheet())
     fid = a.import_plots(read_workbook(sheet()), "Kavya Hegde")["farmer_ids"][0]

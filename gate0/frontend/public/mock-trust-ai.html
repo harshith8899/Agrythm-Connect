@@ -1377,7 +1377,7 @@ let sheetTurn = 0;
 async function readSheet(from) {
   const turn = ++sheetTurn;
   sheetFrom = from;
-  clearSheet('Fetching from the sheet…'); $('#sheetread').disabled = true;
+  clearSheet('Reading the sheet. This can take up to half a minute…'); $('#sheetread').disabled = true;
   try {
     const r = await api('/api/sheet/fetch', from);
     if (turn !== sheetTurn) return;                 // fetched again, or a file chosen, in between
@@ -1410,7 +1410,7 @@ function showSheet(r) {
   const picks = (what) => [...document.querySelectorAll(`.sheetpick[data-what=${what}]:checked`)].map((x) => x.value);
   const count = (n, one, many) => (n ? [`${n} ${n === 1 ? one : many}`] : []);
   const chosen = () => [...count(picks('visit').length, 'observation', 'observations'), ...count(picks('adv').length, 'advisory', 'advisories')].join(' and ');
-  // each advisory's words, written one after the other and read here before Trigger; a corrected one is checked again
+  // each advisory's words, written five at a time and read here before Trigger; a corrected one is checked again
   const boxes = [...document.querySelectorAll('.sheetscript')], turn = sheetTurn;
   let writing = boxes.length;
   const scripts = () => Object.fromEntries(boxes.map((b) => [b.dataset.fid, b.querySelector('textarea')]).filter(([, t]) => t).map(([id, t]) => [id, t.value.trim()]));
@@ -1428,7 +1428,7 @@ function showSheet(r) {
     const wait = writing > 0 && $('#sheetrec').checked && picks('adv').length;
     $('#sheetsure').hidden = true; $('#sheetgo').hidden = false; $('#sheetgo').disabled = !chosen() || Boolean(wait);
     $('#sheetsum').textContent = `${wait ? `Writing the scripts, ${writing} to go. ` : ''}${chosen() || 'Nobody'} ticked. ${r.real ? 'Real calls' : 'Simulated calls: no phone rings'}.`; };
-  document.querySelectorAll('.sheetpick').forEach((x) => { x.onchange = sum; }); $('#sheetrec').onchange = sum; sum(); worker(); worker(); worker();
+  document.querySelectorAll('.sheetpick').forEach((x) => { x.onchange = sum; }); $('#sheetrec').onchange = sum; sum(); for (let k = 0; k < 5; k += 1) worker();
   $('#sheetno').onclick = sum;
   $('#sheetgo').onclick = () => { $('#sheetgo').hidden = true; $('#sheetsure').hidden = false; $('#sheetmsg').textContent = '';
     const names = [...new Set(rows.filter((x) => picks(x.what).includes(x.farmer_id)).map((x) => x.name))];
