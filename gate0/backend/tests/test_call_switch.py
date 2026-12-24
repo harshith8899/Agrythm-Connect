@@ -263,7 +263,7 @@ def test_an_advisory_with_a_blank_never_rings(tmp_path):
 
 
 # ---- 'Call all': the advisories approved together (user, 23 Dec 2026) -------------------------------------------------------
-STEPS = "1. Triplex of Demo Root; 10 ml per litre; 2 litres per 200 litre barrel; Foliar spray."
+STEPS = "1. Demo Root Triplex; 10 ml per litre; 2 litres per 200 litre barrel; Foliar spray."
 
 
 class Plots:

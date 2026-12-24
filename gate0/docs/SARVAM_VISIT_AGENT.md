@@ -400,7 +400,7 @@ opening; without it a farmer we call would hear the incoming greeting.
 - Tried on a copy, `Product-adv-7b38995c-cd58` ("Product advisory test"), by text chat in English, Kannada and Telugu. Not yet on a real call.
 - **Not bought yet:** the steps are read anyway, then it asks once when he will have the products. `procured = no` with
   `understood = yes` completes the call.
-- **Each product:** the name as written ("Triplex of Farm Root"), the dose per litre, the dose for a 200-litre barrel, how, when; then the
+- **Each product:** the name as written ("Farm Root Triplex", since 24 Dec 2026), the dose per litre, the dose for a 200-litre barrel, how, when; then the
   mixing order. The dose for a 15-litre tank only when he asks or uses a tank. It never works out an amount or translates a name.
 - "As per the advised schedule" is said in place of a dose; asked how much, it has no amount and notes the question.
 - Changing the incoming greeting translates it again in all languages. The Hindi one then said "Agridam": the old text was put back.
@@ -461,3 +461,27 @@ opening; without it a farmer we call would hear the incoming greeting.
   the agent needs the new instructions too: LAST CHECK rule 6 and RECOMMENDATION point 0, copy "।" as "।".
 - Chat: every product had its cut in all 6 Kannada and Telugu answers; in 3 of them every sentence had one, which is safe as well.
 - To switch on: the new agent version, `SARVAM_VISIT_APP_VERSION`, then the code. To go back: version 49.
+
+## Draft of 24 Dec 2026 (evening): shorter script, said once (tried by chat on the copy)
+- Real call, 24 Dec 14:01, version 50: the voice was right. After "Did you understand?" and the farmer's yes, the agent read all products
+  a second time, because nothing said that the script is said one time only. Now LAST CHECK rule 6 and RECOMMENDATION point 0 say so:
+  after his yes the next words are "when will you use them". The whole list again only when he asks for it.
+- The script has the use and the mixing order once, before the first product of a tank, then only name and amounts: 5 products in about
+  440 letters instead of 960. Fixed sentences from the code; Gemini only translates a note, a day or a dose typed in words.
+- Names: "Farm Root Triplex" (brand, technical name), as on the calls of 21 Dec, no "of". The use ("Foliar Spray", "Fertigation in drip")
+  stays as in the Excel file and is never translated, unless it is a longer sentence (more than 4 words).
+- The products are points: "1. Dhanuka Decide, ...", "2. ...". Call Logs shows each point on its own line.
+- Language: on that call a Telugu call's 3.5-second answer ("I am Ravi Kumar Solanki") was written in Gujarati (the recogniser was 70% sure),
+  although only Hindi, Kannada, Telugu and English are allowed. `speech_to_text_config.min_audio_duration_for_language_lid` = 5: a shorter
+  answer should be written in the call's language. Sarvam does not describe the setting, so check it in the trace of the next real call.
+  To be set on the live agent together with the prompt.
+- "What is foliar spray?", "say it in Telugu": the agent gives the meaning in one sentence in his language (mix in water and spray on the
+  leaves; through the drip pipes to the roots; to the soil), then goes on. If he does not follow English, the list is said once more with
+  the use explained; names and amounts stay the same. Tried in Telugu, Kannada and Hindi. After a meaning it sometimes still asks
+  "did you understand?" once more: harmless.
+- He asks for another language ("speak in Hindi"): one short reply in that language first (LAST CHECK rule 6a), then the script in it. The
+  agent only copies and read the Telugu text in a Hindi talk, so the code sends the same script in the other three languages as
+  `call_script`. Inside `prescription_text` it kept the agent from switching at all, because that text stands in the prompt many times.
+  Not sent when the script has a note, a coming day or a correction by hand: then the agent may still read the original language.
+- To switch on: the new agent version, `SARVAM_VISIT_APP_VERSION`, then the code. To go back: the code, then version 50.
+

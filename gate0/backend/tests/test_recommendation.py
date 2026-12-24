@@ -19,9 +19,9 @@ DAY = date(2026, 12, 23)
 
 def test_how_and_when_are_said_once_and_the_tank_last():
     assert for_call(prescription_text([A, B], "Not at noon"), date(2026, 12, 22)) == (
-        "1. Triplex of Farm Root; 1 g per litre; 200 g per 200 litre barrel. 2. Bacillus of Farm Root; 8.5 ml per litre; 1.7 litres per 200 litre barrel. "
-        "For all of them: Foliar Spray; on 23 December 2026. Mixing order: in the same tank, first Triplex of Farm Root, then Bacillus of Farm Root. "
-        "Also: Not at noon. Only when he asks about a tank: Triplex of Farm Root: 15 g per 15 litre tank; Bacillus of Farm Root: 127.5 ml per 15 litre tank.")
+        "1. Farm Root Triplex; 1 g per litre; 200 g per 200 litre barrel. 2. Farm Root Bacillus; 8.5 ml per litre; 1.7 litres per 200 litre barrel. "
+        "For all of them: Foliar Spray; on 23 December 2026. Mixing order: in the same tank, first Farm Root Triplex, then Farm Root Bacillus. "
+        "Also: Not at noon. Only when he asks about a tank: Farm Root Triplex: 15 g per 15 litre tank; Farm Root Bacillus: 127.5 ml per 15 litre tank.")
 
 
 def test_a_day_that_is_over_is_not_said_and_different_ways_stay_with_their_product():

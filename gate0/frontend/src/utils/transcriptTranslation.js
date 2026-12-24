@@ -635,3 +635,13 @@ export function formatTranscriptText(text, mode = 'romanized') {
       return normalizeAgrythmSpelling(getRomanizedTranscript(text));
   }
 }
+
+/**
+ * A long turn as points: each "1. ", "2. " starts a line. "।" in a language other than Hindi is only a mark for the voice, so it
+ * is shown as a full stop that ends the line. No word is changed.
+ */
+export const asPoints = (text) => {
+  let shown = String(text || '');
+  if (!/[\u0900-\u0963]/.test(shown)) shown = shown.replace(/।[ \t]*/g, '.\n');
+  return shown.replace(/([^\d\s][.!?।:])[ \t]+(?=\d{1,2}\. \S)/g, '$1\n').trim();
+};

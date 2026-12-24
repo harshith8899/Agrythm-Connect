@@ -573,7 +573,7 @@ def _match_items_in_text(text: str, approved: list[_ApprovedItem]) -> tuple[list
     if not low:
         return [], False
     matched: list[_ApprovedItem] = []
-    # Prefer exact full product name matches first: 'Triplex of Farm Root', then the technical name or the brand alone
+    # Prefer exact full product name matches first: 'Farm Root Triplex', then the technical name or the brand alone
     brands = [str(i.raw.get("brand") or "").lower() for i in approved]
     for item in approved:
         if re.search(rf"\b{re.escape(item.product.lower())}\b", low):

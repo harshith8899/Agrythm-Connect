@@ -29,6 +29,7 @@ import {
   getCallTranscript,
   getCallRecording,
   hasIndicScript,
+  asPoints,
   isTodayDateStr,
   isCallToday,
   shortenDisposition,
@@ -1117,7 +1118,7 @@ const CallDetailDrawerContent = ({ call, onClose, onCallBack, onRefreshData, all
                   }
 
                   const english = transcriptMode === 'translated' ? translated?.turns?.[idx]?.english : '';
-                  const renderedText = english || text;                    // never a guess: the server's English, or as spoken
+                  const renderedText = asPoints(english || text);          // never a guess: the server's English, or as spoken
 
                   return (
                     <div key={idx} className={`flex gap-2.5 ${isAgent ? 'items-start' : 'items-start flex-row-reverse'}`}>

@@ -894,6 +894,8 @@ class VisitCalls:
                 variables.update(_opening=message, _one_way=True)
             elif self.call_scripts and call_type == CALL_TYPE:
                 variables.update(self._script_variables(event_id, packet))
+            elif self.call_scripts and packet.recommends and packet.product_script and packet.product_script_others:
+                variables["call_script"] = packet.product_script_others       # he may ask for another language (24 Dec 2026)
             if self.send_call_ref and not demo:
                 variables["call_ref"] = event_id            # for the weather tool; never a name or a number
             consult = getattr(self._service, "consult", None)
