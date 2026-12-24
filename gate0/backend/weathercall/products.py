@@ -13,10 +13,10 @@ _WATER = re.compile(r"(?:per|/|in|of)\s*(?:an?\s+|one\s+)?(\d+(?:\.\d+)?)?[\s-]*
 
 
 def product_name(item: dict) -> str:
-    """What the farmer hears: 'Triplex of Farm Root', the technical name first, then the brand (the company). One of them when
-    only one is written. Never translated."""
+    """What the farmer hears: 'Farm Root Triplex', the brand (the company), then the technical name, as on the calls of 21 Dec
+    2026 ("Triplex of Farm Root" was not good to hear: user, 24 Dec 2026). One of them when only one is written. Never translated."""
     technical, brand = (str((item or {}).get(k) or "").strip() for k in ("technical", "product"))
-    return f"{technical} of {brand}" if technical and brand else technical or brand
+    return f"{brand} {technical}" if technical and brand and not technical.lower().startswith(brand.lower()) else technical or brand
 
 
 def _dose_for(dose: str, litres: int) -> tuple[float, str, float] | None:

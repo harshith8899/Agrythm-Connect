@@ -679,11 +679,11 @@ def _plot(x) -> tuple[str, str]:
 
 
 def steps_text(steps: list) -> str:
-    """'1. Triplex of Farm Root, 10 ml per litre, Foliar Spray', in mixing order."""
+    """'1. Farm Root Triplex, 10 ml per litre, Foliar Spray', in mixing order."""
     out = []
     for n, st in enumerate(steps, 1):
         technical, brand = (str(st.get(k) or "").strip() for k in ("technical", "product"))
-        name = f"{technical} of {brand}" if technical and brand else technical or brand
+        name = f"{brand} {technical}" if technical and brand and not technical.lower().startswith(brand.lower()) else technical or brand
         out.append(f"{n}. " + ", ".join(x for x in (name, *(str(st.get(k) or "").strip() for k in ("dose", "method", "timing"))) if x)
                    + (" (same tank, after the one before)" if st.get("same_tank") is True else ""))
     return "; ".join(out)

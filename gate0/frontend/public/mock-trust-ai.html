@@ -838,7 +838,7 @@ function barrelDose(dose) {                      // 10 ml per litre: 2 litres. N
   if (!big || d.amount < 1000) return `${d.amount} ${d.unit}`;
   return `${Math.round(d.amount) / 1000} ${big === 'litre' && d.amount !== 1000 ? 'litres' : big}`;
 }
-const productName = (i) => { const [t, b] = [i.technical, i.product].map((x) => String(x || '').trim()); return t && b ? `${t} of ${b}` : t || b; };
+const productName = (i) => { const [t, b] = [i.technical, i.product].map((x) => String(x || '').trim()); return t && b && !t.toLowerCase().startsWith(b.toLowerCase()) ? `${b} ${t}` : t || b; };
 const stepRow = (i) => { const tank = tankDose(i.dose); return `<div class="stepcard step">
   <div class="stephead"><b class="stepno"></b><button type="button" class="lnk upstep">Move up</button><button type="button" class="lnk delstep">Remove</button></div>
   <label class="tick sametank"><input type="checkbox" data-k="same_tank" ${i.same_tank === true ? 'checked' : ''}> Goes in the same tank, after the product above</label>

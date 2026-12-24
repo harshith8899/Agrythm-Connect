@@ -23,8 +23,8 @@ from test_sheet_notes import ADMIN, book, ready  # noqa: E402
 
 DAY = datetime(2026, 12, 19)
 HEAD = ["1 Barrel 200 lts", "Application Method", "Brand", "Technical / Trade name", "Dosage", "Total Qty (pcs)", "Amount", "Total", "Billing"]
-SCRIPT = ("English\nHello Asha.\n1. Triplex of Farm Root, 10 ml per litre, that is 2 litres per barrel of 200 litres.\n"
-          "2. Bacillus of Farm Root, 8.5 ml per litre.\n3. Silicon wetter of Barrix, 0.25 ml per litre.\nಧನ್ಯವಾದಗಳು")
+SCRIPT = ("English\nHello Asha.\n1. Farm Root Triplex, 10 ml per litre, that is 2 litres per barrel of 200 litres.\n"
+          "2. Farm Root Bacillus, 8.5 ml per litre.\n3. Barrix Silicon wetter, 0.25 ml per litre.\nಧನ್ಯವಾದಗಳು")
 
 
 def sheet(script=SCRIPT, dose="10ml / ltr", rows=None):
@@ -75,10 +75,10 @@ def test_a_dose_as_it_is_read_out(typed, said):
 
 
 @pytest.mark.parametrize("change, problem", [
-    (dict(script=SCRIPT.replace("8.5 ml", "10 ml")), "The script says 10 ml per l, the table says Bacillus of Farm Root: 8.5 ml per litre."),
+    (dict(script=SCRIPT.replace("8.5 ml", "10 ml")), "The script says 10 ml per l, the table says Farm Root Bacillus: 8.5 ml per litre."),
     (dict(script=SCRIPT.replace("2 litres per barrel", "3 litres per barrel")), "The script says 3 l per barrel"),
-    (dict(script=SCRIPT.replace("3. Silicon wetter of Barrix, 0.25 ml per litre.\n", "")), "Silicon wetter of Barrix is in the table but not in the script."),
-    (dict(dose=None), "Triplex of Farm Root has no dose."), (dict(dose=10.0), "has only the number 10 as its dose"),
+    (dict(script=SCRIPT.replace("3. Barrix Silicon wetter, 0.25 ml per litre.\n", "")), "Barrix Silicon wetter is in the table but not in the script."),
+    (dict(dose=None), "Farm Root Triplex has no dose."), (dict(dose=10.0), "has only the number 10 as its dose"),
     (dict(rows=[[None, None, "Foliar Spray", None, None, "2 ml / ltr"]]), "has no product name")])
 def test_what_is_wrong_is_said(change, problem):
     assert any(problem in p for p in advisories_in(sheet(**change))[0]["problems"])
@@ -114,7 +114,7 @@ def test_the_chat_makes_a_draft_from_the_sheet_after_a_yes(tmp_path):
     got = sc(call(f, "read_sheet_advisories"))
     assert got["count"] == 1 and got["advisories"][0]["farmer_id"] == fid and got["advisories"][0]["status"] == "new"
     asked = sc(call(f, "draft_sheet_advisory", farmer="asha"))
-    assert "Triplex of Farm Root, 10 ml per litre" in json.dumps(asked) and not (a._record(fid)["prescription"] or {}).get("items")
+    assert "Farm Root Triplex, 10 ml per litre" in json.dumps(asked) and not (a._record(fid)["prescription"] or {}).get("items")
     saved = sc(call(f, "draft_sheet_advisory", farmer="asha", confirmed=True))
     assert saved["saved"] and a._record(fid)["prescription"]["status"] == "draft" and len(a._record(fid)["prescription"]["items"]) == 3
     assert not a.farmer(fid)["events"]                                    # nobody is called
@@ -229,12 +229,12 @@ def test_a_product_without_a_dose_is_said_in_the_words_of_the_script():
 
 def test_a_product_with_no_dose_that_the_script_does_not_name_is_left_out_and_shown():
     (a,) = advisories_in(sheet(VISIT_SCRIPT, rows=[row("Calcium 25Kg"), row("Boron 500Gm")]))
-    assert a["not_said"] == ["Boron of Demo Co"] and "Boron" not in json.dumps(a["steps"]) and not a["problems"]
+    assert a["not_said"] == ["Demo Co Boron"] and "Boron" not in json.dumps(a["steps"]) and not a["problems"]
 
 
 def test_a_spray_without_a_dose_still_stops_when_the_script_only_names_it():
     (a,) = advisories_in(sheet("Hello Asha. Spray Triplex today.", dose=None))
-    assert a["problems"] == ["Triplex of Farm Root has no dose."]
+    assert a["problems"] == ["Farm Root Triplex has no dose."]
 
 
 def test_each_farmer_hears_the_unit_of_his_own_table():
@@ -313,10 +313,7 @@ def test_a_new_one_is_a_recommendation_unless_the_box_is_not_ticked(tmp_path):
 # ---- the spoken script (user, 24 Dec 2026): written, read, then approved ------------------------------------------------------
 def spoken(items, notes="", language="en"):
     from weathercall import product_script as ps
-    from weathercall.products import barrel_dose, tanks
-    say = lambda dose: ", ".join(f"{n} {ps.SAY['en'][u]}" for n, u in sorted(ps._pairs(dose)))                  # noqa: E731
-    lines = [f"{ps.say_name(i)}. Mix {say(i['dose'])} in 1 litre of water. For a 200 litre barrel, {say(barrel_dose(i['dose']))}." for i in items]
-    return "\n".join([*lines, *("First put " + ", then ".join(ps.say_name(i) for i in g) + "." for g in tanks(items)), *([notes] if notes else [])])
+    return ps.write(items, notes, language=language, env={"GEMINI_API_KEY": "k"}, opener=None)      # names and amounts: nothing is asked
 
 
 def with_scripts(tmp_path, data=None):
@@ -370,7 +367,7 @@ def test_trigger_calls_with_the_script_that_was_read_on_the_page(tmp_path):
     steps = a.sheet_advisories()["advisories"][0]["steps"]
     left = a.trigger_sheet([], [fid])["left_out"]
     assert "not written yet" in left[0]["why"]                              # nobody has read it: nobody is called
-    read = spoken(steps).replace("First put", "In one tank, first put")
+    read = spoken(steps).replace("in this order.", "in this order, one at a time.")
     assert a.trigger_sheet([], [fid], scripts={fid: read.replace("8.5 ", "85 ")})["called"] == []
     assert len(a.trigger_sheet([], [fid], scripts={fid: read})["called"]) == 1
     assert a._record(fid)["prescription"]["spoken"] == read

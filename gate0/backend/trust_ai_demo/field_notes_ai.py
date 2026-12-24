@@ -164,7 +164,7 @@ def _normalize_items(raw_items, flags: list[dict]) -> list[dict]:
 
 
 def _name_once(item: dict, said: str) -> None:
-    """"Triplex" + "Farm Root Triplex" would be read out as "Triplex of Farm Root Triplex": keep each word once."""
+    """"Triplex" + "Farm Root Triplex" would be read out as "Farm Root Triplex Triplex": keep each word once."""
     tech, prod = item.get("technical") or "", item.get("product") or ""
     if not tech or not re.search(rf"(?<!\w){re.escape(tech)}(?!\w)", prod, re.I):
         return
