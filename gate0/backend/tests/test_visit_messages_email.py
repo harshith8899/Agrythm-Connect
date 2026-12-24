@@ -54,7 +54,7 @@ def setup(tmp_path, ctx=None, env=None, visit_env=None, whatsapp=None, farmer_em
                   "active": "Yes", "email": farmer_email})
     v = VisitCalls(s, env={"TRUST_AI_WEBHOOK_SECRET": SECRET,"GATE0_VISIT_CALL_DELAY_HOURS": "0",
                            "GATE0_ADVISORY_FPO_WAIT": "0", **(visit_env or {})}, dialler=Dial(),
-                   trust_ai=FakeTrustAI(context(**(ctx or {}))), background=False)
+                   trust_ai=FakeTrustAI(context(**{"language": "en", **(ctx or {})})), background=False)
     return s, v, mail
 
 

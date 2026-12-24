@@ -131,7 +131,7 @@ def test_after_a_visit_and_an_advisory_call_the_real_farmer_gets_it_in_writing(t
     wa = RecordingWhatsApp()
     s = DashboardService(str(tmp_path / "t.db"), dialler=MockDialler(), mailer=RecordingMailer(), whatsapp=wa,
                          env={"GATE0_WEATHER": "mock"}, now=lambda: T0)
-    ta = FakeTrustAI(context(prescription_id="RX-1", prescription_status="approved",
+    ta = FakeTrustAI(context(language="en", prescription_id="RX-1", prescription_status="approved",
                              prescription_text="1. Mancozeb 75% WP; 2.5 g per litre of water; spray on the leaves."))
     v = VisitCalls(s, env={"TRUST_AI_WEBHOOK_SECRET": "x"}, dialler=Dial(), trust_ai=ta, background=False)
     v.place_by_hand("TA-F001", "visit_acknowledgement", "TA-C001", "V-1", "Chetan Dabke")
@@ -162,7 +162,7 @@ def _visit_setup(tmp_path, dial, env=None, **ctx):
     wa = RecordingWhatsApp()
     s = DashboardService(str(tmp_path / "t.db"), dialler=MockDialler(), whatsapp=wa, env={"GATE0_WEATHER": "mock"}, now=lambda: T0)
     v = VisitCalls(s, env={"TRUST_AI_WEBHOOK_SECRET": "x", **(env or {})}, dialler=dial,
-                   trust_ai=FakeTrustAI(context(**ctx)), background=False)
+                   trust_ai=FakeTrustAI(context(**{"language": "en", **ctx})), background=False)
     return v, wa
 
 
@@ -192,4 +192,4 @@ def test_no_whatsapp_after_a_provider_failure_but_one_after_no_answer(tmp_path):
     for due in (T0.replace(minute=30), T0.replace(hour=11, minute=30)):   # the Gate 0 retries (30 min, then 1 h)
         v2._now = lambda at=due: at
         v2.run_due_retries()
-    assert [k for _, k, _ in wa2.sent] == ["visit_acknowledgement"]
+    assert [k for _, k, _ in wa2.sent] == ["visit_missed"]                 # ACK-112: we tried to call you

@@ -18,7 +18,7 @@ import urllib.request
 from .adapters.meta_whatsapp import MetaWhatsApp, _meta_error
 from .adapters.msg91_whatsapp import WhatsAppHTTPError
 from .cli import ENV_FILE, load_env_file
-from .messages import FARMER_SAMPLES, FARMER_TEMPLATE_TEXT, FARMER_TEMPLATES
+from .messages import FARMER_SAMPLES, FARMER_TEMPLATES, template_text
 from .preonboarding import LANGUAGES, TEMPLATES, TEXTS, mobile
 
 NEEDED = ("META_WA_TOKEN", "META_WA_PHONE_NUMBER_ID", "META_WA_BUSINESS_ACCOUNT_ID")
@@ -62,8 +62,8 @@ def setup(meta: Meta, languages: list[str], say=print) -> bool:
         return False
     ok = True
     wanted = [(lang, name, TEXTS[lang][kind], SAMPLE[kind]) for lang in languages for kind, name in TEMPLATES.items()]
-    if "en" in languages:       # every farmer message after a call, in English for now (user, 15 Dec 2026)
-        wanted += [("en", name, FARMER_TEMPLATE_TEXT[kind], FARMER_SAMPLES[kind]) for kind, name in FARMER_TEMPLATES.items()]
+    # every farmer message after a call, in each language (user, 24 Dec 2026)
+    wanted += [(lang, name, template_text(kind, lang), FARMER_SAMPLES[kind]) for lang in languages for kind, name in FARMER_TEMPLATES.items()]
     for lang, name, text, sample in wanted:
             t = have.get((name, lang))
             try:

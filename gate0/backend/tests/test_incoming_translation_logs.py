@@ -248,7 +248,7 @@ def test_a_successful_incoming_call_sends_the_weather_email_even_before_the_dail
     s, mail = make(tmp_path, d)                                                # F1 has not been called today: no weather saved yet
     rings(d)
     assert s.sync_inbound(T0 + timedelta(minutes=15)) == 1
-    assert any("Weather update for Mandya" in m[1] for m in mail.sent)         # the farmer understood: the email follows
+    assert any("Mandya में आज का मौसम" in m[1] for m in mail.sent)         # the farmer understood: the email follows
     saved = s._saved_weather("F1", D.isoformat())
     assert saved["temp_max"] is not None and saved["source"]                   # the weather the farmer was told is kept with the result
 

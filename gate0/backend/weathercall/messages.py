@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from html import escape
 
+from . import message_words as mw
+
 KIND_WEATHER = "weather"                      # the call went through: the weather facts
 KIND_MISSED = "missed"                        # every attempt of the day went unanswered: we tried, plus the weather
 KIND_CALLBACK_WEATHER = "callback_weather"    # the call the farmer asked for went through: the weather facts
@@ -61,13 +63,16 @@ def _fields(name: str, place: str, weather: dict, callback_time: str) -> dict:
                 humidity=_num(weather.get("humidity")))
 
 
-def build_email(name: str, place: str, weather: dict, kind: str, callback_time: str = "") -> tuple[str, str, str]:
+def build_email(name: str, place: str, weather: dict, kind: str, callback_time: str = "",
+                language: str = "en") -> tuple[str, str, str]:
     """(subject, plain text, html). weather: temp_min, temp_max, wind, rain, humidity as saved with the call result.
     callback_time: the time the farmer asked to be called, in 24-hour form such as 14:15 (callback kinds only).
     Only the four weather facts: no advice and nothing the farmer said on the call."""
     if kind not in KINDS:
         raise ValueError(f"unknown message kind {kind!r}")
     f = _fields(name, place, weather, callback_time)
+    if lang := mw.local(language):
+        return _local_email(lang, *mw.weather_email(kind, lang, name, f))
     greeting = f"Dear {name},"
     lead = _LEAD[kind].format(**f)
     facts = [(label, value.format(**f)) for label, value in _FACTS]
@@ -135,6 +140,10 @@ KIND_VISIT = "visit_acknowledgement"
 KIND_ADVISORY = "advisory"
 KIND_FPO_READY = "fpo_ready"                  # ACK-118: after the products-ready call
 KIND_VISIT_SUMMARY = "visit_summary"          # after the one evening call: what was seen and what to do (CEO, 17 Dec 2026)
+# ACK-112: nobody answered any try of the call: the same information, after "we tried to call you" (user, 24 Dec 2026)
+KIND_VISIT_MISSED, KIND_ADVISORY_MISSED, KIND_VISIT_SUMMARY_MISSED = "visit_missed", "advisory_missed", "visit_summary_missed"
+MISSED_OF = {KIND_VISIT: KIND_VISIT_MISSED, KIND_ADVISORY: KIND_ADVISORY_MISSED, KIND_VISIT_SUMMARY: KIND_VISIT_SUMMARY_MISSED}
+_ANSWERED_OF = {m: k for k, m in MISSED_OF.items()}         # the message whose information and values it carries
 TRUST_AI_TEMPLATE_TEXT = {
     # {{1}} name, {{2}} crop, {{3}} bill in rupees, {{4}} pickup or delivery in plain words
     KIND_FPO_READY: "Namaste {{1}}, the products for your {{2}} advisory are ready. Bill: Rs {{3}}. {{4}}. Team Agrythm",
@@ -146,6 +155,13 @@ TRUST_AI_TEMPLATE_TEXT = {
                         "Team Agrythm",
     # {{1}} name, {{2}} crop, {{3}} agronomist, {{4}} the approved advisory (products and doses, or the advice)
     KIND_ADVISORY: "Namaste {{1}}, the advisory for your {{2}} crop from {{3}}: {{4}} Team Agrythm",
+    # the same values as the three above
+    KIND_VISIT_MISSED: "Namaste {{1}}, we tried to call you but could not reach you. {{2}} visited your {{3}} field on "
+                       "{{4}}. What we saw: {{5}} Your advisory is being prepared. Team Agrythm",
+    KIND_VISIT_SUMMARY_MISSED: "Namaste {{1}}, we tried to call you but could not reach you. {{2}} visited your {{3}} "
+                               "field on {{4}}. What we saw: {{5}} What to do: {{6}} Team Agrythm",
+    KIND_ADVISORY_MISSED: "Namaste {{1}}, we tried to call you but could not reach you. The advisory for your {{2}} crop "
+                          "from {{3}}: {{4}} Team Agrythm",
 }
 
 # every farmer message as an approved WhatsApp template (Utility, English), names as created on Meta (15 Dec 2026)
@@ -155,6 +171,8 @@ FARMER_TEMPLATES = {
     KIND_WEATHER_ONLY: "agrythm_weather_today", KIND_VISIT: "agrythm_visit_observations",
     KIND_ADVISORY: "agrythm_crop_advisory", KIND_FPO_READY: "agrythm_products_ready",
     KIND_VISIT_SUMMARY: "agrythm_visit_summary",
+    KIND_VISIT_MISSED: "agrythm_visit_missed_call", KIND_ADVISORY_MISSED: "agrythm_advisory_missed_call",
+    KIND_VISIT_SUMMARY_MISSED: "agrythm_summary_missed_call",
 }
 FARMER_TEMPLATE_TEXT = {**WHATSAPP_TEMPLATE_TEXT, **TRUST_AI_TEMPLATE_TEXT}
 _W = ["Ravi", "Halbarga", "21", "33", "12", "20", "55"]
@@ -168,11 +186,18 @@ FARMER_SAMPLES = {     # example values Meta asks for when a template is submitt
     KIND_ADVISORY: ["Ravi", "Ginger", "Chetan Dabke", "1. Mancozeb 75% WP; 2.5 g per litre; spray on the leaves."],
     KIND_FPO_READY: ["Ravi", "Ginger", "1250", "Ready to pick up at the FPO"],
 }
+FARMER_SAMPLES.update({m: FARMER_SAMPLES[k] for k, m in MISSED_OF.items()})
 
 
-def filled_text(kind: str, values: list[str]) -> str:
+def template_text(kind: str, language: str = "en") -> str:
+    """The template in the farmer's language (user, 24 Dec 2026: every message goes in his language)."""
+    lang = mw.local(language)
+    return mw.template(kind, lang) if lang else FARMER_TEMPLATE_TEXT[kind]
+
+
+def filled_text(kind: str, values: list[str], language: str = "en") -> str:
     """The template's text with its values: what an SMS says when the farmer has no WhatsApp."""
-    text = FARMER_TEMPLATE_TEXT[kind]
+    text = template_text(kind, language)
     for i, v in enumerate(values, 1):
         text = text.replace("{{%d}}" % i, str(v))
     return text
@@ -186,9 +211,13 @@ def _one_line(text: str, limit: int) -> str:
 
 def trust_ai_whatsapp_values(kind: str, name: str, crop: str, agronomist: str, visit_date: str = "",
                              advisory_text: str = "", bill_amount: str = "", fulfilment_text: str = "",
-                             observations: str = "") -> list[str]:
+                             observations: str = "", language: str = "en") -> list[str]:
     """The template's variables in order, for TRUST_AI_TEMPLATE_TEXT[kind]. The advisory text is the approved one only."""
     crop, agronomist = crop or "crop", agronomist or "your agronomist"
+    kind = _ANSWERED_OF.get(kind, kind)
+    if lang := mw.local(language):
+        crop, agronomist = mw.crop_word(crop, lang), mw.agronomist_word(agronomist, lang)
+        visit_date, fulfilment_text = mw.day_word(visit_date, lang), mw.collect_word(fulfilment_text, lang)
     if kind == KIND_FPO_READY:
         if not str(bill_amount or "").strip():
             raise ValueError("no bill to send")
@@ -211,7 +240,8 @@ def trust_ai_whatsapp_values(kind: str, name: str, crop: str, agronomist: str, v
 
 
 # -- the same messages by email (ACK-118: until SMS or WhatsApp is set up) ------------------------------------------------
-def _page(greeting: str, paragraphs: list[str], rows: list[tuple[str, str]], lines: list[str], after: list[str]) -> str:
+def _page(greeting: str, paragraphs: list[str], rows: list[tuple[str, str]], lines: list[str], after: list[str],
+          signoff: tuple[str, str] = _SIGNOFF, footer: str = _FOOTER) -> str:
     """The Agrythm email page: logo, greeting, paragraphs, an optional table of facts, optional plain lines (the advisory
     steps), closing paragraphs and the sign-off. Every value is escaped."""
     e = escape
@@ -237,18 +267,35 @@ def _page(greeting: str, paragraphs: list[str], rows: list[tuple[str, str]], lin
         + (f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 20px;background:{_BG};border-radius:10px;border:1px solid #e3ece9">{table}</table>' if rows else "")
         + (f"{box}{steps}</div>" if lines else "")
         + "".join(f"{p}{e(x)}</p>" for x in after)
-        + f'<p style="margin:0;font-size:15px;line-height:1.5;color:{_INK}">{e(_SIGNOFF[0])}<br><strong style="color:{_GREEN}">{e(_SIGNOFF[1])}</strong></p>'
+        + f'<p style="margin:0;font-size:15px;line-height:1.5;color:{_INK}">{e(signoff[0])}<br><strong style="color:{_GREEN}">{e(signoff[1])}</strong></p>'
         '</td></tr>'
-        f'<tr><td style="padding:14px 28px;background:{_BG};font-size:12px;color:{_MUTED};text-align:center">{e(_FOOTER)}</td></tr>'
+        f'<tr><td style="padding:14px 28px;background:{_BG};font-size:12px;color:{_MUTED};text-align:center">{e(footer)}</td></tr>'
         '</table></td></tr></table></body></html>')
+
+
+def _local_email(lang: str, subject: str, greeting: str, paras: list[str], rows: list, lines: list[str], after: list[str]) -> tuple[str, str, str]:
+    signoff, footer = (mw.W[lang]["regards"], mw.W[lang]["team"]), mw.W[lang]["auto"]
+    text = "\n".join([greeting, "", *paras, *(f"- {a}: {b}" for a, b in rows), *lines, *([""] + after if after else []), "",
+                      *signoff, "", footer])
+    return subject, text, _page(greeting, paras, rows, lines, after, signoff, footer)
 
 
 def build_trust_ai_email(kind: str, name: str, crop: str, agronomist: str, visit_date: str = "", advisory_text: str = "",
                          bill_amount: str = "", fulfilment_text: str = "", no_call: bool = False,
-                         observations: str = "") -> tuple[str, str, str]:
+                         observations: str = "", language: str = "en") -> tuple[str, str, str]:
     """(subject, plain text, html) of the message after a visit, advisory or products-ready call. The same facts as the
     WhatsApp template: no advice beyond the approved advisory, nothing the farmer said on the call."""
     crop, agronomist = (crop or "crop").strip(), (agronomist or "your agronomist").strip()
+    missed, kind = kind in _ANSWERED_OF, _ANSWERED_OF.get(kind, kind)
+    if lang := mw.local(language):
+        if kind in (KIND_ADVISORY, KIND_VISIT_SUMMARY) and not str(advisory_text or "").strip():
+            raise ValueError("no approved advisory to send")
+        if kind == KIND_FPO_READY and not str(bill_amount or "").strip():
+            raise ValueError("no bill to send")
+        tidy = lambda t: [" ".join(x.split()) for x in str(t or "").splitlines() if x.strip()]      # noqa: E731
+        return _local_email(lang, *mw.call_email(kind, lang, name, crop, agronomist, missed=missed, visit_date=visit_date,
+                                                 advice=tidy(advisory_text), seen=tidy(observations), bill=bill_amount,
+                                                 fulfilment=fulfilment_text, no_call=no_call))
     greeting = f"Dear {name},"
     rows: list[tuple[str, str]] = []
     lines: list[str] = []
@@ -285,6 +332,8 @@ def build_trust_ai_email(kind: str, name: str, crop: str, agronomist: str, visit
         after = [] if no_call else ["We will call you to explain how to use them."]
     else:
         raise ValueError(f"unknown message kind {kind!r}")
+    if missed:
+        paras = ["We tried to call you but could not reach you, so we are sending you the details here.", *paras]
     text = "\n".join([greeting, "", *paras, *(f"- {label}: {value}" for label, value in rows), *lines,
                       *([""] + after if after else []), "", *_SIGNOFF, "", _FOOTER])
     return subject, text, _page(greeting, paras, rows, lines, after)

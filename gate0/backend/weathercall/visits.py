@@ -54,6 +54,7 @@ import uuid
 from dataclasses import replace
 from types import SimpleNamespace
 from .script import format_now
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, time as dtime, timedelta
 
 from .adapters.dialers import MockVisitDialler, ScenarioVisitDialler, make_visit_dialler
@@ -63,9 +64,11 @@ from .weather_said import weather_given
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .advisory_guardrail import evaluate_advisory_reply
 from .call_openings import call_opening
-from .products import for_call, spoken_steps
+from .products import for_call, product_name, spoken_steps
+from . import product_script
+from .message_words import local
 from . import one_way as ow
-from .call_script import Script, ScriptError, blanks, goodbye, write_script
+from .call_script import Script, ScriptError, blanks, goodbye, text_language, translate_advice, write_script
 def _farmer_time(out: dict) -> str:
     """When to call the farmer back about the products: when he said he will have them, as before, unless that is only a
     date and an agreed call-back time has a clock time: a date alone loses to a time (Ganesh, 13 Dec 2026: procure_date
@@ -134,8 +137,8 @@ from .call_packet import (RECENT_CALLS, RECOMMENDATION, SPRAY_CHECK, CallPacket,
 from .call_states import CallStateStore, migrate_call_states
 from .contracts import AttemptStatus, CallOutcome, CallState, Language
 from .db import migrate_call_outcomes, table_columns, validate_outcome
-from .messages import (KIND_ADVISORY, KIND_FPO_READY, KIND_VISIT, KIND_VISIT_SUMMARY, build_trust_ai_email,
-                       trust_ai_whatsapp_values)
+from .messages import (KIND_ADVISORY, KIND_FPO_READY, KIND_VISIT, KIND_VISIT_SUMMARY, MISSED_OF,
+                       build_trust_ai_email, trust_ai_whatsapp_values)
 
 CALL_TYPE = "visit_acknowledgement"
 PRESCRIPTION = "prescription"
@@ -444,6 +447,10 @@ class VisitCalls:
         # declares call_script and call_goodbye: it refuses a call with a variable it does not know
         self.call_scripts = str(e.get("SARVAM_CALL_SCRIPT") or "").strip().lower() in ("1", "on", "true", "yes")
         self.write_script = lambda notes, **kw: write_script(notes, env=e, **kw)
+        # the written message in the farmer's language (user, 24 Dec 2026), made while the phone rings: nobody waits for it
+        self.translate = lambda text, **kw: translate_advice(text, env=e, **kw)
+        self.product_words = lambda items, notes, lang: product_script.write(items, notes, language=lang, env=e)
+        self._words, self._words_pool = {}, ThreadPoolExecutor(max_workers=8, thread_name_prefix="message-words")
         # ask 'am I speaking with ...' only on a farmer's first calls (user, 8 Dec 2026): after this many answered calls
         # of any kind the call opens with 'do you have a few minutes to talk about ...'. Sent to the Sarvam agent only
         # once it declares identity_check and call_topic (SARVAM_VISIT_IDENTITY=on); simulated calls always get them.
@@ -916,6 +923,8 @@ class VisitCalls:
             if resumed is None:
                 self.state_store.transition(event_id, CallState.CALLING, reason="dialling_begins (visit)", actor_id="system", actor_role="scheduler", event_source="visit_calls", attempt_no=1)
             self._on_phone.add(event_id)
+            if not demo and call_type != SPRAY_CHECK and self._kind(ev) not in self.messages_off:
+                self._words_soon(event_id, packet, call_type)
             try:
                 res = resumed if resumed is not None else dialler.place(phone, _LANG_NAMES[language], variables)
             except Exception as exc:
@@ -966,13 +975,19 @@ class VisitCalls:
                         or ow.heard_to_the_end(message, res.duration_s))
                 out = {**out, "acknowledged": "yes" if told else "no_response", "understood": ""}
             due = self._plan_retry(ev, attempt_no, res.status, out, res.error)   # Gate 0 retry rules
+            missed = (call_type in (CALL_TYPE, PRESCRIPTION) and res.status in (AttemptStatus.NO_ANSWER, AttemptStatus.BUSY)
+                      and str(res.error or "") not in (NETWORK_DROP, "outcome_not_reported_in_time"))
+            missed_note = ""
             if not demo and res.status is not AttemptStatus.FAILED and not due:
                 # the written copy: a real farmer only, answered or after the last attempt; none after a provider
                 # failure (as for weather), and none while a retry is still coming
-                self._whatsapp_after(ev, packet, call_type)
+                sent = self._whatsapp_after(ev, packet, call_type, missed=missed)
+                missed_note = self._missed_note(ev, sent) if missed else ""
                 if call_type == FPO_READY and packet.prescription_text.strip():
                     self._whatsapp_after(ev, packet, PRESCRIPTION)      # with the bill, the dosage in writing (MoM 13 Dec)
             outcome, next_action = classify(res.status, out, call_type)
+            if missed_note:
+                next_action = f"{next_action}; {missed_note}"
             if told and outcome == COMPLETED:
                 next_action = ("One-way call: it lasted long enough to play the whole message. Whether the farmer "
                                "understood it is not known")
@@ -1113,10 +1128,84 @@ class VisitCalls:
         finally:
             self._on_phone.discard(event_id)
 
-    def _whatsapp_after(self, ev: dict, packet: CallPacket, call_type: str, no_call: bool = False) -> str:
+    # -- the visit notes and the advice of the written message, in the farmer's language (user, 24 Dec 2026) --------------------
+    def _words_soon(self, event_id: str, packet: CallPacket, call_type: str) -> dict:
+        """What has to be put into his language for this message, being made in the background: {'seen': ..., 'advice': ...}.
+        The same text is made once, so a retry and the message after it use what is already there."""
+        lang, out = local(packet.language.value), {}
+        if not lang:
+            return out
+        def soon(what, text, make):
+            key = hashlib.sha256(f"{lang}|{what}|{text}".encode()).hexdigest()
+            with self.lock:
+                if len(self._words) > 500:
+                    self._words = {k: f for k, f in self._words.items() if not f.done()}
+                if key not in self._words or (self._words[key].done() and self._words[key].exception()):
+                    self._words[key] = self._words_pool.submit(make)
+                out[what] = self._words[key]
+        seen, advice = packet.observations.strip(), (packet.advice_only or packet.prescription_text).strip()
+        names = tuple(dict.fromkeys(x for i in packet.advisory_items for x in (product_name(i), product_script.say_use(i)) if x))
+        if seen and (call_type == CALL_TYPE or (advice and self._waited_how(event_id) == "evening")):
+            points = self._script_points(event_id, packet, lang)
+            soon("seen", seen, lambda: points or (seen if text_language(seen) == lang else self.translate(seen, language=lang)))
+        if advice and call_type in (PRESCRIPTION, FPO_READY):
+            soon("advice", f"{advice}|{packet.product_script}", lambda: self._advice_words(packet, advice, names, lang))
+        return out
+
+    def _advice_words(self, packet: CallPacket, advice: str, names: tuple, lang: str) -> str:
+        """The approved advice in his language: the approved script when there is one, a text already in his language as it is,
+        products from their table (checked against it), and anything else translated with every number checked."""
+        plain = advice.removeprefix("Advice: ")
+        if not packet.advice_only:
+            if packet.recommends and packet.product_script:
+                return packet.product_script
+            if text_language(plain) == lang:
+                return plain
+            if packet.advisory_kind == "product" and packet.advisory_items:
+                return self.product_words(list(packet.advisory_items), packet.advisory_notes, lang)
+        return self.translate(plain, language=lang, keep=tuple(n for n in names if n in plain))
+
+    def _script_points(self, event_id: str, packet: CallPacket, lang: str) -> str:
+        """The visit notes as this call says them, when the script was written for the call."""
+        with self.lock:
+            r = self.db.execute("SELECT script FROM visit_calls WHERE event_id=?", (event_id,)).fetchone()
+        try:
+            kept = json.loads(r[0]) if r and r[0] else {}
+        except ValueError:
+            return ""
+        same = kept.get("key") == hashlib.sha256(packet.observations.encode()).hexdigest()[:16] and kept.get("language") == lang
+        return "\n".join(kept.get("points") or []) if same else ""
+
+    def _words_ready(self, ev: dict, packet: CallPacket, call_type: str) -> dict:
+        """The same, finished. What could not be put into his language goes as the agronomist wrote it, and the team is told."""
+        out = {}
+        for what, made in self._words_soon(ev["event_id"], packet, call_type).items():
+            try:
+                out[what] = made.result(timeout=90)
+            except Exception as exc:
+                why = str(exc) if isinstance(exc, ScriptError) else type(exc).__name__
+                self._service._alert("message_not_translated", ev["farmer_id"],
+                                     f"Part of the message went in the language it was written in, not the farmer's ({why[:120]}).")
+        return out
+
+    def _missed_note(self, ev: dict, sent: str) -> str:
+        """What the dashboard says about the message after an unanswered call: sent and how, or why not (ACK-112)."""
+        if sent.startswith(("not sent", "error")):
+            return f"missed-call message {sent}"
+        kinds = [f"{k}:{ev['event_id']}" for k in MISSED_OF.values()]
+        with self.lock:
+            r = self.db.execute("SELECT channel, note FROM dash_messages WHERE farmer_id=? AND kind IN (?,?,?) ORDER BY at DESC "
+                                "LIMIT 1", (ev["farmer_id"], *kinds)).fetchone()
+        channel, note = (r[0], r[1]) if r else ("", "")
+        if sent in ("sent", "held", "simulated"):
+            return f"missed-call message {sent} by {channel}" if channel else f"missed-call message {sent}"
+        return f"missed-call message not sent: {note or sent}"
+
+    def _whatsapp_after(self, ev: dict, packet: CallPacket, call_type: str, no_call: bool = False, missed: bool = False) -> str:
         """After a visit call: 'the agronomist visited, the advisory is coming'. After an advisory call: the approved
         steps in writing. After a products-ready call: the bill and pickup or delivery. WhatsApp when it is set up, email
-        until then (ACK-118); a message problem never disturbs the call."""
+        until then (ACK-118); a message problem never disturbs the call. missed: nobody answered any try, so the same
+        information goes after "we tried to call you" (ACK-112)."""
         if call_type == SPRAY_CHECK:
             return "none"                                   # a check call has no written message of its own
         if self._kind(ev) in self.messages_off:
@@ -1133,17 +1222,22 @@ class VisitCalls:
                 visit_day = datetime.fromisoformat(packet.visit_date or "").strftime("%d %b %Y")
             except ValueError:
                 visit_day = self._now().strftime("%d %b %Y")        # an advisory has no visit date of its own
-            facts = dict(visit_date=visit_day,
-                         advisory_text=(packet.advice_only or packet.prescription_text)
+            words, lang = self._words_ready(ev, packet, call_type), local(packet.language.value)
+            observations = words.get("seen") or observations
+            facts = dict(visit_date=visit_day, language=lang,
+                         advisory_text=(words.get("advice") or packet.advice_only or packet.prescription_text)
                          if kind in (KIND_ADVISORY, KIND_VISIT_SUMMARY) else "",
                          observations=observations if kind in (KIND_VISIT, KIND_VISIT_SUMMARY) else "",
                          bill_amount=packet.bill_amount if kind == KIND_FPO_READY else "",
                          fulfilment_text=packet.fulfilment_text if kind == KIND_FPO_READY else "")
+            if missed:
+                kind = MISSED_OF.get(kind, kind)
             values = trust_ai_whatsapp_values(kind, packet.name, packet.crop, packet.agronomist_spoken, **facts)
             email = build_trust_ai_email(kind, packet.name, packet.crop, packet.agronomist_spoken, no_call=no_call, **facts)
             return self._service.send_whatsapp_once(ev["farmer_id"], self._now().date().isoformat(), f"{kind}:{ev['event_id']}", kind,
                                              values, self.test_phone or packet.phone,   # test mode: never the farmer
-                                             email=email, test_mode=bool(self.test_phone))
+                                             email=email, test_mode=bool(self.test_phone),
+                                             **({"language": lang} if lang else {}))
         except Exception as exc:
             return f"error: {type(exc).__name__}"
 
@@ -1393,6 +1487,7 @@ class VisitCalls:
                 cur["bill"] = f"The products are ready at the FPO, bill Rs {p.bill_amount}" + (f": {where}." if where else ".")
         follow = any(p.follow_up for _, p in group if p.call_type in (PRESCRIPTION, FPO_READY) and p.prescription_status == "approved")
         many = len(plots) > 1
+        items = tuple(i for _, p in group for i in p.advisory_items)
         only = next(iter(plots.values()))
         if not many and only.get("custom") and not only["obs"] and not only["bill"]:
             return next(p for _, p in group if p.prescription_text.strip() == only["rx"])     # nothing to join: the approved words as they are
@@ -1407,7 +1502,7 @@ class VisitCalls:
         if same:                                             # the same products for every plot: said once (Call all, 23 Dec 2026)
             all_plots = f"For plots {' and '.join(x['plot'] for x in plots.values())}: "
             rx = all_plots + do(only, written=True)
-            return replace(packet, call_type=PRESCRIPTION, advisory_kind="custom", prescription_text=f"Advice: {all_plots}{do(only)}"[:6000],
+            return replace(packet, advisory_items=items, call_type=PRESCRIPTION, advisory_kind="custom", prescription_text=f"Advice: {all_plots}{do(only)}"[:6000],
                            follow_up=follow, ask_when=self.send_follow_up, advice_only=rx, prescription_status="approved")
         if rx:
             # One plain 'Advice:' text, plot by plot: what was seen, then what to do. The agent reads an 'Advice:' text
@@ -1417,7 +1512,7 @@ class VisitCalls:
                 f"{tag(x)}" + (f"What was seen: {x['obs'].rstrip('.')}. " if x["obs"] else "")
                 + (f"What to do: {do(x)}" if x["rx"] else "The advice for this plot is being prepared.")
                 for x in plots.values() if x["obs"] or x["rx"])
-            return replace(packet, call_type=PRESCRIPTION, advisory_kind="custom", observations=obs or packet.observations,
+            return replace(packet, advisory_items=items, call_type=PRESCRIPTION, advisory_kind="custom", observations=obs or packet.observations,
                            follow_up=follow, ask_when=self.send_follow_up,
                            prescription_text=spoken[:6000], advice_only=rx, prescription_status="approved")
         return replace(packet, observations=obs or packet.observations)

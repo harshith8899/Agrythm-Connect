@@ -36,6 +36,9 @@ DEFAULT_TEMPLATES = {
     "visit_acknowledgement": "agrythm_visit_observations",      # after a visit call: the visit and what was seen
     "visit_summary": "agrythm_visit_summary",                   # after the one evening call: seen and what to do
     "advisory": "agrythm_crop_advisory",                        # after an advisory call: the approved steps in writing
+    "visit_missed": "agrythm_visit_missed_call",               # ACK-112: the same three when nobody answered any try
+    "advisory_missed": "agrythm_advisory_missed_call",
+    "visit_summary_missed": "agrythm_summary_missed_call",
     "fpo_ready": "agrythm_products_ready",                      # after the products-ready call (ACK-118): bill, pickup or delivery
 }
 
@@ -79,7 +82,7 @@ def to_msisdn(phone: str) -> str:
 class NullWhatsApp:
     label, live = "not configured", False
 
-    def send(self, to: str, kind: str, values: list[str]) -> str:
+    def send(self, to: str, kind: str, values: list[str], language: str = "") -> str:
         raise WhatsAppNotConfigured()
 
 
@@ -90,11 +93,13 @@ class RecordingWhatsApp:
     def __init__(self, fail: Exception | None = None):
         self.sent: list[tuple[str, str, list[str]]] = []
         self.fail = fail
+        self.languages: list[str] = []
 
-    def send(self, to: str, kind: str, values: list[str]) -> str:
+    def send(self, to: str, kind: str, values: list[str], language: str = "") -> str:
         if self.fail:
             raise self.fail
         self.sent.append((to, kind, list(values)))
+        self.languages.append(language or "en")
         return f"REQ-{len(self.sent)}"
 
 
@@ -109,19 +114,19 @@ class Msg91WhatsApp:
         self.templates = {**DEFAULT_TEMPLATES, **(templates or {})}
         self.language, self.timeout, self._open = language or "en", timeout, opener
 
-    def payload(self, to: str, kind: str, values: list[str]) -> dict:
+    def payload(self, to: str, kind: str, values: list[str], language: str = "") -> dict:
         if kind not in self.templates:
             raise ValueError(f"no WhatsApp template for message kind {kind!r}")
         components = {f"body_{i}": {"type": "text", "value": str(v)} for i, v in enumerate(values, start=1)}
         return {"integrated_number": self.number, "content_type": "template",
                 "payload": {"type": "template",
                             "template": {"name": self.templates[kind],
-                                         "language": {"code": self.language, "policy": "deterministic"},
+                                         "language": {"code": language or self.language, "policy": "deterministic"},
                                          "to_and_components": [{"to": [to_msisdn(to)], "components": components}]}}}
 
-    def send(self, to: str, kind: str, values: list[str]) -> str:
+    def send(self, to: str, kind: str, values: list[str], language: str = "") -> str:
         """Sends one template message; returns MSG91's request_id. Raises WhatsAppHTTPError when refused."""
-        req = urllib.request.Request(self.URL, data=json.dumps(self.payload(to, kind, values)).encode(), method="POST",
+        req = urllib.request.Request(self.URL, data=json.dumps(self.payload(to, kind, values, language)).encode(), method="POST",
                                      headers={"authkey": self._key, "accept": "application/json",
                                               "content-type": "application/json", "User-Agent": "agrythm-gate0/1.0"})
         try:

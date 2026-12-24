@@ -9,7 +9,7 @@ from weathercall.service import DashboardService, IST, mask_email
 
 A = AttemptStatus
 CSV = ("Farmer ID,Farmer Name,Mobile Number,Village,District,State,Preferred Calling Language,Call Consent,Active,Email\n"
-       "F1,Ramesh,9876543210,Mandya,Mandya,Karnataka,Hindi,Yes,Yes,Ramesh@Example.com\n"
+       "F1,Ramesh,9876543210,Mandya,Mandya,Karnataka,English,Yes,Yes,Ramesh@Example.com\n"
        "F2,Lakshmi,9876543211,Mysuru,Mysuru,Karnataka,English,Yes,Yes,\n")
 D = date(2026, 11, 15)
 T0 = datetime(2026, 11, 15, 9, 0, tzinfo=IST)
