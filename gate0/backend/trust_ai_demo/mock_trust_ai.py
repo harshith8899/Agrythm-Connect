@@ -57,7 +57,7 @@ from weathercall import db  # noqa: E402
 from weathercall.adapters import farm_data as fd  # noqa: E402
 from fpo_bills import FpoBillStore, normalize_unit  # noqa: E402
 from field_notes_ai import polish_notes_with_gemini, validate_structured_notes  # noqa: E402
-from weathercall.products import missing_doses, tank_dose  # noqa: E402
+from weathercall.products import DOSE_LATER, missing_doses, product_name, tank_dose  # noqa: E402
 from weathercall.call_script import ScriptError, blanks, day_words, text_language, translate_advice, translation_problem  # noqa: E402
 from weathercall.consultation_text import LANGUAGE_NAMES  # noqa: E402
 from weathercall import product_script  # noqa: E402
@@ -1155,7 +1155,7 @@ class MockTrustAI:
 
     @opens_once
     def trigger_sheet(self, visits: list, advisories: list, approved_by: str = "", data: bytes | None = None, *,
-                      role: str = "", actor: str = "", recommendation: bool = True, scripts: dict | None = None) -> dict:
+                      role: str = "", actor: str = "", recommendation: bool = True, scripts: dict | None = None, alerts: dict | None = None) -> dict:
         """'Trigger' (user, 23 Dec 2026): the chosen observations are recorded and the chosen advisories approved, and all are called at
         the same moment. The sheet is read again. A farmer with both is told both in one call."""
         visits, advisories = ([str(x) for x in dict.fromkeys(w)] if isinstance(w, list) else [] for w in (visits, advisories))
@@ -1178,7 +1178,8 @@ class MockTrustAI:
                     why = str(exc)
             left_out.append({**who, "why": why})
         if advisories:
-            got = self.call_sheet_advisories(advisories, approved_by, data, role=role, actor=actor, at=at, recommendation=recommendation, scripts=scripts)
+            got = self.call_sheet_advisories(advisories, approved_by, data, role=role, actor=actor, at=at, recommendation=recommendation, scripts=scripts,
+                                             alerts=alerts)
             called += [{**c, "what": "advisory"} for c in got["called"]]
             left_out += [{**c, "what": "advisory"} for c in got["left_out"]]
         return {"called": called, "left_out": left_out, "call_at": at if called else "", "real": self._calls_simulated() is False}
@@ -1186,7 +1187,8 @@ class MockTrustAI:
     @opens_once
     def sheet_advisories(self, data: bytes | None = None, *, role: str = "") -> dict:
         """The newest product advisory of each plot in the agronomist's sheet, checked, with its farmer here. Nothing is saved.
-        data: the workbook as a file, when it was not read from Google."""
+        data: the workbook as a file, when it was not read from Google. blocked: nobody certain to call; alerts: shown, and the admin
+        can call anyway (user, 24 Dec 2026). A dose that is not there is said to come from the agronomist, never made up."""
         from sheet_advisories import advisories_in
         from sheet_import import read_workbook
         if str(role or "").strip().lower() not in ("", "admin"):
@@ -1198,11 +1200,18 @@ class MockTrustAI:
             hits = self._farmer_of_row({**a, "known_id": known.get(a["tab"], "")}, farmers)
             a.pop("sheet_phone")
             one = hits[0] if len(hits) == 1 else None
-            if not one:
-                a["problems"].insert(0, "More than one plot here has this name: ask which one." if hits
-                                     else "This farmer is not in the dashboard yet: import the sheet first.")
+            nobody = ("" if one else "More than one plot here has this name: ask which one." if hits
+                      else "This farmer is not in the dashboard yet: import the sheet first.")
+            alerts = list(a["problems"])
+            for i in a["steps"]:
+                if re.fullmatch(r"[\d.]*", i["dose"]):
+                    i["dose"] = DOSE_LATER
+                    alerts.append(f"The call says for {product_name(i)}: {DOSE_LATER}.")
+            if nobody:
+                a["problems"].insert(0, nobody)
             if a["advised_for"] and a["advised_for"] < self._now().date().isoformat():
                 a["problems"].append(f"It was advised for {a['advised_for']}, which has passed.")
+                alerts.append(a["problems"][-1])
             now = (self._record(one["farmer_id"]).get("prescription") or {}) if one else {}
             same = now.get("kind") != "custom" and [self._step_key(i) for i in now.get("items") or []] == [self._step_key(i) for i in a["steps"]]
             status = (now.get("status") or "draft") if same else "new"
@@ -1210,16 +1219,22 @@ class MockTrustAI:
             again = status == "approved" and self._told_in_the_other_mode(one["farmer_id"], now)      # only simulated until now
             why = ("The sheet needs a correction." if a["problems"] else "No phone number." if not has_phone and self._calls_simulated() is False
                    else "Already approved and sent." if status == "approved" and not again else "")
+            if status == "approved" and not again:
+                alerts.append("Already approved and sent. He would be called again.")
+            blocked = nobody or ("No phone number." if not has_phone and self._calls_simulated() is False else "")
             out.append({**a, "farmer_id": one["farmer_id"] if one else "", "has_phone": has_phone, "status": status, "why_not": why,
+                        "blocked": blocked, "alerts": alerts,
                         "replaces_draft": status == "new" and now.get("status") == "draft" and bool(now.get("items") or now.get("notes"))})
         return {"advisories": out, "count": len(out), "real": self._calls_simulated() is False}
 
     @opens_once
     def call_sheet_advisories(self, farmer_ids: list, approved_by: str = "", data: bytes | None = None, *,
-                              role: str = "", actor: str = "", at: str = "", recommendation: bool = True, scripts: dict | None = None) -> dict:
+                              role: str = "", actor: str = "", at: str = "", recommendation: bool = True, scripts: dict | None = None,
+                              alerts: dict | None = None) -> dict:
         """'Call all' (user, 23 Dec 2026): the chosen advisories of the sheet are saved, approved by the person who confirmed the list,
         and called together. The sheet is read again, so what is called is what is written there now. One that is not right is left
-        out with the reason; the others go. scripts: what each farmer hears, as it was read on the page; else the one written for the list."""
+        out with the reason; the others go. scripts: what each farmer hears, as it was read on the page; else the one written for the list. alerts: for each farmer, the
+        alerts the person saw when choosing to call anyway; one that is new since then stops the call."""
         wanted = [str(x) for x in farmer_ids or []] if isinstance(farmer_ids, list) else []
         if not wanted or len(wanted) > 200:
             raise ValueError("choose at least one farmer")
@@ -1230,7 +1245,11 @@ class MockTrustAI:
         for fid in dict.fromkeys(f for f in wanted if f in by_id):
             a = by_id[fid]
             who = {"farmer_id": fid, "name": a["name"], "plot": a["plot"]}
-            why = " ".join(a["problems"]) or a["why_not"]
+            seen = (alerts or {}).get(fid)
+            seen = [str(x) for x in seen] if isinstance(seen, list) else []
+            why = a["blocked"] if seen else " ".join(a["problems"]) or a["why_not"]
+            if seen and not why and (new := [x for x in a["alerts"] if x not in seen]):
+                why = f"New since the list was fetched: {' '.join(new)}"
             if not why:
                 try:
                     saved = {"items": a["steps"], "notes": ""} if a["status"] == "new" else self._record(fid)["prescription"]
@@ -1238,7 +1257,9 @@ class MockTrustAI:
                               or self._scripts.get(self._script_key(saved["items"], saved["notes"], self._record(fid)["language"])))
                     self.save_advisory(fid, saved["items"], saved["notes"], role=role, actor=actor, recommendation=recommendation,
                                        spoken=script or None)      # unchanged: nothing is saved
-                    self.approve_advisory(fid, approved_by, role=role, actor=actor, call_at=at)
+                    if seen and self._record(fid)["prescription"]["status"] == "approved":      # Connect calls once for each version
+                        self._exec("UPDATE advisories SET status='draft', version=version+1 WHERE advisory_id=?", (self._record(fid)["prescription"]["prescription_id"],))
+                    self.approve_advisory(fid, approved_by, role=role, actor=actor, call_at=at, alerts=a["alerts"] if seen else None)
                     called.append(who)
                     continue
                 except (ValueError, KeyError, PermissionError) as exc:
@@ -1436,7 +1457,7 @@ class MockTrustAI:
         return {"farmer_id": fid, "fpo_available": False, "fpo_operator": ""}
 
     def approve_advisory(self, fid: str, approved_by: str = "", notify: bool = True, *, role: str = "", actor: str = "",
-                         fpo_available: bool | None = None, fpo_operator: str = "", call_at: str = "") -> dict:
+                         fpo_available: bool | None = None, fpo_operator: str = "", call_at: str = "", alerts: list | None = None) -> dict:
         """Approves the advisory, notifies any assigned FPO, and sends 'prescription_approved' once per version."""
         rec = self._authorize(fid, role=role, actor=actor, write_kind="advisory")
         rx = rec["prescription"]
@@ -1470,7 +1491,7 @@ class MockTrustAI:
             if not custom:
                 self._exec("INSERT OR REPLACE INTO mock_fpo_orders(prescription_id, farmer_id, at, data) VALUES(?,?,?,?)",
                            (rx["prescription_id"], fid, self._stamp(), json.dumps({"status": "new", "notified_at": self._stamp()})))
-            out = {**out, "event": self.send_advisory(fid, role=role, actor=actor, call_at=call_at)["event"]}
+            out = {**out, "event": self.send_advisory(fid, role=role, actor=actor, call_at=call_at, alerts=alerts)["event"]}
         return out
 
     def scripts_on(self) -> bool:
@@ -1624,9 +1645,9 @@ class MockTrustAI:
         self._deliver_later(event["event_id"])
         return {"order": data, "event": event}
 
-    def send_advisory(self, fid: str, *, role: str = "", actor: str = "", call_at: str = "") -> dict:
+    def send_advisory(self, fid: str, *, role: str = "", actor: str = "", call_at: str = "", alerts: list | None = None) -> dict:
         """The approved advisory is ready: sends a signed 'prescription_approved' event to Agrythm Connect, which calls the
-        farmer with the advisory agent and reads it out."""
+        farmer with the advisory agent and reads it out. alerts: called in spite of these; kept here with who did it."""
         rec = self._authorize(fid, role=role, actor=actor, write_kind="advisory")
         rx = rec["prescription"] or {}
         if rx.get("status") != "approved" or not (rx.get("items") or (rx.get("kind") == "custom" and rx.get("notes"))):
@@ -1636,7 +1657,8 @@ class MockTrustAI:
                  "farmer_id": fid, "cycle_id": rec["crop_cycle"]["cycle_id"], "prescription_id": rx["prescription_id"],
                  "visit_id": "", "agronomist_name": rx.get("approved_by") or rec["team"]["agronomist"],
                  "prescription_version": rx.get("version"), "simulated": self._calls_simulated(),
-                 "delivery": "pending", "delivery_note": "", **({"call_at": call_at} if call_at else {})}
+                 "delivery": "pending", "delivery_note": "", **({"call_at": call_at} if call_at else {}),
+                 **({"called_in_spite_of": alerts, "called_by": actor or role or "admin"} if alerts else {})}
         self._log_event(event)
         self._deliver_later(event["event_id"])
         return {"event": event}

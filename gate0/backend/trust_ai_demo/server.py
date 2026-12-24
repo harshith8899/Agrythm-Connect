@@ -220,7 +220,8 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
                         raise ValueError("calls were switched between Simulated and Real after the list was fetched.")
                     return (200, app.trigger_sheet(body.get("visits"), body.get("advisories"), str(body.get("approved_by") or ""), data, role=role, actor=actor,
                                                    recommendation=body.get("recommendation") is not False,
-                                                   scripts=body.get("scripts") if isinstance(body.get("scripts"), dict) else None))
+                                                   scripts=body.get("scripts") if isinstance(body.get("scripts"), dict) else None,
+                                                   alerts=body.get("alerts") if isinstance(body.get("alerts"), dict) else None))
                 return (200, app.call_sheet_advisories(body.get("farmer_ids"), str(body.get("approved_by") or ""), data, role=role, actor=actor))
             except zipfile.BadZipFile:
                 return (400, {"error": "the file could not be read: choose the .xlsx workbook"})

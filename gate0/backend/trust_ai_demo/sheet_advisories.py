@@ -80,7 +80,7 @@ def script_check(script: str, products: list[dict]) -> tuple[list[str], str]:
                      for i in here or items for a in i.doses)
             if not ok:
                 per = f" per {d.denom_unit}" if d.denom_unit else ""
-                table = "; ".join(f"{i.product}: {i.raw.get('dose')}" for i in here) or "no product with that dose"
+                table = "; ".join(f"{i.product}: {i.raw.get('dose') or 'no dose'}" for i in here) or "no product with that dose"
                 wrong.append(f"The script says {d.qty:g} {d.unit}{per}, the table says {table}.")
     if not given:                                            # about the visit: it may name a product in passing (EPN, sticky traps)
         if has_amounts(script):
