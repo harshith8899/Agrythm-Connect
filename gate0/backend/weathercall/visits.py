@@ -236,6 +236,7 @@ _IN_TIME = re.compile(r"\b(?:in|after)?\s*(\d{1,3})\s*(min|minute|minutes|mins|h
 # hours after the time he said, or after the advisory call when he said none (user, 23 Dec 2026; a setting. Before, GR-11:
 # always the next morning). The agent never names the hour of that call.
 CHECK_AFTER_MIN = 360
+SHORT_CHECK = timedelta(hours=1)           # a shorter wait counts from the advisory call
 BATCH = "batch"                          # visit_calls.waited: sent with others by 'Call all' (23 Dec 2026)
 EVENING = "evening_call_planned"         # visit_retries.error: held for the one call at the set time (17 Dec 2026)
 WEATHER_FROM_VERSION = 25                # the advisory agent has the weather variables from this version on
@@ -1670,8 +1671,9 @@ class VisitCalls:
     def _check_due(self, asked: datetime, day: date | None, at: dtime | None) -> datetime:
         """When to ask "did you do it?" (user, 23 Dec 2026). He gave a day and a time: spray_delay after it. Only a day: the
         morning after, because he may do it in the evening. Nothing: spray_delay after the call in which he was asked. With
-        the setting on "next morning": the morning after his day, or after that call. Always inside the calling hours."""
-        if self.spray_delay and (self.check_from_call or day is None):
+        the setting on "next morning": the morning after his day, or after that call. Always inside the calling hours. A wait under an hour is for trying
+        it out (user, 24 Dec 2026: even 1 minute must work), so it counts from the advisory call, whatever day he says."""
+        if self.spray_delay and (self.check_from_call or day is None or self.spray_delay < SHORT_CHECK):
             return self._window_fit(asked + self.spray_delay)
         if self.spray_delay and at is not None:
             return self._window_fit(max(asked, datetime.combine(day, at, tzinfo=asked.tzinfo)) + self.spray_delay)

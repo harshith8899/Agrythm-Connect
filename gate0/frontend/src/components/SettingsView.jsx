@@ -13,9 +13,11 @@ const fmtMin = (m) => {
 const fmtCheck = (m) => {
   const n = Number(m);
   if (n <= 0) return n < 0 ? 'The next morning' : 'The next morning (Immediate mode)';
-  if (n % 60) return `${n} minutes after`;
+  if (n % 60) return n === 1 ? '1 minute after' : `${n} minutes after`;
   return n === 60 ? '1 hour after' : `${n / 60} hours after`;
 };
+const CHECK_TIMES = [-1, 60, 120, 180, 240, 360, 480, 720, 1440];
+const isShortCheck = (m) => Number(m) > 0 && Number(m) < 60;
 const field = 'h-10 px-3 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-trust-green/30 focus:border-trust-green disabled:bg-slate-50 disabled:text-slate-400';
 
 const GETS = [
@@ -112,6 +114,7 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
   const [page, setPage] = useState(null);
   const [draft, setDraft] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [checkTyped, setCheckTyped] = useState(false); // the check call's time is typed in minutes
   const [message, setMessage] = useState(null); // { ok, text }
 
   const show = (p) => {
@@ -150,6 +153,7 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
   }
 
   const locked = !page.can_edit || busy;
+  const customCheck = checkTyped || draft.spray_delay_min === '' || (draft.spray_delay_min !== 0 && !CHECK_TIMES.includes(draft.spray_delay_min));
   const set = (key, value) => {
     setMessage(null);
     setDraft((d) => ({ ...d, [key]: value }));
@@ -162,6 +166,12 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
       title: 'Send the waiting calls?',
       message: 'Calls that were held will go out now (or as messages, if calls stay off), or when the call hours next start.',
       confirmLabel: 'Resume and save',
+      tone: 'danger',
+    }))) return;
+    if (isShortCheck(changes.spray_delay_min) && !(await confirmDialog({
+      title: 'Use this short time for the check call?',
+      message: `The "Did you spray?" call will go ${fmtCheck(changes.spray_delay_min).replace(' after', '')} after every advisory call, even if the farmer gives a later day. Check calls already waiting move too, and can go out right away.`,
+      confirmLabel: 'Use it and save',
       tone: 'danger',
     }))) return;
     setBusy(true);
@@ -395,10 +405,39 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
                 onChange={(e) => set('fpo_retry_min', e.target.value === '' ? '' : Number(e.target.value))}
               />
             </Row>
-            <Row label="&ldquo;Did you spray?&rdquo; call" hint="Counted from the day and time the farmer says he will spray. No time said: from the advisory call. Only a day said: the morning after that day. Outside the calling hours it moves to the next start.">
-              <select className={field} aria-label="Did you spray call" value={draft.spray_delay_min} disabled={locked} onChange={(e) => set('spray_delay_min', Number(e.target.value))}>
-                {[...new Set([-1, 60, 120, 180, 240, 360, 480, 720, 1440, Number(draft.spray_delay_min)])].sort((a, b) => a - b).map((m) => <option key={m} value={m}>{fmtCheck(m)}</option>)}
+            <Row label="&ldquo;Did you spray?&rdquo; call" hint={isShortCheck(draft.spray_delay_min)
+              ? <span className="text-amber-700">For testing: under 60 minutes it counts from the advisory call, even if the farmer gives a later day. Outside the calling hours it moves to the next start.</span>
+              : 'Counted from the day and time the farmer says he will spray. No time said: from the advisory call. Only a day said: the morning after that day. Outside the calling hours it moves to the next start.'}>
+              <select
+                className={field}
+                aria-label="Did you spray call"
+                value={customCheck ? 'custom' : draft.spray_delay_min}
+                disabled={locked}
+                onChange={(e) => {
+                  setCheckTyped(e.target.value === 'custom');
+                  if (e.target.value !== 'custom') set('spray_delay_min', Number(e.target.value));
+                  else if (Number(draft.spray_delay_min) < 1) set('spray_delay_min', 60);
+                }}
+              >
+                {[...CHECK_TIMES, ...(draft.spray_delay_min === 0 ? [0] : [])].map((m) => <option key={m} value={m}>{fmtCheck(m)}</option>)}
+                <option value="custom">Custom time</option>
               </select>
+              {customCheck && (
+                <label className="flex items-center gap-2 text-sm text-slate-600">
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={page.limits.delay?.[1] ?? 1440}
+                    className={`${field} w-24`}
+                    value={draft.spray_delay_min}
+                    disabled={locked}
+                    aria-label="Did you spray call, minutes after"
+                    onChange={(e) => set('spray_delay_min', e.target.value === '' ? '' : Number(e.target.value))}
+                  />
+                  minutes
+                </label>
+              )}
             </Row>
             <Row label="3-minute retry gaps (testing)" hint="When on, no-answer/busy retries wait 3 minutes instead of the 10–240 minute production gaps.">
               <Switch label="3-minute retry gaps (testing)" on={Boolean(draft.fast_retries_3m)} disabled={locked} onChange={(v) => set('fast_retries_3m', v)} />
