@@ -68,6 +68,10 @@ def tanks(items: list) -> list[list[dict]]:
     return [g for g in groups if len(g) > 1]
 
 
+# said for a product whose dose is not in the sheet, when the admin calls anyway: never a made-up amount (user, 24 Dec 2026)
+DOSE_LATER = "the agronomist will tell you the dose"
+
+
 def missing_doses(items: list) -> list[str]:
     """The products with no dose written. A step that has none, such as 'Remove affected clumps', says '-'."""
     return [product_name(i) for i in items or [] if isinstance(i, dict) and not str(i.get("dose") or "").strip()]
