@@ -1,7 +1,10 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Search, MapPin, Phone, PhoneCall, Upload, Users, Plus, Pencil, Trash2, X, Phone as PhoneIcon, Loader2, ChevronDown, Check, UserCheck } from 'lucide-react';
 import { isCallToday, didFarmerPickUpAndTalk, getCallTimestamp, showPhoneNumber, normalizeLanguage, importFarmersCsv, addFarmer, updateFarmer, deleteFarmer, batchDeleteFarmers, callFarmer, getCallOptions, callTrustAI, confirmDialog, INDIAN_STATES, getDistrictsForState, ALL_INDIAN_DISTRICTS, getStateForDistrict, getHeadPincodeForDistrict, fetchPincodeForLocation } from '../utils';
 import { MOCK_TRUST_AI_URL } from '../utils/constants';
+import { indexCallsByFarmer, paginateRows } from '../utils/farmerDirectoryPerformance.js';
+
+const FARMER_PAGE_SIZE = 50;
 
 // Upload a farmers CSV; the backend saves it (same Farmer ID updates the farmer) and the list reloads.
 const ImportCsvButton = ({ onImported }) => {
@@ -720,6 +723,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
   const [districtFilter, setDistrictFilter] = useState('all');
   const [stateFilter, setStateFilter] = useState('all');
   const [languageFilter, setLanguageFilter] = useState('all');
+  const [page, setPage] = useState(1);
 
   const placeCall = async (farmer, action) => {
     const max = action.max || 3;
@@ -836,18 +840,21 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
     }
   };
 
-  // Calculate call counts and today's engagement status purely per actual farmer in Sheet 1
-  const farmerStats = farmers.map(f => {
-    const farmerCalls = callLogs.filter(c => !c.is_test && (c.farmer_ids || [c.farmer_id]).some((id) => String(id).trim() === String(f.farmer_id).trim()));
+  // Index once rather than scanning all call logs for every farmer.
+  // Keep input order and multi-farmer call membership so action/status semantics stay unchanged.
+  const callsByFarmer = useMemo(() => indexCallsByFarmer(callLogs), [callLogs]);
+  const today = todayStr();
+  const farmerStats = useMemo(() => farmers.map(f => {
+    const farmerCalls = callsByFarmer.get(String(f.farmer_id).trim()) || [];
     const talkedToday = farmerCalls.some(c => isCallToday(getCallTimestamp(c)) && didFarmerPickUpAndTalk(c));
-    const todayCall = farmerCalls.find(c => c.call_date === todayStr());
+    const todayCall = farmerCalls.find(c => c.call_date === today);
     return {
       ...f,
       action: callAction(f, todayCall),
       totalCalls: farmerCalls.length,
       talkedToday,
     };
-  });
+  }), [farmers, callsByFarmer, today]);
 
   const availableDistricts = Array.from(new Set(farmers.map((f) => f.district).filter(Boolean))).sort();
   const availableStates = Array.from(new Set(farmers.map((f) => f.state).filter(Boolean))).sort();
@@ -878,7 +885,10 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
     return true;
   });
 
-  const visibleFarmerIds = filtered.filter((f) => !fromTrustAI(f)).map((f) => f.farmer_id);
+  // Bound the mounted card count; retain the full in-memory dataset for existing metrics and filters.
+  // Database-level pagination is a separate API migration, not implemented by this UI change.
+  const { rows: visibleFarmers, page: currentPage, pageCount, start, end } = paginateRows(filtered, page, FARMER_PAGE_SIZE);
+  const visibleFarmerIds = visibleFarmers.filter((f) => !fromTrustAI(f)).map((f) => f.farmer_id);
   const isAllVisibleSelected = visibleFarmerIds.length > 0 && visibleFarmerIds.every((id) => selectedIds.has(id));
   const isSomeVisibleSelected = visibleFarmerIds.some((id) => selectedIds.has(id));
 
@@ -1089,7 +1099,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
           <input
             type="text"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => { setSearch(e.target.value); setPage(1); }}
             placeholder="Search name, ID, phone, village, district, state, language..."
             className="w-full pl-9 pr-4 py-2 bg-slate-50 border border-slate-200/80 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-hidden focus:bg-white focus:border-trust-navy transition-all"
           />
@@ -1136,7 +1146,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
               aria-label="Select all visible farmers"
             />
             <span>
-              Select All ({visibleFarmerIds.length})
+              Select this page ({visibleFarmerIds.length})
             </span>
           </label>}
           {selectedIds.size > 0 && (
@@ -1154,7 +1164,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
           {availableStates.length > 0 && (
             <select
               value={stateFilter}
-              onChange={(e) => setStateFilter(e.target.value)}
+              onChange={(e) => { setStateFilter(e.target.value); setPage(1); }}
               className="text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-700 font-medium focus:outline-hidden focus:border-trust-navy cursor-pointer"
             >
               <option value="all">All States ({availableStates.length})</option>
@@ -1169,7 +1179,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
           {availableDistricts.length > 0 && (
             <select
               value={districtFilter}
-              onChange={(e) => setDistrictFilter(e.target.value)}
+              onChange={(e) => { setDistrictFilter(e.target.value); setPage(1); }}
               className="text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-700 font-medium focus:outline-hidden focus:border-trust-navy cursor-pointer"
             >
               <option value="all">All Districts ({availableDistricts.length})</option>
@@ -1184,7 +1194,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
           {availableLanguages.length > 0 && (
             <select
               value={languageFilter}
-              onChange={(e) => setLanguageFilter(e.target.value)}
+              onChange={(e) => { setLanguageFilter(e.target.value); setPage(1); }}
               className="text-xs py-1.5 px-2.5 bg-slate-50 border border-slate-200 rounded-xl text-slate-700 font-medium focus:outline-hidden focus:border-trust-navy cursor-pointer"
             >
               <option value="all">All Languages</option>
@@ -1203,6 +1213,7 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
                 setStateFilter('all');
                 setDistrictFilter('all');
                 setLanguageFilter('all');
+                setPage(1);
               }}
               className="h-8 px-3 rounded-lg inline-flex items-center justify-center whitespace-nowrap text-[11px] font-semibold text-slate-500 hover:text-rose-600 hover:bg-slate-100 cursor-pointer"
             >
@@ -1306,9 +1317,17 @@ export const FarmerDirectory = ({ farmers = [], callLogs = [], onSelectFarmer, o
         </div>
       )}
 
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600" aria-label="Farmer directory pages">
+        <span aria-live="polite">{filtered.length ? `Showing ${start + 1}–${end} of ${filtered.length.toLocaleString('en-IN')}` : 'No farmers match these filters'}</span>
+        {pageCount > 1 && <div className="flex items-center gap-2">
+          <button type="button" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)} className="px-3 py-2 border border-slate-200 rounded-lg disabled:opacity-40">Previous</button>
+          <span>Page {currentPage.toLocaleString('en-IN')} of {pageCount.toLocaleString('en-IN')}</span>
+          <button type="button" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)} className="px-3 py-2 border border-slate-200 rounded-lg disabled:opacity-40">Next</button>
+        </div>}
+      </div>
       {/* Farmers Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {filtered.map((farmer, index) => {
+        {visibleFarmers.map((farmer, index) => {
           const isSelected = selectedIds.has(farmer.farmer_id);
           return (
           <div
