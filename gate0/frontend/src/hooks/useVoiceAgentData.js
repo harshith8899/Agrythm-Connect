@@ -36,6 +36,10 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
   const [mountedAt] = useState(() => Date.now());          // when the page started waiting
   const [enabledAt, setEnabledAt] = useState(() => (enabled ? Date.now() : null));   // when the first request was allowed
   const inFlight = useRef(false);
+  const askAgain = useRef(false);        // Refresh was pressed while an update was running
+  const connectedOnce = useRef(false);
+  const misses = useRef(0);              // updates in a row without an answer
+  const [missed, setMissed] = useState(0);
   const [sarvamLive, setSarvamLive] = useState(false);
   const [errorMessage, setErrorMessage] = useState(null);
 
@@ -64,12 +68,19 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
   const autoPollInterval = 15; // seconds between refreshes (3 s while a send is running)
 
   // Primary Fetch Function
-  const fetchAllData = useCallback(async (isSilent = false) => {
-    if (inFlight.current) return;      // a slow first answer (the server waking up) must not pile up more requests
-    inFlight.current = true;
-    if (!isSilent) {
-      setRefreshing(true);
-    }
+  const loadOnce = useCallback(async () => {
+    // The time without an answer counts from the first missed update, not from when the page was opened, and one missed
+    // update alone is not "server off": the page asks again after 5 s and says so only when that is missed too.
+    const noAnswer = () => {
+      misses.current += 1;
+      setMissed(misses.current);
+      setOfflineSince((prev) => prev ?? (connectedOnce.current ? Date.now() : mountedAt));
+      if (connectedOnce.current && misses.current < 2) return;
+      setIsBackendOnline(false);
+      setSyncStatus('disconnected');
+      setSarvamLive(false);
+      setErrorMessage("Backend API is offline. Run 'npm run backend' to start it.");
+    };
 
     try {
       const [farmersRes, callLogsRes, dispRes] = await Promise.all([
@@ -81,46 +92,46 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
       // one failed refresh keeps what is on the screen: emptying the list closed an open Edit form (18 Dec 2026)
       setFarmers((prev) => (farmersRes.source === 'sqlite_live' ? farmersRes.data || [] : prev));
       setCallLogs((prev) => (callLogsRes.source === 'sqlite_live' ? callLogsRes.data || [] : prev));
-      setLastSynced(new Date());
+      if (callLogsRes.source === 'sqlite_live') setLastSynced(new Date());   // the time shown beside Refresh
 
-      // Live Backend Health Detection:
-      // If callLogsRes is offline, the backend API is unreachable.
-      const isOnline = callLogsRes.source === 'sqlite_live' || farmersRes.source === 'sqlite_live';
-      setIsBackendOnline(isOnline);
-      setSyncStatus(isOnline ? 'connected' : 'disconnected');
-      if (isOnline) {
-        setHasConnected(true);
-        setOfflineSince(null);
-      } else {
-        setOfflineSince((prev) => prev ?? mountedAt);
+      if (callLogsRes.source !== 'sqlite_live' && farmersRes.source !== 'sqlite_live') {
+        noAnswer();
+        return;
       }
-
-      if (dispRes) {
-        setAutoDispatcher(dispRes);
-        // Sarvam is live only if backend is online AND credentials exist
-        setSarvamLive(Boolean(isOnline && dispRes.sarvamLive));
-      } else {
-        setSarvamLive(false);
-      }
-
-      if (!isOnline) {
-        setErrorMessage("Backend API is offline. Run 'npm run backend' to start it.");
-      } else {
-        setErrorMessage(null);
-      }
+      misses.current = 0;
+      connectedOnce.current = true;
+      setMissed(0);
+      setIsBackendOnline(true);
+      setSyncStatus('connected');
+      setHasConnected(true);
+      setOfflineSince(null);
+      setErrorMessage(null);
+      if (dispRes) setAutoDispatcher(dispRes);
+      setSarvamLive(Boolean(dispRes?.sarvamLive));   // live only if the backend answers AND credentials exist
     } catch (err) {
       console.error('Error refreshing voice agent data:', err);
-      setIsBackendOnline(false);
-      setOfflineSince((prev) => prev ?? mountedAt);
-      setSarvamLive(false);
-      setSyncStatus('disconnected');
-      setErrorMessage(err.message || 'Failed to connect to backend server');
+      noAnswer();
+    }
+  }, [mountedAt]);
+
+  const fetchAllData = useCallback(async (isSilent = false) => {
+    if (!isSilent) setRefreshing(true);
+    if (inFlight.current) {              // a slow first answer (the server waking up) must not pile up more requests,
+      if (!isSilent) askAgain.current = true;   // but a press on Refresh is never lost: it runs right after this one
+      return;
+    }
+    inFlight.current = true;
+    try {
+      do {
+        askAgain.current = false;
+        await loadOnce();
+      } while (askAgain.current);
     } finally {
       inFlight.current = false;
       setLoading(false);
       setRefreshing(false);
     }
-  }, [mountedAt]);
+  }, [loadOnce]);
 
   // Initial load via microtask (once requests are allowed)
   useEffect(() => {
@@ -144,15 +155,19 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
   useEffect(() => {
     if (!enabled || !autoPollInterval || autoPollInterval <= 0) return undefined;
 
-    // 2 s while a send runs, 5 s while the server is not answering (so the page fills in soon after it wakes), else 15 s
-    const every = sending ? 2 : !isBackendOnline ? 5 : autoPollInterval;
+    // 5 s while the server is not answering (so the page fills in soon after it wakes), 2 s while a send runs, else 15 s
+    const every = missed ? 5 : sending ? 2 : autoPollInterval;
     // a tab nobody is looking at asks nothing, so it does not keep the free-plan server awake
     const timer = setInterval(() => {
       if (!document.hidden) fetchAllData(true);
     }, every * 1000);
 
-    return () => clearInterval(timer);
-  }, [enabled, autoPollInterval, sending, isBackendOnline, fetchAllData]);
+    // back on the tab: ask at once instead of showing old calls until the next turn
+    const onShow = () => { if (!document.hidden) fetchAllData(true); };
+    document.addEventListener('visibilitychange', onShow);
+
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onShow); };
+  }, [enabled, autoPollInterval, sending, missed, fetchAllData]);
 
   // Combined Farmer Map for fast lookup
   const farmersMap = useMemo(() => {
@@ -594,6 +609,7 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
     refreshing,
     triggeringDemo,
     lastSynced,
+    missed,
     syncStatus,
     isBackendOnline,
     hasConnected,

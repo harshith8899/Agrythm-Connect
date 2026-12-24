@@ -485,3 +485,24 @@ opening; without it a farmer we call would hear the incoming greeting.
   Not sent when the script has a note, a coming day or a correction by hand: then the agent may still read the original language.
 - To switch on: the new agent version, `SARVAM_VISIT_APP_VERSION`, then the code. To go back: the code, then version 50.
 
+
+## Version 52, live 24 Dec 2026 (evening): nothing is said twice
+- Real calls, 24 Dec 16:56 and 17:02, version 51: with 5 products in Kannada the agent read the whole list after every answer, even after
+  "understood". Replayed by chat on the copy: the same, every time. Other wording of the rule changed nothing.
+- Cause (most likely): `{{prescription_text}}` stood in the prompt 34 times. Filled with a long Kannada script the prompt is too long, and the
+  agent no longer sees what it said before. With 2 copies the fault was gone at once, with the same rules.
+- **Keep it that way: `{{prescription_text}}` may stand in the prompt only twice**, in NO DETAILS, NO ADVICE and in LAST CHECK. Everywhere else
+  write "the approved advice". Try changes with 5 products in Kannada, not with a short Telugu list.
+- LAST CHECK rule 6 is now only for the first time the list is said; rule 10 says what comes after it; rule 11: "anything else?" is asked once
+  per call, later answers end with "Thank you."
+- Check call: only the product names, never "liquid", "powder" or "granules" (the agent had guessed them).
+- Tried by chat: recommendation (Kannada, Telugu, Kannada to Hindi), check call done and not done, custom advisory, visit call, unknown caller.
+  Not tried: `fpo_ready`, and a real call.
+- To go back: `SARVAM_VISIT_APP_VERSION` 51. The code does not change.
+
+## Version 53, live 24 Dec 2026 (night): long custom advice keeps its "।"
+
+- Real call, 24 Dec 2026: the approved text was said right in the transcript, but reached the voice as one piece and the last product names came out wrong.
+- The code (`one_way.advice_for_the_voice`) turns some full stops of a long custom advice into "।", which is not spoken. Version 52 changed them back to "." in 1 of 3 chat tests,
+  so the prompt now says to keep them (WORD FOR WORD section, and rule 6b of the last check, which also repeats that the greeting in the text is left out).
+- Prompt sha `0b2743897cd1aa78`. To go back: the code, then `SARVAM_VISIT_APP_VERSION` 52.

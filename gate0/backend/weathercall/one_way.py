@@ -71,6 +71,13 @@ def script_for_the_voice(script: str) -> str:
     return cut_for_the_voice(" ".join(lines))
 
 
+def advice_for_the_voice(text: str) -> str:
+    """A custom advice for the two-way call, with its own line breaks: only some full stops of a long one become "।". A text of
+    about 800 letters went to the voice in one piece and the product names at its end came out wrong (real call, 24 Dec 2026)."""
+    cut = iter(cut_for_the_voice(" ".join(text.split())).split(" "))
+    return re.sub(r"\S+", lambda _: next(cut), text)
+
+
 def in_one_go(text: str) -> tuple[str, str]:
     """(everything but the last sentence, the last sentence), each on one line, so that it is said without a break. The last
     one is the agent's silence message: the call ends after it. Left empty, Sarvam asked "Hello, can you hear me?" instead and

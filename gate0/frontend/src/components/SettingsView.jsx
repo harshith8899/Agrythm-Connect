@@ -170,7 +170,7 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
     }))) return;
     if (isShortCheck(changes.spray_delay_min) && !(await confirmDialog({
       title: 'Use this short time for the check call?',
-      message: `The "Did you spray?" call will go ${fmtCheck(changes.spray_delay_min).replace(' after', '')} after every advisory call, even if the farmer gives a later day. Check calls already waiting move too, and can go out right away.`,
+      message: `The "Did you spray?" call will go ${fmtCheck(changes.spray_delay_min).replace(' after', '')} after the time the farmer says he will spray, or after the advisory call when he says no time. Check calls already waiting move too, and can go out right away.`,
       confirmLabel: 'Use it and save',
       tone: 'danger',
     }))) return;
@@ -406,7 +406,7 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
               />
             </Row>
             <Row label="&ldquo;Did you spray?&rdquo; call" hint={isShortCheck(draft.spray_delay_min)
-              ? <span className="text-amber-700">For testing: under 60 minutes it counts from the advisory call, even if the farmer gives a later day. Outside the calling hours it moves to the next start.</span>
+              ? <span className="text-amber-700">For testing. Counted from the time the farmer says he will spray. No clock time said: from the advisory call. Outside the calling hours it moves to the next start.</span>
               : 'Counted from the day and time the farmer says he will spray. No time said: from the advisory call. Only a day said: the morning after that day. Outside the calling hours it moves to the next start.'}>
               <select
                 className={field}
