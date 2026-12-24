@@ -155,7 +155,10 @@ def test_the_day_it_was_advised_for_is_said_and_a_passed_day_stops_it(tmp_path):
                              "timing": "on 20 December 2026"}]
     assert len(got["problems"]) == 1 and "3 kg per acre" in got["problems"][0]      # the script under the short table is read too
     a.sheet.data = with_day(datetime(2026, 12, 16))
-    assert "has passed" in get()["problems"][-1]
+    late = get()
+    assert "has passed" in late["problems"][-1] and "has passed" in late["alerts"][-1]
+    assert a.trigger_sheet([], [late["farmer_id"]])["called"] == []
+    assert len(a.trigger_sheet([], [late["farmer_id"]], "Kavya Hegde", alerts={late["farmer_id"]: late["alerts"]})["called"]) == 1      # called anyway (24 Dec 2026)
     a.close()
 
 
@@ -384,4 +387,45 @@ def test_the_chat_shows_the_script_before_the_yes(tmp_path):
     assert "2 millilitres" in json.dumps(sc(call(f, "approve_advisory", farmer=fid)))
     assert a._record(fid)["prescription"]["spoken"] == spoken(OIL)
     assert "approved" in json.dumps(sc(call(f, "approve_advisory", farmer=fid, confirmed=True)))
+    a.close()
+
+
+# ---- an alert is shown and does not stop the call when the admin calls anyway (user, 24 Dec 2026) ------------------------------
+def test_an_alert_can_be_overridden_and_no_dose_is_made_up(tmp_path):
+    from weathercall.products import DOSE_LATER
+    a = ready(tmp_path, sheet(dose=None))
+    fid = a.import_plots(read_workbook(sheet()), "Kavya Hegde")["farmer_ids"][0]
+    post = lambda **b: route_post(a, "/api/sheet/trigger", {"visits": [], "advisories": [fid], "confirmed": True,      # noqa: E731
+                                                            "real": a._calls_simulated() is False, **b}, headers=ADMIN)[1]
+    got = a.sheet_advisories()["advisories"][0]
+    assert got["blocked"] == "" and any("has no dose" in x for x in got["alerts"]) and got["steps"][0]["dose"] == DOSE_LATER
+    assert post()["called"] == [] and post(alerts={fid: []})["called"] == []                  # nobody has seen the alerts
+    out = post(alerts={fid: got["alerts"][:1]})
+    assert out["called"] == [] and "New since" in out["left_out"][0]["why"]
+    assert not a._logged("mock_trust_ai_events", fid)
+    assert len(post(alerts={fid: got["alerts"]})["called"]) == 1
+    (sent,) = a._logged("mock_trust_ai_events", fid)
+    assert sent["called_in_spite_of"] == got["alerts"] and sent["called_by"]
+    assert a._record(fid)["prescription"]["items"][0]["dose"] == DOSE_LATER
+    a.close()
+
+
+def test_one_already_sent_can_be_called_again(tmp_path):
+    a = ready(tmp_path, sheet())
+    fid = a.import_plots(read_workbook(sheet()), "Kavya Hegde")["farmer_ids"][0]
+    assert len(a.trigger_sheet([], [fid])["called"]) == 1
+    first = a._record(fid)["prescription"]["version"]
+    got = a.sheet_advisories()["advisories"][0]
+    assert "Already approved" in got["alerts"][0] and a.trigger_sheet([], [fid])["called"] == []
+    assert len(a.trigger_sheet([], [fid], alerts={fid: got["alerts"]})["called"]) == 1
+    versions = [e["prescription_version"] for e in a._logged("mock_trust_ai_events", fid)]
+    assert sorted(versions) == [first, first + 1] and a._record(fid)["prescription"]["status"] == "approved"      # Connect rings once per version
+    a.close()
+
+
+def test_a_farmer_who_is_not_here_stays_blocked(tmp_path):
+    a = ready(tmp_path, sheet())
+    got = a.sheet_advisories()["advisories"][0]
+    assert got["farmer_id"] == "" and "import the sheet first" in got["blocked"]
+    assert a.trigger_sheet([], ["TA-F999"], alerts={"TA-F999": ["x"]})["called"] == []
     a.close()

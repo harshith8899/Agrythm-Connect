@@ -1405,11 +1405,11 @@ function showSheet(r) {
     ...(want === 'adv' ? [] : r.visits.map((v) => ({ ...v, what: 'visit', label: 'Observations', tick: !v.old,
       text: `<span style="white-space:pre-line">${esc(v.observations)}</span>`,
       state: v.why_not ? pill('warn', v.why_not) : v.old ? pill('warn', 'Older visit: check, then tick') : pill('ok', 'Ready') }))),
-    ...(want === 'visit' ? [] : r.advisories.map((a) => ({ ...a, what: 'adv', label: 'Advisory', tick: !a.replaces_draft && !a.not_said.length,
+    ...(want === 'visit' ? [] : r.advisories.map((a) => ({ ...a, what: 'adv', label: 'Advisory', why_not: a.blocked, tick: !a.alerts.length && !a.replaces_draft && !a.not_said.length,
       text: a.steps.map((s) => `${esc(productName(s))}, ${s.dose ? esc(s.dose) : '<b>no dose</b>'}`).join('<br>')
-        + (a.why_not ? '' : `<div class="sheetscript mt" data-fid="${esc(a.farmer_id)}"><span class="muted">Writing what the farmer will hear…</span></div>`),
-      state: a.why_not ? pill('warn', a.why_not) + note(a.problems)
-        : (a.replaces_draft ? pill('warn', 'Replaces the draft here') : a.not_said.length ? pill('warn', 'Check, then tick') : pill('ok', 'Ready')) + note(a.notes) }))),
+        + (a.blocked ? '' : `<div class="sheetscript mt" data-fid="${esc(a.farmer_id)}"><span class="muted">${a.alerts.length ? 'Tick to see what the farmer will hear.' : 'Writing what the farmer will hear…'}</span></div>`),
+      state: a.blocked ? pill('bad', a.blocked) + note(a.alerts)
+        : (a.alerts.length ? pill('warn', 'Check. You can still call') + note(a.alerts) : a.replaces_draft ? pill('warn', 'Replaces the draft here') : a.not_said.length ? pill('warn', 'Check, then tick') : pill('ok', 'Ready')) + note(a.notes) }))),
   ].map((x, n) => [x, n]).sort(([a, n], [b, m]) => a.name.localeCompare(b.name) || String(a.plot).localeCompare(String(b.plot)) || n - m).map(([x]) => x);
   if (!rows.length) { $('#sheetlist').innerHTML = ''; $('#sheetmsg').textContent = want === 'visit' ? 'No observations of the last 14 days are in the sheet.' : want === 'adv' ? 'No product table was found in the sheet.' : 'Nothing to call was found in the sheet.'; return; }
   $('#sheetmsg').textContent = '';
@@ -1425,29 +1425,38 @@ function showSheet(r) {
   const chosen = () => [...count(picks('visit').length, 'observation', 'observations'), ...count(picks('adv').length, 'advisory', 'advisories')].join(' and ');
   // each advisory's words, written five at a time and read here before Trigger; a corrected one is checked again
   const boxes = [...document.querySelectorAll('.sheetscript')], turn = sheetTurn;
-  let writing = boxes.length;
+  const adv = (id) => r.advisories.find((x) => x.farmer_id === id), started = new Set(), written = new Set();
+  const alerted = () => picks('adv').map(adv).filter((a) => a.alerts.length);
   const scripts = () => Object.fromEntries(boxes.map((b) => [b.dataset.fid, b.querySelector('textarea')]).filter(([, t]) => t).map(([id, t]) => [id, t.value.trim()]));
   const writeOne = async (b) => {
-    const a = r.advisories.find((x) => x.farmer_id === b.dataset.fid);
+    const a = adv(b.dataset.fid);
     let words = '', why = '';
     try { const t = await api(`/api/farmers/${encodeURIComponent(a.farmer_id)}/advisory/script`, { items: a.steps, notes: '' });
       if (!t.needed) { b.innerHTML = ''; return; }
       words = t.spoken; } catch (e) { why = e.message; }
     b.innerHTML = `<b>What the farmer will hear</b>${why ? `<br><span class="pill warn">${esc(why)}</span>` : ''}<textarea rows="6" maxlength="4000" aria-label="What ${esc(a.name)} will hear">${esc(words)}</textarea>`;
   };
-  const queue = [...boxes];
-  const worker = async () => { while (queue.length && turn === sheetTurn) { await writeOne(queue.shift()); writing -= 1; if (turn === sheetTurn && $('#sheetgo')) sum(); } };
+  // the ready ones now, one with an alert when it is ticked
+  let workers = 0;
+  const next = () => boxes.find((b) => !started.has(b) && (!adv(b.dataset.fid).alerts.length || picks('adv').includes(b.dataset.fid)));
+  const worker = async () => { workers += 1; let b;
+    while (turn === sheetTurn && (b = next())) { started.add(b); b.innerHTML = '<span class="muted">Writing what the farmer will hear…</span>'; await writeOne(b); written.add(b.dataset.fid); if (turn === sheetTurn && $('#sheetgo')) sum(); }
+    workers -= 1; };
   const sum = () => { boxes.forEach((b) => { b.hidden = !$('#sheetrec').checked; });
-    const wait = writing > 0 && $('#sheetrec').checked && picks('adv').length;
+    if ($('#sheetrec').checked) while (workers < 5 && next()) worker();
+    const writing = picks('adv').filter((id) => !written.has(id)).length, wait = writing > 0 && $('#sheetrec').checked;
     $('#sheetsure').hidden = true; $('#sheetgo').hidden = false; $('#sheetgo').disabled = !chosen() || Boolean(wait);
     $('#sheetsum').textContent = `${wait ? `Writing the scripts, ${writing} to go. ` : ''}${chosen() || 'Nobody'} ticked. ${r.real ? 'Real calls' : 'Simulated calls: no phone rings'}.`; };
-  document.querySelectorAll('.sheetpick').forEach((x) => { x.onchange = sum; }); $('#sheetrec').onchange = sum; sum(); for (let k = 0; k < 5; k += 1) worker();
+  document.querySelectorAll('.sheetpick').forEach((x) => { x.onchange = sum; }); $('#sheetrec').onchange = sum; sum();
   $('#sheetno').onclick = sum;
   $('#sheetgo').onclick = () => { $('#sheetgo').hidden = true; $('#sheetsure').hidden = false; $('#sheetmsg').textContent = '';
     const names = [...new Set(rows.filter((x) => picks(x.what).includes(x.farmer_id)).map((x) => x.name))];
-    $('#sheetask').textContent = `Call ${names.join(', ')}? ${chosen()}. The calls start in about a minute${r.real ? ' and the farmers\' phones ring' : ', simulated'}. ${picks('adv').length ? `The advisories are approved with this and told as ${$('#sheetrec').checked ? 'a recommendation' : 'an advisory'}. ` : ''}One phone number gets one call.`; $('#sheetsure').scrollIntoView({ block: 'nearest' }); $('#sheetyes').focus(); };
+    $('#sheetask').textContent = `Call ${names.join(', ')}? ${chosen()}. The calls start in about a minute${r.real ? ' and the farmers\' phones ring' : ', simulated'}. ${picks('adv').length ? `The advisories are approved with this and told as ${$('#sheetrec').checked ? 'a recommendation' : 'an advisory'}. ` : ''}One phone number gets one call.`;
+    const list = alerted();
+    if (list.length) $('#sheetask').innerHTML = `${esc($('#sheetask').textContent)}<br><b>Call anyway?</b> There are alerts:<ul>${list.map((a) => `<li><b>${esc(a.name)}</b>: ${a.alerts.map(esc).join(' ')}</li>`).join('')}</ul>`;
+    $('#sheetyes').textContent = list.length ? 'Yes, call anyway' : 'Yes, call them'; $('#sheetsure').scrollIntoView({ block: 'nearest' }); $('#sheetyes').focus(); };
   $('#sheetyes').onclick = async () => {
-    const body = { ...sheetFrom, visits: picks('visit'), advisories: picks('adv'), recommendation: $('#sheetrec').checked, scripts: $('#sheetrec').checked ? scripts() : {}, real: r.real, confirmed: true };
+    const body = { ...sheetFrom, visits: picks('visit'), advisories: picks('adv'), recommendation: $('#sheetrec').checked, scripts: $('#sheetrec').checked ? scripts() : {}, alerts: Object.fromEntries(alerted().map((a) => [a.farmer_id, a.alerts])), real: r.real, confirmed: true };
     $('#sheetyes').disabled = $('#sheetno').disabled = $('#sheetshow').disabled = $('#sheetread').disabled = $('#sheetfile').disabled = $('#sheetrec').disabled = true; $('#sheetask').textContent = 'Sending…';
     document.querySelectorAll('.sheetpick').forEach((x) => { x.disabled = true; });
     try {
