@@ -73,9 +73,9 @@ def test_the_wait_is_a_setting_and_waiting_calls_follow_it(tmp_path):
     v.spray_delay = timedelta(minutes=1)             # also a short wait counts from the time he said
     v.reschedule_delays()
     assert row(v, "SC-EV-RX")["next_try_at"] == AT(5, 8, 31).isoformat()
-    v.spray_delay, v.check_from_call = timedelta(minutes=3), True      # Testing mode: nobody waits for the farmer's day
+    v.spray_delay, v.check_from_call = timedelta(minutes=3), True      # Testing mode: his clock time counts there too
     v.reschedule_delays()
-    assert row(v, "SC-EV-RX")["next_try_at"] == AT(2, 11, 33).isoformat()
+    assert row(v, "SC-EV-RX")["next_try_at"] == AT(5, 8, 33).isoformat()
 
 
 @pytest.mark.parametrize("said, minutes, due", [
@@ -86,6 +86,13 @@ def test_his_time_counts_with_every_wait(tmp_path, said, minutes, due):
     v.spray_delay, v.plan_to = timedelta(minutes=minutes), time(21)
     v.reschedule_delays()
     assert row(v, "SC-EV-RX")["next_try_at"] == due.isoformat()
+
+
+def test_testing_mode_without_a_clock_time_counts_from_the_call(tmp_path):
+    v, _, _ = _product(tmp_path, planned_spray_at="2026-12-05")
+    v.spray_delay, v.check_from_call = timedelta(hours=2), True
+    v.reschedule_delays()
+    assert row(v, "SC-EV-RX")["next_try_at"] == AT(2, 13, 30).isoformat()
 
 
 def test_a_check_waits_for_a_newer_advisory_call_that_is_not_finished(tmp_path):

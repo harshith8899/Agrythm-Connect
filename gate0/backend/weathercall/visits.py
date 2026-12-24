@@ -494,7 +494,7 @@ class VisitCalls:
         self._found: dict[str, object] = {}    # a call found again at Sarvam after a restart -> its result
         self._merged: dict[str, list] = {}     # the lead call's event -> [(event_id, packet)] told in the same call
         raw_spray = str(e.get("GATE0_SPRAY_DELAY_MIN") or CHECK_AFTER_MIN).strip().lower()
-        self.check_from_call = False           # Testing mode: the wait counts from the advisory call, whatever time he says
+        self.check_from_call = False           # Testing mode: without a clock time the wait counts from the advisory call, whatever day he says
         if raw_spray in ("morning", "next_day", "-1"):
             self.spray_delay: timedelta | None = None
         else:
@@ -1688,8 +1688,8 @@ class VisitCalls:
         morning after, because he may do it in the evening. Nothing: spray_delay after the call in which he was asked. With
         the setting on "next morning": the morning after his day, or after that call. Always inside the calling hours. The time he
         says counts with every wait, also a short one (user, 24 Dec 2026: he said 19:30 and was asked before it). A wait under
-        an hour is for trying it out: without a clock time it counts from the advisory call. Testing mode never waits for him."""
-        if self.spray_delay and at is not None and not self.check_from_call:
+        an hour is for trying it out: without a clock time it counts from the advisory call, as in Testing mode."""
+        if self.spray_delay and at is not None:
             return self._window_fit(max(asked, datetime.combine(day, at, tzinfo=asked.tzinfo)) + self.spray_delay)
         if self.spray_delay and (self.check_from_call or day is None or self.spray_delay < SHORT_CHECK):
             return self._window_fit(asked + self.spray_delay)
