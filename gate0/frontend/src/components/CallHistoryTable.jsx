@@ -128,6 +128,8 @@ export const CallHistoryTable = ({
   isBackendOnline = true,
   loading = false,
   refreshing = false,
+  lastSynced = null,
+  missed = 0,
   onRefresh,
   onCallBack,
 }) => {
@@ -448,7 +450,7 @@ export const CallHistoryTable = ({
             Incoming & outgoing weather calls
           </h3>
         </div>
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
           <span
             title={`${outgoingCount} Outgoing Call${outgoingCount === 1 ? '' : 's'}`}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200/80 text-[11px] font-semibold text-slate-700 shadow-2xs"
@@ -479,8 +481,13 @@ export const CallHistoryTable = ({
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-200/80 text-[11px] font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
+              <span>{refreshing ? 'Refreshing…' : 'Refresh'}</span>
             </button>
+          )}
+          {onRefresh && !refreshing && (missed > 0 || lastSynced) && (
+            <span role="status" className={`whitespace-nowrap text-[11px] font-medium tabular-nums ${missed ? 'text-amber-700' : 'text-slate-500'}`}>
+              {missed ? 'No answer from the server, trying again' : `Updated ${lastSynced.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', second: '2-digit' })}`}
+            </span>
           )}
           {canDelete && !choosing && (
             <button

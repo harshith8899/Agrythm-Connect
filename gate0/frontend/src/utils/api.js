@@ -146,10 +146,14 @@ export const logoutAdmin = () => {
   clearSessionAuth();
 };
 
+// An update that never gets an answer (the laptop slept, the network dropped) must end, or no later update could start.
+// Longer than a sleeping server needs to wake.
+const UPDATE_TIMEOUT_MS = 70000;
+
 /** Farmers saved in the backend database (phone numbers arrive already masked). */
 export const loadFarmersData = async () => {
   try {
-    const data = await getJson(API_CONFIG.farmersApiUrl);
+    const data = await getJson(API_CONFIG.farmersApiUrl, UPDATE_TIMEOUT_MS);
     return { data: Array.isArray(data) ? data : [], source: 'sqlite_live' };
   } catch (err) {
     return { data: [], source: 'offline', error: err.message };
@@ -159,7 +163,7 @@ export const loadFarmersData = async () => {
 /** One record per farmer per day: weather sent, status, attempts, transcript, summary, callback. */
 export const loadCallLogsData = async () => {
   try {
-    const data = await getJson(API_CONFIG.callLogsApiUrl);
+    const data = await getJson(API_CONFIG.callLogsApiUrl, UPDATE_TIMEOUT_MS);
     return { data: Array.isArray(data) ? data : [], source: 'sqlite_live' };
   } catch (err) {
     return { data: [], source: 'offline', error: err.message };
@@ -172,7 +176,7 @@ export const sendCallsNow = () =>
 
 export const getDispatcherStatus = async () => {
   try {
-    return await getJson(`${API_BASE}/api/orchestrator/status`);
+    return await getJson(`${API_BASE}/api/orchestrator/status`, UPDATE_TIMEOUT_MS);
   } catch {
     return { enabled: false, scheduledTime: '09:00 AM IST', systemStatus: 'Offline' };
   }
@@ -184,11 +188,12 @@ export const updateDispatcherStatus = (enabled) =>
     body: JSON.stringify({ enabled }),
   });
 
-const getJson = async (url) => {
+const getJson = async (url, timeoutMs = 0) => {
   const response = await fetch(url, {
     method: 'GET',
     headers: authHeaders({ Accept: 'application/json' }),
     cache: 'no-store',
+    signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined,
   });
   checkAuthResponse(response);
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
