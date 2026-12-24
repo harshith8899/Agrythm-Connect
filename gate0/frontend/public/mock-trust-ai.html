@@ -1023,6 +1023,19 @@ function syncLanguage() {
   $('#rxTranslateBtn').hidden = oneWay();
   if (other) $('#rxLangNote').textContent = `Typed in ${langName(textLanguage($('#rxadvice').value))}, but the farmer speaks ${langName(lastFarmer.language)}.${oneWay() ? ` It will be played in ${langName(textLanguage($('#rxadvice').value))}, as it is.` : ''}`;
   $('#rxTranslateBtn').textContent = spokenNow() ? 'Translate again' : 'Translate';
+  syncApprove();
+}
+// nobody is called before the words were read: the button says so, a first press on "Approve" looked like a call (user, 24 Dec 2026)
+const wordsMissing = () => (needsScript() ? rxSteps().some(filled) && !scriptNow() : advKind() === 'custom' && !oneWay() && otherLanguage() && !spokenNow());
+function syncApprove() {
+  const b = $('#approverx'); if (!b) return;
+  b.textContent = wordsMissing() ? 'Show what the farmer hears' : 'Approve';
+}
+function askToRead(box) {
+  const m = $('#advmsg');
+  m.innerHTML = '<b>Not approved yet, nobody is called.</b> Read what the farmer will hear, then press Approve.';
+  $(box).scrollIntoView({ block: 'start' }); window.scrollBy(0, -120);
+  if (m.getBoundingClientRect().bottom > innerHeight) m.scrollIntoView({ block: 'end' });      // the message matters more
 }
 async function translateAdvice() {
   const id = current, text = $('#rxadvice').value, b = $('#rxTranslateBtn');
@@ -1085,14 +1098,14 @@ async function approveAdvisory() {
     const custom = advKind() === 'custom';
     if (custom && !oneWay() && otherLanguage() && !spokenNow()) {      // nobody is called before the translation was read
       await translateAdvice();
-      if ($('#rxspoken') && spokenNow()) $('#advmsg').textContent = `Read what the farmer will hear in ${langName(lastFarmer.language)}, then press Approve again.`;
+      if ($('#rxspoken') && spokenNow()) askToRead('#rxspoken');
       if ($('#approverx')) $('#approverx').disabled = false;
       return;
     }
     if (needsScript() && !scriptNow()) {                // nobody is called before the script was read
       await writeScript();
       if (needsScript()) {
-        if ($('#rxscript') && scriptNow()) $('#advmsg').textContent = 'Read what the farmer will hear, then press Approve again.';
+        if ($('#rxscript') && scriptNow()) askToRead('#rxscript');
         if ($('#approverx')) $('#approverx').disabled = false;
         return;
       }
