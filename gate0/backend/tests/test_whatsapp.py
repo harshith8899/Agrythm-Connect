@@ -192,4 +192,4 @@ def test_no_whatsapp_after_a_provider_failure_but_one_after_no_answer(tmp_path):
     for due in (T0.replace(minute=30), T0.replace(hour=11, minute=30)):   # the Gate 0 retries (30 min, then 1 h)
         v2._now = lambda at=due: at
         v2.run_due_retries()
-    assert [k for _, k, _ in wa2.sent] == ["visit_acknowledgement"]
+    assert [k for _, k, _ in wa2.sent] == ["visit_missed"]                 # ACK-112: we tried to call you

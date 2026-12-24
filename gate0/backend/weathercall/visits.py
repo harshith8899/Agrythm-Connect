@@ -134,8 +134,8 @@ from .call_packet import (RECENT_CALLS, RECOMMENDATION, SPRAY_CHECK, CallPacket,
 from .call_states import CallStateStore, migrate_call_states
 from .contracts import AttemptStatus, CallOutcome, CallState, Language
 from .db import migrate_call_outcomes, table_columns, validate_outcome
-from .messages import (KIND_ADVISORY, KIND_FPO_READY, KIND_VISIT, KIND_VISIT_SUMMARY, build_trust_ai_email,
-                       trust_ai_whatsapp_values)
+from .messages import (KIND_ADVISORY, KIND_ADVISORY_MISSED, KIND_FPO_READY, KIND_VISIT, KIND_VISIT_MISSED,
+                       KIND_VISIT_SUMMARY, MISSED_CALL_KINDS, build_trust_ai_email, spoken_number, trust_ai_whatsapp_values)
 
 CALL_TYPE = "visit_acknowledgement"
 PRESCRIPTION = "prescription"
@@ -410,6 +410,7 @@ class VisitCalls:
         e = env if env is not None else os.environ
         self.db, self.lock, self._now = service.db, service.lock, service._now
         self._service = service                            # for the WhatsApp after the call (ACK-71)
+        self.ring_back_on = spoken_number(e.get("SARVAM_AGENT_PHONE", ""))     # our line, for a missed call's message (ACK-112)
         self._clean_phone = service._clean_phone
         self.secret = (e.get("TRUST_AI_WEBHOOK_SECRET") or "").strip()
         try:
@@ -959,13 +960,20 @@ class VisitCalls:
                         or ow.heard_to_the_end(message, res.duration_s))
                 out = {**out, "acknowledged": "yes" if told else "no_response", "understood": ""}
             due = self._plan_retry(ev, attempt_no, res.status, out, res.error)   # Gate 0 retry rules
+            missed = (call_type in (CALL_TYPE, PRESCRIPTION) and res.status in (AttemptStatus.NO_ANSWER, AttemptStatus.BUSY)
+                      and str(res.error or "") not in (NETWORK_DROP, "outcome_not_reported_in_time"))
+            missed_note = ""
             if not demo and res.status is not AttemptStatus.FAILED and not due:
                 # the written copy: a real farmer only, answered or after the last attempt; none after a provider
-                # failure (as for weather), and none while a retry is still coming
-                self._whatsapp_after(ev, packet, call_type)
+                # failure (as for weather), and none while a retry is still coming. Nobody answered: who called, why and
+                # where to ring back, instead of the written copy (ACK-112)
+                sent = self._whatsapp_after(ev, packet, call_type, missed=missed)
+                missed_note = self._missed_note(ev, call_type, sent) if missed else ""
                 if call_type == FPO_READY and packet.prescription_text.strip():
                     self._whatsapp_after(ev, packet, PRESCRIPTION)      # with the bill, the dosage in writing (MoM 13 Dec)
             outcome, next_action = classify(res.status, out, call_type)
+            if missed_note:
+                next_action = f"{next_action}; {missed_note}"
             if told and outcome == COMPLETED:
                 next_action = ("One-way call: it lasted long enough to play the whole message. Whether the farmer "
                                "understood it is not known")
@@ -1106,10 +1114,23 @@ class VisitCalls:
         finally:
             self._on_phone.discard(event_id)
 
-    def _whatsapp_after(self, ev: dict, packet: CallPacket, call_type: str, no_call: bool = False) -> str:
+    def _missed_note(self, ev: dict, call_type: str, sent: str) -> str:
+        """What the dashboard says about the missed-call message: sent and how, or why not (ACK-112)."""
+        if sent.startswith(("not sent", "error")):
+            return f"missed-call message {sent}"
+        kind = KIND_ADVISORY_MISSED if call_type == PRESCRIPTION else KIND_VISIT_MISSED
+        with self.lock:
+            r = self.db.execute("SELECT channel, note FROM dash_messages WHERE farmer_id=? AND kind=? ORDER BY at DESC LIMIT 1",
+                                (ev["farmer_id"], f"{kind}:{ev['event_id']}")).fetchone()
+        channel, note = (r[0], r[1]) if r else ("", "")
+        if sent in ("sent", "held", "simulated"):
+            return f"missed-call message {sent} by {channel}" if channel else f"missed-call message {sent}"
+        return f"missed-call message not sent: {note or sent}"
+
+    def _whatsapp_after(self, ev: dict, packet: CallPacket, call_type: str, no_call: bool = False, missed: bool = False) -> str:
         """After a visit call: 'the agronomist visited, the advisory is coming'. After an advisory call: the approved
         steps in writing. After a products-ready call: the bill and pickup or delivery. WhatsApp when it is set up, email
-        until then (ACK-118); a message problem never disturbs the call."""
+        until then (ACK-118); a message problem never disturbs the call. missed: nobody answered the last try (ACK-112)."""
         if call_type == SPRAY_CHECK:
             return "none"                                   # a check call has no written message of its own
         if self._kind(ev) in self.messages_off:
@@ -1117,6 +1138,8 @@ class VisitCalls:
         try:
             kind = {PRESCRIPTION: KIND_ADVISORY, FPO_READY: KIND_FPO_READY}.get(call_type, KIND_VISIT)
             observations = packet.observations.strip()
+            if missed:
+                kind = KIND_ADVISORY_MISSED if call_type == PRESCRIPTION else KIND_VISIT_MISSED
             if kind == KIND_VISIT and not observations:
                 return "not sent: no observations"          # the visit message tells what was seen, or nothing
             if (kind == KIND_ADVISORY and observations and packet.prescription_text.strip()
@@ -1132,6 +1155,8 @@ class VisitCalls:
                          observations=observations if kind in (KIND_VISIT, KIND_VISIT_SUMMARY) else "",
                          bill_amount=packet.bill_amount if kind == KIND_FPO_READY else "",
                          fulfilment_text=packet.fulfilment_text if kind == KIND_FPO_READY else "")
+            if kind in MISSED_CALL_KINDS:
+                facts.update(call_back_on=self.ring_back_on, recommendation=packet.recommends)
             values = trust_ai_whatsapp_values(kind, packet.name, packet.crop, packet.agronomist_spoken, **facts)
             email = build_trust_ai_email(kind, packet.name, packet.crop, packet.agronomist_spoken, no_call=no_call, **facts)
             return self._service.send_whatsapp_once(ev["farmer_id"], self._now().date().isoformat(), f"{kind}:{ev['event_id']}", kind,

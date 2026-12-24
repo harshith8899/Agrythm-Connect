@@ -36,6 +36,8 @@ DEFAULT_TEMPLATES = {
     "visit_acknowledgement": "agrythm_visit_observations",      # after a visit call: the visit and what was seen
     "visit_summary": "agrythm_visit_summary",                   # after the one evening call: seen and what to do
     "advisory": "agrythm_crop_advisory",                        # after an advisory call: the approved steps in writing
+    "visit_missed": "agrythm_visit_missed_call",               # ACK-112: a visit call nobody answered, after the last try
+    "advisory_missed": "agrythm_advisory_missed_call",         # the same for an advisory call
     "fpo_ready": "agrythm_products_ready",                      # after the products-ready call (ACK-118): bill, pickup or delivery
 }
 
