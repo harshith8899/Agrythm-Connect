@@ -1,6 +1,6 @@
 """The "did you do it?" call on the farmer's own day, for product and custom advisories, and the answers in the agronomist's
 Google Sheet (CEO and user, 23 Dec 2026). Made-up farmers and a made-up sheet."""
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 
 import pytest
 
@@ -9,6 +9,7 @@ from test_evening_call import setup as evening
 from test_fpo_calls import FPO, ev, heard, row, setup
 from test_visit_calls import IST, T0, Clock, Dial, FakeTrustAI, context, make
 from weathercall.follow_sheet import HEADER, TAB
+from weathercall.one_way import advice_for_the_voice
 
 NOW = {"GATE0_ADVISORY_FPO_WAIT": "0"}
 DAY = lambda d, h=8: datetime(2026, 12, d, h, 0, tzinfo=IST)      # noqa: E731
@@ -69,12 +70,50 @@ def test_the_wait_is_a_setting_and_waiting_calls_follow_it(tmp_path):
         v.spray_delay = wait                             # None: "the next morning"; 0 (Immediate mode): never straight after the advice
         v.reschedule_delays()
         assert row(v, "SC-EV-RX")["next_try_at"] == due.isoformat()
-    v.spray_delay = timedelta(minutes=1)             # under an hour: a try-out, from the call and not from his day
+    v.spray_delay = timedelta(minutes=1)             # also a short wait counts from the time he said
     v.reschedule_delays()
-    assert row(v, "SC-EV-RX")["next_try_at"] == AT(2, 11, 31).isoformat()
+    assert row(v, "SC-EV-RX")["next_try_at"] == AT(5, 8, 31).isoformat()
     v.spray_delay, v.check_from_call = timedelta(minutes=3), True      # Testing mode: nobody waits for the farmer's day
     v.reschedule_delays()
     assert row(v, "SC-EV-RX")["next_try_at"] == AT(2, 11, 33).isoformat()
+
+
+@pytest.mark.parametrize("said, minutes, due", [
+    ("2026-12-02 19:30", 2, AT(2, 19, 32)), ("2026-12-02 12:00", 180, AT(2, 15)), ("2026-12-03 10:00", 5, AT(3, 10, 5)),
+    ("", 2, AT(2, 11, 32)), ("2026-12-02", 2, AT(2, 11, 32)), ("2026-12-02 09:00", 2, AT(2, 11, 32))])   # no clock time, or past: from the call
+def test_his_time_counts_with_every_wait(tmp_path, said, minutes, due):
+    v, _, _ = _product(tmp_path, planned_spray_at=said)
+    v.spray_delay, v.plan_to = timedelta(minutes=minutes), time(21)
+    v.reschedule_delays()
+    assert row(v, "SC-EV-RX")["next_try_at"] == due.isoformat()
+
+
+def test_a_check_waits_for_a_newer_advisory_call_that_is_not_finished(tmp_path):
+    v, dial, clock = _product(tmp_path)
+    clock.at = AT(2, 17, 30)                                 # the question is due
+    place, seen = dial.place, []
+
+    def ringing(*a, **k):                                    # and the timer ticks while the newer advisory is on the phone
+        if not seen:
+            seen.append(True)
+            v.run_due_retries()
+            seen.append(row(v, "SC-EV-RX")["next_try_at"])
+        return place(*a, **k)
+    dial.place = ringing
+    v.handle_event(*ev(event_id="EV-RX2"))
+    assert seen == [True, AT(2, 17, 32).isoformat()] and [p[2]["call_type"] for p in dial.placed] == ["prescription"] * 2
+    assert row(v, "SC-EV-RX")["status"] == "cancelled" and row(v, "SC-EV-RX2")["status"] == "waiting"
+
+
+def test_a_long_custom_text_goes_to_the_voice_in_pieces_and_no_word_changes(tmp_path):
+    text = " ".join(f"ಇದು ಸಲಹೆಯ {n} ನೇ ವಾಕ್ಯ, ದಯವಿಟ್ಟು ನಿಧಾನವಾಗಿ ಕೇಳಿ ಮತ್ತು ಹೀಗೆ ಮಾಡಿ: Demo Brand: 1.7 ಲೀಟರ್." for n in range(1, 13))
+    _, dial, _ = _custom(tmp_path, prescription_text="Advice: " + text)
+    said = dial.placed[0][2]["prescription_text"]
+    assert said.replace("।", ".") == "Advice: " + text and max(map(len, said.split("।"))) <= 420
+    assert advice_for_the_voice("Advice: ಒಂದು.\n\n" + text).replace("।", ".") == "Advice: ಒಂದು.\n\n" + text      # line breaks stay
+    (tmp_path / "b").mkdir()
+    _, dial, _ = _custom(tmp_path / "b", prescription_text="Advice: ನೀರು ಕಡಿಮೆ ಮಾಡಿ. ನಾಳೆ ನೋಡಿ.")
+    assert dial.placed[0][2]["prescription_text"] == "Advice: ನೀರು ಕಡಿಮೆ ಮಾಡಿ. ನಾಳೆ ನೋಡಿ."
 
 
 def test_his_day_counts_also_when_he_still_has_to_buy(tmp_path):
