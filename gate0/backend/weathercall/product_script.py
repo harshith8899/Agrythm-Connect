@@ -2,7 +2,7 @@
 by the agronomist, and then said by the agent as it is. On a real call the agent made its own sentences from the table: it said "g"
 instead of grams, and the products ran into each other.
 
-One line for each product, in the order of the table, then the note. Each thing is said once (a real call with 5 products took 45
+One numbered point for each product ("1. Farm Root Triplex, ..."), in the order of the table, then the note. Each thing is said once (a real call with 5 products took 45
 seconds: user, 24 Dec 2026): how to use them and the mixing order before the first product of a tank, then only names and amounts.
 Names and the application ("Foliar Spray") stay as they are in the Excel file. The sentences are fixed; Gemini only translates what
 was typed freely (a note, a day, a dose in words). Every line is checked against the table: a name, a number or a unit that is
@@ -131,7 +131,11 @@ def problem(items: list, notes: str, script: str, language: str, today=None) -> 
     said_use, first_of, inside = "", {id(g[0]) for g in groups}, {id(i) for g in groups for i in g}
     if len(lines) < len(products):
         return f"it needs one line for each product: {len(products)} products, {len(lines)} lines"
-    for i, name, line in zip(products, names, lines):
+    for n, (i, name, line) in enumerate(zip(products, names, lines), 1):
+        if len(products) > 1:                               # said and shown as points (user, 24 Dec 2026)
+            if name.lower() in line.lower() and f" {n}. {name}".lower() not in f" {line}".lower():
+                return f"the point number is missing, write: {n}. {name}"
+            line = lines[n - 1] = re.sub(rf"(?:^|(?<=\s)){n}\. (?={re.escape(name)})", "", line, count=1, flags=re.I)
         if name.lower() not in line.lower():
             return f"the line of {product_name(i)} does not have its name, written as: {name}"
         if id(i) in first_of and TOGETHER[lang].lower() not in line.lower():
@@ -220,7 +224,7 @@ def _build(products: list[dict], notes: str, lang: str, today, told: dict[str, s
     first = {id(g[0]) for g in tanks(products)}
     inside = {id(i) for g in tanks(products) for i in g}
     lines, last, in_tank = [], None, False
-    for i in products:
+    for n, i in enumerate(products, 1):
         use = [say_use(i) or bare(_said(i, "method"))]
         if _said(i, "timing") and not _is_over(_said(i, "timing"), today):
             use.append(bare(_day(_said(i, "timing"))))
@@ -230,18 +234,16 @@ def _build(products: list[dict], notes: str, lang: str, today, told: dict[str, s
         if in_tank and not follows and use == last:
             head.append(APART[lang])
         dose, per, m = _said(i, "dose"), _PER[lang], _DOSE.fullmatch(_said(i, "dose"))
-        parts = [say_name(i)]
+        parts = [f"{n}. {say_name(i)}" if len(products) > 1 else say_name(i), *([] if id(i) in first else head)]
         if m:
             parts.append(per["acre" if m[3].lower() == "acre" else "l"].format(_amount(_num(m[1]), _unit(m[2]), lang)))
         elif dose:
             parts.append(bare(dose))
-        for n, u in _ALL.findall(barrel_dose(dose)):
-            parts.append(per["barrel" if id(i) in inside else "barrel_200"].format(_amount(_num(n), _unit(u), lang)))
+        for number, u in _ALL.findall(barrel_dose(dose)):
+            parts.append(per["barrel" if id(i) in inside else "barrel_200"].format(_amount(_num(number), _unit(u), lang)))
         text = ", ".join(parts)
         if id(i) in first:
             text = _ends(", ".join([*head, TOGETHER[lang] if head else TOGETHER[lang].capitalize()]), lang) + " " + text
-        elif head:
-            text = ", ".join([*head, text])
         lines.append(_ends(text, lang))
         last, in_tank = use, id(i) in inside
     if str(notes or "").strip():
@@ -305,6 +307,18 @@ def write(items: list, notes: str = "", *, language: str, today=None, env=None, 
                 return text
         whys.append(refused)
     raise ScriptError(whys[-1])
+
+
+def in_other_languages(items: list, notes: str, script: str, language: str, today=None) -> str:
+    """The same script in the other languages, for a farmer who asks for one: the agent only copies, and read the Telugu text in a
+    Hindi conversation (chat, 24 Dec 2026). It is a variable of its own (call_script): inside the advisory text it kept him from switching. '' when something in it was typed freely or corrected by hand: that has no other version."""
+    from datetime import datetime, timedelta, timezone
+    today = today or datetime.now(timezone(timedelta(hours=5, minutes=30))).date()      # India
+    lang, products = language_code(language), _products(items)
+    if lang not in SAY or not products or _free(products, notes, today) or _lines(script) != _lines(_build(products, notes, lang, today, {})):
+        return ""
+    from .one_way import script_for_the_voice
+    return " ".join(f"Script in {LANGUAGE_NAMES[x]}: {script_for_the_voice(_build(products, notes, x, today, {}))}" for x in SAY if x != lang)
 
 
 def for_language(script: str, language: str) -> str:

@@ -367,7 +367,7 @@ def test_trigger_calls_with_the_script_that_was_read_on_the_page(tmp_path):
     steps = a.sheet_advisories()["advisories"][0]["steps"]
     left = a.trigger_sheet([], [fid])["left_out"]
     assert "not written yet" in left[0]["why"]                              # nobody has read it: nobody is called
-    read = spoken(steps).replace("in this order.", "in this order, one at a time.")
+    read = spoken(steps).replace("in this order. ", "in this order. Slowly. ")
     assert a.trigger_sheet([], [fid], scripts={fid: read.replace("8.5 ", "85 ")})["called"] == []
     assert len(a.trigger_sheet([], [fid], scripts={fid: read})["called"]) == 1
     assert a._record(fid)["prescription"]["spoken"] == read

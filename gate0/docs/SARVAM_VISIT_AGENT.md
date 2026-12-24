@@ -470,10 +470,18 @@ opening; without it a farmer we call would hear the incoming greeting.
   440 letters instead of 960. Fixed sentences from the code; Gemini only translates a note, a day or a dose typed in words.
 - Names: "Farm Root Triplex" (brand, technical name), as on the calls of 21 Dec, no "of". The use ("Foliar Spray", "Fertigation in drip")
   stays as in the Excel file and is never translated, unless it is a longer sentence (more than 4 words).
+- The products are points: "1. Dhanuka Decide, ...", "2. ...". Call Logs shows each point on its own line.
+- Language: on that call a Telugu call's 3.5-second answer ("I am Ravi Kumar Solanki") was written in Gujarati (the recogniser was 70% sure),
+  although only Hindi, Kannada, Telugu and English are allowed. `speech_to_text_config.min_audio_duration_for_language_lid` = 5: a shorter
+  answer should be written in the call's language. Sarvam does not describe the setting, so check it in the trace of the next real call.
+  To be set on the live agent together with the prompt.
 - "What is foliar spray?", "say it in Telugu": the agent gives the meaning in one sentence in his language (mix in water and spray on the
   leaves; through the drip pipes to the roots; to the soil), then goes on. If he does not follow English, the list is said once more with
   the use explained; names and amounts stay the same. Tried in Telugu, Kannada and Hindi. After a meaning it sometimes still asks
   "did you understand?" once more: harmless.
-- Prompt mark (sha) of the tried copy: a4495d5c4a1d24d5.
+- He asks for another language ("speak in Hindi"): one short reply in that language first (LAST CHECK rule 6a), then the script in it. The
+  agent only copies and read the Telugu text in a Hindi talk, so the code sends the same script in the other three languages as
+  `call_script`. Inside `prescription_text` it kept the agent from switching at all, because that text stands in the prompt many times.
+  Not sent when the script has a note, a coming day or a correction by hand: then the agent may still read the original language.
 - To switch on: the new agent version, `SARVAM_VISIT_APP_VERSION`, then the code. To go back: the code, then version 50.
 

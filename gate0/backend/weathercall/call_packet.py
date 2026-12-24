@@ -98,6 +98,7 @@ class CallPacket:
     ask_when: bool = False          # tell the agent to ask on a custom advisory when he will do it (follow-up agents only)
     recommendation: bool = False    # products only: told as what the agronomist recommends, in a short call (user, 23 Dec 2026)
     product_script: str = ""        # the approved spoken script of the products, said as it is (user, 24 Dec 2026)
+    product_script_others: str = ""  # the same in the other languages, sent as call_script
     has_fpo: bool = True            # False: this farmer has no FPO, so the advisory does not wait for one (19 Dec 2026)
     advice_only: str = ""           # the evening call: the advice without what was seen, for the message (not spoken)
     # FPO products-ready call only (ACK-118): from the FPO's bill_ready event
@@ -204,7 +205,8 @@ def from_trust_ai(ctx: dict, call_type: str, recent: tuple = ()) -> CallPacket:
         prescription_text=str(ctx.get("prescription_text") or ""), phone=str(ctx.get("phone") or ""),
         advisory_kind="custom" if ctx.get("advisory_kind") == "custom" else "product", plot=str(ctx.get("plot") or ""),
         one_way=bool(ctx.get("one_way")), follow_up=ctx.get("advisory_kind") != "custom" or bool(ctx.get("follow_up")),
-        recommendation=bool(ctx.get("recommendation")), product_script=str(ctx.get("product_script") or ""), has_fpo=bool(ctx.get("has_fpo", True)))
+        recommendation=bool(ctx.get("recommendation")), product_script=str(ctx.get("product_script") or ""),
+        product_script_others=str(ctx.get("product_script_others") or ""), has_fpo=bool(ctx.get("has_fpo", True)))
 
 
 def from_profile(p: FarmerProfile, call_type: str, recent: tuple = (), prescription_text: str = "") -> CallPacket:
