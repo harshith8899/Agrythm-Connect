@@ -144,6 +144,9 @@ class CallPacket:
 
     def _said(self, now_text: str) -> str:
         """The advisory as this call says it: a product call says nothing twice, a recommendation starts with that word."""
+        if self.call_type == PRESCRIPTION and self.advisory_kind == "custom":      # said in one go: long ones in pieces for the voice
+            from .one_way import advice_for_the_voice
+            return advice_for_the_voice(self.prescription_text)
         if self.call_type != PRESCRIPTION or self.advisory_kind != "product":
             return self.prescription_text
         text = for_call(self.prescription_text, day_of(now_text))

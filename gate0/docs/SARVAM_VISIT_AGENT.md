@@ -499,3 +499,10 @@ opening; without it a farmer we call would hear the incoming greeting.
 - Tried by chat: recommendation (Kannada, Telugu, Kannada to Hindi), check call done and not done, custom advisory, visit call, unknown caller.
   Not tried: `fpo_ready`, and a real call.
 - To go back: `SARVAM_VISIT_APP_VERSION` 51. The code does not change.
+
+## Version 53, live 24 Dec 2026 (night): long custom advice keeps its "।"
+
+- Real call, 24 Dec 2026: the approved text was said right in the transcript, but reached the voice as one piece and the last product names came out wrong.
+- The code (`one_way.advice_for_the_voice`) turns some full stops of a long custom advice into "।", which is not spoken. Version 52 changed them back to "." in 1 of 3 chat tests,
+  so the prompt now says to keep them (WORD FOR WORD section, and rule 6b of the last check, which also repeats that the greeting in the text is left out).
+- Prompt sha `0b2743897cd1aa78`. To go back: the code, then `SARVAM_VISIT_APP_VERSION` 52.

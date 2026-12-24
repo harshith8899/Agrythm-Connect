@@ -236,7 +236,7 @@ _IN_TIME = re.compile(r"\b(?:in|after)?\s*(\d{1,3})\s*(min|minute|minutes|mins|h
 # hours after the time he said, or after the advisory call when he said none (user, 23 Dec 2026; a setting. Before, GR-11:
 # always the next morning). The agent never names the hour of that call.
 CHECK_AFTER_MIN = 360
-SHORT_CHECK = timedelta(hours=1)           # a shorter wait counts from the advisory call
+SHORT_CHECK = timedelta(hours=1)           # a shorter wait does not go to the next morning when he names no clock time
 BATCH = "batch"                          # visit_calls.waited: sent with others by 'Call all' (23 Dec 2026)
 EVENING = "evening_call_planned"         # visit_retries.error: held for the one call at the set time (17 Dec 2026)
 WEATHER_FROM_VERSION = 25                # the advisory agent has the weather variables from this version on
@@ -245,6 +245,7 @@ INTERRUPTED = timedelta(minutes=10)      # still 'calling' after this long, and 
 EVENING_WORKERS = 4                      # calls ringing at the same time: what Sarvam's basic plan allows (user, 23 Dec 2026: the most
                                          # available; before: 2). GATE0_CALL_LINES changes it, for example on a bigger plan
 SPRAY_WAIT = "spray_check_planned"     # visit_retries.error of the planned after-spray check call
+CHECK_HOLD = timedelta(minutes=2)       # a check call waits this long for a newer advisory call to finish, then looks again
 FOLLOW_ROUNDS = 3                      # "did you do it?" at most this many times: the first call and two more (user, 23 Dec 2026)
 FOLLOW_MAX_DAYS = 60                   # a day further away than this was misheard
 SPRAYED = {"yes": (COMPLETED, "Farmer sprayed as advised and reported no problem"),
@@ -493,7 +494,7 @@ class VisitCalls:
         self._found: dict[str, object] = {}    # a call found again at Sarvam after a restart -> its result
         self._merged: dict[str, list] = {}     # the lead call's event -> [(event_id, packet)] told in the same call
         raw_spray = str(e.get("GATE0_SPRAY_DELAY_MIN") or CHECK_AFTER_MIN).strip().lower()
-        self.check_from_call = False           # Testing mode: the wait counts from the advisory call, whatever time he says
+        self.check_from_call = False           # Testing mode: without a clock time the wait counts from the advisory call, whatever day he says
         if raw_spray in ("morning", "next_day", "-1"):
             self.spray_delay: timedelta | None = None
         else:
@@ -828,6 +829,12 @@ class VisitCalls:
                     self._update(event_id, next_try_at="")
                     return self._finish(ev, "skipped", UNRESOLVED, ADVISORY_FIRST)
             etype_call = EVENT_CALLS.get(ev["event_type"])
+            if etype_call == SPRAY_CHECK and attempt_no == 1 and resumed is None and self._advisory_running(ev["farmer_id"]):
+                at = self._now() + CHECK_HOLD           # that call replaces this question once its result is in
+                self._queue(event_id, 1, at, SPRAY_WAIT)
+                self._update(event_id, status=WAITING, outcome=UNRESOLVED, next_try_at=at.isoformat(timespec="seconds"),
+                             next_action="Waiting: a newer advisory call to this farmer is not finished yet")
+                return WAITING
             if etype_call == PRESCRIPTION:              # the waiting visit call is dropped: the advisory call covers the visit
                 self._cancel_pending_visits_for_advisory(ev)
             # ACK-118: an approved advisory always goes to the FPO first, also when a visit call was still waiting
@@ -1668,15 +1675,24 @@ class VisitCalls:
             return None
         return self._queue_check(f"SC-{first}-{n}", ev, day, _said_at(out.get("planned_spray_at"), self._now().date()), {**about, "of": first, "round": n})
 
+    def _advisory_running(self, farmer_id: str) -> bool:
+        """An advisory call to this farmer is on the phone, or over with its result still to come (a check call about the older
+        advisory rang 16 seconds after the newer one ended, 24 Dec 2026)."""
+        types = [k for k, v in EVENT_CALLS.items() if v in (PRESCRIPTION, FPO_READY)]
+        with self.lock:
+            return self.db.execute("SELECT 1 FROM visit_calls WHERE farmer_id=? AND status='calling' AND COALESCE(simulated, 0)=? "
+                                   f"AND event_type IN ({','.join('?' * len(types))}) LIMIT 1", (farmer_id, self._sim(), *types)).fetchone() is not None
+
     def _check_due(self, asked: datetime, day: date | None, at: dtime | None) -> datetime:
         """When to ask "did you do it?" (user, 23 Dec 2026). He gave a day and a time: spray_delay after it. Only a day: the
         morning after, because he may do it in the evening. Nothing: spray_delay after the call in which he was asked. With
-        the setting on "next morning": the morning after his day, or after that call. Always inside the calling hours. A wait under an hour is for trying
-        it out (user, 24 Dec 2026: even 1 minute must work), so it counts from the advisory call, whatever day he says."""
-        if self.spray_delay and (self.check_from_call or day is None or self.spray_delay < SHORT_CHECK):
-            return self._window_fit(asked + self.spray_delay)
+        the setting on "next morning": the morning after his day, or after that call. Always inside the calling hours. The time he
+        says counts with every wait, also a short one (user, 24 Dec 2026: he said 19:30 and was asked before it). A wait under
+        an hour is for trying it out: without a clock time it counts from the advisory call, as in Testing mode."""
         if self.spray_delay and at is not None:
             return self._window_fit(max(asked, datetime.combine(day, at, tzinfo=asked.tzinfo)) + self.spray_delay)
+        if self.spray_delay and (self.check_from_call or day is None or self.spray_delay < SHORT_CHECK):
+            return self._window_fit(asked + self.spray_delay)
         return datetime.combine(max(day or asked.date(), asked.date()) + timedelta(days=1), self.plan_from, tzinfo=asked.tzinfo)
 
     def _queue_check(self, sc_id: str, ev: dict, day: date | None, at: dtime | None, about: dict, others: list | None = None) -> datetime | None:
