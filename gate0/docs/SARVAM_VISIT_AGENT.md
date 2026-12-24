@@ -452,3 +452,12 @@ opening; without it a farmer we call would hear the incoming greeting.
 - Units are full words on every call ("200 grams", never "200 g"). Voice pace stays 1.15 (user, 24 Dec 2026).
 - Order when it goes live: first the new agent version (it still understands the text without "Script:"), then
   `SARVAM_VISIT_APP_VERSION`, then the code. To go back: the code first, then version 48.
+
+## Draft of 24 Dec 2026 (afternoon): each product a piece of its own for the voice (tried by chat on the copy)
+- Real call, 24 Dec 12:14, version 49: the agent's text was the approved script word for word, but after one or two products the farmer
+  heard wrong words. All 5 products (about 1000 letters) went to the voice in one piece: Sarvam cuts at "1. ", "?", "!" or "।", never at a
+  full stop, and the script says "first, second" instead of "1. 2.".
+- The code now ends each product of the script with "।" (`one_way.script_for_the_voice`). Version 49 turns it back into a full stop, so
+  the agent needs the new instructions too: LAST CHECK rule 6 and RECOMMENDATION point 0, copy "।" as "।".
+- Chat: every product had its cut in all 6 Kannada and Telugu answers; in 3 of them every sentence had one, which is safe as well.
+- To switch on: the new agent version, `SARVAM_VISIT_APP_VERSION`, then the code. To go back: version 49.

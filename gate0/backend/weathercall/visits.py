@@ -63,7 +63,7 @@ from .weather_said import weather_given
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .advisory_guardrail import evaluate_advisory_reply
 from .call_openings import call_opening
-from .products import for_call, one_paragraph, spoken_steps
+from .products import for_call, spoken_steps
 from . import one_way as ow
 from .call_script import Script, ScriptError, blanks, goodbye, write_script
 def _farmer_time(out: dict) -> str:
@@ -1391,7 +1391,7 @@ class VisitCalls:
         today = self._now().date()
         # the approved script is for the voice; the written message is made from the table (written=True)
         do = lambda x, written=False: (x["rx"].removeprefix("Advice: ") if x.get("custom") else x["by"] + (
-            one_paragraph(x["script"]) if x.get("script") and not written else _spoken_advice(for_call(x["rx"], today, tank=False)))) + (f" {x['bill']}" if x["bill"] else f" {x['buy']}" if x.get("buy") else "")
+            ow.script_for_the_voice(x["script"]) if x.get("script") and not written else _spoken_advice(for_call(x["rx"], today, tank=False)))) + (f" {x['bill']}" if x["bill"] else f" {x['buy']}" if x.get("buy") else "")
         rx = " ".join(f"{tag(x)}{do(x, written=True)}" for x in plots.values() if x["rx"])
         same = many and not obs and len({do(x) for x in plots.values() if x["rx"]}) == 1 and all(x["rx"] and x["plot"] for x in plots.values())
         if same:                                             # the same products for every plot: said once (Call all, 23 Dec 2026)
