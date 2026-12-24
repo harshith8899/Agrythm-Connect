@@ -61,6 +61,16 @@ def cut_for_the_voice(line: str) -> str:
     return " ".join(out)
 
 
+def script_for_the_voice(script: str) -> str:
+    """The approved product script on one line, each product a piece of its own for the voice. It says "first, second", not
+    "1. 2.", so all of it (about 1000 letters for 5 products) went to the voice in one piece and came out as wrong words from the
+    second product on, though the text was right (real call, 24 Dec 2026). No word, number or order is changed."""
+    lines = [" ".join(x.split()) for x in str(script or "").splitlines() if x.strip()]
+    if text_language(" ".join(lines)) != "en":
+        lines = [x[:-1] + "।" if x.endswith(".") else x for x in lines]
+    return cut_for_the_voice(" ".join(lines))
+
+
 def in_one_go(text: str) -> tuple[str, str]:
     """(everything but the last sentence, the last sentence), each on one line, so that it is said without a break. The last
     one is the agent's silence message: the call ends after it. Left empty, Sarvam asked "Hello, can you hear me?" instead and

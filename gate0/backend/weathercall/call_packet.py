@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 
 from .contracts import FarmerProfile, Language
-from .products import RECOMMENDED, SCRIPT, TANK_DOSES, day_of, for_call, one_paragraph
+from .products import RECOMMENDED, SCRIPT, TANK_DOSES, day_of, for_call
 
 VISIT_MAX_AGE_DAYS = 7          # team, 6 Dec 2026: a visit older than this is not acknowledged by phone (GATE0_VISIT_MAX_AGE_DAYS)
 OUR_AGRONOMIST = "our agronomist"   # said when the agronomist's name is missing: never a made-up name
@@ -147,8 +147,9 @@ class CallPacket:
             return self.prescription_text
         text = for_call(self.prescription_text, day_of(now_text))
         if self.recommends and self.product_script:         # the words the agronomist approved, and the tank doses for when he asks
+            from .one_way import script_for_the_voice           # one_way reads this module
             tank = text.partition(TANK_DOSES)
-            return f"{RECOMMENDED}{SCRIPT}{one_paragraph(self.product_script)}" + (f" {tank[1]}{tank[2]}" if tank[1] else "")
+            return f"{RECOMMENDED}{SCRIPT}{script_for_the_voice(self.product_script)}" + (f" {tank[1]}{tank[2]}" if tank[1] else "")
         return (RECOMMENDED if self.recommends else "") + text
 
     def record(self) -> dict:

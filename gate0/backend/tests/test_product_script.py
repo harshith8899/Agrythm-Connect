@@ -121,5 +121,18 @@ def test_the_call_gets_the_approved_script(tmp_path, lang, sent):
     text = dial.placed[0][2]["prescription_text"]
     assert text.startswith("Recommended products: Script: ") is sent
     if sent:
-        assert " ".join(KN.split()) == text.removeprefix("Recommended products: Script: ").split(" Only when he asks")[0]
+        said = text.removeprefix("Recommended products: Script: ").split(" Only when he asks")[0]
+        assert said.replace("।", ".") == " ".join(KN.split()) and said.count("।") == len(KN.split("\n"))
     assert "15 g per 15 litre tank" in text.split("Only when he asks")[1]
+
+
+def test_the_voice_gets_each_product_as_a_piece_of_its_own():
+    """5 products in one piece of about 1000 letters came out as wrong words on the phone, though the text was right (24 Dec 2026)."""
+    from weathercall.one_way import LONGEST_PIECE, script_for_the_voice
+    said = script_for_the_voice("\n".join([KN.split("\n")[0]] * 8))
+    pieces = said.split("। ")
+    assert len(said) > 2 * LONGEST_PIECE / 1.5 and len(pieces) == 8 and max(map(len, pieces)) < LONGEST_PIECE
+    corrected = " ".join([KN.split("\n")[0]] * 12)                   # all on one line, after a correction by hand
+    assert max(map(len, script_for_the_voice(corrected).split("। "))) < LONGEST_PIECE
+    assert script_for_the_voice(corrected).replace("।", ".") == corrected
+    assert script_for_the_voice(EN) == " ".join(EN.split())           # English is left as it is
