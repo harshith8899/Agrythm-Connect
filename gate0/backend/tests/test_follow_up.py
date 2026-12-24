@@ -69,6 +69,9 @@ def test_the_wait_is_a_setting_and_waiting_calls_follow_it(tmp_path):
         v.spray_delay = wait                             # None: "the next morning"; 0 (Immediate mode): never straight after the advice
         v.reschedule_delays()
         assert row(v, "SC-EV-RX")["next_try_at"] == due.isoformat()
+    v.spray_delay = timedelta(minutes=1)             # under an hour: a try-out, from the call and not from his day
+    v.reschedule_delays()
+    assert row(v, "SC-EV-RX")["next_try_at"] == AT(2, 11, 31).isoformat()
     v.spray_delay, v.check_from_call = timedelta(minutes=3), True      # Testing mode: nobody waits for the farmer's day
     v.reschedule_delays()
     assert row(v, "SC-EV-RX")["next_try_at"] == AT(2, 11, 33).isoformat()
