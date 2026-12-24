@@ -3,6 +3,7 @@ import json
 import threading
 import urllib.error
 import urllib.request
+from datetime import datetime, timedelta
 from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
 
@@ -355,3 +356,22 @@ def test_observations_sent_together_ring_at_their_time_and_both_kinds_are_one_ca
     assert len(dial.placed) == 2, [(c["event_id"], c["status"], c["next_action"]) for c in v.calls()]
     assert "Triplex" in json.dumps(said["0001"]) and "plot 1" in json.dumps(said["0001"])     # both in one call
     assert "plot 3" in json.dumps(said["0003"]) and "Triplex" not in json.dumps(said["0003"])
+
+
+# ---- Trigger's question says when the phones really ring (user, 24 Dec 2026) ---------------------------------------------
+@pytest.mark.parametrize("now,waits", [("2026-12-24T21:11:00+05:30", "2026-12-25T08:00+05:30"),
+                                       ("2026-12-24T20:59:40+05:30", "2026-12-25T08:00+05:30"),     # over before it would ring
+                                       ("2026-12-24T06:15:00+05:30", "2026-12-24T08:00+05:30"),
+                                       ("2026-12-24T12:00:00+05:30", ""), ("2026-12-24T20:58:00+05:30", "")])
+def test_the_switch_says_when_a_call_sent_now_rings(tmp_path, now, waits):
+    v = make_visits(tmp_path, LiveDial(), env={"GATE0_CALL_WINDOW": "08:00-21:00"}, now=Clock(datetime.fromisoformat(now)))
+    sw = CallSwitch(v._service, v)
+    assert sw.status()["waits_until"] == waits
+    assert sw.set(False, "demo")["waits_until"] == ""         # a simulated call does not wait for the hours
+
+
+def test_the_time_that_is_shown_is_the_time_the_call_is_queued_for(tmp_path):
+    clock = Clock(datetime.fromisoformat("2026-12-24T21:11:00+05:30"))
+    v = make_visits(tmp_path, LiveDial(), env={"GATE0_CALL_WINDOW": "08:00-21:00"}, now=clock)
+    at = clock.at + timedelta(seconds=35)
+    assert CallSwitch(v._service, v).rings_at(at) == v._batch_time(at.isoformat())

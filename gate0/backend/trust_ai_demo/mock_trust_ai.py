@@ -1182,7 +1182,10 @@ class MockTrustAI:
                                              alerts=alerts)
             called += [{**c, "what": "advisory"} for c in got["called"]]
             left_out += [{**c, "what": "advisory"} for c in got["left_out"]]
-        return {"called": called, "left_out": left_out, "call_at": at if called else "", "real": self._calls_simulated() is False}
+        rings_at = getattr(self.demo_mode, "rings_at", None)         # outside the calling hours: their next start (24 Dec 2026)
+        waits = rings_at(datetime.fromisoformat(at)).isoformat(timespec="seconds") if called and rings_at else at
+        return {"called": called, "left_out": left_out, "call_at": at if called else "", "real": self._calls_simulated() is False,
+                "waits_until": waits if waits != at else ""}
 
     @opens_once
     def sheet_advisories(self, data: bytes | None = None, *, role: str = "") -> dict:

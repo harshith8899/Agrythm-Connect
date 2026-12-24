@@ -1398,6 +1398,12 @@ async function readSheet(from) {
     showSheet(r);
   } catch (e) { if (turn === sheetTurn) $('#sheetmsg').textContent = e.message; } finally { if (turn === sheetTurn) $('#sheetread').disabled = false; }
 }
+const ringsWhen = (iso) => {                      // '2026-12-25T08:00+05:30' -> 'tomorrow, 25 Dec, at 08:00', by the clock in India
+  const day = (d) => d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }), on = iso.slice(0, 10);
+  const word = on === day(new Date()) ? 'today' : on === day(new Date(Date.now() + 864e5)) ? 'tomorrow' : '';
+  const date = new Date(`${on}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  return `${word ? `${word}, ` : 'on '}${date}, at ${iso.slice(11, 16)}`;
+};
 function showSheet(r) {
   const want = $('#sheetshow').value, note = (list) => (list.length ? `<br><small>${list.map(esc).join('<br>')}</small>` : '');
   const pill = (kind, text) => `<span class="pill ${kind}">${esc(text)}</span>`;
@@ -1449,12 +1455,18 @@ function showSheet(r) {
     $('#sheetsum').textContent = `${wait ? `Writing the scripts, ${writing} to go. ` : ''}${chosen() || 'Nobody'} ticked. ${r.real ? 'Real calls' : 'Simulated calls: no phone rings'}.`; };
   document.querySelectorAll('.sheetpick').forEach((x) => { x.onchange = sum; }); $('#sheetrec').onchange = sum; sum();
   $('#sheetno').onclick = sum;
-  $('#sheetgo').onclick = () => { $('#sheetgo').hidden = true; $('#sheetsure').hidden = false; $('#sheetmsg').textContent = '';
+  $('#sheetgo').onclick = async () => {
+    $('#sheetgo').disabled = true;                  // asked now, not at Fetch: the calling hours may have ended in between (user, 24 Dec 2026)
+    const wait = r.real ? await api('/api/demo-mode').then((m) => m.waits_until || '', () => '') : '';
+    if (turn !== sheetTurn || sheetGot !== r || !$('#sheetgo')) return;
+    $('#sheetgo').disabled = false;
+    if (!chosen()) { sum(); return; }
+    $('#sheetgo').hidden = true; $('#sheetsure').hidden = false; $('#sheetmsg').textContent = '';
     const names = [...new Set(rows.filter((x) => picks(x.what).includes(x.farmer_id)).map((x) => x.name))];
-    $('#sheetask').textContent = `Call ${names.join(', ')}? ${chosen()}. The calls start in about a minute${r.real ? ' and the farmers\' phones ring' : ', simulated'}. ${picks('adv').length ? `The advisories are approved with this and told as ${$('#sheetrec').checked ? 'a recommendation' : 'an advisory'}. ` : ''}One phone number gets one call.`;
+    $('#sheetask').textContent = `Call ${names.join(', ')}? ${chosen()}. ${wait ? `It is outside the calling hours, so no phone rings now: the calls start ${ringsWhen(wait)}.` : `The calls start in about a minute${r.real ? ' and the farmers\' phones ring' : ', simulated'}.`} ${picks('adv').length ? `The advisories are approved with this and told as ${$('#sheetrec').checked ? 'a recommendation' : 'an advisory'}. ` : ''}One phone number gets one call.`;
     const list = alerted();
     if (list.length) $('#sheetask').innerHTML = `${esc($('#sheetask').textContent)}<br><b>Call anyway?</b> There are alerts:<ul>${list.map((a) => `<li><b>${esc(a.name)}</b>: ${a.alerts.map(esc).join(' ')}</li>`).join('')}</ul>`;
-    $('#sheetyes').textContent = list.length ? 'Yes, call anyway' : 'Yes, call them'; $('#sheetsure').scrollIntoView({ block: 'nearest' }); $('#sheetyes').focus(); };
+    $('#sheetyes').textContent = wait ? `Yes, call at ${wait.slice(11, 16)}` : list.length ? 'Yes, call anyway' : 'Yes, call them'; $('#sheetsure').scrollIntoView({ block: 'nearest' }); $('#sheetyes').focus(); };
   $('#sheetyes').onclick = async () => {
     const body = { ...sheetFrom, visits: picks('visit'), advisories: picks('adv'), recommendation: $('#sheetrec').checked, scripts: $('#sheetrec').checked ? scripts() : {}, alerts: Object.fromEntries(alerted().map((a) => [a.farmer_id, a.alerts])), real: r.real, confirmed: true };
     $('#sheetyes').disabled = $('#sheetno').disabled = $('#sheetshow').disabled = $('#sheetread').disabled = $('#sheetfile').disabled = $('#sheetrec').disabled = true; $('#sheetask').textContent = 'Sending…';
@@ -1462,7 +1474,7 @@ function showSheet(r) {
     try {
       const out = await api('/api/sheet/trigger', body);
       clearSheet();
-      $('#sheetlist').innerHTML = `<p class="mt"><b>${out.called.length} sent.</b> ${out.called.length ? `The calls start at ${esc(out.call_at.slice(11, 16))}, or when the calling hours begin. Follow them in Agrythm Connect.` : 'Nobody is called.'}</p>
+      $('#sheetlist').innerHTML = `<p class="mt"><b>${out.called.length} sent.</b> ${out.called.length ? `${out.waits_until ? `It is outside the calling hours: the calls start ${esc(ringsWhen(out.waits_until))}.` : `The calls start at ${esc(out.call_at.slice(11, 16))}.`} Follow them in Agrythm Connect.` : 'Nobody is called.'}</p>
         ${out.left_out.length ? `<p class="mt">Left out:</p><ul>${out.left_out.map((x) => `<li><b>${esc(x.name)}</b>, ${esc(x.what)}: ${esc(x.why)}</li>`).join('')}</ul>` : ''}`;
       if (window.Panels) window.Panels.invalidateOverview();
       loadList();

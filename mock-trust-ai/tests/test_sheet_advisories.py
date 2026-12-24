@@ -3,7 +3,7 @@ a draft only when nothing is wrong. Nobody is called."""
 import io
 import json
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -294,6 +294,23 @@ def test_trigger_sends_both_for_the_same_moment_only_after_the_yes(tmp_path):
     again = post({"confirmed": True})[1]                                          # pressed again: nobody is called twice
     assert again["called"] == [] and "Already" in again["left_out"][0]["why"] and "Already" in again["left_out"][1]["why"]
     assert "at least one" in post({"visits": [], "advisories": [], "confirmed": True})[1]["error"]
+    a.close()
+
+
+def test_after_the_calling_hours_the_answer_says_when_the_phones_ring(tmp_path):
+    class Switch:                                             # real calls, and the calling hours are over
+        def status(self):
+            return {"real": True}
+
+        def rings_at(self, at):
+            return (at + timedelta(days=1)).replace(hour=8, minute=0, second=0)
+    a = ready(tmp_path, sheet())
+    fid = a.import_plots(read_workbook(sheet()), "Kavya Hegde")["farmer_ids"][0]
+    a.set_phone(fid, "9876543210")
+    a.demo_mode = Switch()
+    out = a.trigger_sheet([fid], [])
+    assert out["called"] and out["waits_until"][11:16] == "08:00" and out["waits_until"][:10] > out["call_at"][:10]
+    assert a.trigger_sheet([fid], [])["waits_until"] == ""     # nobody was sent
     a.close()
 
 

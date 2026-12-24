@@ -12,6 +12,7 @@ The choice is saved, so a restart or the server waking up keeps it. It starts as
 from __future__ import annotations
 
 import threading
+from datetime import datetime, timedelta
 
 from .adapters.dialers import MockDialler, MockVisitDialler
 
@@ -78,10 +79,22 @@ class CallSwitch:
                 self.service.app_settings.log("calls_real", "Real" if was else "Simulated", "Real" if real else "Simulated", by)
         return self.status()
 
+    def rings_at(self, at: datetime) -> datetime:
+        """When a visit or advisory call planned for this time really goes: outside the calling hours, at their next start."""
+        return at if self._visits.simulate else self.visits._window_fit(at)
+
+    def _waits_until(self) -> str:
+        """For Trigger's question (user, 24 Dec 2026: one sent at 21:11 was expected at once): when calls sent now ring, if not now."""
+        if not hasattr(self.visits, "_window_fit"):
+            return ""
+        soon = self.visits._now() + timedelta(seconds=35)    # a triggered call goes about half a minute after the yes
+        at = self.rings_at(soon)
+        return at.isoformat(timespec="minutes") if at != soon else ""
+
     def status(self) -> dict:
         ok = {"calls": bool(getattr(self._visits.real, "live", False)) and bool(getattr(self._weather.real, "live", False)),
               "email": bool(getattr(self.service.mailer, "live", False)),
               "whatsapp": bool(getattr(self.service.whatsapp, "live", False))}
         real = not self._weather.simulate
-        return {"real": real, "live_server": True, "test_phone": self.test_phone, "ready": ok,
+        return {"real": real, "live_server": True, "test_phone": self.test_phone, "ready": ok, "waits_until": self._waits_until(),
                 "parts": {k: "simulated" if k == "calls" and not real else "real" if v else "not set up" for k, v in ok.items()}}
