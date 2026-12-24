@@ -14,6 +14,7 @@
   POST /api/farmers/{id}/visits            {"agronomist": "...", "observations": "..."}  marks a visit complete -> event to Connect
   POST /api/farmers/{id}/advisory/save     {"items": [{"product", "dose", "method", "timing"}], "notes"}  saves a draft
   POST /api/farmers/{id}/advisory/translate {"notes"}  the advice in the farmer's language, to read before approving
+  POST /api/farmers/{id}/advisory/script   {"items", "notes"}  what the farmer hears about the products, to read before approving
   POST /api/farmers/{id}/advisory/approve  {"approved_by": "..."}  approves the advisory; the first approval also tells
                                            the FPO and sends 'prescription_approved' to Agrythm Connect (ACK-118)
   GET  /api/fpo/orders                     the FPO page: approved prescriptions and whether the products are ready
@@ -218,7 +219,8 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
                     if body.get("real") is not (app._calls_simulated() is False):      # confirmed as simulated must never ring a farmer
                         raise ValueError("calls were switched between Simulated and Real after the list was fetched.")
                     return (200, app.trigger_sheet(body.get("visits"), body.get("advisories"), str(body.get("approved_by") or ""), data, role=role, actor=actor,
-                                                   recommendation=body.get("recommendation") is not False))
+                                                   recommendation=body.get("recommendation") is not False,
+                                                   scripts=body.get("scripts") if isinstance(body.get("scripts"), dict) else None))
                 return (200, app.call_sheet_advisories(body.get("farmer_ids"), str(body.get("approved_by") or ""), data, role=role, actor=actor))
             except zipfile.BadZipFile:
                 return (400, {"error": "the file could not be read: choose the .xlsx workbook"})
@@ -283,12 +285,15 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
                 diagnosis=(None if "diagnosis" not in body else str(body.get("diagnosis") or "")),
                 observation=(None if "observation" not in body else str(body.get("observation") or "")),
                 role=role, actor=actor, kind=str(body.get("kind") or "product"),
-                spoken=str(body.get("spoken") or ""), one_way=body.get("one_way") is True,
+                spoken=str(body["spoken"] or "") if "spoken" in body else None, one_way=body.get("one_way") is True,
                 follow_up=body["follow_up"] if isinstance(body.get("follow_up"), bool) else None,
                 recommendation=body["recommendation"] if isinstance(body.get("recommendation"), bool) else None,
             ))
         if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "translate"]:
             return (200, app.translate_advisory(parts[2], str(body.get("notes") or ""), save=body.get("save") is True, role=role, actor=actor))
+        if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "script"]:
+            return (200, app.write_product_script(parts[2], body.get("items") if isinstance(body.get("items"), list) else [], str(body.get("notes") or ""),
+                                                  save=body.get("save") is True, again=body.get("again") is True, role=role, actor=actor))
         if len(parts) == 5 and parts[:2] == ["api", "farmers"] and parts[3:] == ["advisory", "polish-notes"]:
             return (200, app.polish_field_notes(
                 parts[2], notes=str(body.get("notes") or ""), plot_id=str(body.get("plot_id") or ""), role=role, actor=actor,

@@ -24,7 +24,7 @@ from datetime import datetime, timedelta, timezone
 from ..call_openings import call_opening
 from ..contracts import AttemptStatus, ProviderCallResult
 from ..one_way import in_one_go
-from ..products import RECOMMENDED, one_paragraph, spoken_steps
+from ..products import RECOMMENDED, SCRIPT, TANK_DOSES, one_paragraph, spoken_steps
 from .mock import MockTelephony
 from .sarvam_agent import BASE, OFFLINE, SarvamAgentTelephony, _result_from, is_test_call, to_e164
 from .sarvam_campaign import scrub
@@ -490,7 +490,9 @@ def simulated_transcript(v: dict, scenario: str = "completed") -> list[dict]:
                   ("Agent", "Very good. How does the crop look now? Have you seen any problem after spraying?")]
         turns += [("Farmer", "One thing.")] + issue if scenario == "farmer_issue" else [("Farmer", "No, it looks fine.")]
     elif ct == "prescription" and str(v.get("prescription_text") or "").startswith(RECOMMENDED):       # short (user, 23 Dec 2026)
-        said = [_spoken_step(s) for s in spoken_steps(v["prescription_text"].removeprefix(RECOMMENDED)) if not s.startswith("Only when he asks")]
+        text = v["prescription_text"].removeprefix(RECOMMENDED)
+        said = ([text.removeprefix(SCRIPT).partition(TANK_DOSES)[0].strip()] if text.startswith(SCRIPT)
+                else [_spoken_step(s) for s in spoken_steps(text) if not s.startswith("Only when he asks")])
         turns += [("Agent", f"These are the recommended products for your {crop}, approved by {agro}. {' '.join(said)} Did you understand?"),
                   ("Farmer", "Yes, I understood."),
                   ("Agent", "When will you use them?"), ("Farmer", "Tomorrow morning."),

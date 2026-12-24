@@ -445,3 +445,10 @@ opening; without it a farmer we call would hear the incoming greeting.
 - **No gaps:** all products or points in one turn, never one per turn, and no line breaks (each one is spoken as a separate piece of audio).
 - To switch on: put the same changes on the calling agent, commit, and set `SARVAM_VISIT_APP_VERSION` to that version. An older version reads
   the text as a normal advisory, so nothing breaks in between. To go back: version 47.
+
+## Draft of 24 Dec 2026: the approved product script (version 49, not tried yet)
+- `prescription_text` of a recommendation is now "Recommended products: Script: <approved words> Only when he asks about a tank: ...".
+  The agent says one sentence (recommended, and approved by the agronomist), then the words after "Script:" exactly, then "Did you understand?".
+- Units are full words on every call ("200 grams", never "200 g"). Voice pace: a little below 1.15, to be chosen by ear on a test call.
+- Order when it goes live: first the new agent version (it still understands the text without "Script:"), then
+  `SARVAM_VISIT_APP_VERSION`, then the code. To go back: the code first, then version 48.

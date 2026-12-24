@@ -289,3 +289,83 @@ def test_a_new_one_is_a_recommendation_unless_the_box_is_not_ticked(tmp_path):
     assert route_post(a, "/api/sheet/trigger", {**body, "recommendation": False}, headers=ADMIN)[1]["called"]
     assert rx()["status"] == "approved" and rx()["recommendation"] is False
     a.close()
+
+
+# ---- the spoken script (user, 24 Dec 2026): written, read, then approved ------------------------------------------------------
+def spoken(items, notes="", language="en"):
+    from weathercall import product_script as ps
+    from weathercall.products import barrel_dose, tanks
+    say = lambda dose: ", ".join(f"{n} {ps.SAY['en'][u]}" for n, u in sorted(ps._pairs(dose)))                  # noqa: E731
+    lines = [f"{ps.say_name(i)}. Mix {say(i['dose'])} in 1 litre of water. For a 200 litre barrel, {say(barrel_dose(i['dose']))}." for i in items]
+    return "\n".join([*lines, *("First put " + ", then ".join(ps.say_name(i) for i in g) + "." for g in tanks(items)), *([notes] if notes else [])])
+
+
+def with_scripts(tmp_path, data=None):
+    a = ready(tmp_path, data or sheet())
+    a.script_fn, fid = spoken, a.import_plots(read_workbook(sheet()), "Kavya Hegde")["farmer_ids"][0]
+    a._exec("UPDATE farmers SET language='en' WHERE farmer_id=?", (fid,))
+    return a, fid
+
+
+OIL = [{"product": "Demo Oil", "dose": "2 ml per litre"}]
+
+
+def test_a_recommendation_is_not_approved_before_its_script_was_written(tmp_path):
+    a, fid = with_scripts(tmp_path)
+    a.save_advisory(fid, OIL, "")
+    with pytest.raises(ValueError, match="not written yet"):
+        a.approve_advisory(fid, "Kavya Hegde")
+    code, got = route_post(a, f"/api/farmers/{fid}/advisory/script", {"items": OIL}, headers=ADMIN)
+    assert code == 200 and got["needed"] and "2 millilitres" in got["spoken"]
+    a.save_advisory(fid, OIL, "", spoken=got["spoken"].replace("2 millilitres", "3 millilitres"))
+    with pytest.raises(ValueError, match="does not match the product table"):
+        a.approve_advisory(fid, "Kavya Hegde")
+    assert not a._logged("mock_trust_ai_events", fid)
+    a.save_advisory(fid, OIL, "", spoken=got["spoken"])
+    assert a.approve_advisory(fid, "Kavya Hegde")["status"] == "approved"
+    a.close()
+
+
+def test_a_script_goes_when_the_products_change_and_stays_when_nothing_does(tmp_path):
+    a, fid = with_scripts(tmp_path)
+    kept = a.save_advisory(fid, OIL, "", spoken=spoken(OIL))
+    assert a.save_advisory(fid, OIL, "")["version"] == kept["version"] and a._record(fid)["prescription"]["spoken"]
+    assert a.save_advisory(fid, [{**OIL[0], "dose": "3 ml per litre"}], "", spoken=spoken(OIL))["spoken"] == ""
+    a.save_advisory(fid, OIL, "", spoken=spoken(OIL))
+    assert a.save_advisory(fid, OIL, "", recommendation=False)["spoken"] == ""        # the longer call is told from the table
+    assert a.approve_advisory(fid, "Kavya Hegde")["status"] == "approved"
+    a.close()
+
+
+def test_without_gemini_a_recommendation_is_told_from_the_table_as_before(tmp_path):
+    a, fid = with_scripts(tmp_path)
+    a.script_fn = None
+    a.save_advisory(fid, OIL, "")
+    assert route_post(a, f"/api/farmers/{fid}/advisory/script", {"items": OIL}, headers=ADMIN)[1]["needed"] is False
+    assert a.approve_advisory(fid, "Kavya Hegde")["status"] == "approved"
+    a.close()
+
+
+def test_trigger_calls_with_the_script_that_was_read_on_the_page(tmp_path):
+    a, fid = with_scripts(tmp_path)
+    steps = a.sheet_advisories()["advisories"][0]["steps"]
+    left = a.trigger_sheet([], [fid])["left_out"]
+    assert "not written yet" in left[0]["why"]                              # nobody has read it: nobody is called
+    read = spoken(steps).replace("First put", "In one tank, first put")
+    assert a.trigger_sheet([], [fid], scripts={fid: read.replace("8.5 ", "85 ")})["called"] == []
+    assert len(a.trigger_sheet([], [fid], scripts={fid: read})["called"]) == 1
+    assert a._record(fid)["prescription"]["spoken"] == read
+    a.close()
+
+
+def test_the_chat_shows_the_script_before_the_yes(tmp_path):
+    a, fid = with_scripts(tmp_path)
+    f = wire(a)
+    asked = sc(call(f, "call_sheet_advisories"))
+    assert "millilitres" in asked["advisories"][0]["he_hears"]
+    assert len(sc(call(f, "call_sheet_advisories", farmer_ids=fid, confirmed=True))["called"]) == 1
+    a.save_advisory(fid, OIL, "")
+    assert "2 millilitres" in json.dumps(sc(call(f, "approve_advisory", farmer=fid)))
+    assert a._record(fid)["prescription"]["spoken"] == spoken(OIL)
+    assert "approved" in json.dumps(sc(call(f, "approve_advisory", farmer=fid, confirmed=True)))
+    a.close()

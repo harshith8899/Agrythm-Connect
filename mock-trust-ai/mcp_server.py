@@ -326,10 +326,17 @@ class Field:
             return {"called": [], "left_out": left, "message": "No advisory in the sheet is ready to be called."}
         if not confirmed or not only:                          # the yes is for exactly these farmers, not for what is new by then
             mode = "REAL calls: their phones ring and it costs credits" if read["real"] else "Simulated calls: nobody is rung"
+            for a in ready:                                    # what each will hear is written now and read before the yes (24 Dec 2026)
+                t = self._script(a["farmer_id"], {"items": a["steps"]})
+                a["heard"] = t["spoken"] if t.get("needed") else steps_text(a["steps"])
             return {**confirm(f"Approve and call these {len(ready)} advisories together? {mode}."), "left_out": left,
                     "call_again_with": {"farmer_ids": ",".join(a["farmer_id"] for a in ready), "confirmed": True},
-                    "advisories": [{"name": a["name"], "plot": a["plot"], "date": a["date"], "he_hears": steps_text(a["steps"]), "notes": a["notes"]} for a in ready]}
+                    "advisories": [{"name": a["name"], "plot": a["plot"], "date": a["date"], "he_hears": a["heard"], "notes": a["notes"]} for a in ready]}
         return self._m("POST", "/api/sheet-advisories/call", {"farmer_ids": [a["farmer_id"] for a in ready], "confirmed": True})
+
+    def _script(self, farmer_id: str, body: dict) -> dict:
+        """What the farmer hears about the products, word for word."""
+        return self._m("POST", f"/api/farmers/{urllib.parse.quote(farmer_id)}/advisory/script", body)
 
     def record_visit(self, farmer: str = "", observations: str = "", agronomist: str = "", visit_date: str = "",
                      confirmed: bool = False) -> dict:
@@ -387,7 +394,9 @@ class Field:
                     heard = f" The farmer speaks {t['language']} and will hear exactly this: \"{t['spoken']}\"."
             elif (full.get("prescription") or {}).get("items"):
                 rx = full["prescription"]
-                heard = f" He hears: {steps_text(rx['items'])}" + (f". Then: {rx['notes']}" if rx.get("notes") else "") + "."
+                t = self._script(rec["farmer_id"], {"save": True}) if rx.get("recommendation") and rx["status"] != "approved" else {}
+                heard = (f" The farmer will hear exactly this: \"{t['spoken']}\"." if t.get("needed") else
+                         f" He hears: {steps_text(rx['items'])}" + (f". Then: {rx['notes']}" if rx.get("notes") else "") + ".")
             words = (full.get("prescription") or {}).get("day_words") or []
             if words:
                 heard += (f" Note: it says {', '.join(words)}, which is only right if he is called on that day. Should the date "

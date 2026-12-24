@@ -86,6 +86,8 @@ def spoken_steps(text: str) -> list[str]:
 
 
 RECOMMENDED = "Recommended products: "      # the agent's text starts with this on a recommendation call (version 48)
+SCRIPT = "Script: "                         # then the words that were approved, said as they are (version 49)
+TANK_DOSES = "Only when he asks about a tank: "
 _ON_DAY = re.compile(r"on (\d{1,2} [A-Z][a-z]+ \d{4})")
 
 
@@ -130,5 +132,5 @@ def for_call(text: str, today=None, tank: bool = True) -> str:
         out.append("For all of them: " + "; ".join(same) + ".")
     out += [x if x.endswith((".", "!", "?")) else x + "." for x in rest]
     if tanks_said and tank:
-        out.append("Only when he asks about a tank: " + "; ".join(tanks_said) + ".")
+        out.append(TANK_DOSES + "; ".join(tanks_said) + ".")
     return " ".join(out)
