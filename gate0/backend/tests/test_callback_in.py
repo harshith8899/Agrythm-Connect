@@ -179,7 +179,7 @@ def test_a_farmer_who_calls_back_and_understands_is_completed_and_not_rung_again
     assert "OUT1" in d.seen_known[-1]
     assert s.calls()[0]["status"] == "Completed" and d.pushed("F1")["state"] == "completed"
     assert s.run_due_retries(T0 + timedelta(minutes=40)) == 0 and d.placed == 1            # the waiting retry was dropped
-    assert any("Weather update for Mandya" in m[1] for m in mail.sent)
+    assert any("Mandya में आज का मौसम" in m[1] for m in mail.sent)
     assert s.sync_inbound(T0 + timedelta(minutes=45)) == 0                                  # counted once
 
 

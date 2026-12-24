@@ -99,6 +99,8 @@ class CallPacket:
     recommendation: bool = False    # products only: told as what the agronomist recommends, in a short call (user, 23 Dec 2026)
     product_script: str = ""        # the approved spoken script of the products, said as it is (user, 24 Dec 2026)
     product_script_others: str = ""  # the same in the other languages, sent as call_script
+    advisory_items: tuple = ()      # the products as written (product, technical, dose, method, timing), for the written message
+    advisory_notes: str = ""
     has_fpo: bool = True            # False: this farmer has no FPO, so the advisory does not wait for one (19 Dec 2026)
     advice_only: str = ""           # the evening call: the advice without what was seen, for the message (not spoken)
     # FPO products-ready call only (ACK-118): from the FPO's bill_ready event
@@ -206,7 +208,8 @@ def from_trust_ai(ctx: dict, call_type: str, recent: tuple = ()) -> CallPacket:
         advisory_kind="custom" if ctx.get("advisory_kind") == "custom" else "product", plot=str(ctx.get("plot") or ""),
         one_way=bool(ctx.get("one_way")), follow_up=ctx.get("advisory_kind") != "custom" or bool(ctx.get("follow_up")),
         recommendation=bool(ctx.get("recommendation")), product_script=str(ctx.get("product_script") or ""),
-        product_script_others=str(ctx.get("product_script_others") or ""), has_fpo=bool(ctx.get("has_fpo", True)))
+        product_script_others=str(ctx.get("product_script_others") or ""), has_fpo=bool(ctx.get("has_fpo", True)),
+        advisory_items=tuple(ctx.get("advisory_items") or ()), advisory_notes=str(ctx.get("prescription_notes") or ""))
 
 
 def from_profile(p: FarmerProfile, call_type: str, recent: tuple = (), prescription_text: str = "") -> CallPacket:
@@ -219,7 +222,8 @@ def from_profile(p: FarmerProfile, call_type: str, recent: tuple = (), prescript
         agronomist=(v.visited_by if v else "") or p.agronomist, visit_id=v.visit_id if v else "",
         visit_date=(v.done_at if v else "")[:10], observations=(v.observation if v else "").strip(), is_demo=p.is_demo, source="farmer_tables", recent_calls=tuple(recent),
         prescription_id=rx.advisory_id if rx else "", prescription_status=rx.status if rx else "",
-        prescription_text=prescription_text, phone=p.phone, has_fpo=bool(p.fpo_operator.strip()))
+        prescription_text=prescription_text, phone=p.phone, has_fpo=bool(p.fpo_operator.strip()),
+        advisory_items=tuple(rx.items) if rx else (), advisory_notes=(rx.notes or "") if rx else "")
 
 
 def with_event(packet: CallPacket, agronomist: str = "") -> CallPacket:

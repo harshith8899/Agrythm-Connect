@@ -47,18 +47,18 @@ class MetaWhatsApp:
     def url(self) -> str:
         return f"{self.BASE}/{self.version}/{self.phone_number_id}/messages"
 
-    def payload(self, to: str, kind: str, values: list[str]) -> dict:
+    def payload(self, to: str, kind: str, values: list[str], language: str = "") -> dict:
         if kind not in self.templates:
             raise ValueError(f"no WhatsApp template for message kind {kind!r}")
         params = [{"type": "text", "text": str(v)} for v in values]
         return {"messaging_product": "whatsapp", "recipient_type": "individual", "to": to_msisdn(to),
                 "type": "template",
-                "template": {"name": self.templates[kind], "language": {"code": self.language},
+                "template": {"name": self.templates[kind], "language": {"code": language or self.language},
                              "components": [{"type": "body", "parameters": params}] if params else []}}
 
-    def send(self, to: str, kind: str, values: list[str]) -> str:
+    def send(self, to: str, kind: str, values: list[str], language: str = "") -> str:
         """Sends one template message; returns Meta's message id. Raises WhatsAppHTTPError when refused."""
-        return self._post(self.payload(to, kind, values))
+        return self._post(self.payload(to, kind, values, language))
 
     def send_template(self, to: str, name: str, language: str, values: list[str]) -> str:
         """One template by its own name and language (pre-onboarding: each farmer in his language)."""

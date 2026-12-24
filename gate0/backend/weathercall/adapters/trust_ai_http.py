@@ -158,6 +158,7 @@ def to_context(raw: dict) -> dict:
             "fpo_email": str(team.get("fpo_email") or ""),           # for the bill reminders (T+1 rule)
             "context_version": str(raw.get("context_version") or ""),
             "prescription_id": str(rx.get("prescription_id") or ""), "prescription_status": str(rx.get("status") or ""),
+            "advisory_items": [i for i in rx.get("items") or [] if isinstance(i, dict)],     # as written: the written message
             "prescription_items": rx_items, "prescription_notes": rx_notes,
             "prescription_approved_by": str(rx.get("approved_by") or ""),
             "prescription_harvest_waiting_period": rx_phi,

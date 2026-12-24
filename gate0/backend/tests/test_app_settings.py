@@ -8,6 +8,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
+from weathercall.contracts import Language
 from weathercall.adapters.mailer import RecordingMailer
 from weathercall.contracts import AttemptStatus
 from weathercall.server import create_session_token, make_handler
@@ -170,7 +171,7 @@ class WhatsApp:
     def __init__(self):
         self.sent = []
 
-    def send(self, to, kind, values):
+    def send(self, to, kind, values, language=""):
         self.sent.append(to)
         raise ConnectionError("x")
 
@@ -379,6 +380,7 @@ def test_weather_calls_switched_off_drop_planned_retries_and_turn_callbacks_into
 
 
 class Packet:
+    language, advisory_items, advisory_notes, recommends = Language.EN, (), "", False
     name, crop, agronomist_spoken, visit_date, prescription_text, bill_amount, fulfilment_text = (
         "Ravi", "chilli", "Asha", "2026-12-14", "Spray neem oil 5 ml per litre", "1200", "")
     phone, is_demo, observations, advice_only = "9000000001", False, "", ""

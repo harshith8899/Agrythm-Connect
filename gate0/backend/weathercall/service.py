@@ -52,6 +52,7 @@ from .engine import Ports, final_result, prepare_call
 from .messages import (KIND_CALLBACK_MISSED, KIND_CALLBACK_WEATHER, KIND_MISSED, KIND_WEATHER, KIND_WEATHER_ONLY,
                        FARMER_TEMPLATE_TEXT, build_email, filled_text,
                        has_full_weather, whatsapp_values)
+from .message_words import local
 from .script import format_now, weather_variables
 
 CALL_FROM, CALL_TO = dtime(5, 0), dtime(22, 0)   # callbacks only inside these hours (IST), set by the team on 5 Nov
@@ -2734,7 +2735,9 @@ class DashboardService:
             status, note, channel = "sent", "", "email"
             test_to = self.mail_test_to
             phone_to = self.whatsapp_test_to or ("" if rk.startswith("test:") else (r[7] or ""))
-            sms_text = filled_text(kind, whatsapp_values(name, village or district, weather, kind, callback_time)) \
+            lang = local(r[1])                              # every message in the farmer's language (user, 24 Dec 2026)
+            in_his = {"language": lang} if lang else {}
+            sms_text = filled_text(kind, whatsapp_values(name, village or district, weather, kind, callback_time), lang) \
                 if has_full_weather(weather) else ""
             use_sms = bool(no_wa and sms_text and phone_to and self.message_channel != "email")
             if no_email:
@@ -2744,7 +2747,7 @@ class DashboardService:
                 channel = "whatsapp"
                 try:
                     pid = str(self.whatsapp.send(wa_to, kind, whatsapp_values(name, village or district, weather, kind,
-                                                                               callback_time)) or "")
+                                                                               callback_time), **in_his) or "")
                 except WhatsAppHeld as held:                # Meta took it but holds it: its report tells the end
                     pid, status, note = held.provider_id, "held", held.safe_text
                 except Exception as exc:                    # never the number: the type, HTTP code and MSG91's error only
@@ -2753,7 +2756,7 @@ class DashboardService:
                         self._mark_whatsapp(fid, "no")
                         use_sms = bool(sms_text and phone_to)    # a farmer without WhatsApp gets an SMS
             if channel == "whatsapp" and not wa_failed:
-                fb = build_email(name, village or district, weather, kind, callback_time)   # _email_once marks a test
+                fb = build_email(name, village or district, weather, kind, callback_time, lang)   # _email_once marks a test
                 self._remember_whatsapp(fid, day.isoformat(), rk, pid, fb, rk.startswith("test:"), sms=(phone_to, sms_text))
             elif use_sms:
                 channel = "whatsapp, then sms" if wa_failed else "sms"
@@ -2767,7 +2770,7 @@ class DashboardService:
             else:
                 if wa_failed:
                     channel, note = "whatsapp, then email", f"WhatsApp: {wa_failed}"
-                subject, body, html = build_email(name, village or district, weather, kind, callback_time)
+                subject, body, html = build_email(name, village or district, weather, kind, callback_time, lang)
                 if test_to:
                     subject = f"[Test: {name}, {fid}] {subject}"
                 try:
@@ -2872,7 +2875,7 @@ class DashboardService:
         return True
 
     def send_whatsapp_once(self, fid: str, day: str, record_kind: str, kind: str, values: list[str], phone: str,
-                           email: tuple[str, str, str] | None = None, test_mode: bool = False) -> str:
+                           email: tuple[str, str, str] | None = None, test_mode: bool = False, language: str = "") -> str:
         """One written message for a Trust AI call (visit acknowledgement, advisory or products ready), recorded in the
         message log under record_kind so it is never sent twice. WhatsApp first when it is set up; otherwise, or when it
         fails, the email (subject, text, html) until SMS is set up (ACK-118): to the test address while testing, else the
@@ -2882,7 +2885,7 @@ class DashboardService:
             whatsapp_on = self._whatsapp_on()
             no_wa = self._not_on_whatsapp(fid)              # Meta said this number is not on WhatsApp: SMS instead
             fallback = email                                # what to send if Meta later says "not on WhatsApp"
-            sms_text = filled_text(kind, values) if kind in FARMER_TEMPLATE_TEXT else ""
+            sms_text = filled_text(kind, values, language) if kind in FARMER_TEMPLATE_TEXT else ""
             sms_to = self.whatsapp_test_to or phone
             if self.message_channel == "whatsapp" and not no_wa:
                 email = None
@@ -2903,7 +2906,7 @@ class DashboardService:
             provider_id = ""
             if wa_to:
                 try:
-                    provider_id = str(self.whatsapp.send(wa_to, kind, values) or "")
+                    provider_id = str(self.whatsapp.send(wa_to, kind, values, **({"language": language} if language else {})) or "")
                 except WhatsAppHeld as held:                # Meta took it but holds it: its report tells the end
                     provider_id, status, note = held.provider_id, "held", held.safe_text
                 except Exception as exc:                    # never the number: type, HTTP code and MSG91's error only

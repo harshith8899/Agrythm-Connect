@@ -19,7 +19,8 @@ NEXT_8 = datetime(2026, 12, 3, 8, 0, tzinfo=IST)
 
 
 def _alerts(v):
-    return [(a["kind"], a["text"]) for a in v._service.alerts()]
+    # no Gemini in the tests: the written message is not put into Kannada, which is told to the team
+    return [(a["kind"], a["text"]) for a in v._service.alerts() if a["kind"] != "message_not_translated"]
 
 
 def _check(tmp_path, **spray_out):
