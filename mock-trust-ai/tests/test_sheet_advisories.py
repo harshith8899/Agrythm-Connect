@@ -157,8 +157,8 @@ def test_the_day_it_was_advised_for_is_said_and_a_passed_day_stops_it(tmp_path):
     a.sheet.data = with_day(datetime(2026, 12, 16))
     late = get()
     assert "has passed" in late["problems"][-1] and "has passed" in late["alerts"][-1]
-    assert a.trigger_sheet([], [late["farmer_id"]])["called"] == []
-    assert len(a.trigger_sheet([], [late["farmer_id"]], "Kavya Hegde", alerts={late["farmer_id"]: late["alerts"]})["called"]) == 1      # called anyway (24 Dec 2026)
+    assert a.call_sheet_advisories([late["farmer_id"]])["called"] == []
+    assert len(a.call_sheet_advisories([late["farmer_id"]], "Kavya Hegde", alerts={late["farmer_id"]: late["alerts"]})["called"]) == 1      # called anyway (24 Dec 2026)
     a.close()
 
 
@@ -252,65 +252,19 @@ def test_one_fetch_opens_the_workbook_once_and_lets_it_go(tmp_path, monkeypatch)
     a = ready(tmp_path, sheet())
     same, changed = sheet(), sheet(dose="12ml / ltr")
     a.import_plots(read_workbook(sheet()), "Kavya Hegde")
-    before = {"visits": a.sheet_visits(a.sheet.download()), **a.sheet_advisories(a.sheet.download())}
+    state = lambda got: [(f["farmer_id"], f["advisory"]["state"], f["visit"]["state"]) for f in got["farmers"] if f["advisory"]]      # noqa: E731
     opened, load = [], openpyxl.load_workbook
     monkeypatch.setattr(openpyxl, "load_workbook", lambda *x, **k: opened.append(1) or load(*x, **k))
-    assert a.fetch_sheet() == before and len(opened) == 1
+    first = state(a.fetch_sheet())
+    assert first[0][1:] == ("ready", "ready") and len(opened) == 1
     a.sheet = type(a.sheet)(changed)                 # changed in the sheet: the next Fetch shows it
-    assert "12 ml per litre" in json.dumps(a.fetch_sheet()) and len(opened) == 2
+    a.fetch_sheet()
+    assert "12 ml per litre" in json.dumps(a._record(first[0][0])["prescription"]["items"]) and len(opened) == 2
     a.sheet = type(a.sheet)(b"not a workbook")
     with pytest.raises(ValueError):
         a.fetch_sheet()
     a.sheet = type(a.sheet)(same)
-    assert a.fetch_sheet() == before and len(opened) == 3             # let go after an error too
-    a.close()
-
-
-def test_fetch_shows_observations_and_advisories_and_saves_nothing(tmp_path):
-    a = ready(tmp_path, sheet())
-    fid = a.import_plots(read_workbook(sheet()), "Kavya Hegde")["farmer_ids"][0]
-    code, got = route_post(a, "/api/sheet/fetch", {}, headers=ADMIN)
-    asha = next(v for v in got["visits"] if v["farmer_id"] == fid)
-    assert code == 200 and asha["date"] == "2026-12-19" and "Whiteflies" in asha["observations"] and asha["why_not"] == ""
-    assert [x["farmer_id"] for x in got["advisories"]] == [fid]
-    assert "4321" not in json.dumps(got) and not a._logged("mock_trust_ai_events", fid)
-    assert len({v["tab"] for v in got["visits"]}) == len(got["visits"])          # only the newest visit of a plot
-    a.close()
-
-
-def test_trigger_sends_both_for_the_same_moment_only_after_the_yes(tmp_path):
-    a = ready(tmp_path, sheet())
-    fid = a.import_plots(read_workbook(sheet()), "Kavya Hegde")["farmer_ids"][0]
-    body = {"visits": [fid], "advisories": [fid], "real": a._calls_simulated() is False}
-    post = lambda more, who=ADMIN: route_post(a, "/api/sheet/trigger", {**body, **more}, headers=who)      # noqa: E731
-    assert post({})[0] == 400 and post({"confirmed": True}, {"X-Mock-Role": "fpo", "X-Mock-Actor": "Basavaraj K"})[0] == 403
-    assert not a._logged("mock_trust_ai_events", fid)
-    assert "switched between" in post({"confirmed": True, "real": not body["real"]})[1]["error"] and not a._logged("mock_trust_ai_events", fid)
-    out = post({"confirmed": True, "visits": [fid, "TA-F999"]})[1]
-    assert [c["what"] for c in out["called"]] == ["observations", "advisory"] and out["left_out"][0]["farmer_id"] == "TA-F999"
-    sent = {e["type"]: e for e in a._logged("mock_trust_ai_events", fid)}
-    assert sent["visit_completed"]["call_at"] == sent["prescription_approved"]["call_at"] == out["call_at"]
-    assert [v["visited_on"] for v in a._rows("SELECT visited_on FROM visits WHERE farmer_id=? AND status='done'", (fid,))] == ["2026-12-19"]
-    again = post({"confirmed": True})[1]                                          # pressed again: nobody is called twice
-    assert again["called"] == [] and "Already" in again["left_out"][0]["why"] and "Already" in again["left_out"][1]["why"]
-    assert "at least one" in post({"visits": [], "advisories": [], "confirmed": True})[1]["error"]
-    a.close()
-
-
-def test_after_the_calling_hours_the_answer_says_when_the_phones_ring(tmp_path):
-    class Switch:                                             # real calls, and the calling hours are over
-        def status(self):
-            return {"real": True}
-
-        def rings_at(self, at):
-            return (at + timedelta(days=1)).replace(hour=8, minute=0, second=0)
-    a = ready(tmp_path, sheet())
-    fid = a.import_plots(read_workbook(sheet()), "Kavya Hegde")["farmer_ids"][0]
-    a.set_phone(fid, "9876543210")
-    a.demo_mode = Switch()
-    out = a.trigger_sheet([fid], [])
-    assert out["called"] and out["waits_until"][11:16] == "08:00" and out["waits_until"][:10] > out["call_at"][:10]
-    assert a.trigger_sheet([fid], [])["waits_until"] == ""     # nobody was sent
+    assert state(a.fetch_sheet()) == first and len(opened) == 3             # let go after an error too
     a.close()
 
 
@@ -324,8 +278,7 @@ def test_a_new_one_is_a_recommendation_unless_the_box_is_not_ticked(tmp_path):
     no = save(recommendation=False)
     assert no["recommendation"] is False and no["version"] == first["version"] + 1 and save()["recommendation"] is False
     assert save(kind="custom", notes="Harvest now.", recommendation=True)["recommendation"] is False
-    body = {"visits": [], "advisories": [fid], "real": a._calls_simulated() is False, "confirmed": True}
-    assert route_post(a, "/api/sheet/trigger", {**body, "recommendation": False}, headers=ADMIN)[1]["called"]
+    assert a.call_sheet_advisories([fid], recommendation=False)["called"]
     assert rx()["status"] == "approved" and rx()["recommendation"] is False
     a.close()
 
@@ -385,11 +338,11 @@ def test_without_gemini_a_recommendation_is_told_from_the_table_as_before(tmp_pa
 def test_trigger_calls_with_the_script_that_was_read_on_the_page(tmp_path):
     a, fid = with_scripts(tmp_path)
     steps = a.sheet_advisories()["advisories"][0]["steps"]
-    left = a.trigger_sheet([], [fid])["left_out"]
+    left = a.call_sheet_advisories([fid])["left_out"]
     assert "not written yet" in left[0]["why"]                              # nobody has read it: nobody is called
     read = spoken(steps).replace("in this order. ", "in this order. Slowly. ")
-    assert a.trigger_sheet([], [fid], scripts={fid: read.replace("8.5 ", "85 ")})["called"] == []
-    assert len(a.trigger_sheet([], [fid], scripts={fid: read})["called"]) == 1
+    assert a.call_sheet_advisories([fid], scripts={fid: read.replace("8.5 ", "85 ")})["called"] == []
+    assert len(a.call_sheet_advisories([fid], scripts={fid: read})["called"]) == 1
     assert a._record(fid)["prescription"]["spoken"] == read
     a.close()
 
@@ -412,8 +365,7 @@ def test_an_alert_can_be_overridden_and_no_dose_is_made_up(tmp_path):
     from weathercall.products import DOSE_LATER
     a = ready(tmp_path, sheet(dose=None))
     fid = a.import_plots(read_workbook(sheet()), "Kavya Hegde")["farmer_ids"][0]
-    post = lambda **b: route_post(a, "/api/sheet/trigger", {"visits": [], "advisories": [fid], "confirmed": True,      # noqa: E731
-                                                            "real": a._calls_simulated() is False, **b}, headers=ADMIN)[1]
+    post = lambda **b: a.call_sheet_advisories([fid], **b)      # noqa: E731
     got = a.sheet_advisories()["advisories"][0]
     assert got["blocked"] == "" and any("has no dose" in x for x in got["alerts"]) and got["steps"][0]["dose"] == DOSE_LATER
     assert post()["called"] == [] and post(alerts={fid: []})["called"] == []                  # nobody has seen the alerts
@@ -422,7 +374,7 @@ def test_an_alert_can_be_overridden_and_no_dose_is_made_up(tmp_path):
     assert not a._logged("mock_trust_ai_events", fid)
     assert len(post(alerts={fid: got["alerts"]})["called"]) == 1
     (sent,) = a._logged("mock_trust_ai_events", fid)
-    assert sent["called_in_spite_of"] == got["alerts"] and sent["called_by"]
+    assert sent["called_in_spite_of"] == got["alerts"] and sent["called_by"] == "admin"
     assert a._record(fid)["prescription"]["items"][0]["dose"] == DOSE_LATER
     a.close()
 
@@ -430,11 +382,11 @@ def test_an_alert_can_be_overridden_and_no_dose_is_made_up(tmp_path):
 def test_one_already_sent_can_be_called_again(tmp_path):
     a = ready(tmp_path, sheet())
     fid = a.import_plots(read_workbook(sheet()), "Kavya Hegde")["farmer_ids"][0]
-    assert len(a.trigger_sheet([], [fid])["called"]) == 1
+    assert len(a.call_sheet_advisories([fid])["called"]) == 1
     first = a._record(fid)["prescription"]["version"]
     got = a.sheet_advisories()["advisories"][0]
-    assert "Already approved" in got["alerts"][0] and a.trigger_sheet([], [fid])["called"] == []
-    assert len(a.trigger_sheet([], [fid], alerts={fid: got["alerts"]})["called"]) == 1
+    assert "Already approved" in got["alerts"][0] and a.call_sheet_advisories([fid])["called"] == []
+    assert len(a.call_sheet_advisories([fid], alerts={fid: got["alerts"]})["called"]) == 1
     versions = [e["prescription_version"] for e in a._logged("mock_trust_ai_events", fid)]
     assert sorted(versions) == [first, first + 1] and a._record(fid)["prescription"]["status"] == "approved"      # Connect rings once per version
     a.close()
@@ -444,5 +396,5 @@ def test_a_farmer_who_is_not_here_stays_blocked(tmp_path):
     a = ready(tmp_path, sheet())
     got = a.sheet_advisories()["advisories"][0]
     assert got["farmer_id"] == "" and "import the sheet first" in got["blocked"]
-    assert a.trigger_sheet([], ["TA-F999"], alerts={"TA-F999": ["x"]})["called"] == []
+    assert a.call_sheet_advisories(["TA-F999"], alerts={"TA-F999": ["x"]})["called"] == []
     a.close()

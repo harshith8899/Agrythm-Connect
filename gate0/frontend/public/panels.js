@@ -543,7 +543,7 @@
       const offline = Object.values(casesByFarmer).some((v) => v === null);
       const agros = state.rolesMeta.agronomists || [], fpos = state.rolesMeta.fpo_operators || [];
       slot.innerHTML = `<div class="head"><h1>All farmers, cases and FPO bills</h1><span class="sp"></span>
-          <button type="button" class="ghost" id="adminImportBtn">Import from Excel</button><button type="button" class="ghost" id="adminFetchBtn">Fetch</button><button type="button" class="ghost" id="adminTriggerBtn">Trigger</button><button type="button" class="ghost" id="adminNamesBtn">Product names</button><button type="button" id="adminAddBtn">+ Add farmer</button></div>
+          <button type="button" class="ghost" id="adminImportBtn">Import from Excel</button><button type="button" class="ghost" id="adminTriggerBtn">Trigger</button><button type="button" class="ghost" id="adminNamesBtn">Product names</button><button type="button" id="adminAddBtn">+ Add farmer</button></div>
         <div class="tiles">
           <div class="tile"><b>${farmers.length}</b><span>Farmers</span></div>
           <div class="tile"><b>${callsToday}</b><span>Calls today</span></div>
@@ -583,7 +583,6 @@
         </section>`;
       document.getElementById('adminPreBtn').onclick = () => { if (typeof window.showPre === 'function') window.showPre(); };
       document.getElementById('adminImportBtn').onclick = () => { if (typeof window.openImport === 'function') window.openImport(true); };
-      document.getElementById('adminFetchBtn').onclick = () => { if (typeof window.fetchSheet === 'function') window.fetchSheet(); };
       document.getElementById('adminTriggerBtn').onclick = () => { if (typeof window.triggerSheet === 'function') window.triggerSheet(); };
       document.getElementById('adminNamesBtn').onclick = () => { if (typeof window.openNames === 'function') window.openNames(); };
       document.getElementById('adminAddBtn').onclick = () => { if (typeof window.openAdd === 'function') window.openAdd(true); };

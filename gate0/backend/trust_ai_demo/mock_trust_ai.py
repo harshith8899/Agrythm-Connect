@@ -63,6 +63,7 @@ from weathercall.consultation_text import LANGUAGE_NAMES  # noqa: E402
 from weathercall import product_script  # noqa: E402
 from weathercall.adapters import weatherapi  # noqa: E402
 from product_names import ProductNames  # noqa: E402
+from sheet_boxes import SheetBoxes  # noqa: E402
 from sheet_import import opens_once  # noqa: E402
 from sheet_notes import GoogleSheet  # noqa: E402
 
@@ -193,7 +194,7 @@ def _derive_connect_base(env: dict) -> str:
     return ""
 
 
-class MockTrustAI:
+class MockTrustAI(SheetBoxes):
     def __init__(self, db_target=None, data_path: Path = HERE / "demo_data.json",
                  state_path: Path = HERE / "data" / "state.json", env: dict | None = None,
                  opener=urllib.request.urlopen, now=None, background: bool = True,
@@ -700,6 +701,7 @@ class MockTrustAI:
             for table in ("advisories", "crop_cycles", "farms", "farmers"):
                 self._exec(f"DELETE FROM {table} WHERE farmer_id=?", (fid,))
             self._flag_language(fid, False)
+            self._forget_sheet(fid)
         return {"removed": fid}
 
     def remove_farmers(self, fids: list) -> dict:
@@ -972,9 +974,13 @@ class MockTrustAI:
             for cy in self._rows("SELECT farmer_id, cycle_id, crop FROM crop_cycles WHERE status='active' ORDER BY updated_at"):
                 cycles[cy["farmer_id"]] = cy
             rx_status: dict[tuple[str, str], str] = {}
-            for ad in self._rows("SELECT farmer_id, cycle_id, status FROM advisories ORDER BY updated_at"):
+            boxes: dict[tuple[str, str], dict] = {}
+            for ad in self._rows("SELECT farmer_id, cycle_id, status, items, notes, kind FROM advisories ORDER BY updated_at"):
                 rx_status[(ad["farmer_id"], ad["cycle_id"])] = str(ad["status"] or "")
-            no_language = {s["k"].split(":", 1)[1] for s in self._rows("SELECT k FROM mock_settings WHERE k LIKE 'no_language:%'")}
+                boxes[(ad["farmer_id"], ad["cycle_id"])] = ad
+            flags = self._rows("SELECT k, v FROM mock_settings WHERE k LIKE 'no_language:%' OR k LIKE 'sheet:%'")
+            no_language = {s["k"].split(":", 1)[1] for s in flags if s["k"].startswith("no_language:")}
+            from_sheet = {s["k"].split(":", 1)[1]: json.loads(s["v"]).get("advisory") for s in flags if s["k"].startswith("sheet:")}
             last_visits: dict[str, str] = {}
             for vs in self._rows("SELECT farmer_id, MAX(done_at) AS last_visit FROM visits WHERE status='done' GROUP BY farmer_id"):
                 last_visits[vs["farmer_id"]] = vs["last_visit"] or ""
@@ -1008,6 +1014,7 @@ class MockTrustAI:
                 "plot": plots.get(fid, "") if fid not in self.demo else "",   # survey/hissa: tells a farmer's plots apart          # the list's status dot (redesign, 17 Dec 2026)
                 "agronomist": agro,
                 "fpo_operator": fpo,
+                "sheet": None if r == "fpo" else self._list_label(from_sheet.get(fid), boxes.get((fid, cid))),
             })
         return out
 
@@ -1045,6 +1052,7 @@ class MockTrustAI:
         rec.pop("_phone")
         return {**rec, "phone": phone, "days_after_planting": self._days_after_planting(rec),
                 "edit_fields": fields,
+                "sheet": None if str(role or "").strip().lower() == "fpo" else self.sheet_box(fid, rec),
                 "missing": self._missing({**rec, "phone": phone, "village": rec["location"]["village"]}, self._language_missing(fid)),
                 "visits": self._visits(fid)[::-1],
                 "call_scenario": (self.demo.get(fid) or {}).get("call_scenario", "") if rec["is_demo"] else "",
@@ -1158,10 +1166,8 @@ class MockTrustAI:
             if v["tab"] in seen or not v["observations"]:
                 continue
             seen.add(v["tab"])
-            sent = [e for e in self._logged("mock_trust_ai_events", v["farmer_id"]) if e.get("type") == "visit_completed"
-                    and str(e.get("occurred_at"))[:10] == v["date"]] if v["already_recorded"] else []
             now = self._calls_simulated()
-            again = bool(sent) and now is not None and all(e.get("simulated", now) is not now for e in sent)       # only simulated until now
+            again = v["already_recorded"] and not self._visit_told(v["farmer_id"], v["date"])       # only simulated until now
             why = (v["problem"][:1].upper() + v["problem"][1:] + "." if v["problem"] else "Already recorded and sent." if v["already_recorded"] and not again
                    else "No phone number." if not v["has_phone"] and now is False else "")
             days = (today - datetime.strptime(v["date"], "%Y-%m-%d").date()).days
@@ -1170,46 +1176,6 @@ class MockTrustAI:
             out.append({k: v[k] for k in ("tab", "name", "village", "plot", "date", "observations", "farmer_id")}
                        | {"why_not": why, "old": days > 1})
         return out
-
-    @opens_once
-    def fetch_sheet(self, data: bytes | None = None, *, role: str = "") -> dict:
-        """'Fetch' (user, 23 Dec 2026): the observations and the product advisories of the sheet, to look at. Nothing is saved."""
-        data = data or self.sheet.download()
-        return {"visits": self.sheet_visits(data, role=role), **self.sheet_advisories(data, role=role)}
-
-    @opens_once
-    def trigger_sheet(self, visits: list, advisories: list, approved_by: str = "", data: bytes | None = None, *,
-                      role: str = "", actor: str = "", recommendation: bool = True, scripts: dict | None = None, alerts: dict | None = None) -> dict:
-        """'Trigger' (user, 23 Dec 2026): the chosen observations are recorded and the chosen advisories approved, and all are called at
-        the same moment. The sheet is read again. A farmer with both is told both in one call."""
-        visits, advisories = ([str(x) for x in dict.fromkeys(w)] if isinstance(w, list) else [] for w in (visits, advisories))
-        if not 0 < len(visits) + len(advisories) <= 200:
-            raise ValueError("choose at least one farmer")
-        data = data or self.sheet.download()
-        at = (self._now() + timedelta(seconds=30 + 5 * (len(visits) + len(advisories)))).isoformat(timespec="seconds")
-        by_id = {v["farmer_id"]: v for v in self.sheet_visits(data, role=role) if v["farmer_id"]}
-        called, left_out = [], []
-        for fid in visits:
-            v = by_id.get(fid)
-            who = {"farmer_id": fid, "name": v["name"] if v else fid, "plot": v["plot"] if v else "", "what": "observations"}
-            why = v["why_not"] if v else "There is no recent observation for this farmer in the sheet."
-            if not why:
-                try:
-                    self.complete_visit(fid, "", v["observations"], role=role, actor=actor, visit_date=v["date"], call_at=at)
-                    called.append(who)
-                    continue
-                except (ValueError, KeyError, PermissionError) as exc:
-                    why = str(exc)
-            left_out.append({**who, "why": why})
-        if advisories:
-            got = self.call_sheet_advisories(advisories, approved_by, data, role=role, actor=actor, at=at, recommendation=recommendation, scripts=scripts,
-                                             alerts=alerts)
-            called += [{**c, "what": "advisory"} for c in got["called"]]
-            left_out += [{**c, "what": "advisory"} for c in got["left_out"]]
-        rings_at = getattr(self.demo_mode, "rings_at", None)         # outside the calling hours: their next start (24 Dec 2026)
-        waits = rings_at(datetime.fromisoformat(at)).isoformat(timespec="seconds") if called and rings_at else at
-        return {"called": called, "left_out": left_out, "call_at": at if called else "", "real": self._calls_simulated() is False,
-                "waits_until": waits if waits != at else ""}
 
     @opens_once
     def sheet_advisories(self, data: bytes | None = None, *, role: str = "") -> dict:
