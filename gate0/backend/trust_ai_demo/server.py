@@ -212,7 +212,7 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
                 raise ValueError("choose at least one")
             return (200, app.remove_farmers(ids) if path == "/api/farmers/remove" else app.delete_call_logs(ids, actor))
         if path == "/api/sheet/take":                        # 'Use the sheet's' in one farmer's box (user, 26 Dec 2026)
-            return (200, app.take_from_sheet(str(body.get("farmer_id") or ""), str(body.get("what") or "advisory"), role=role, actor=actor))
+            return (200, app.take_from_sheet(str(body.get("farmer_id") or ""), str(body.get("what") or "advisory"), pick=str(body.get("pick") or ""), role=role, actor=actor))
         if path == "/api/sheet/trigger":                     # what is in the chosen boxes is approved and called
             if role != "admin":
                 raise PermissionError("Only Admin can call many farmers together")

@@ -711,11 +711,11 @@ function visitLine(f) {
 function advisoryLine(f) {
   const a = f.sheet && f.sheet.advisory;
   if (!a) return `<div class="sheetline"><span class="muted">${f.sheet ? 'No product advisory was found in the sheet for this farmer.' : 'Fetch brings the newest advisory from the Google Sheet.'}</span></div>`;
-  const name = `<b>${esc(a.label)}</b>`, use = (text) => `<button type="button" class="ghost takesheet" data-what="advisory">${text}</button>`;
+  const name = a.choices.length > 1 ? `<select id="advPick" aria-label="Advisory of the sheet" style="width:auto;font-weight:600">${a.choices.map((c) => `<option value="${esc(c.id)}" ${c.id === a.chosen ? 'selected' : ''} ${c.products ? '' : 'disabled'}>${esc(c.label)}${c.products ? '' : ' (no products yet)'}</option>`).join('')}</select>` : `<b>${esc(a.label)}</b>`, use = (text) => `<button type="button" class="ghost takesheet" data-what="advisory">${text}</button>`;
   const say = { empty: `<span>${name} has no products in the sheet yet.${(f.prescription && f.prescription.items || []).length ? ' The one below is from before.' : ''}</span>`,
     waiting: `<span class="pill warn">Different in the sheet</span><span>The sheet has the ${name}. The box below has something else.</span>${use("Use the sheet's")}`,
-    changed: `<span>${name}, corrected here</span>${use("Use the sheet's again")}`,
-    check: `<span>${name}, from the sheet</span><span class="pill warn">Needs a check</span>` }[a.state] || `<span>${name}, from the sheet</span>`;
+    changed: `<span>${name} corrected here</span>${use("Use the sheet's again")}`,
+    check: `<span>${name} from the sheet</span><span class="pill warn">Needs a check</span>` }[a.state] || `<span>${name} from the sheet</span>`;
   const more = [...(a.state === 'approved' ? [] : a.alerts), ...(a.state === 'empty' || a.state === 'waiting' ? [] : a.notes)];
   return `<div class="sheetline">${say}${more.length ? `<ul>${more.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>`;
 }
@@ -858,6 +858,7 @@ async function show(id, opts = {}) {
   if (role !== 'fpo') {
     loadWeather(id); loadCases(id);
     if ($('#fetchone')) $('#fetchone').onclick = () => fetchSheet(id);
+    if ($('#advPick')) $('#advPick').onchange = () => pickAdvisory(id);
     document.querySelectorAll('.takesheet').forEach((b) => { b.onclick = () => takeSheet(id, b.dataset.what, b); });
     if (f.sheet && f.sheet.advisory && f.sheet.advisory.needs_script) writeScripts([id]);
   }
@@ -1479,10 +1480,18 @@ async function fetchSheet(only = '', from = {}) {
 }
 window.fetchSheet = fetchSheet;
 $('#fetchall').onclick = () => fetchSheet();
-async function takeSheet(id, what, b) {
+// another advisory of the sheet, an older one or the newest again (user, 26 Dec 2026)
+async function pickAdvisory(id) {
+  const sel = $('#advPick'), a = lastFarmer.sheet.advisory, to = a.choices.find((c) => c.id === sel.value), rx = lastFarmer.prescription || {};
+  const loses = advTyped() || ['changed', 'waiting'].includes(a.state) || a.state === 'empty' && (rx.items || []).length;
+  if ((loses || rx.status === 'approved') && !confirm(`Put the ${to.label} in the box?\n\n${loses ? 'What is in the box now is replaced.' : 'The approved advisory in the box becomes this draft. A call that has not started yet is not made.'}`)) { sel.value = a.chosen; return; }
+  await takeSheet(id, 'advisory', sel, to.id);
+  if ($('#advPick') === sel) sel.value = a.chosen;
+}
+async function takeSheet(id, what, b, pick = '') {
   b.disabled = true;
   try {
-    await api('/api/sheet/take', { farmer_id: id, what });
+    await api('/api/sheet/take', { farmer_id: id, what, pick });
     if (current !== id) return;
     toast('The box has the text of the sheet now.');
     await freshen([id], { [what]: true }); loadList();

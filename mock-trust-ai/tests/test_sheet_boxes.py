@@ -237,3 +237,49 @@ def test_a_new_product_name_reaches_the_script_with_the_next_fetch(got):
     assert box(a, fid)["needs_script"] and box(a, fid)["state"] == "ready"
     a.write_product_script(fid, save=True)
     assert "Zorro" in box(a, fid)["spoken"] and not box(a, fid)["needs_script"]
+
+
+# ---- another advisory of the sheet can be chosen (user, 26 Dec 2026) ---------------------------------------------------------
+def test_an_older_advisory_can_be_chosen_and_stays_until_the_sheet_has_a_newer_one(got):
+    a, fid = got
+    take = lambda who=AGRO, **b: route_post(a, "/api/sheet/take", {"farmer_id": fid, "what": "advisory", **b}, headers=who)      # noqa: E731
+    fetch(a)
+    b = box(a, fid)
+    assert [(c["label"], c["products"]) for c in b["choices"]] == [("3rd Advisory, 19 December", 3), ("2nd Advisory, 9 December", 1)]
+    assert b["chosen"] == b["choices"][0]["id"]
+    old = b["choices"][1]["id"]
+    code, out = take(pick=old)
+    assert code == 200 and out["advisory"]["label"] == "2nd Advisory, 9 December" and out["advisory"]["chosen"] == old
+    assert out["advisory"]["state"] == "check" and "The newest in the sheet is the 3rd Advisory, 19 December" in out["advisory"]["alerts"][0]
+    assert items(a, fid) == ["Decide"]
+    assert trigger(a, advisories=[fid])[1]["called"] == []                   # an older one is called only when the alert was seen
+    fetch(a)
+    assert items(a, fid) == ["Decide"] and box(a, fid)["chosen"] == old       # nothing new in the sheet: the choice stays
+    assert take(pick=b["chosen"])[1]["advisory"]["state"] == "ready" and items(a, fid)[0] == "Triplex"
+    take(pick=old)
+    a.sheet.data = sheet(dose="12ml / ltr")
+    fetch(a)
+    assert box(a, fid)["label"] == "3rd Advisory, 19 December" and items(a, fid)[0] == "Triplex"
+    assert take(pick="nothing|like it")[0] == 400 and take(FPO, pick=old)[0] == 403
+
+
+def test_when_the_newest_form_is_empty_the_one_before_can_be_chosen(got):
+    from datetime import datetime
+    import io
+    openpyxl = pytest.importorskip("openpyxl")
+    a, fid = got
+    wb = openpyxl.load_workbook(io.BytesIO(sheet()))
+    ws = wb["Asha"]
+    ws.append([])
+    ws.append(["4th Advisory", "1 Barrel 200 lts", "Application Method", "Brand", "Trade Name", "Technical", "Dosage"])
+    ws.append([None, datetime(2026, 12, 26), "Foliar Spray"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    a.sheet.data = buf.getvalue()
+    fetch(a)
+    b = box(a, fid)
+    assert b["state"] == "empty" and [c["products"] for c in b["choices"]] == [0, 3, 1]
+    with pytest.raises(ValueError, match="no products"):
+        a.take_from_sheet(fid, pick=b["choices"][0]["id"])
+    a.take_from_sheet(fid, pick=b["choices"][1]["id"])
+    assert box(a, fid)["label"] == "3rd Advisory, 19 December" and items(a, fid)[0] == "Triplex"

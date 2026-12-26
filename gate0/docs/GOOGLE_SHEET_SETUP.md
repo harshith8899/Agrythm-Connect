@@ -52,8 +52,9 @@ Say: "Which advisories are new in the sheet?" and then "Prepare the one for <far
 
 1. **Fetch all** (top of the page, Admin and agronomist) or **Fetch** in one farmer's Advisory box. The newest advisory and visit observations of the sheet go into the farmer's own box as a draft, with the name, for example "4th Advisory, 26 December". Nothing is approved and nobody is called. An agronomist gets only their own farmers.
 2. The farmer list shows how each box stands: New advisory, Needs a check, Corrected here, Different in the sheet, Approved, Sheet is empty. What was written or corrected in the box is never replaced by itself: **Use the sheet's** does that.
-3. Open a farmer, read the script, correct it if needed, then **Approve and call**.
-4. Many together (Admin): **Trigger**, choose, **Trigger**, then **Yes, call them**. Each farmer is called with what is in the box. The calls start about a minute later, or when the calling hours begin.
+3. The list beside the advisory's name has the older advisories of the sheet too. A chosen one stays until the sheet has a newer one, and is marked as older before a call.
+4. Open a farmer, read the script, correct it if needed, then **Approve and call**.
+5. Many together (Admin): **Trigger**, choose, **Trigger**, then **Yes, call them**. Each farmer is called with what is in the box. The calls start about a minute later, or when the calling hours begin.
 
 New farmers first: **Import from Excel** (without a file it also reads the live sheet). Four calls run at the same time (`GATE0_CALL_LINES`),
 the others follow. A farmer with observations and an advisory, or with two plots, gets one call. A visit older than 7 days is not called.

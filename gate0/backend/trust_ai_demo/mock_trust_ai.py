@@ -1177,11 +1177,23 @@ class MockTrustAI(SheetBoxes):
                        | {"why_not": why, "old": days > 1})
         return out
 
+    def _advisory_alerts(self, a: dict) -> list[str]:
+        """What has to be looked at in an advisory of the sheet. A dose that is not there becomes: the agronomist will tell it."""
+        a["problems"] += [f"{n} has no trade name, and the technical name is not said to the farmer. Write it in the sheet, or in Product names."
+                          for n in self.product_names.nameless(a["steps"])]
+        alerts = list(a["problems"])
+        for i in a["steps"]:
+            if re.fullmatch(r"[\d.]*", i["dose"]):
+                i["dose"] = DOSE_LATER
+                alerts.append(f"The call says for {product_name(i)}: {DOSE_LATER}.")
+        return alerts
+
     @opens_once
-    def sheet_advisories(self, data: bytes | None = None, *, role: str = "") -> dict:
+    def sheet_advisories(self, data: bytes | None = None, *, role: str = "", every: bool = False) -> dict:
         """The newest product advisory of each plot in the agronomist's sheet, checked, with its farmer here. Nothing is saved.
         data: the workbook as a file, when it was not read from Google. blocked: nobody certain to call; alerts: shown, and the admin
-        can call anyway (user, 24 Dec 2026). A dose that is not there is said to come from the agronomist, never made up."""
+        can call anyway (user, 24 Dec 2026). A dose that is not there is said to come from the agronomist, never made up.
+        every: with the older advisories of each plot."""
         from sheet_advisories import advisories_in
         from sheet_import import read_workbook
         if str(role or "").strip().lower() not in ("", "admin"):
@@ -1192,18 +1204,15 @@ class MockTrustAI(SheetBoxes):
         found = advisories_in(data)
         self.product_names.seen([i for a in found for i in a["steps"]])
         for a in found:
-            a["problems"] += [f"{n} has no trade name, and the technical name is not said to the farmer. Write it in the sheet, or in Product names."
-                              for n in self.product_names.nameless(a["steps"])]
+            older = a.pop("older")
+            if every:
+                a["older"] = [{**o, "alerts": self._advisory_alerts(o)} for o in older]
             hits = self._farmer_of_row({**a, "known_id": known.get(a["tab"], "")}, farmers)
             a.pop("sheet_phone")
             one = hits[0] if len(hits) == 1 else None
             nobody = ("" if one else "More than one plot here has this name: ask which one." if hits
                       else "This farmer is not in the dashboard yet: import the sheet first.")
-            alerts = list(a["problems"])
-            for i in a["steps"]:
-                if re.fullmatch(r"[\d.]*", i["dose"]):
-                    i["dose"] = DOSE_LATER
-                    alerts.append(f"The call says for {product_name(i)}: {DOSE_LATER}.")
+            alerts = self._advisory_alerts(a)
             if nobody:
                 a["problems"].insert(0, nobody)
             if a["advised_for"] and a["advised_for"] < self._now().date().isoformat():

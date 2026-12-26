@@ -60,7 +60,8 @@ class SheetBoxes:
 
     def _sheet_alerts(self, adv: dict) -> list[str]:
         late = adv.get("advised_for") and adv["advised_for"] < self._now().date().isoformat()
-        return [*adv["alerts"], *([f"{OLD_DATE}{adv['advised_for']}, which has passed."] if late else [])]
+        older = [f"This is an older advisory. The newest in the sheet is the {adv['newest']['label']}."] if adv.get("newest") else []
+        return [*older, *adv["alerts"], *([f"{OLD_DATE}{adv['advised_for']}, which has passed."] if late else [])]
 
     def _visit_told(self, fid: str, day: str) -> bool:
         """Whether the visit of this day is recorded and sent, not only while calls were simulated and they are real now."""
@@ -91,7 +92,8 @@ class SheetBoxes:
             again = state == "approved" and self._told_in_the_other_mode(fid, rx)
             alerts = [] if state in ("empty", "waiting") else [AGAIN] if state == "approved" and not again else self._sheet_alerts(adv if state == "check" else {**adv, "alerts": []}) if state != "approved" else []
             out["advisory"] = {"label": _label(adv["title"], adv["date"]), "date": adv["date"], "state": state, "alerts": alerts, "again": again,
-                               "notes": adv["notes"], "version": rx.get("version") or 0, "spoken": rx.get("spoken") or "",
+                               "choices": [{"id": self._sheet_id(x), "label": _label(x["title"], x["date"]), "products": len(x["steps"])} for x in kept.get("all") or []],
+                               "chosen": self._sheet_id(adv), "notes": adv["notes"], "version": rx.get("version") or 0, "spoken": rx.get("spoken") or "",
                                "needs_script": bool(state in ("ready", "check", "changed", "approved") and rx.get("kind") != "custom" and rx.get("recommendation")
                                                     and rx.get("items") and not rx.get("spoken") and self.scripts_on())}
         if visit:
@@ -122,7 +124,7 @@ class SheetBoxes:
             self._authorize(farmer_id, role=role, actor=actor, write_kind="advisory")
         mine = {f["farmer_id"] for f in self.summaries(role=role, actor=actor)}
         data = data or self.sheet.download()
-        visits, advisories = self.sheet_visits(data), self.sheet_advisories(data)["advisories"]
+        visits, advisories = self.sheet_visits(data), self.sheet_advisories(data, every=True)["advisories"]
         typed = {k: set(v) if isinstance(v := (unsaved or {}).get(k), list) else set() for k in ("advisory", "visit")}
         found: dict[str, dict] = {}
         for what, rows in (("advisory", advisories), ("visit", visits)):
@@ -135,7 +137,12 @@ class SheetBoxes:
                 rec = self._record(fid)
                 new = {"read_at": self._stamp(), "advisory": None, "visit": None}
                 if a := got.get("advisory"):
-                    new["advisory"] = self._put_advisory(fid, rec, a, kept.get("advisory") or {}, fid in typed["advisory"])
+                    new["all"] = [self._from_sheet(x) for x in (a, *a["older"])]
+                    was = kept.get("advisory") or {}
+                    # an older one was chosen, and the sheet has no newer one since: the choice stays
+                    one = next((x for x in new["all"] if self._sheet_id(x) == self._sheet_id(was)), None) if (
+                        was.get("newest") and was["newest"] == self._newest(new["all"])) else None
+                    new["advisory"] = self._put_advisory(fid, rec, {**one, "newest": was["newest"]} if one else new["all"][0], was, fid in typed["advisory"])
                     if new["advisory"]["placed"]:
                         self._drop_old_script(fid)
                 if v := got.get("visit"):
@@ -144,12 +151,20 @@ class SheetBoxes:
         gone = [] if r == "agronomist" or farmer_id else [{"name": x["name"], "plot": x["plot"], "why": x["blocked"]} for x in advisories if not x["farmer_id"]]
         return {**self.sheet_boxes(role=role, actor=actor, only=list(found)), "not_here": gone, "found": len(found)}
 
-    def _put_advisory(self, fid: str, rec: dict, a: dict, was: dict, typed: bool) -> dict:
-        rx = rec["prescription"] or {}
+    def _from_sheet(self, a: dict) -> dict:
         unsaid = [n for n in a["notes"] if any(n.startswith(f"{x} is not said") for x in a["not_said"])]
-        adv = {"title": a["title"], "date": a["date"], "advised_for": a["advised_for"], "steps": a["steps"], "notes": [n for n in a["notes"] if n not in unsaid],
-               "alerts": [x for x in a["alerts"] if x != AGAIN and not x.startswith(OLD_DATE)] + unsaid,
-               "key": self._box_key({"items": a["steps"]}), "box": "", "placed": False}
+        return {"title": a["title"], "date": a["date"], "advised_for": a["advised_for"], "steps": a["steps"], "notes": [n for n in a["notes"] if n not in unsaid],
+                "alerts": [x for x in a["alerts"] if x != AGAIN and not x.startswith(OLD_DATE)] + unsaid,
+                "key": self._box_key({"items": a["steps"]}), "box": "", "placed": False}
+
+    def _sheet_id(self, adv: dict) -> str:
+        return f"{adv.get('title', '')}|{adv.get('date', '')}"
+
+    def _newest(self, every: list[dict]) -> dict:
+        return {"label": _label(every[0]["title"], every[0]["date"]), "key": every[0]["key"]}
+
+    def _put_advisory(self, fid: str, rec: dict, a: dict, was: dict, typed: bool) -> dict:
+        rx, adv = rec["prescription"] or {}, a
         if not a["steps"]:
             return adv
         box = self._box_key(rx)
@@ -193,13 +208,19 @@ class SheetBoxes:
                    (fid, "", visit["text"], self._stamp()))
         return {**visit, "placed": True}
 
-    def take_from_sheet(self, fid: str, what: str = "advisory", *, role: str = "", actor: str = "") -> dict:
-        """'Use the sheet's': what Fetch read and did not put in the box, because something else was there."""
+    def take_from_sheet(self, fid: str, what: str = "advisory", *, pick: str = "", role: str = "", actor: str = "") -> dict:
+        """'Use the sheet's': what Fetch read and did not put in the box, because something else was there. pick: another advisory
+        of the sheet, an older one or the newest again (user, 26 Dec 2026)."""
         self._may_fetch(role, actor)
         self._authorize(fid, role=role, actor=actor, write_kind="advisory")
         with self.lock:
             kept = self._sheet_kept(fid)
             one = kept.get(what) if what in ("advisory", "visit") else None
+            if what == "advisory" and pick:
+                n, one = next(((n, x) for n, x in enumerate(kept.get("all") or []) if self._sheet_id(x) == pick), (0, None))
+                if one and not one["steps"]:
+                    raise ValueError(f"{_label(one['title'], one['date'])} has no products in the sheet yet.")
+                one = one and {**one, **({"newest": self._newest(kept["all"])} if n else {})}
             if not one or (what == "advisory" and not one["steps"]):
                 raise ValueError("There is nothing from the sheet for this farmer. Press Fetch first.")
             kept[what] = self._place_advisory(fid, one) if what == "advisory" else self._place_visit(fid, one)
