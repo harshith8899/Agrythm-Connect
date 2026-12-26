@@ -185,16 +185,16 @@ def _kind(label: str) -> str:
 
 
 # the only columns that are read; how many to buy is for the FPO, and amounts are nobody's business here (Chetan, 21 Dec 2026)
-_COLUMNS = {"method": r"application method", "product": r"brand\b", "technical": r"technical", "dose": r"dos(age|e)\b", "day": r"rec\w*\.? application date"}
+_COLUMNS = {"method": r"application method", "product": r"brand\b", "technical": r"technical", "trade": r"trade ?name", "dose": r"dos(age|e)\b", "day": r"rec\w*\.? application date"}
 
 
 def product_tables(ws) -> list[dict]:
     """The product tables of a plot's tab, from the top: {title, first, last, rows: [{row, method, product, technical, dose, day}]}."""
     out, table = [], None
     for cells in ws.iter_rows(max_row=min(ws.max_row, 400)):
-        text = {c.column: _txt(c.value).lower() for c in cells if _txt(c.value)}
+        text = {c.column: _txt(c.value).lower() for c in cells if _txt(c.value) not in ("", "0")}     # 0: a formula on an empty cell
         cols = {k: n for k, want in _COLUMNS.items() for n, t in text.items() if re.match(want, t)}
-        if {"method", "technical", "dose"} <= set(cols):
+        if {"method", "dose"} <= set(cols) and {"technical", "trade"} & set(cols):
             table = {"title": _txt(cells[0].value), "first": cells[0].row, "last": cells[0].row, "cols": cols, "rows": [],
                      "until": next((n for n in range(min(cols.values()), max(text) + 2) if n not in text), max(text))}
             out.append(table)
@@ -203,8 +203,8 @@ def product_tables(ws) -> list[dict]:
                 table = None                                 # the table ends at its first empty row
                 continue
             table["last"] = cells[0].row
-            got = {k: cells[n - 1].value for k, n in table["cols"].items()}
-            if any(_txt(got.get(k)) for k in ("technical", "product", "dose", "method")):
+            got = {k: cells[n - 1].value if n in text else None for k, n in table["cols"].items()}
+            if any(_txt(got.get(k)) for k in ("technical", "trade", "product", "dose", "method")):
                 table["rows"].append({"row": cells[0].row, **got})
     return out
 

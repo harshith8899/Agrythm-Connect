@@ -576,7 +576,7 @@ def normalize_advisory_purchase_items(advisory: dict | None) -> tuple[list[dict]
             out.append({"product": prod, "quantity": qty_val, "unit": unit_norm})
             if raw.get("technical"):                    # a company with two products here does not tell which line is meant
                 alone = brands.count(norm_product(raw.get("product"))) == 1
-                out[-1]["names"] = [prod, str(raw["technical"]), *([str(raw["product"])] if alone else [])]
+                out[-1]["names"] = [prod, str(raw["technical"]), str(raw["technical"]).split(" (")[0], *([str(raw["product"])] if alone else [])]
     if not out and not missing:
         missing.append("Approved advisory lists no purchasable input items")
     return out, missing

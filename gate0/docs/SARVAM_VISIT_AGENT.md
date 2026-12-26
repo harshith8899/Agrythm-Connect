@@ -506,3 +506,10 @@ opening; without it a farmer we call would hear the incoming greeting.
 - The code (`one_way.advice_for_the_voice`) turns some full stops of a long custom advice into "।", which is not spoken. Version 52 changed them back to "." in 1 of 3 chat tests,
   so the prompt now says to keep them (WORD FOR WORD section, and rule 6b of the last check, which also repeats that the greeting in the text is left out).
 - Prompt sha `0b2743897cd1aa78`. To go back: the code, then `SARVAM_VISIT_APP_VERSION` 52.
+
+## 26 Dec 2026: packet names (no new agent version yet, not tried by chat)
+- A product in the product list (Mock Trust AI, Product names) is sent with its packet name, in the approved script in the letters of
+  the script's language. Without one nothing changes.
+- `prescription_text` then ends with "Only when he asks for the technical name: Decide is Dhanuka Etofenprox + Diafenthurion." Before the first
+  real call: try by chat that version 53 does not read this line out by itself and does answer with it when he asks.
+- The long advisory (not a recommendation) uses the packet name in English letters.

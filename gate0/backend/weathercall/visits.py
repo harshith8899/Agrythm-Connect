@@ -64,7 +64,7 @@ from .weather_said import weather_given
 from .adapters.trust_ai_http import make_trust_ai, prescription_text  # noqa: F401 (prescription_text re-exported)
 from .advisory_guardrail import evaluate_advisory_reply
 from .call_openings import call_opening
-from .products import for_call, product_name, spoken_steps
+from .products import called, for_call, product_name, spoken_steps, with_full_names
 from . import product_script
 from .message_words import local
 from . import one_way as ow
@@ -1145,7 +1145,7 @@ class VisitCalls:
                     self._words[key] = self._words_pool.submit(make)
                 out[what] = self._words[key]
         seen, advice = packet.observations.strip(), (packet.advice_only or packet.prescription_text).strip()
-        names = tuple(dict.fromkeys(x for i in packet.advisory_items for x in (product_name(i), product_script.say_use(i)) if x))
+        names = tuple(dict.fromkeys(x for i in packet.advisory_items for x in (product_name(i), called(i), product_script.say_use(i)) if x))
         if seen and (call_type == CALL_TYPE or (advice and self._waited_how(event_id) == "evening")):
             points = self._script_points(event_id, packet, lang)
             soon("seen", seen, lambda: points or (seen if text_language(seen) == lang else self.translate(seen, language=lang)))
@@ -1226,7 +1226,7 @@ class VisitCalls:
             words, lang = self._words_ready(ev, packet, call_type), local(packet.language.value)
             observations = words.get("seen") or observations
             facts = dict(visit_date=visit_day, language=lang,
-                         advisory_text=(words.get("advice") or packet.advice_only or packet.prescription_text)
+                         advisory_text=with_full_names(words.get("advice") or packet.advice_only or packet.prescription_text, packet.advisory_items)
                          if kind in (KIND_ADVISORY, KIND_VISIT_SUMMARY) else "",
                          observations=observations if kind in (KIND_VISIT, KIND_VISIT_SUMMARY) else "",
                          bill_amount=packet.bill_amount if kind == KIND_FPO_READY else "",
@@ -2029,7 +2029,7 @@ class VisitCalls:
         """The time of the next attempt, or None when none is due. Gate 0 rules (service._plan_retry): not picked up,
         busy, or heard but not confirmed -> 30 min, then 1 hour (3 attempts); a provider failure -> once after 30 min;
         a network drop -> 5 min without counting, twice. A retry that would fall outside the call window (08:00 to 20:00)
-        moves to the window's next start, the next morning (user, 9 Dec 2026). No retry once the farmer
+        moves to the window's next start, the next morning (user, 9 Dec 2026); a "Did you spray?" call then stops. No retry once the farmer
         confirmed, reported a problem or asked for a time."""
         if str(out.get("farmer_issue") or "").strip() or str(out.get("callback_time") or "").strip():
             return None
@@ -2057,7 +2057,10 @@ class VisitCalls:
             if counted >= self.max_attempts or counted > len(gaps):
                 return None
             minutes = gaps[counted - 1]
-        due = self._window_fit(self._now() + timedelta(minutes=minutes))   # outside the window: its next start (user, 9 Dec)
+        at = self._now() + timedelta(minutes=minutes)
+        due = self._window_fit(at)                          # outside the window: its next start (user, 9 Dec)
+        if ev["event_type"] == "spray_check" and due > at:  # not carried into the next morning: it rang together with
+            return None                                     # that day's calls and was taken for one of them (user, 26 Dec 2026)
         self._queue(ev["event_id"], attempt_no + 1, due, error)
         return due
 

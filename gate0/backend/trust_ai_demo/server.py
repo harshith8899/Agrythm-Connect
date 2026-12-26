@@ -126,6 +126,10 @@ def route_get(app: MockTrustAI, path: str, auth: str = "", headers: dict | None 
             return (200, app.fpo_orders())
         if path == "/api/demo-mode":                         # the Real / Simulated switch: the local demo only
             return (200, app.demo_mode.status()) if app.demo_mode else (404, {"error": "no mode switch here"})
+        if path == "/api/product-names":                    # the packet names the farmer hears (26 Dec 2026)
+            if role not in ("", "admin"):
+                raise PermissionError("Only Admin can see the product list")
+            return (200, app.product_names.list())
         if path == "/api/info":
             wait = app.visit_wait() if callable(app.visit_wait) else None
             return (200, {"call_mode": app.call_mode, "events_url_set": bool(app.events_url),
@@ -194,6 +198,10 @@ def route_post(app: MockTrustAI, path: str, body: dict, auth: str = "", headers:
             if not isinstance(ids, list) or not ids or len(ids) > 500:
                 raise ValueError("choose at least one farmer")
             return (200, app.reassign_farmers(ids, str(body.get("agronomist") or ""), str(body.get("reason") or ""), role=role, actor=actor))
+        if path in ("/api/product-names", "/api/product-names/suggest"):
+            if role not in ("", "admin"):
+                raise PermissionError("Only Admin can change the product list")
+            return (200, app.product_names.save(body.get("products")) if path == "/api/product-names" else app.product_names.suggest(body.get("packets")))
         if path in ("/api/farmers/remove", "/api/calls/delete"):      # (user, 18 Dec 2026)
             if role != "admin":
                 raise PermissionError("Only Admin can delete farmers or call logs")

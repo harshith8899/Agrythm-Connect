@@ -61,6 +61,8 @@ from weathercall.products import DOSE_LATER, missing_doses, product_name, tank_d
 from weathercall.call_script import ScriptError, blanks, day_words, text_language, translate_advice, translation_problem  # noqa: E402
 from weathercall.consultation_text import LANGUAGE_NAMES  # noqa: E402
 from weathercall import product_script  # noqa: E402
+from weathercall.adapters import weatherapi  # noqa: E402
+from product_names import ProductNames  # noqa: E402
 from sheet_import import opens_once  # noqa: E402
 from sheet_notes import GoogleSheet  # noqa: E402
 
@@ -218,6 +220,7 @@ class MockTrustAI:
         self.translate_fn = None                        # tests: (text, language) -> the translation, instead of Gemini
         self.script_fn = None                           # tests: (items, notes, language) -> the product script, instead of Gemini
         self._scripts: dict[str, str] = {}              # scripts written since the start, by what they say: shown, then approved
+        self.product_names = ProductNames(self)          # the packet names the farmer hears
         self.demo_mode = None                           # the local demo's Real / Simulated switch (run_demo.py); none live
         self.sheet = GoogleSheet(e, opener=self._open)   # the agronomist's live Google Sheet, when connected
         self.visit_wait = None                          # () -> timedelta: Connect's wait before a visit call, for the page
@@ -1050,35 +1053,56 @@ class MockTrustAI:
                 "bills": self.bills.list_bills(farmer_id=fid)}
 
     def weather(self, fid: str) -> dict:
-        """Today and the next 2 days at the farm's GPS point (Open-Meteo, best_match model). Cached for 30 minutes."""
+        """Today and the next 2 days at the farm's GPS point, from the source the weather calls use, else Open-Meteo, else the last
+        forecast that was read. Cached for 30 minutes."""
         row = self._one("SELECT lat, lon, weather_station_id FROM farms WHERE farmer_id=? ORDER BY created_at, farm_id", (fid,))
         if row is None:
             if not self._one("SELECT farmer_id FROM farmers WHERE farmer_id=?", (fid,)):
                 raise KeyError(fid)
-            return {"available": False, "error": "no GPS for this farm"}
+            return {"available": False, "error": "This farm has no GPS point"}
         lat, lon = row.get("lat"), row.get("lon")
         if lat is None or lon is None:
-            return {"available": False, "error": "no GPS for this farm"}
+            return {"available": False, "error": "This farm has no GPS point"}
         cached = self._weather_cache.get(fid)
         if cached and self._now() - cached[0] < timedelta(minutes=30) and (cached[1].get("lat"), cached[1].get("lon")) == (lat, lon):
             return cached[1]
+        station = {"name": row["weather_station_id"]} if row.get("weather_station_id") else None
+        why = ""
+        for source, ask in ((weatherapi.LABEL, self._weatherapi_days),) * bool(weatherapi.api_key()) + (("Open-Meteo", self._open_meteo_days),):
+            try:
+                days = ask(lat, lon)
+            except Exception as exc:
+                why = "The weather service is busy" if getattr(exc, "code", 0) == 429 else "The weather service did not answer"
+                continue
+            if days:
+                out = {"available": True, "source": source, "fetched_at": self._stamp(), "lat": lat, "lon": lon, "days": days, "weather_station": station}
+                self._weather_cache[fid] = (self._now(), out)
+                self._exec("INSERT OR REPLACE INTO mock_settings(k, v) VALUES(?,?)", (f"weather:{fid}", json.dumps(out)))
+                return out
+            why = "The weather service has no forecast for this place"
+        kept = self._one("SELECT v FROM mock_settings WHERE k=?", (f"weather:{fid}",))      # the last one, with its time (user, 26 Dec 2026)
+        kept = json.loads(kept["v"]) if kept else {}
+        days = [d for d in kept.get("days") or [] if d["date"] >= self._now().date().isoformat()]
+        if days and (kept.get("lat"), kept.get("lon")) == (lat, lon):
+            return {**kept, "days": days, "saved": True, "why": why}
+        return {"available": False, "error": why}
+
+    def _weatherapi_days(self, lat: float, lon: float) -> list[dict]:
+        """The source of the weather calls: it does not refuse a shared hosting address, as Open-Meteo's free service does."""
+        got = weatherapi.WeatherApiWeather(self._open).get_forecast("", lat, lon, self._now().date())
+        return [{"date": d.isoformat(), "temp_min": r.temp_min_c, "temp_max": r.temp_max_c, "rain_chance": r.rain_chance_pct, "rain_mm": None,
+                 "wind_max": r.wind_kmh, "humidity": r.humidity_pct} for d, r in sorted(got.items())][:3]
+
+    def _open_meteo_days(self, lat: float, lon: float) -> list[dict]:
         q = urllib.parse.urlencode({
             "latitude": lat, "longitude": lon, "timezone": "Asia/Kolkata", "forecast_days": 3, "models": "best_match",
             "daily": "temperature_2m_min,temperature_2m_max,precipitation_probability_max,precipitation_sum,wind_speed_10m_max,relative_humidity_2m_mean"})
-        try:
-            with self._open(urllib.request.Request(f"{OPEN_METEO}?{q}", headers={"User-Agent": "mock-trust-ai/1.0"}), timeout=8) as r:
-                d = json.load(r).get("daily", {})
-        except Exception as exc:
-            return {"available": False, "error": type(exc).__name__}
-        days = [{"date": d["time"][i], "temp_min": d["temperature_2m_min"][i], "temp_max": d["temperature_2m_max"][i],
+        with self._open(urllib.request.Request(f"{OPEN_METEO}?{q}", headers={"User-Agent": "mock-trust-ai/1.0"}), timeout=8) as r:
+            d = json.load(r).get("daily", {})
+        return [{"date": d["time"][i], "temp_min": d["temperature_2m_min"][i], "temp_max": d["temperature_2m_max"][i],
                  "rain_chance": d["precipitation_probability_max"][i], "rain_mm": d["precipitation_sum"][i],
                  "wind_max": d["wind_speed_10m_max"][i], "humidity": d.get("relative_humidity_2m_mean", [None] * 3)[i]}
                 for i in range(len(d.get("time", [])))]
-        station = {"name": row["weather_station_id"]} if row.get("weather_station_id") else None
-        out = {"available": True, "source": "Open-Meteo", "model": "best_match", "fetched_at": self._stamp(), "lat": lat, "lon": lon,
-               "days": days, "weather_station": station}
-        self._weather_cache[fid] = (self._now(), out)
-        return out
 
     # -- the triggers: visit done, advisory approved -----------------------------------------------------------------------
     # -- the agronomist's own visits, from the live Google Sheet (user, 19 Dec 2026): read and shown, never recorded by itself ------
@@ -1199,7 +1223,11 @@ class MockTrustAI:
         farmers, out = self.summaries(), []
         data = data or self.sheet.download()
         known = {p["sheet"].strip(): p["known_id"] for p in self.find_imported(read_workbook(data), guess=False) if p["sheet"]}
-        for a in advisories_in(data):
+        found = advisories_in(data)
+        self.product_names.seen([i for a in found for i in a["steps"]])
+        for a in found:
+            a["problems"] += [f"{n} has no trade name, and the technical name is not said to the farmer. Write it in the sheet, or in Product names."
+                              for n in self.product_names.nameless(a["steps"])]
             hits = self._farmer_of_row({**a, "known_id": known.get(a["tab"], "")}, farmers)
             a.pop("sheet_phone")
             one = hits[0] if len(hits) == 1 else None
@@ -1224,7 +1252,7 @@ class MockTrustAI:
                    else "Already approved and sent." if status == "approved" and not again else "")
             if status == "approved" and not again:
                 alerts.append("Already approved and sent. He would be called again.")
-            blocked = nobody or ("No phone number." if not has_phone and self._calls_simulated() is False else "")
+            blocked = nobody or ("" if a["steps"] else a["problems"][0]) or ("No phone number." if not has_phone and self._calls_simulated() is False else "")
             out.append({**a, "farmer_id": one["farmer_id"] if one else "", "has_phone": has_phone, "status": status, "why_not": why,
                         "blocked": blocked, "alerts": alerts,
                         "replaces_draft": status == "new" and now.get("status") == "draft" and bool(now.get("items") or now.get("notes"))})
@@ -1509,12 +1537,12 @@ class MockTrustAI:
             return
         if not rx.get("spoken"):
             raise ValueError("What the farmer will hear is not written yet. Press Write the script, read it, then approve. Nobody is called.")
-        why = product_script.problem(rx["items"], rx["notes"], rx["spoken"], rec["language"], self._now().date())
+        why = product_script.problem(self.product_names.named(rx["items"]), rx["notes"], rx["spoken"], rec["language"], self._now().date())
         if why:
             raise ValueError(f"What the farmer will hear does not match the product table: {why}. Correct it, or press Write again. Nobody is called.")
 
     def _script_key(self, items: list, notes: str, lang: str) -> str:
-        return json.dumps([[self._step_key(i) for i in items], str(notes or "").strip(), lang], ensure_ascii=False)
+        return json.dumps([[[*self._step_key(i), product_script.say_name(i, lang)] for i in self.product_names.named(items)], str(notes or "").strip(), lang], ensure_ascii=False)
 
     def write_product_script(self, fid: str, items: list | None = None, notes: str = "", *, save: bool = False, again: bool = False,
                              role: str = "", actor: str = "") -> dict:
@@ -1525,6 +1553,7 @@ class MockTrustAI:
         if save:
             items, notes = rx.get("items") or [], rx.get("notes") or ""
         items = [i for i in items or [] if isinstance(i, dict) and (str(i.get("product") or "").strip() or str(i.get("technical") or "").strip())]
+        items = self.product_names.named(items)
         notes = str(notes or "").strip()[:ADVICE_MAX]
         name = LANGUAGE_NAMES.get(lang, "")
         if not items:
@@ -1735,7 +1764,8 @@ class MockTrustAI:
                 "location": {**rec["location"], "plot": "/".join(str(x) for x in (rec["location"].get("survey_no"),
                              (rec.get("land_record") or {}).get("hissa_no")) if x)},
                 "farm": rec["farm"], "crop_cycle": rec["crop_cycle"], "team": rec["team"],
-                "prescription": rec["prescription"], "last_visit": visits[-1] if visits else None,
+                "prescription": rec["prescription"] and {**rec["prescription"], "items": self.product_names.named(rec["prescription"]["items"])},
+                "last_visit": visits[-1] if visits else None,
                 "context_version": self._stamp()}
 
     def record_outcome(self, data: dict) -> dict:
