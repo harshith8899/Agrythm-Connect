@@ -1,6 +1,5 @@
 import React from 'react';
 import { 
-  PhoneCall, 
   CheckCircle2,
   Clock, 
   RefreshCw,
@@ -18,9 +17,9 @@ export const KpiMetrics = ({
   const uniqueFarmers = metrics.uniqueFarmersCount ?? called;
   const completed = metrics.completedCallsCount ?? metrics.completedCount ?? 0;
   const completedFarmers = metrics.completedFarmersCount ?? (completed > 0 && uniqueFarmers > 0 ? uniqueFarmers : 0);
-  const callbacks = metrics.callbacksScheduled || 0;
-  const unanswered = metrics.retryingCount || 0;
-  const needsAttention = metrics.needsAttentionCount || 0;
+  const callbacks = metrics.callbacksCallsCount ?? metrics.callbacksScheduled ?? 0;
+  const unanswered = metrics.unansweredCallsCount ?? metrics.retryingCount ?? 0;
+  const needsAttention = metrics.needsAttentionCallsCount ?? metrics.needsAttentionCount ?? 0;
   const skipped = metrics.skippedCount || 0;
   const inProgress = metrics.inProgressCount || 0;
   const scope = metrics.scopeLabel || 'All dates';
@@ -72,22 +71,7 @@ export const KpiMetrics = ({
         </div>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3.5 items-stretch">
-        <OverviewCard
-          loading={loading}
-          title="Farmers Called"
-          value={uniqueFarmers}
-          subtitle={
-            called !== uniqueFarmers
-              ? `${called} total call records (incl. test)`
-              : "Unique farmers with at least one call"
-          }
-          icon={PhoneCall}
-          badge={uniqueFarmers > 0 ? (isAllActive ? scope : 'All Calls') : 'None yet'}
-          badgeColor={isAllActive ? 'bg-slate-100 text-slate-800 border-slate-300' : undefined}
-          active={isAllActive}
-          onClick={() => handleCardClick('all')}
-        />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 items-stretch">
         <OverviewCard
           loading={loading}
           title="Completed"
@@ -101,9 +85,9 @@ export const KpiMetrics = ({
         />
         <OverviewCard
           loading={loading}
-          title="Callbacks Pending"
+          title="Callbacks pending"
           value={callbacks}
-          subtitle="Unique farmers waiting for callback"
+          subtitle="Calls waiting for callback"
           icon={Clock}
           badge={isCallbackActive ? 'Active' : (callbacks > 0 ? `${callbacks} Waiting` : 'None')}
           badgeColor={isCallbackActive ? 'bg-trust-navy text-white border-trust-navy' : 'bg-amber-50 text-amber-700 border-amber-200'}
@@ -123,13 +107,13 @@ export const KpiMetrics = ({
         />
         <OverviewCard
           loading={loading}
-          title="Needs Attention"
+          title="Needs attention"
           value={needsAttention}
           subtitle="Failed, declined, or not confirmed"
           icon={ShieldAlert}
           badge={isNeedsAttentionActive ? 'Active' : (needsAttention > 0 ? `${needsAttention} To check` : 'All clear')}
           badgeColor={isNeedsAttentionActive ? 'bg-trust-navy text-white border-trust-navy' : (needsAttention > 0 ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-emerald-50 text-trust-green border-emerald-200')}
-          className="col-span-2 lg:col-span-1"
+          
           active={isNeedsAttentionActive}
           onClick={() => handleCardClick('Needs Attention')}
         />
@@ -137,3 +121,4 @@ export const KpiMetrics = ({
     </section>
   );
 };
+

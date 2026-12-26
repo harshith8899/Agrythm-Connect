@@ -30,7 +30,7 @@ export const OverviewCard = ({
             }
           : undefined
       }
-      className={`bg-white rounded-2xl border transition-all text-left h-full flex flex-col justify-between ${
+      className={`dashboard-kpi-card bg-white rounded-2xl border transition-all text-left h-full flex flex-col justify-between ${
         active
           ? 'border-trust-navy ring-2 ring-trust-navy/80 shadow-xs bg-slate-50/60'
           : 'border-slate-200/80 hover:border-slate-300 hover:shadow-2xs'
@@ -41,7 +41,7 @@ export const OverviewCard = ({
       } p-4 sm:p-5 ${className}`}
     >
       <div>
-        <div className="flex items-center justify-between gap-1 mb-2.5">
+        <div className="dashboard-kpi-head flex items-center justify-between gap-1 mb-2.5">
           <span
             className={`text-[11px] font-bold tracking-wider uppercase truncate ${
               active ? 'text-trust-navy' : 'text-slate-500'
@@ -66,7 +66,7 @@ export const OverviewCard = ({
           {loading ? (
             <div className="h-8 w-14 rounded-lg bg-slate-200 animate-pulse" aria-label="Loading" />
           ) : (
-            <div className="text-2xl font-bold text-slate-900 tracking-tight font-mono tabular-nums">
+            <div className="dashboard-kpi-value text-2xl font-bold text-slate-900 tracking-tight font-mono tabular-nums">
               {value}
             </div>
           )}
@@ -83,7 +83,7 @@ export const OverviewCard = ({
       </div>
 
       {(subtitle || trend) && (
-        <div className="mt-3 pt-2 border-t border-slate-100 text-xs text-slate-500 flex items-start gap-1.5 min-w-0">
+        <div className="dashboard-kpi-note mt-3 pt-2 border-t border-slate-100 text-xs text-slate-500 flex items-start gap-1.5 min-w-0">
           {trend && <span className="font-semibold text-trust-green shrink-0">{trend}</span>}
           {subtitle && (
             <span
@@ -100,3 +100,4 @@ export const OverviewCard = ({
 };
 
 export default OverviewCard;
+

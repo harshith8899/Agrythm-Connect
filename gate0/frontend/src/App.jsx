@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  Sidebar, 
   Header, 
   TopFilterBar, 
   KpiMetrics, 
@@ -12,18 +11,21 @@ import {
   SettingsView,
   CostAnalyticsView,
   ConfirmHost,
-  MobileNav,
   ServerBanner,
   LoginScreen,
   SignInStatus
 } from './components';
+import { DashboardShell, useDashboardAppearance, PAGE_TITLES } from './components/DashboardShell';
+import { OverviewDashboard, CallSchedule } from './components/OverviewDashboard';
+import { SettingsLayout } from './components/SettingsLayout';
 import { useVoiceAgentData, useServerWake } from './hooks';
 import { getSessionToken, logoutAdmin, loginAdmin, callFarmer } from './utils';
 
 // signingIn: the dashboard is on screen but the sign-in is still finishing in the background (the server may be asleep): nothing is
 // requested and the buttons that need the server do nothing until it is done.
 function Dashboard({ onLogout, signingIn = false, signIn = null }) {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [appearance, setAppearance] = useDashboardAppearance();
+  const embeddedPreview = new URLSearchParams(window.location.search).get('dashboardPreview') === 'mobile';
 
   const {
     farmers,
@@ -34,7 +36,6 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
     triggeringDemo,
     lastSynced,
     missed,
-    syncStatus,
     loading,
     isBackendOnline,
     hasConnected,
@@ -66,13 +67,34 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
     resetFilters,
   } = useVoiceAgentData({ enabled: !signingIn });
 
+  useEffect(() => {
+    if (embeddedPreview) {
+      const tab = new URLSearchParams(window.location.search).get('tab');
+      if (tab && PAGE_TITLES[tab] && tab !== 'mock-trust-ai') setActiveTab(tab);
+    }
+  }, [embeddedPreview, setActiveTab]);
+  const navigate = tab => {
+    if (tab === 'overview' && activeTab !== 'overview') resetFilters();
+    setActiveTab(tab);
+  };
+  const onPeriod = period => {
+    resetFilters();
+    if (period === 'twoDays') { setDateFilter('twoDays'); setCustomDate(''); }
+  };
+  const drill = status => { setStatusFilter(status); setActiveTab('calls'); };
+  const onPending = status => { setStatusFilter(status); setActiveTab('calls'); };
+
   // Check if any filter is active
   const isFiltered = Boolean(searchQuery || dateFilter !== 'today' || districtFilter !== 'all' || languageFilter !== 'all' || statusFilter !== 'all');
 
   // Handle clicking "View Call Logs" from Farmer Directory
   const handleSelectFarmerFromDirectory = (farmerName) => {
+    resetFilters();
     setSearchQuery(farmerName);
-    setActiveTab('overview');
+    setDateFilter('all');
+    setCustomDate('');
+    setStatusFilter('all');
+    setActiveTab('calls');
   };
 
   const handleCallBackFarmer = async (call) => {
@@ -83,34 +105,9 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
   };
 
   return (
-    <div className="min-h-screen bg-trust-canvas text-slate-900 flex font-sans antialiased">
-      {/* Left Sidebar Navigation */}
-      <Sidebar
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        isOpen={sidebarOpen}
-        setIsOpen={setSidebarOpen}
-        onLogout={onLogout}
-      />
-
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Sticky Header with Triggers */}
-        <Header
-          onRefresh={signingIn ? () => {} : () => fetchAllData(false)}
-          refreshing={refreshing}
-          syncStatus={syncStatus}
-          isBackendOnline={isBackendOnline && hasConnected}
-          activeTab={activeTab}
-          onTriggerDemo={signingIn ? () => {} : triggerDemo}
-          triggeringDemo={triggeringDemo}
-          autoDispatcher={autoDispatcher}
-          onToggleAutoDispatcher={signingIn ? () => {} : toggleAutoDispatcher}
-          onLogout={onLogout}
-        />
-
-        {/* Tab Content */}
-        <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6 md:py-8 pb-24 lg:pb-8 space-y-4 sm:space-y-6">
+    <DashboardShell activeTab={activeTab} navigate={navigate} onLogout={onLogout} appearance={appearance}
+      metrics={summaryMetrics} onPending={onPending} isConnected={isBackendOnline && hasConnected} lastSynced={lastSynced}
+      embeddedPreview={embeddedPreview || signingIn}>
           {/* Waking up / offline banner */}
           {signingIn ? (
             <SignInStatus username={signIn?.username} info={signIn?.info} onCancel={onLogout} />
@@ -124,7 +121,16 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
             />
           )}
           {activeTab === 'overview' && (
+            <OverviewDashboard calls={callLogs} metrics={summaryMetrics} period={dateFilter} onPeriod={onPeriod}
+              onDrill={drill} onNavigate={navigate} onSelectCall={setSelectedCall} onRefresh={()=>fetchAllData(false)}
+              refreshing={refreshing} connected={hasConnected} />
+          )}
+          {activeTab === 'schedule' && <CallSchedule calls={callLogs} onSelectCall={setSelectedCall} />}
+          {activeTab === 'calls' && (
             <>
+              <Header isBackendOnline={isBackendOnline && hasConnected && !signingIn}
+                onTriggerDemo={signingIn ? () => {} : triggerDemo} triggeringDemo={triggeringDemo}
+                autoDispatcher={autoDispatcher} onToggleAutoDispatcher={signingIn ? () => {} : toggleAutoDispatcher} />
               {/* KPI Metrics */}
               <KpiMetrics
                 metrics={summaryMetrics}
@@ -192,17 +198,15 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
             <SystemStatusView isBackendOnline={isBackendOnline} />
           )}
 
-          {activeTab === 'settings' && !signingIn && (
-            <SettingsView
+          {activeTab === 'settings' && (
+            <SettingsLayout appearance={appearance} setAppearance={setAppearance}>
+            {!signingIn && <SettingsView
               autoDispatcher={autoDispatcher}
               onToggleAutoDispatcher={toggleAutoDispatcher}
               onSaved={() => fetchAllData(false)}
-            />
+            />}
+            </SettingsLayout>
           )}
-        </main>
-      </div>
-
-      <MobileNav activeTab={activeTab} setActiveTab={setActiveTab} />
       <ConfirmHost />
 
       {/* Slide-over Inspection Drawer for Call Details */}
@@ -216,7 +220,7 @@ function Dashboard({ onLogout, signingIn = false, signIn = null }) {
           onSelectCall={setSelectedCall}
         />
       )}
-    </div>
+    </DashboardShell>
   );
 }
 
@@ -305,3 +309,4 @@ function App() {
 }
 
 export default App;
+

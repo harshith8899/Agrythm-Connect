@@ -7,12 +7,13 @@ export default {
   theme: {
     extend: {
       colors: {
-        'trust-navy': '#0F2444',
-        'trust-green': '#1E6F43',
-        'trust-canvas': '#F8FAFC',
-        'trust-card': '#FFFFFF',
+        'trust-navy': 'rgb(var(--ac-ink-rgb) / <alpha-value>)',
+        'trust-green': 'rgb(var(--ac-accent-rgb) / <alpha-value>)',
+        'trust-canvas': 'rgb(var(--ac-canvas-rgb) / <alpha-value>)',
+        'trust-card': 'rgb(var(--ac-card-rgb) / <alpha-value>)',
       },
     },
   },
   plugins: [],
 }
+

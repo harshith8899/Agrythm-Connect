@@ -32,7 +32,7 @@ const CHANNELS = [
 ];
 
 const Card = ({ icon: Icon, title, text, children }) => (
-  <section className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
+  <section data-settings-section={title} className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
     <div className="px-4 sm:px-6 py-4 border-b border-slate-100 flex items-start gap-3">
       <span className="w-9 h-9 rounded-xl bg-emerald-50 text-trust-green flex items-center justify-center shrink-0"><Icon className="w-4 h-4" /></span>
       <div>
@@ -40,17 +40,17 @@ const Card = ({ icon: Icon, title, text, children }) => (
         <p className="text-xs text-slate-500 mt-0.5">{text}</p>
       </div>
     </div>
-    <div className="px-4 sm:px-6 divide-y divide-slate-100">{children}</div>
+    <div data-settings-rows className="px-4 sm:px-6 divide-y divide-slate-100">{children}</div>
   </section>
 );
 
 const Row = ({ label, hint, children }) => (
-  <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-    <div className="min-w-0 sm:max-w-md">
+  <div className="dashboard-settings-row py-4">
+    <div className="min-w-0">
       <div className="text-sm font-semibold text-slate-800">{label}</div>
       {hint && <div className="text-xs text-slate-500 mt-0.5">{hint}</div>}
     </div>
-    <div className="flex flex-wrap items-center gap-2 shrink-0">{children}</div>
+    <div className="flex flex-wrap items-center gap-2">{children}</div>
   </div>
 );
 
@@ -597,3 +597,4 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
     </div>
   );
 };
+

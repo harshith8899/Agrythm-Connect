@@ -16,8 +16,9 @@ import {
 } from '../utils';
 
 // Today's date in the browser's own calendar (YYYY-MM-DD), the default view of the overview
-const localToday = () => {
+const localToday = (offset = 0) => {
   const d = new Date();
+  d.setDate(d.getDate() + offset);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
@@ -391,7 +392,10 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
       }
 
       // Date Filter
-      if (dateFilter !== 'all' && customDate) {
+      if (dateFilter === 'twoDays') {
+        const raw = getCallDate(call);
+        if (!raw || ![localToday(), localToday(-1)].some(day => isCallOnDate(raw, day))) return false;
+      } else if (dateFilter !== 'all' && customDate) {
         const rawDate = getCallDate(call);
         if (!rawDate || !isCallOnDate(rawDate, customDate)) {
           return false;
@@ -413,7 +417,10 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
   // Summary cards: unique farmer counts for the active scope (including test calls, excluding Skipped & live calls)
   const summaryMetrics = useMemo(() => {
     const inScope = (c) => {
-      if (dateFilter !== 'all' && customDate) {
+      if (dateFilter === 'twoDays') {
+        const raw = getCallDate(c);
+        if (!raw || ![localToday(), localToday(-1)].some(day => isCallOnDate(raw, day))) return false;
+      } else if (dateFilter !== 'all' && customDate) {
         const raw = getCallDate(c);
         if (!raw || !isCallOnDate(raw, customDate)) return false;
       }
@@ -509,7 +516,7 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
     const needsAttentionCallsCount = called.filter(isNeedsAttention).length;
 
     const scopeLabel =
-      dateFilter === 'today'
+      dateFilter === 'twoDays' ? 'Last 2 days' : dateFilter === 'today'
         ? 'Today'
         : dateFilter === 'yesterday'
           ? 'Yesterday'
@@ -642,3 +649,4 @@ export const useVoiceAgentData = ({ enabled = true } = {}) => {
     resetFilters,
   };
 };
+
