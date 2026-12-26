@@ -13,6 +13,7 @@ or written anywhere but the farmer tables; the phone number leaves this module o
 """
 from __future__ import annotations
 
+import difflib
 import functools
 import io
 import re
@@ -21,7 +22,7 @@ import zipfile
 from datetime import date, datetime
 
 LANG = {"kannada": "kn", "telugu": "te", "hindi": "hi", "english": "en", "kn": "kn", "te": "te", "hi": "hi", "en": "en"}
-HEADERS = {"sl": ("sl no", "sl", "s no", "sno"), "name": ("farmer name", "name"), "survey": ("survey no", "survey"),
+HEADERS = {"sl": ("sl no", "sl", "s no", "sno"), "name": ("farmer name", "name", "farmer / plot", "farmer/plot", "farmer"), "survey": ("survey no", "survey"),
            "hissa": ("hissa no", "hissa"), "village": ("village",), "acres": ("in acre", "acres", "acre", "area"),
            "phone": ("phone no", "phone", "mobile", "phone number", "mobile number"), "language": ("language",),
            "district": ("district", "dist"), "state": ("state",)}
@@ -68,21 +69,40 @@ def _linked(wb, cell) -> str:
     return title if title in wb.sheetnames and title != "INDEX" else ""
 
 
-def _sheet_for(wb, cell, name: str, used: set[str]):
-    """The plot's sheet: the one the name links to; else the best match of the name's words among the sheets that no other
-    row links to or has taken."""
+PLOT = re.compile(r"\s*[-\u2013\u2014,(]?\s*\bplot\s*(?:no\.?\s*)?(\d+)\)?\s*$", re.I)
+
+
+def _name_and_plot(text: str) -> tuple[str, str]:
+    """'Ravi Kumar \u2014 Plot 2' (the INDEX since 26 Dec 2026): the name the farmer is greeted with, and which plot it is."""
+    m = PLOT.search(text)
+    return (text[:m.start()].strip(), str(int(m[1]))) if m and m.start() else (text, "")
+
+
+def _sheet_for(wb, cell, name: str, used: set[str], plot: str = ""):
+    """The plot's sheet: the one the name links to; else the one that has more than half of the name's words (a letter may differ)
+    and not another plot's number. A shared surname is not enough, and of two that fit alike none is taken: a wrong sheet
+    would tell one farmer the products of another."""
     title = _linked(wb, cell)
     if title:
         return wb[title]
     words = {w.lower() for w in re.findall(r"[A-Za-z]{3,}", name)}
-    best, score = None, 0
+    alike = lambda a, b: a == b or difflib.SequenceMatcher(None, a, b).ratio() >= 0.8      # noqa: E731
+    fits = []
     for t in wb.sheetnames:
         if t == "INDEX" or t in used:
             continue
-        s = len(words & {w.lower() for w in re.findall(r"[A-Za-z]{3,}", t)})
-        if s > score:
-            best, score = t, s
-    return wb[best] if best else None
+        numbers = {str(int(n)) for n in re.findall(r"(?<!\d)(\d{1,2})(?:st|nd|rd|th)?\b", t, re.I)}
+        if plot and numbers and plot not in numbers:
+            continue
+        there = [w.lower() for w in re.findall(r"[A-Za-z]{3,}", t)]
+        hit = frozenset(w for w in words if any(alike(w, x) for x in there))
+        if 2 * len(hit) > len(words):
+            fits.append((len(hit), sum(w in there for w in words), bool(plot and plot in numbers), t))
+    if not fits:
+        return None
+    best = max(f[:3] for f in fits)
+    same = [f[3] for f in fits if f[:3] == best]
+    return wb[same[0]] if len(same) == 1 else None
 
 
 def _plot_details(ws, today: date) -> dict:
@@ -193,7 +213,8 @@ def read_workbook(data: bytes, rows: list[int] | None = None, today: date | None
             sl_no = r - 1
         if wanted is not None and sl_no not in wanted:
             continue
-        sheet = _sheet_for(wb, ix.cell(r, col["name"]), name, used)
+        name, plot_no = _name_and_plot(name)
+        sheet = _sheet_for(wb, ix.cell(r, col["name"]), name, used, plot_no)
         if sheet is not None:
             used.add(sheet.title)
         lang_raw = _txt(ix.cell(r, col["language"]).value) if "language" in col else ""
