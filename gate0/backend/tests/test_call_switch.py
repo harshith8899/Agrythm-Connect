@@ -375,3 +375,15 @@ def test_the_time_that_is_shown_is_the_time_the_call_is_queued_for(tmp_path):
     v = make_visits(tmp_path, LiveDial(), env={"GATE0_CALL_WINDOW": "08:00-21:00"}, now=clock)
     at = clock.at + timedelta(seconds=35)
     assert CallSwitch(v._service, v).rings_at(at) == v._batch_time(at.isoformat())
+
+
+def test_an_advisory_rings_at_one_in_the_morning_when_the_hours_allow_it(tmp_path):
+    from test_visit_calls import FakeTrustAI, context
+    for hours, rings in ((["08:00", "21:00"], 0), (["00:00", "23:59"], 1), (["20:00", "02:00"], 1)):
+        dial, path = LiveDial(), tmp_path / hours[0].replace(":", "")
+        path.mkdir()
+        trust = FakeTrustAI(context(prescription_status="approved", prescription_id="RX-1", prescription_text="1. Mancozeb; 2.5 g per litre; spray."))
+        v = make_visits(path, dial, trust=trust, now=Clock(datetime.fromisoformat("2026-12-26T01:00:00+05:30")))
+        v._service.app_settings.save({"visit_hours": hours})
+        v.handle_event(*event(type="prescription_approved", prescription_id="RX-1", occurred_at="2026-12-26T01:00:00+05:30"))
+        assert len(dial.placed) == rings, (hours, v.calls()[:1])

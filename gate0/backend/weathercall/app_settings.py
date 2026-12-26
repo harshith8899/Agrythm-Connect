@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS escalation_notices(
   status TEXT, tries INT, note TEXT, at TEXT);
 """
 # name -> (what the history calls it, earliest, latest) for the hours
-HOURS = {"visit_hours": ("Visit and advisory call hours", "06:00", "21:00"),
+HOURS = {"visit_hours": ("Visit and advisory call hours", "00:00", "23:59"),      # also at night, when a person sets it (user, 26 Dec 2026)
          "weather_hours": ("Weather call hours", "05:00", "22:00"),
          "soil_hours": ("Soil test message hours", "06:00", "22:00")}
 LABELS = {**{k: v[0] for k, v in HOURS.items()}, "weather_time": "Daily weather call time", "attempts": "Tries per call",
@@ -180,7 +180,10 @@ class AppSettings:
                 raise ValueError(f"{label}: give a start and an end time") from None
             if a < _clock(lo) or b > _clock(hi):
                 raise ValueError(f"{label}: between {lo} and {hi} only")
-            if (b.hour * 60 + b.minute) - (a.hour * 60 + a.minute) < 60:
+            length = (b.hour * 60 + b.minute) - (a.hour * 60 + a.minute)
+            if length < 0 and name == "visit_hours":         # over midnight: 20:00 to 02:00
+                length += 24 * 60
+            if length < 60:
                 raise ValueError(f"{label}: the end must be at least an hour after the start")
             return _hours(a, b)
         if name == "evening_call":                  # "" off, or the time every visit and advisory call is placed
@@ -190,8 +193,6 @@ class AppSettings:
                 t = _clock(v)
             except (ValueError, TypeError):
                 raise ValueError(f"{label}: give a time, or leave it empty for off") from None
-            if not _clock("06:00") <= t <= _clock("21:00"):
-                raise ValueError(f"{label}: between 06:00 and 21:00 only")
             return t.strftime("%H:%M")
         if name == "weather_time":
             try:
