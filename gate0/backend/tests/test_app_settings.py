@@ -85,8 +85,8 @@ def test_max_attempts_from_the_environment_is_kept_until_changed(tmp_path, monke
 
 
 @pytest.mark.parametrize("bad", [
-    {"visit_hours": ["05:00", "20:00"]}, {"visit_hours": ["08:00", "23:00"]}, {"visit_hours": ["10:00", "10:30"]},
-    {"visit_hours": ["18:00", "09:00"]}, {"visit_hours": ["x", "y"]}, {"visit_hours": 5}, {"visit_hours": None}, {"weather_time": "04:00"},
+    {"visit_hours": ["00:00", "24:00"]}, {"visit_hours": ["23:30", "00:10"]}, {"visit_hours": ["10:00", "10:30"]}, {"evening_call": "25:00"},
+    {"visit_hours": ["09:00", "09:00"]}, {"weather_hours": ["20:00", "06:00"]}, {"visit_hours": ["x", "y"]}, {"visit_hours": 5}, {"visit_hours": None}, {"weather_time": "04:00"},
     {"weather_time": ""}, {"weather_hours": ["10:00", "20:00"]}, {"attempts": 0}, {"attempts": 4}, {"attempts": True}, {"attempts": "2"},
     {"retry_gaps": [5, 60]}, {"retry_gaps": [30]}, {"retry_gaps": [30, 999]}, {"retry_gaps": ["", 60]}, {"visit_calls": "yes"}, {"weather_messages": 1}, {"message_channel": "off"},
     {"message_channel": "pigeon"}, {"message_channel": []}, {"notify_level": ""}, {"notify_on": True}, {"consent": False}, {"contacts": "x"}, {"contacts": [1]},
@@ -112,6 +112,36 @@ def test_waiting_calls_move_into_the_new_hours(w):
     w.visits._queue(eid, 2, w.now.replace(hour=19), "")
     w.cfg.save({"visit_hours": ["09:00", "18:00"]})
     assert w.retry(eid)[1].startswith("2026-12-15T09:00")
+
+
+@pytest.mark.parametrize("hours,inside,outside,opens", [
+    (["00:00", "23:59"], ["01:00", "12:00", "23:30"], [], None),
+    (["01:00", "03:00"], ["01:00", "02:59"], ["00:30", "03:01", "12:00"], "01:00"),
+    (["20:00", "02:00"], ["20:00", "23:59", "00:00", "01:00", "02:00"], ["02:01", "12:00", "19:59"], "20:00")])
+def test_any_time_can_be_set_also_at_night(w, hours, inside, outside, opens):
+    """User, 26 Dec 2026: a time set in Settings rings then, even at 1 in the morning."""
+    w.cfg.save({"visit_hours": hours})
+    w.visits.call_hours = True                                # GATE0_VISIT_CALL_HOURS=on: what a person set still counts
+    at = lambda t: w.now.replace(hour=int(t[:2]), minute=int(t[3:]))          # noqa: E731
+    for t in inside:
+        assert w.visits._window_fit(at(t)) == at(t) and w.visits._in_hours(at(t)), t
+    for t in outside:
+        got = w.visits._window_fit(at(t))
+        assert got.strftime("%H:%M") == opens and timedelta(0) < got - at(t) < timedelta(days=1), t
+
+
+def test_night_hours_do_not_turn_the_next_morning_into_midnight(w):
+    w.cfg.save({"visit_hours": ["00:00", "23:59"], "spray_delay_min": -1})
+    day = w.now.date()
+    tomorrow = (w.now + timedelta(days=1)).replace(hour=8, minute=0)
+    assert w.visits._check_due(w.now, day, None) == w.visits._when_farmer_said(tomorrow.date().isoformat()) == tomorrow
+    w.cfg.save({"visit_hours": ["07:00", "20:00"]})
+    assert w.visits._check_due(w.now, day, None) == tomorrow.replace(hour=7)          # a day window: its start, as before
+
+
+def test_all_the_calls_at_one_time_can_be_at_one_in_the_morning(w):
+    w.cfg.save({"evening_call": "01:00"})
+    assert w.visits._evening_time(w.now) == (w.now + timedelta(days=1)).replace(hour=1, minute=0)
 
 
 def test_weather_retries_stay_inside_the_weather_hours(w):

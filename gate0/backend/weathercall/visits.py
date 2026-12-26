@@ -131,6 +131,7 @@ def _not_reached_why(res) -> str:
             AttemptStatus.FAILED: "call failed" + (f" ({res.error})" if res.error else "")}.get(res.status, "not reached")
 
 
+DAY_STARTS = dtime(6, 0)        # a call window that opens before this is open at night
 NEXT_MORNING = dtime(8, 0)      # "tomorrow morning" for a time already past, whatever the call hours (13 Dec 2026)
 from .call_packet import (RECENT_CALLS, RECOMMENDATION, SPRAY_CHECK, CallPacket, RecentCall, can_wait, check as check_packet,
                           from_profile, from_trust_ai, visit_max_age_days, with_event)
@@ -1344,7 +1345,8 @@ class VisitCalls:
     # -- Gate 0 calling hours and retries, the same rules as the weather call (ACK-79) ----------------------------------
     def _in_hours(self, at: datetime) -> bool:
         """Calling hours are off until production (user, 6 Dec 2026): GATE0_VISIT_CALL_HOURS=on turns them on."""
-        return not self.call_hours or CALL_FROM <= at.timetz().replace(tzinfo=None) <= CALL_TO
+        clock = at.timetz().replace(tzinfo=None)              # a time a person allowed in Settings is allowed here too
+        return not self.call_hours or CALL_FROM <= clock <= CALL_TO or self._open_at(clock)
 
     def _safe_state(self, event_id: str, target: CallState, reason: str, **updates) -> None:
         """A state change for a retry or a held call; a change the state machine does not allow is left out, never fatal."""
@@ -1384,13 +1386,7 @@ class VisitCalls:
 
     def _planned_time(self, received: datetime) -> datetime:
         """ACK-80: CALL_DELAY_HOURS after Visit done, moved inside the call window (a later time: next morning)."""
-        at = received + self.call_delay
-        clock = at.timetz().replace(tzinfo=None)
-        if clock < self.plan_from:
-            return datetime.combine(at.date(), self.plan_from, tzinfo=at.tzinfo)
-        if clock > self.plan_to:
-            return datetime.combine(at.date() + timedelta(days=1), self.plan_from, tzinfo=at.tzinfo)
-        return at
+        return self._next_open(received + self.call_delay)
 
     def _cancel_pending_visits_for_advisory(self, ev: dict) -> bool:
         """Cancel any waiting visit acknowledgement call for the same farmer/cycle when advisory arrives before its delay."""
@@ -1549,27 +1545,38 @@ class VisitCalls:
         if self.fpo_wait in ("0", "off", "no", ""):
             return None
         if self.fpo_wait == "morning":
-            return datetime.combine(received.date() + timedelta(days=1), self.plan_from, tzinfo=received.tzinfo)
+            return self._morning(received.date() + timedelta(days=1), received.tzinfo)
         try:
             return self._window_fit(received + timedelta(hours=float(self.fpo_wait)))
         except ValueError:
-            return datetime.combine(received.date() + timedelta(days=1), self.plan_from, tzinfo=received.tzinfo)
+            return self._morning(received.date() + timedelta(days=1), received.tzinfo)
 
     def _in_plan_window(self, at: datetime) -> bool:
         if getattr(self, "bypass_window", False):
             return True
-        return self.plan_from <= at.timetz().replace(tzinfo=None) <= self.plan_to
+        return self._open_at(at.timetz().replace(tzinfo=None))
+
+    def _open_at(self, clock: dtime) -> bool:
+        """Inside the call window, which may run over midnight (20:00 to 02:00; user, 26 Dec 2026)."""
+        if self.plan_from <= self.plan_to:
+            return self.plan_from <= clock <= self.plan_to
+        return clock >= self.plan_from or clock <= self.plan_to
+
+    def _next_open(self, at: datetime) -> datetime:
+        clock = at.timetz().replace(tzinfo=None)
+        if self._open_at(clock):
+            return at
+        return datetime.combine(at.date() + timedelta(days=0 if clock < self.plan_from else 1), self.plan_from, tzinfo=at.tzinfo)
+
+    def _morning(self, day: date, tz) -> datetime:
+        """"The morning of that day" for a call nobody gave a time for: the start of the call window, but 08:00 when the
+        window is open at night. Setting night hours must not turn every "next morning" into midnight (26 Dec 2026)."""
+        start = self.plan_from if self.plan_from >= DAY_STARTS else NEXT_MORNING
+        return self._next_open(datetime.combine(day, start, tzinfo=tz))
 
     def _window_fit(self, at: datetime) -> datetime:
-        """The same time if inside the call window; earlier -> its start that day; later -> its start next day."""
-        if getattr(self, "bypass_window", False):
-            return at
-        clock = at.timetz().replace(tzinfo=None)
-        if clock < self.plan_from:
-            return datetime.combine(at.date(), self.plan_from, tzinfo=at.tzinfo)
-        if clock > self.plan_to:
-            return datetime.combine(at.date() + timedelta(days=1), self.plan_from, tzinfo=at.tzinfo)
-        return at
+        """The same time if inside the call window; else its next start."""
+        return at if getattr(self, "bypass_window", False) else self._next_open(at)
 
     def _when_farmer_said(self, text: str) -> datetime:
         """The time the farmer gave ('2026-12-04', '2026-12-04 10:30', '16:30'), inside the calling window. Nothing
@@ -1590,7 +1597,7 @@ class VisitCalls:
             if fmt == "%H:%M":
                 d = datetime.combine(now.date(), d.time())
             elif fmt == "%Y-%m-%d":
-                d = datetime.combine(d.date(), self.plan_from)
+                d = self._morning(d.date(), None)
             at = d.replace(tzinfo=now.tzinfo)
             break
         if at is not None and at <= now and at.date() == now.date() and at.hour < 12 and at + timedelta(hours=12) > now:
@@ -1788,7 +1795,7 @@ class VisitCalls:
             return self._window_fit(max(asked, datetime.combine(day, at, tzinfo=asked.tzinfo)) + self.spray_delay)
         if self.spray_delay and (self.check_from_call or day is None or self.spray_delay < SHORT_CHECK):
             return self._window_fit(asked + self.spray_delay)
-        return datetime.combine(max(day or asked.date(), asked.date()) + timedelta(days=1), self.plan_from, tzinfo=asked.tzinfo)
+        return self._morning(max(day or asked.date(), asked.date()) + timedelta(days=1), asked.tzinfo)
 
     def _queue_check(self, sc_id: str, ev: dict, day: date | None, at: dtime | None, about: dict, others: list | None = None) -> datetime | None:
         now = self._now()

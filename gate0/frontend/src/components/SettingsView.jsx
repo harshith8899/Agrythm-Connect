@@ -71,6 +71,11 @@ const Switch = ({ on, onChange, disabled, label, onText = 'On', offText = 'Off' 
   </button>
 );
 
+// times when a farmer is asleep: Save asks first (user, 26 Dec 2026)
+const isNight = (t) => Boolean(t) && (t < '06:00' || t > '21:00');
+const overMidnight = (h) => Boolean(h?.[0] && h?.[1]) && h[1] < h[0];
+const ringsAtNight = (h) => Array.isArray(h) && (isNight(h[0]) || isNight(h[1]) || overMidnight(h));
+
 const Hours = ({ value, onChange, limits, disabled, label }) => (
   <>
     {[0, 1].map((i) => (
@@ -172,6 +177,16 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
       title: 'Use this short time for the check call?',
       message: `The "Did you spray?" call will go ${fmtCheck(changes.spray_delay_min).replace(' after', '')} after the time the farmer says he will spray, or after the advisory call when he says no time. Check calls already waiting move too, and can go out right away.`,
       confirmLabel: 'Use it and save',
+      tone: 'danger',
+    }))) return;
+    const night = [
+      ringsAtNight(changes.visit_hours) && `from ${changes.visit_hours[0]} to ${changes.visit_hours[1]}${overMidnight(changes.visit_hours) ? ' the next day' : ''}`,
+      isNight(changes.evening_call) && `at ${changes.evening_call}, all the day's calls together`,
+    ].filter(Boolean);
+    if (night.length && !(await confirmDialog({
+      title: 'Ring farmers at night?',
+      message: `Observation and advisory calls, retries and "Did you spray?" calls can ring ${night.join(', and ')}. Every farmer with a real number is rung at these times, not only your test number. Set the day hours again after testing.`,
+      confirmLabel: 'Allow and save',
       tone: 'danger',
     }))) return;
     setBusy(true);
@@ -346,7 +361,7 @@ export const SettingsView = ({ autoDispatcher, onToggleAutoDispatcher, onSaved }
         {draft.visit_hours && (
           <Row
             label="Observation and advisory calls"
-            hint={draft.call_mode === 'production' || !page.modes_skip_hours ? 'Calls planned outside these hours move to the next start.' : 'Bypassed in Testing and Immediate modes so calls run 24/7; used in Production.'}
+            hint={draft.call_mode === 'production' || !page.modes_skip_hours ? `Calls planned outside these hours move to the next start. Any time can be set, also at night.${overMidnight(draft.visit_hours) ? ' These hours run over midnight, to the next day.' : ''}` : 'Bypassed in Testing and Immediate modes so calls run 24/7; used in Production.'}
           >
             <Hours label="Observation and advisory calls" value={draft.visit_hours} limits={page.limits.visit_hours} disabled={locked} onChange={(v) => set('visit_hours', v)} />
           </Row>
