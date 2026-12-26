@@ -18,7 +18,7 @@ import urllib.request
 
 from .call_script import MODELS, TRIES, ScriptError, _ask, _block, _DIGITS, _LEFT_IN_ENGLISH, _NUMBER
 from .consultation_text import LANGUAGE_NAMES, language_code
-from .products import BARREL_L, _is_over, barrel_dose, product_name, tanks
+from .products import BARREL_L, _is_over, barrel_dose, called, product_name, tanks, tidy_name
 
 _ALL = re.compile(r"(\d+(?:\.\d+)?)\s*(kgs?|kilograms?|grams?|gms?|g|ml|millilit(?:re|er)s?|lit(?:re|er)s?|ltrs?|lts?|l)\b", re.I)
 SAY = {     # the unit in full, as it is said: never "g" or "ml"
@@ -58,9 +58,9 @@ def ready(env) -> bool:
     return bool(str(env.get("GEMINI_API_KEY") or env.get("GOOGLE_API_KEY") or "").strip())
 
 
-def say_name(item: dict) -> str:
+def say_name(item: dict, lang: str = "en") -> str:
     """The name as it is said: 'Barrix Zinc EDTA 12% + Boron' -> 'Barrix Zinc EDTA 12 percent and Boron'."""
-    return " ".join(re.sub(r"\s*[+&]\s*", " and ", re.sub(r"\s*%", " percent ", product_name(item))).split()).replace(" ,", ",").replace(";", " ")
+    return tidy_name(called(item, lang))
 
 
 def _language(text: str) -> str:
@@ -127,7 +127,7 @@ def problem(items: list, notes: str, script: str, language: str, today=None) -> 
     lang, products, lines = language_code(language), _products(items), _lines(script)
     if lang not in SAY:
         return "there is no script for this language"
-    names, uses, groups = [say_name(i) for i in products], [u for u in map(say_use, products) if u], tanks(products)
+    names, uses, groups = [say_name(i, lang) for i in products], [u for u in map(say_use, products) if u], tanks(products)
     said_use, first_of, inside = "", {id(g[0]) for g in groups}, {id(i) for g in groups for i in g}
     if len(lines) < len(products):
         return f"it needs one line for each product: {len(products)} products, {len(lines)} lines"
@@ -178,7 +178,7 @@ def problem(items: list, notes: str, script: str, language: str, today=None) -> 
         return "the note is missing at the end"
     for x in after:                                         # products said together that the table does not put together
         both = [n for n in dict.fromkeys(names) if n.lower() in x.lower()]
-        if len(both) > 1 and not any(set(both) <= {say_name(i) for i in g} for g in groups):
+        if len(both) > 1 and not any(set(both) <= {say_name(i, lang) for i in g} for g in groups):
             return f"{' and '.join(both[:2])} are named together at the end, but the table does not put them in the same tank"
     for line in lines:
         rest = _without(line, [*names, *uses])
@@ -234,7 +234,7 @@ def _build(products: list[dict], notes: str, lang: str, today, told: dict[str, s
         if in_tank and not follows and use == last:
             head.append(APART[lang])
         dose, per, m = _said(i, "dose"), _PER[lang], _DOSE.fullmatch(_said(i, "dose"))
-        parts = [f"{n}. {say_name(i)}" if len(products) > 1 else say_name(i), *([] if id(i) in first else head)]
+        parts = [f"{n}. {say_name(i, lang)}" if len(products) > 1 else say_name(i, lang), *([] if id(i) in first else head)]
         if m:
             parts.append(per["acre" if m[3].lower() == "acre" else "l"].format(_amount(_num(m[1]), _unit(m[2]), lang)))
         elif dose:

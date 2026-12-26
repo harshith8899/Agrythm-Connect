@@ -19,6 +19,48 @@ def product_name(item: dict) -> str:
     return f"{brand} {technical}" if technical and brand and not technical.lower().startswith(brand.lower()) else technical or brand
 
 
+def called(item: dict, lang: str = "en") -> str:
+    """What the farmer hears for this product (user, 26 Dec 2026: the short name on the packet, not the technical name): the name for
+    his language from the product list ("say"), else the packet name, else the full name when the list has none yet."""
+    say = (item or {}).get("say")
+    return str((say.get(lang) if isinstance(say, dict) else "") or (item or {}).get("packet") or "").strip() or product_name(item)
+
+
+def tidy_name(name: str) -> str:
+    """Without signs a voice cannot say: 'Zinc EDTA 12% + Boron' -> 'Zinc EDTA 12 percent and Boron'."""
+    return " ".join(re.sub(r"\s*[+&]\s*", " and ", re.sub(r"\s*%", " percent ", name)).split()).replace(" ,", ",").replace(";", " ")
+
+
+FULL_NAMES = "Only when he asks for the technical name: "
+
+
+def full_names(items: list) -> str:
+    """'Only when he asks for the technical name: Decide is Dhanuka Etofenprox + Diafenthurion.', '' without packet names."""
+    known = [f"{i['packet']} is {product_name(i)}" for i in items or [] if isinstance(i, dict) and i.get("packet") and i["packet"] != product_name(i)]
+    return FULL_NAMES + "; ".join(dict.fromkeys(known)) + "." if known else ""
+
+
+def with_full_names(text: str, items: list) -> str:
+    """The written message: the packet name as it is printed, and the first time the full name after it."""
+    names = {}
+    for i in items or []:
+        if isinstance(i, dict) and i.get("packet") and i["packet"] != product_name(i):
+            for n in (i["packet"], *(i.get("say") or {}).values()):
+                names.setdefault(" ".join(str(n).split()), i)
+                names.setdefault(tidy_name(str(n)), i)      # as the script has it
+    names.pop("", None)
+    if not names:
+        return text
+    seen = set()
+
+    def put(m):
+        i = names[m[0]]
+        first = i["packet"] not in seen
+        seen.add(i["packet"])
+        return f"{i['packet']} ({product_name(i)})" if first else i["packet"]
+    return re.sub(r"(?<!\w)(?:" + "|".join(map(re.escape, sorted(names, key=len, reverse=True))) + r")(?!\w)", put, text)
+
+
 def _dose_for(dose: str, litres: int) -> tuple[float, str, float] | None:
     """(amount, unit, the water it was written for), or None when the text does not say how much water one amount is for (a barrel
     with no size, a range): never guessed."""

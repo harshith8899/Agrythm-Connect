@@ -171,6 +171,8 @@
 
   /* tables, records, calls */
   .tw { overflow-x:auto; }
+  .names .fld { min-width:130px; }
+  .names td:first-child { min-width:170px; }
   table { width:100%; border-collapse:collapse; font-size:13.5px; }
   th { text-align:left; font-weight:500; color:var(--muted); font-size:12px; padding:5px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
   td { padding:7px 8px; border-bottom:1px solid var(--line2); vertical-align:middle; }
@@ -371,6 +373,16 @@
     <p class="sm-t">Ticked: a short call that says these products are recommended and approved by the agronomist. Not ticked: the longer advisory call.</p></div>
   <p class="msg mt" id="sheetmsg" role="status"></p>
   <div id="sheetlist"></div>
+</section>
+
+<!-- What the farmer hears for each product: the short name on its packet (user, 26 Dec 2026) -->
+<section class="addcard" id="namescard" aria-label="Product names" hidden>
+  <div class="row" style="justify-content:space-between;margin-bottom:12px"><h2>Product names</h2><button type="button" class="ghost" id="namesclose">Close</button></div>
+  <p class="sm-t" style="margin-bottom:10px">Write the short name printed on the packet. The farmer hears only that name on the call. The full name stays on the screen and in the message. A product without a packet name is said in full.</p>
+  <p class="sm-t" style="margin-bottom:10px">The Kannada, Telugu and Hindi letters are for the voice, so that it says the name right. Read them before you save.</p>
+  <div id="nameslist"></div>
+  <div class="row mt"><span class="msg" id="namesmsg" role="status"></span><span class="sp"></span>
+    <button type="button" class="ghost" id="namesfill">Fill in the letters</button><button type="button" id="namessave">Save</button></div>
 </section>
 
 <div class="shell" id="shell">
@@ -1186,10 +1198,10 @@ async function loadWeather(id) {
     if (id !== current || !$('#weather')) return;
     $('#weather').innerHTML = w.available ? `
       <div class="tw"><table><tr><th>Day</th><th>Temp °C</th><th>Rain</th><th>Wind</th><th>Humidity</th></tr>${w.days.map((d) => `
-        <tr><td>${esc(d.date)}</td><td>${esc(d.temp_min)} – ${esc(d.temp_max)}</td><td>${esc(d.rain_chance)}% · ${esc(d.rain_mm)} mm</td>
+        <tr><td>${esc(d.date)}</td><td>${esc(d.temp_min)} – ${esc(d.temp_max)}</td><td>${esc(d.rain_chance)}%${d.rain_mm == null ? '' : ` · ${esc(d.rain_mm)} mm`}</td>
         <td>${esc(d.wind_max)} km/h</td><td>${d.humidity == null ? '-' : esc(d.humidity) + '%'}</td></tr>`).join('')}</table></div>
-`
-      : `<p class="muted">Weather not available (${esc(w.error)}).</p>`;
+      <p class="sm-t">${w.saved ? `${esc(w.why)} now. This was read on ${esc(String(w.fetched_at).slice(0, 16).replace('T', ' at '))}` : `Read at ${esc(String(w.fetched_at).slice(11, 16))}`}, from ${esc(w.source)}.</p>`
+      : `<p class="muted">No weather to show. ${esc(w.error)}.</p>`;
   } catch (e) { if ($('#weather')) $('#weather').innerHTML = `<p class="muted">${esc(e.message)}</p>`; }
 }
 
@@ -1295,7 +1307,7 @@ let importBody = null;
 function openImport(open = true) {
   $('#importcard').hidden = !open;
   if (!open) return;
-  openAdd(false); openSheet(false);
+  openAdd(false); openSheet(false); $('#namescard').hidden = true;
   const meta = window.Panels ? window.Panels.getState().rolesMeta : {};
   const opts = (list) => (list || []).map((x) => `<option value="${esc(x)}">${esc(x)}</option>`).join('');
   fillAgro('importagro', meta.agronomists);
@@ -1371,7 +1383,7 @@ let sheetFrom = {}, sheetGot = null;
 function openSheet(open = true) {
   $('#sheetcard').hidden = !open;
   if (!open) return;
-  openAdd(false); $('#importcard').hidden = true;
+  openAdd(false); $('#importcard').hidden = true; $('#namescard').hidden = true;
   window.scrollTo(0, 0);
 }
 function clearSheet(text = '') { sheetGot = null; $('#sheetlist').innerHTML = ''; $('#sheetmsg').textContent = text; }
@@ -1386,6 +1398,56 @@ $('#sheetclose').onclick = () => { openSheet(false); clearSheet(); };
 $('#sheetread').onclick = window.fetchSheet;
 $('#sheetshow').onchange = () => { if (sheetGot) showSheet(sheetGot); };
 $('#sheetfile').onchange = async () => { const f = $('#sheetfile').files[0]; if (f) readSheet({ file: await base64(f) }); };
+
+// ---- Product names: the packet name the farmer hears, and its letters for the voice (user, 26 Dec 2026) ----
+const SAY = [['kn', 'Kannada'], ['te', 'Telugu'], ['hi', 'Hindi']];
+const nameRows = () => [...document.querySelectorAll('#nameslist tr[data-key]')];
+const nameOf = (tr) => tr.querySelector('[data-f=packet]').value.trim().replace(/\s+/g, ' ');
+function drawNames(r) {
+  $('#nameslist').innerHTML = r.products.length ? `<p class="sm-t">${r.missing ? `${r.missing} of ${r.products.length} products have no packet name yet.` : 'Every product has a packet name.'}</p>
+    <div class="tw"><table class="names"><tr><th>In the sheet</th><th>Name on the packet</th>${SAY.map(([, l]) => `<th>${l}</th>`).join('')}</tr>${r.products.map((p) => `
+    <tr data-key="${esc(p.key)}"><td>${esc(p.name)}</td><td><input class="fld" data-f="packet" maxlength="60" value="${esc(p.packet)}" aria-label="Name on the packet of ${esc(p.name)}"></td>${SAY.map(([k, l]) => `
+      <td><input class="fld" data-f="${k}" lang="${k}" maxlength="60" value="${esc(p.say[k] || '')}" aria-label="${esc(p.name)} in ${l}"></td>`).join('')}</tr>`).join('')}</table></div>`
+    : '<p class="sm-t">No products yet. Press Fetch first: the products of the sheet are listed here.</p>';
+  $('#namesfill').hidden = !r.can_suggest || !r.products.length;
+  $('#namessave').disabled = !r.products.length;
+  nameRows().forEach((tr) => {
+    tr.querySelector('[data-f=packet]').onchange = () => {      // a new name: its old letters are not of it; the same name elsewhere has them
+      const like = nameRows().find((x) => x !== tr && nameOf(x) && nameOf(x).toLowerCase() === nameOf(tr).toLowerCase());
+      SAY.forEach(([k]) => { tr.querySelector(`[data-f=${k}]`).value = like ? like.querySelector(`[data-f=${k}]`).value : ''; });
+    };
+    SAY.forEach(([k]) => { tr.querySelector(`[data-f=${k}]`).onchange = (e) => {
+      nameRows().forEach((x) => { if (nameOf(tr) && nameOf(x).toLowerCase() === nameOf(tr).toLowerCase()) x.querySelector(`[data-f=${k}]`).value = e.target.value; });
+    }; });
+  });
+}
+window.openNames = async () => {
+  openAdd(false); openSheet(false); $('#importcard').hidden = true; $('#namescard').hidden = false; window.scrollTo(0, 0);
+  $('#nameslist').innerHTML = ''; $('#namessave').disabled = true; $('#namesfill').hidden = true; $('#namesmsg').textContent = 'Loading…';
+  try { drawNames(await api('/api/product-names')); $('#namesmsg').textContent = ''; } catch (e) { $('#namesmsg').textContent = e.message; }
+};
+$('#namesclose').onclick = () => { $('#namescard').hidden = true; };
+$('#namesfill').onclick = async () => {
+  const need = nameRows().filter((tr) => nameOf(tr) && SAY.some(([k]) => !tr.querySelector(`[data-f=${k}]`).value.trim()));
+  if (!need.length) { $('#namesmsg').textContent = 'Write a packet name first. Letters that are already there are not changed.'; return; }
+  $('#namesfill').disabled = true; $('#namesmsg').textContent = 'Writing the letters…';
+  try {
+    const got = (await api('/api/product-names/suggest', { packets: need.map(nameOf) })).names;
+    need.forEach((tr) => SAY.forEach(([k]) => { const i = tr.querySelector(`[data-f=${k}]`); if (!i.value.trim()) i.value = (got[nameOf(tr)] || {})[k] || ''; }));
+    $('#namesmsg').textContent = 'Read the letters, correct them if needed, then press Save.';
+  } catch (e) { $('#namesmsg').textContent = e.message; }
+  $('#namesfill').disabled = false;
+};
+$('#namessave').onclick = async () => {
+  $('#namessave').disabled = true; $('#namesmsg').textContent = 'Saving…';
+  try {
+    drawNames(await api('/api/product-names', { products: nameRows().map((tr) => ({ key: tr.dataset.key, packet: nameOf(tr),
+      say: Object.fromEntries(SAY.map(([k]) => [k, tr.querySelector(`[data-f=${k}]`).value.trim()])) })) }));
+    if (sheetGot) clearSheet('The product names changed. Press Fetch again.');
+    $('#namesmsg').textContent = 'Saved. The next calls use these names.';
+  } catch (e) { $('#namesmsg').textContent = e.message; }
+  $('#namessave').disabled = false;
+};
 let sheetTurn = 0;
 async function readSheet(from) {
   const turn = ++sheetTurn;
@@ -1483,7 +1545,7 @@ function showSheet(r) {
   };
 }
 
-function openAdd(open = true) { $('#addcard').hidden = !open; if (open) { $('#importcard').hidden = true; openSheet(false); window.scrollTo(0, 0); $('#addform').name.focus(); } }
+function openAdd(open = true) { $('#addcard').hidden = !open; if (open) { $('#importcard').hidden = true; $('#namescard').hidden = true; openSheet(false); window.scrollTo(0, 0); $('#addform').name.focus(); } }
 window.openAdd = openAdd;
 
 async function addFarmer(ev) {

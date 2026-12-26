@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 
 from ..product_script import for_language, in_other_languages
-from ..products import BARREL_L, TANK_L, barrel_dose, product_name, tanks
+from ..products import BARREL_L, TANK_L, barrel_dose, called, product_name, tanks
 
 
 class TrustAIError(RuntimeError):
@@ -75,11 +75,11 @@ def prescription_text(items: list, notes: str = "", kind: str = "product", spoke
             continue
         said = lambda k, form="{}": form.format(str(i[k]).strip()) if str(i.get(k) or "").strip() else ""
         barrel = barrel_dose(i.get("dose"))
-        bits = [product_name(i), said("dose"), f"{barrel} per {BARREL_L} litre barrel" if barrel else "",
+        bits = [called(i), said("dose"), f"{barrel} per {BARREL_L} litre barrel" if barrel else "",
                 said("dose_tank", f"{{}} per {TANK_L} litre tank"), said("method"), said("timing")]
         parts.append(f"{n}. " + "; ".join(b for b in bits if b and b != "-") + ".")
     for group in tanks(items):
-        first, *then = [product_name(i) for i in group]
+        first, *then = [called(i) for i in group]
         parts.append(f"Mixing order: in the same tank, first {first}, then {', then '.join(then)}.")
     if str(notes or "").strip():
         parts.append("Also: " + str(notes).strip())
@@ -124,6 +124,8 @@ def _normalize_prescription_items(items: list) -> list[dict]:
             item["field_id"] = str(i.get("field_id") or i.get("plot_id") or "").strip()
         if isinstance(i.get("aliases"), list):
             item["aliases"] = [str(a).strip() for a in i["aliases"] if str(a).strip()]
+        if i.get("packet"):                                 # the names the farmer hears (26 Dec 2026)
+            item["aliases"] = [*item.get("aliases", []), str(i["packet"]), *map(str, (i.get("say") or {}).values())]
         out.append(item)
     return out
 
