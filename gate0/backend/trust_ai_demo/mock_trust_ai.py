@@ -1157,13 +1157,13 @@ class MockTrustAI(SheetBoxes):
                         **({} if one or not hits else {"which": [{"farmer_id": f["farmer_id"], "plot": f["plot"]} for f in hits]})})
         return {"from": first.isoformat(), "to": last.isoformat(), "visits": out, "count": len(out)}
 
-    def sheet_visits(self, data: bytes, *, role: str = "") -> list[dict]:
-        """The newest visit of each plot in the last 14 days, and why it cannot be called. Nothing is saved."""
+    def sheet_visits(self, data: bytes, *, role: str = "", every: bool = False) -> list[dict]:
+        """The newest visit of each plot in the last 14 days, and why it cannot be called; every: the earlier ones too. Nothing is saved."""
         out, seen, today = [], set(), self._now().date()
         from weathercall.call_packet import visit_max_age_days
         oldest = visit_max_age_days()
         for v in self.field_notes("recent", role=role, data=data)["visits"]:             # newest first
-            if v["tab"] in seen or not v["observations"]:
+            if (v["tab"] in seen and not every) or not v["observations"]:
                 continue
             seen.add(v["tab"])
             now = self._calls_simulated()

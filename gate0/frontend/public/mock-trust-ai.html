@@ -704,9 +704,15 @@ function fpoView(f) {
 // ---- what Fetch brought for this farmer (user, 26 Dec 2026) ----
 function visitLine(f) {
   const v = f.sheet && f.sheet.visit;
-  if (!v || v.state === 'recorded' || v.state === 'late') return '';
-  if (v.state === 'waiting') return `<div class="sheetline"><span class="pill warn">Different in the sheet</span><span>The sheet has a visit of ${esc(v.label)}.</span><button type="button" class="ghost takesheet" data-what="visit">Use the sheet's</button></div>`;
-  return `<div class="sheetline"><span>From the sheet: visit of <b>${esc(v.label)}</b></span><label class="row">Visit date<input type="date" id="visitdate" value="${esc(v.date)}" style="width:auto"></label></div>`;
+  if (f.is_demo) return '';
+  if (!v) return `<div class="sheetline"><span class="muted">${f.sheet ? 'No recent visit was found in the sheet for this farmer.' : 'Fetch brings the newest visit from the Google Sheet.'}</span></div>`;
+  const shut = { recorded: ' (already sent)', late: ' (too long ago to call)' };
+  const name = v.choices.length > 1 ? `<select id="visitPick" aria-label="Visit of the sheet" style="width:auto;font-weight:600">${v.choices.map((c) => `<option value="${esc(c.date)}" ${c.date === v.date ? 'selected' : ''} ${c.shut ? 'disabled' : ''}>Visit of ${esc(c.label)}${shut[c.shut] || ''}</option>`).join('')}</select>` : `<b>Visit of ${esc(v.label)}</b>`;
+  if (v.state === 'recorded') return `<div class="sheetline">${name}<span class="pill ok">Already sent</span></div>`;
+  if (v.state === 'late') return `<div class="sheetline">${name}<span class="pill n">Too long ago to call</span></div>`;
+  if (v.state === 'waiting') return `<div class="sheetline">${name}<span class="pill warn">Different in the sheet</span><span>The box below has something else.</span><button type="button" class="ghost takesheet" data-what="visit">Use the sheet's</button></div>`;
+  return `<div class="sheetline">${name}<span>${v.state === 'changed' ? 'corrected here' : 'from the sheet'}</span>${v.state === 'changed' ? `<button type="button" class="ghost takesheet" data-what="visit">Use the sheet's again</button>` : ''}
+    <label class="row">Visit date<input type="date" id="visitdate" value="${esc(v.date)}" style="width:auto"></label>${v.newest ? `<ul><li>This is an older visit. The newest in the sheet is ${esc(v.newest)}.</li></ul>` : ''}</div>`;
 }
 function advisoryLine(f) {
   const a = f.sheet && f.sheet.advisory;
@@ -743,7 +749,7 @@ function farmerView(f, obsInitial) {
     ${railHtml(f)}
     <div class="grid" id="detailGrid">
       <div class="col">
-        <section class="sec" id="visitCard" data-tab="visit"><h2>Visit</h2>
+        <section class="sec" id="visitCard" data-tab="visit"><div class="sechead"><h2>Visit</h2>${f.is_demo ? '' : '<span class="sp"></span><button type="button" class="ghost fetchone">Fetch</button>'}</div>
           <div class="two" style="margin-bottom:12px">
             <label class="lb">Agronomist<input id="agro" value="${esc(f.team.agronomist)}" placeholder="Agronomist"></label>
             ${f.is_demo ? ''
@@ -857,7 +863,8 @@ async function show(id, opts = {}) {
   restoreDraft(draft);
   if (role !== 'fpo') {
     loadWeather(id); loadCases(id);
-    if ($('#fetchone')) $('#fetchone').onclick = () => fetchSheet(id);
+    document.querySelectorAll('.fetchone').forEach((b) => { b.onclick = () => fetchSheet(id); });
+    if ($('#visitPick')) $('#visitPick').onchange = () => pickVisit(id);
     if ($('#advPick')) $('#advPick').onchange = () => pickAdvisory(id);
     document.querySelectorAll('.takesheet').forEach((b) => { b.onclick = () => takeSheet(id, b.dataset.what, b); });
     if (f.sheet && f.sheet.advisory && f.sheet.advisory.needs_script) writeScripts([id]);
@@ -921,7 +928,7 @@ function advisoryCard(f) {
   return `<section class="sec advisory ${approved ? 'is-approved' : ''}">
     <div class="sechead"><h2>Advisory</h2><span class="pill ${RX_CLASS[rx.status] || 'info'}">${approved ? `✓ Approved v${esc(rx.version)}` : rx.status === 'draft' ? `Draft${rx.version ? ' v' + esc(rx.version) : ''}` : esc(rx.status)}</span>
       <span class="msg">${approved ? 'by ' + esc(rx.approved_by) + (rx.approved_on ? ' on ' + esc(rx.approved_on) : '') : ''}</span>
-      ${f.is_demo ? '' : '<span class="sp"></span><button type="button" class="ghost" id="fetchone">Fetch</button>'}</div>
+      ${f.is_demo ? '' : '<span class="sp"></span><button type="button" class="ghost fetchone">Fetch</button>'}</div>
     ${f.is_demo ? '' : advisoryLine(f)}
     <!-- the agronomist chooses the kind (user, 23 Dec 2026): recorded here, from the Excel file, or a ready script pasted as it is -->
     <div class="kind" id="rxKind" role="radiogroup" aria-label="Kind of advisory">
@@ -1458,17 +1465,18 @@ async function fetchSheet(only = '', from = {}) {
   fetching = true;
   if (current && $('#advisoryWrap')) keepDraft();
   const typed = (k) => Object.keys(drafts).filter((id) => drafts[id] && drafts[id][k]);
-  const buttons = () => [$('#fetchall'), $('#fetchone')].filter(Boolean);
+  const buttons = () => [$('#fetchall'), ...document.querySelectorAll('.fetchone')];
   buttons().forEach((b) => { b.disabled = true; });
-  $(only ? '#fetchone' : '#fetchall').textContent = 'Fetching…';
+  (only ? buttons().slice(1) : [$('#fetchall')]).forEach((b) => { b.textContent = 'Fetching…'; });
   $('#sheetmsg').textContent = 'Reading the sheet. This can take up to half a minute…';
   if (only) toast('Reading the sheet. This can take up to half a minute…');
   try {
     const r = await api('/api/sheet/fetch', { ...from, farmer_id: only, unsaved: { advisory: typed('typedAdv'), visit: typed('typedObs') } });
     const n = (...states) => r.farmers.filter((f) => f.advisory && states.includes(f.advisory.state)).length;
-    const one = only && r.farmers[0] && r.farmers[0].advisory;
-    const said = only ? (!one ? (r.farmers.length ? 'Only observations were found in the sheet for this farmer.' : 'This farmer is not in the sheet, or has nothing new there.') : one.state === 'empty' ? `${one.label} has no products in the sheet yet.`
-        : one.state === 'waiting' ? `The sheet has the ${one.label}. Your own text was kept.` : one.state === 'changed' ? `Nothing new in the sheet. The ${one.label} keeps your corrections.` : `${one.label} is in the box.`)
+    const one = only && r.farmers[0] && r.farmers[0].advisory, seen = only && r.farmers[0] && r.farmers[0].visit;
+    const visitSaid = !seen ? '' : { ready: ` The visit of ${seen.label} is in the Visit box.`, recorded: ` The visit of ${seen.label} is already sent.`, waiting: ` The sheet has a visit of ${seen.label}; your own text was kept.`, changed: ` The visit of ${seen.label} keeps your corrections.` }[seen.state] || '';
+    const said = only ? (!one ? (r.farmers.length ? 'No advisory was found in the sheet for this farmer.' : 'This farmer is not in the sheet, or has nothing new there.') : one.state === 'empty' ? `${one.label} has no products in the sheet yet.`
+        : one.state === 'waiting' ? `The sheet has the ${one.label}. Your own text was kept.` : one.state === 'changed' ? `Nothing new in the sheet. The ${one.label} keeps your corrections.` : `${one.label} is in the box.`) + visitSaid
       : `Sheet read. ${[[n('ready', 'check', 'changed'), 'in their box to check'], [n('approved'), 'approved already'], [n('waiting'), 'different from the box'], [n('empty'), 'with no products yet']].filter(([c]) => c).map(([c, t]) => `${c} ${t}`).join(', ') || 'No advisories were found'}. Nobody is called.`;
     toast(said); $('#sheetmsg').textContent = '';
     await freshen(r.farmers.map((f) => f.farmer_id));
@@ -1476,7 +1484,7 @@ async function fetchSheet(only = '', from = {}) {
     if (page === 'admin') await openSheet(true, r.not_here);
     writeScripts(r.farmers.filter((f) => f.advisory && f.advisory.needs_script).map((f) => f.farmer_id));
   } catch (e) { toast(e.message); $('#sheetmsg').textContent = e.message; }
-  finally { fetching = false; $('#fetchall').textContent = 'Fetch all'; if ($('#fetchone')) $('#fetchone').textContent = 'Fetch'; buttons().forEach((b) => { b.disabled = false; }); }
+  finally { fetching = false; buttons().forEach((b, n) => { b.disabled = false; b.textContent = n ? 'Fetch' : 'Fetch all'; }); }
 }
 window.fetchSheet = fetchSheet;
 $('#fetchall').onclick = () => fetchSheet();
@@ -1487,6 +1495,12 @@ async function pickAdvisory(id) {
   if ((loses || rx.status === 'approved') && !confirm(`Put the ${to.label} in the box?\n\n${loses ? 'What is in the box now is replaced.' : 'The approved advisory in the box becomes this draft. A call that has not started yet is not made.'}`)) { sel.value = a.chosen; return; }
   await takeSheet(id, 'advisory', sel, to.id);
   if ($('#advPick') === sel) sel.value = a.chosen;
+}
+async function pickVisit(id) {
+  const sel = $('#visitPick'), v = lastFarmer.sheet.visit, to = v.choices.find((c) => c.date === sel.value);
+  if ((obsTyped() || ['changed', 'waiting'].includes(v.state)) && $('#obs').value.trim() && !confirm(`Put the visit of ${to.label} in the box?\n\nWhat is in the box now is replaced.`)) { sel.value = v.date; return; }
+  await takeSheet(id, 'visit', sel, to.date);
+  if ($('#visitPick') === sel) sel.value = v.date;
 }
 async function takeSheet(id, what, b, pick = '') {
   b.disabled = true;

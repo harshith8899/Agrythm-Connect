@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 
 from sheet_import import opens_once
 from weathercall import product_script
+from weathercall.call_packet import visit_max_age_days
 
 AGAIN = "Already approved and sent. He would be called again."
 OLD_DATE = "It was advised for "
@@ -63,6 +64,9 @@ class SheetBoxes:
         older = [f"This is an older advisory. The newest in the sheet is the {adv['newest']['label']}."] if adv.get("newest") else []
         return [*older, *adv["alerts"], *([f"{OLD_DATE}{adv['advised_for']}, which has passed."] if late else [])]
 
+    def _days_ago(self, day: str) -> int:
+        return (self._now().date() - datetime.strptime(day, "%Y-%m-%d").date()).days
+
     def _visit_told(self, fid: str, day: str) -> bool:
         """Whether the visit of this day is recorded and sent, not only while calls were simulated and they are real now."""
         if not self._one("SELECT visit_id FROM visits WHERE farmer_id=? AND visited_on=? AND status='done'", (fid, day)):
@@ -79,8 +83,8 @@ class SheetBoxes:
             e.get("type") == "prescription_approved" and e.get("prescription_version") == rx.get("version") and str(e.get("occurred_at")) > since
             and e.get("event_id") not in done for e in self._logged("mock_trust_ai_events", fid))
 
-    def sheet_box(self, fid: str, rec: dict | None = None) -> dict | None:
-        """What the page shows of the sheet for this farmer."""
+    def sheet_box(self, fid: str, rec: dict | None = None, *, choices: bool = True) -> dict | None:
+        """What the page shows of the sheet for this farmer. choices: with the other visits that can be chosen."""
         kept = self._sheet_kept(fid)
         if not kept:
             return None
@@ -97,12 +101,13 @@ class SheetBoxes:
                                "needs_script": bool(state in ("ready", "check", "changed", "approved") and rx.get("kind") != "custom" and rx.get("recommendation")
                                                     and rx.get("items") and not rx.get("spoken") and self.scripts_on())}
         if visit:
-            from weathercall.call_packet import visit_max_age_days
-            day = datetime.strptime(visit["date"], "%Y-%m-%d").date()
-            age = (self._now().date() - day).days
-            state = ("recorded" if self._visit_told(fid, visit["date"]) else "late" if age > visit_max_age_days()
-                     else "waiting" if not visit.get("placed") else "ready" if rec["draft_observation"].strip() == visit["text"] else "changed")
-            out["visit"] = {"date": visit["date"], "label": f"{day.day} {day:%B}", "state": state, "old": age > 1, "text": rec["draft_observation"]}
+            shut = lambda d: "recorded" if self._visit_told(fid, d) else "late" if self._days_ago(d) > visit_max_age_days() else ""      # noqa: E731
+            state = shut(visit["date"]) or ("waiting" if not visit.get("placed") else "ready" if rec["draft_observation"].strip() == visit["text"] else "changed")
+            out["visit"] = {"date": visit["date"], "label": _label("", visit["date"]).split(", ")[1], "state": state,
+                            "old": self._days_ago(visit["date"]) > 1 or bool(visit.get("newest")), "text": rec["draft_observation"],
+                            "newest": _label("", visit["newest"]["date"]).split(", ")[1] if visit.get("newest") else ""}
+            if choices:
+                out["visit"]["choices"] = [{"date": d, "label": _label("", d).split(", ")[1], "shut": shut(d)} for d in (x["date"] for x in kept.get("visits") or [])]
         return out
 
     # -- Fetch -----------------------------------------------------------------------------------------------------------
@@ -124,13 +129,16 @@ class SheetBoxes:
             self._authorize(farmer_id, role=role, actor=actor, write_kind="advisory")
         mine = {f["farmer_id"] for f in self.summaries(role=role, actor=actor)}
         data = data or self.sheet.download()
-        visits, advisories = self.sheet_visits(data), self.sheet_advisories(data, every=True)["advisories"]
+        visits, advisories = self.sheet_visits(data, every=True), self.sheet_advisories(data, every=True)["advisories"]
         typed = {k: set(v) if isinstance(v := (unsaved or {}).get(k), list) else set() for k in ("advisory", "visit")}
         found: dict[str, dict] = {}
         for what, rows in (("advisory", advisories), ("visit", visits)):
             for x in rows:
                 if x["farmer_id"] in mine and (not farmer_id or x["farmer_id"] == farmer_id):
-                    found.setdefault(x["farmer_id"], {}).setdefault(what, x)
+                    one = found.setdefault(x["farmer_id"], {})
+                    one.setdefault(what, x)                  # the newest is first
+                    if what == "visit":
+                        one.setdefault("visits", []).append({"date": x["date"], "text": str(x["observations"]).strip()[:2000]})
         for fid, got in found.items():
             with self.lock:
                 kept = self._sheet_kept(fid)
@@ -145,8 +153,11 @@ class SheetBoxes:
                     new["advisory"] = self._put_advisory(fid, rec, {**one, "newest": was["newest"]} if one else new["all"][0], was, fid in typed["advisory"])
                     if new["advisory"]["placed"]:
                         self._drop_old_script(fid)
-                if v := got.get("visit"):
-                    new["visit"] = self._put_visit(fid, rec, v, kept.get("visit") or {}, fid in typed["visit"])
+                if every := got.get("visits"):
+                    new["visits"], was = every, kept.get("visit") or {}
+                    one = next((x for x in every if x["date"] == was.get("date")), None) if (
+                        was.get("newest") and was["newest"] == every[0] and not self._visit_told(fid, was["date"])) else None
+                    new["visit"] = self._put_visit(fid, rec, {**one, "newest": was["newest"]} if one else every[0], was, fid in typed["visit"])
                 self._keep_sheet(fid, new)
         gone = [] if r == "agronomist" or farmer_id else [{"name": x["name"], "plot": x["plot"], "why": x["blocked"]} for x in advisories if not x["farmer_id"]]
         return {**self.sheet_boxes(role=role, actor=actor, only=list(found)), "not_here": gone, "found": len(found)}
@@ -190,8 +201,7 @@ class SheetBoxes:
         return {**adv, "box": self._box_key(self.save_advisory(fid, adv["steps"], "", recommendation=True, spoken="")), "placed": True}
 
     def _put_visit(self, fid: str, rec: dict, v: dict, was: dict, typed: bool) -> dict:
-        text = str(v["observations"]).strip()[:2000]
-        visit = {"date": v["date"], "text": text, "placed": False}
+        text, visit = v["text"], {**v, "placed": False}
         now = rec["draft_observation"].strip()
         if now == text or (was.get("placed") and (was.get("date"), was.get("text")) == (visit["date"], text)):
             return {**visit, "placed": True}
@@ -210,7 +220,7 @@ class SheetBoxes:
 
     def take_from_sheet(self, fid: str, what: str = "advisory", *, pick: str = "", role: str = "", actor: str = "") -> dict:
         """'Use the sheet's': what Fetch read and did not put in the box, because something else was there. pick: another advisory
-        of the sheet, an older one or the newest again (user, 26 Dec 2026)."""
+        or visit (its date) of the sheet, an older one or the newest again (user, 26 Dec 2026)."""
         self._may_fetch(role, actor)
         self._authorize(fid, role=role, actor=actor, write_kind="advisory")
         with self.lock:
@@ -221,6 +231,13 @@ class SheetBoxes:
                 if one and not one["steps"]:
                     raise ValueError(f"{_label(one['title'], one['date'])} has no products in the sheet yet.")
                 one = one and {**one, **({"newest": self._newest(kept["all"])} if n else {})}
+            if what == "visit" and pick:
+                n, one = next(((n, x) for n, x in enumerate(kept.get("visits") or []) if x["date"] == pick), (0, None))
+                if one and self._visit_told(fid, pick):
+                    raise ValueError("This visit is already recorded and sent.")
+                if one and self._days_ago(pick) > visit_max_age_days():
+                    raise ValueError("This visit is too long ago to call about.")
+                one = one and {**one, **({"newest": kept["visits"][0]} if n else {})}
             if not one or (what == "advisory" and not one["steps"]):
                 raise ValueError("There is nothing from the sheet for this farmer. Press Fetch first.")
             kept[what] = self._place_advisory(fid, one) if what == "advisory" else self._place_visit(fid, one)
@@ -237,7 +254,7 @@ class SheetBoxes:
             if f["farmer_id"] not in kept or (only is not None and f["farmer_id"] not in only):
                 continue
             out.append({"farmer_id": f["farmer_id"], "name": f["name"], "village": f["village"], "plot": f["plot"],
-                        "blocked": "No phone number." if real and not f["has_phone"] else "", **self.sheet_box(f["farmer_id"])})
+                        "blocked": "No phone number." if real and not f["has_phone"] else "", **self.sheet_box(f["farmer_id"], choices=False)})
         return {"farmers": out, "real": real}
 
     # -- Trigger ---------------------------------------------------------------------------------------------------------

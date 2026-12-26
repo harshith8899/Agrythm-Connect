@@ -283,3 +283,28 @@ def test_when_the_newest_form_is_empty_the_one_before_can_be_chosen(got):
         a.take_from_sheet(fid, pick=b["choices"][0]["id"])
     a.take_from_sheet(fid, pick=b["choices"][1]["id"])
     assert box(a, fid)["label"] == "3rd Advisory, 19 December" and items(a, fid)[0] == "Triplex"
+
+
+def test_an_earlier_visit_can_be_chosen_and_one_already_sent_cannot(got):
+    a, fid = got
+    take = lambda who=AGRO, **b: route_post(a, "/api/sheet/take", {"farmer_id": fid, "what": "visit", **b}, headers=who)      # noqa: E731
+    fetch(a)
+    v = a.sheet_box(fid)["visit"]
+    dates = [c["date"] for c in v["choices"]]
+    assert v["date"] == dates[0] == "2026-12-19" and dates[1] == "2026-12-18" and dates == sorted(dates, reverse=True)
+    out = take(pick="2026-12-18")[1]["visit"]
+    assert out["state"] == "ready" and out["date"] == "2026-12-18" and out["newest"] == "19 December" and out["old"]
+    text = a._record(fid)["draft_observation"]
+    assert text and "Traps missing" not in text
+    fetch(a)                                                                 # nothing new in the sheet: the choice stays
+    assert a.sheet_box(fid)["visit"]["date"] == "2026-12-18" and a._record(fid)["draft_observation"] == text
+    assert len(trigger(a, visits=[fid])[1]["called"]) == 1
+    assert a._logged("mock_trust_ai_events", fid)[0]["occurred_at"][:10] == "2026-12-18"
+    assert take(pick="2026-12-18")[0] == 400                                 # sent: not a second time
+    fetch(a)
+    v = a.sheet_box(fid)["visit"]
+    assert v["date"] == "2026-12-19" and v["state"] == "ready" and {c["date"]: c["shut"] for c in v["choices"]}["2026-12-18"] == "recorded"
+    assert take(pick="2020-01-01")[0] == 400 and take(FPO, pick="2026-12-19")[0] == 403
+    now = a._now()
+    a._now = lambda: now + timedelta(days=9)
+    assert "too long ago" in take(pick="2026-12-19")[1]["error"]              # it would be recorded as a visit of today
