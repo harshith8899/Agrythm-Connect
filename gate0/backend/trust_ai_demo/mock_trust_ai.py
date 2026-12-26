@@ -1223,15 +1223,17 @@ class MockTrustAI:
         farmers, out = self.summaries(), []
         data = data or self.sheet.download()
         known = {p["sheet"].strip(): p["known_id"] for p in self.find_imported(read_workbook(data), guess=False) if p["sheet"]}
-        products = []
-        for a in advisories_in(data):
+        found = advisories_in(data)
+        self.product_names.seen([i for a in found for i in a["steps"]])
+        for a in found:
+            a["problems"] += [f"{n} has no trade name, and the technical name is not said to the farmer. Write it in the sheet, or in Product names."
+                              for n in self.product_names.nameless(a["steps"])]
             hits = self._farmer_of_row({**a, "known_id": known.get(a["tab"], "")}, farmers)
             a.pop("sheet_phone")
             one = hits[0] if len(hits) == 1 else None
             nobody = ("" if one else "More than one plot here has this name: ask which one." if hits
                       else "This farmer is not in the dashboard yet: import the sheet first.")
             alerts = list(a["problems"])
-            products += a["steps"]
             for i in a["steps"]:
                 if re.fullmatch(r"[\d.]*", i["dose"]):
                     i["dose"] = DOSE_LATER
@@ -1250,11 +1252,10 @@ class MockTrustAI:
                    else "Already approved and sent." if status == "approved" and not again else "")
             if status == "approved" and not again:
                 alerts.append("Already approved and sent. He would be called again.")
-            blocked = nobody or ("No phone number." if not has_phone and self._calls_simulated() is False else "")
+            blocked = nobody or ("" if a["steps"] else a["problems"][0]) or ("No phone number." if not has_phone and self._calls_simulated() is False else "")
             out.append({**a, "farmer_id": one["farmer_id"] if one else "", "has_phone": has_phone, "status": status, "why_not": why,
                         "blocked": blocked, "alerts": alerts,
                         "replaces_draft": status == "new" and now.get("status") == "draft" and bool(now.get("items") or now.get("notes"))})
-        self.product_names.seen(products)
         return {"advisories": out, "count": len(out), "real": self._calls_simulated() is False}
 
     @opens_once

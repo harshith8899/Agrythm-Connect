@@ -45,7 +45,8 @@ class ProductNames:
         self._kept, self._read_at = rows, time.monotonic()
 
     def seen(self, items: list) -> None:
-        """Products just read from the sheet: new ones are added to the list, without a packet name."""
+        """Products just read: new ones are added to the list. The sheet's Trade Name is the packet name; a name corrected in the list
+        stays until the sheet has another one. no_trade: the sheet has only a technical name, which is never said."""
         with self.app.lock:
             rows = dict(self._all())
             new: dict[str, dict] = {}
@@ -53,6 +54,13 @@ class ProductNames:
                 if isinstance(i, dict) and product_name(i):
                     new.setdefault(key_of(i), {"product": _clean(i.get("product")), "technical": _clean(i.get("technical")), "packet": "", "say": {}})
             new = {k: v for k, v in new.items() if k not in rows}
+            for i in items:
+                trade, k = _clean(i.get("packet")) if isinstance(i, dict) else "", key_of(i) if isinstance(i, dict) else ""
+                was = new.get(k) or rows.get(k)
+                if was and trade and was.get("sheet") != trade:
+                    new[k] = {**was, "sheet": trade, "packet": trade, "say": was["say"] if was["packet"] == trade else {}}
+                elif was and i.get("no_trade") and not was.get("no_trade"):
+                    new[k] = {**was, "no_trade": True}
             if new:
                 self._save({**self._all(fresh=True), **new})
 
@@ -101,13 +109,24 @@ class ProductNames:
     def named(self, items: list) -> list[dict]:
         """The products with what the farmer hears: copies with "packet" and "say" where the list has them."""
         rows, out = self._all(), []
+        brands = [_clean(i.get("product")).lower() for i in items or [] if isinstance(i, dict)]
         for i in items or []:
-            i = {k: v for k, v in i.items() if k not in ("packet", "say")} if isinstance(i, dict) else i
+            i = {k: v for k, v in i.items() if k not in ("packet", "say", "no_trade")} if isinstance(i, dict) else i
             known = rows.get(key_of(i)) if isinstance(i, dict) else None
-            out.append({**i, "packet": known["packet"], "say": dict(known["say"])} if known and known["packet"] else i)
+            brand = _clean(i.get("product")) if known else ""
+            if known and known["packet"]:
+                i = {**i, "packet": known["packet"], "say": dict(known["say"])}
+            elif known and known.get("no_trade") and brand and brands.count(brand.lower()) == 1:
+                i = {**i, "packet": brand, "say": {}}       # his only product of this company: the company tells which one it is
+            out.append(i)
         heard = [str(i.get("packet") or product_name(i)).lower() for i in out if isinstance(i, dict)]
         return [{k: v for k, v in i.items() if k not in ("packet", "say")}
                 if isinstance(i, dict) and i.get("packet") and heard.count(i["packet"].lower()) > 1 else i for i in out]
+
+    def nameless(self, items: list) -> list[str]:
+        """The products that can only be told by their technical name: another one of the same company is in this advisory."""
+        rows = self._all()
+        return [product_name(i) for i in self.named(items) if isinstance(i, dict) and not i.get("packet") and (rows.get(key_of(i)) or {}).get("no_trade")]
 
     def _gemini_key(self) -> str:
         e = self.app._env

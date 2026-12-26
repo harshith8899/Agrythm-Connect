@@ -15,11 +15,12 @@ from sheet_import import _txt, open_book, read_workbook
 from sheet_notes import _PHONE, _day, _kind, product_tables
 from weathercall.adapters.trust_ai_http import _normalize_prescription_items
 from weathercall.advisory_guardrail import _build_approved_items, _match_items_in_text, _parse_doses
-from weathercall.products import product_name
+from weathercall.products import barrel_dose, product_name
 
 _UNITS = {"gm": "g", "gms": "g", "gram": "g", "grams": "g", "g": "g", "kg": "kg", "kgs": "kg", "ml": "ml", "l": "litre", "lt": "litre",
           "ltr": "litre", "ltrs": "litre", "litre": "litre", "litres": "litre", "liter": "litre", "liters": "litre", "lts": "litre"}
 _DOSE = re.compile(r"(\d+(?:\.\d+)?)\s*([a-z]+)\.?\s*(?:/|per)\s*([a-z]+)\.?", re.I)
+_TWICE = re.compile(r"(.+?)\s*\((\d+(?:\.\d+)?)\s*([a-z]+)\.?\s*(?:/|per)\s*200\s*(?:l|lts?|ltrs?|lit(?:re|er)s?)\.?\)", re.I)
 _INDIC = re.compile(r"[\u0900-\u097F\u0C00-\u0C7F\u0C80-\u0CFF]")
 
 
@@ -33,8 +34,17 @@ def has_amounts(text: str) -> bool:
 
 
 def tidy_dose(v) -> str:
-    """As it is read out: '10ml / ltr' -> '10 ml per litre', '2kgs / acre' -> '2 kg per acre'. Anything else stays as typed."""
+    """As it is read out: '10ml / ltr' -> '10 ml per litre', '2kgs / acre' -> '2 kg per acre'. Anything else stays as typed.
+    '0.25 ml/L (50 ml/200 L)' is one dose written twice: said once, when both agree."""
     text = _txt(v)
+    if (two := _TWICE.fullmatch(text)):
+        one = tidy_dose(two[1])
+        barrel = re.fullmatch(r"([\d.]+) (\w+)", barrel_dose(one))
+        big = {"kg": ("g", 1000), "litre": ("ml", 1000), "litres": ("ml", 1000)}
+        same = lambda n, u: (round(float(n) * big.get(u, (u, 1))[1], 3), big.get(u, (u, 1))[0])      # noqa: E731
+        if barrel and same(*barrel.groups()) == same(two[2], _UNITS.get(two[3].lower(), two[3].lower())):
+            return one
+        return text
     m = _DOSE.fullmatch(text)
     if not m or m.group(2).lower() not in _UNITS:
         return text
@@ -53,7 +63,7 @@ def _plain(text: str) -> str:
 def as_in_script(step: dict, script: str) -> str:
     """The dose of a product that has none in the table, in the words of the agronomist's script (user, 23 Dec 2026: what the script
     says is right). '' when the script does not say it: a dose is never made up."""
-    name = _plain(step["technical"] or step["product"])
+    name = _plain(step.get("packet") or step["technical"] or step["product"])
     said = [s for x in re.split(r"\n|(?<=[.!?])\s", script) if f" {name} " in f" {(s := _plain(x))} "] if name else []
     if any("schedule" in s for s in said):
         return AS_ADVISED
@@ -110,16 +120,24 @@ def advisories_in(data: bytes) -> list[dict]:
                  if _kind(_txt(ws.cell(r, 1).value)) == "message" for c in (ws.cell(r, 1), ws.cell(r, 2)) if c.comment and c.comment.text]
         script = "\n".join(written)
         problems, shown, no_dose, not_said = [], [], [], []
-        steps, last_on = [], None
+        steps, last_on, empty = [], None, []
         for r in t["rows"]:
             technical, brand, method, dose = (_txt(r.get(k)) for k in ("technical", "product", "method", "dose"))
-            if not (technical or brand):
+            trade = _PACK.sub("", _txt(r.get("trade")))
+            if not (technical or brand or trade or dose):    # the empty form of the next advisory has the method already
+                empty.append(r["row"])
+                continue
+            if not (technical or brand or trade):
                 problems.append(f"Row {r['row']} has no product name.")
                 continue
             on = _day(r.get("day"))
             technical = _PACK.sub("", technical)              # '19:19:19 25Kg': heard as 25 kg to apply, and amounts are for the FPO
             step = {"technical": technical, "product": brand, "dose": tidy_dose(r.get("dose")), "method": method,
                     "timing": f"on {on.day} {on:%B %Y}" if on else ""}
+            if trade:                                        # a column of its own since 26 Dec 2026: the name the farmer hears
+                step.update(technical=f"{trade} ({technical})" if technical else trade, packet=trade)
+            elif technical and "trade" in t["cols"]:         # really a technical name: never said to the farmer (user, 26 Dec 2026)
+                step["no_trade"] = True
             last_on = max(on, last_on or on) if on else last_on
             number = bool(re.fullmatch(r"[\d.]+", dose))
             if (not dose or number) and (words := as_in_script(step, script)):
@@ -128,6 +146,8 @@ def advisories_in(data: bytes) -> list[dict]:
                              + f'The call says "{words}", as in the script.')
             elif not dose:
                 no_dose.append(step)
+            elif _TWICE.fullmatch(dose) and "(" in step["dose"]:
+                problems.append(f"{product_name(step)} has two doses that do not agree: {dose}.")
             elif number:
                 problems.append(f"{product_name(step)} has only the number {dose} as its dose. Of what, and for how much?")
             # sprays under each other are one tank, in the order of the table (Chetan, 21 Dec 2026)
@@ -140,9 +160,11 @@ def advisories_in(data: bytes) -> list[dict]:
             shown += [f"{n} is not said: it has no dose and the script does not name it." for n in not_said]
         else:
             problems += [f"{product_name(s)} has no dose." for s in no_dose]
-        if not steps:
-            continue
-        differs, said = script_check(script, steps)
+        if empty and steps:
+            shown.append(f"Row {', '.join(map(str, empty))} has no product and is left out.")
+        if not steps and not problems:                       # shown, or the farmer would be missing without a word (26 Dec 2026)
+            problems.append(f"{t['title'] or 'The newest advisory'}{f' of {day.day} {day:%B}' if day else ''} has no products yet. Fill in the table in the sheet.")
+        differs, said = script_check(script, steps) if steps else ([], "")
         out.append({"tab": title.strip(), "sl_no": p["sl_no"], "name": p["name"], "village": p["village"], "plot": p["plot"],
                     "sheet_phone": p["phone"], "title": t["title"], "date": day.isoformat() if day else "",
                     "advised_for": last_on.isoformat() if last_on else "", "steps": steps,
