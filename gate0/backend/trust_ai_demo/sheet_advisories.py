@@ -102,7 +102,7 @@ def script_check(script: str, products: list[dict]) -> tuple[list[str], str]:
 
 def advisories_in(data: bytes) -> list[dict]:
     """The newest product advisory of every plot: {tab, sl_no, name, village, plot, title, date, steps, script, script_check,
-    problems, notes, not_said}. problems stop the call; notes are shown; not_said are products left out of it."""
+    problems, notes, not_said}. problems stop the call; notes are shown; not_said are products left out of it; older: the ones before it, the newest first."""
     wb = open_book(data)
     out = []
     by_tab = {p["sheet"]: p for p in reversed(read_workbook(data)) if p["sheet"]}
@@ -112,61 +112,65 @@ def advisories_in(data: bytes) -> list[dict]:
         for t, after in zip(tables, [*tables[1:], None]):    # the dates and notes in A and B can go on under a short table
             t["last"] = min(t["last"] + 2, after["first"] - 1 if after else ws.max_row)
             t["day"] = max((d for r in range(t["first"], t["last"] + 1) if (d := _day(ws.cell(r, 2).value))), default=None)
-        t = max((t for t in tables if t["rows"]), key=lambda t: (t["day"] or date.min, t["first"]), default=None)
-        if t is None:
-            continue
-        day = t["day"]
-        written = [_PHONE.sub("(number left out)", c.comment.text).strip() for r in range(t["first"], t["last"] + 1)
-                 if _kind(_txt(ws.cell(r, 1).value)) == "message" for c in (ws.cell(r, 1), ws.cell(r, 2)) if c.comment and c.comment.text]
-        script = "\n".join(written)
-        problems, shown, no_dose, not_said = [], [], [], []
-        steps, last_on, empty = [], None, []
-        for r in t["rows"]:
-            technical, brand, method, dose = (_txt(r.get(k)) for k in ("technical", "product", "method", "dose"))
-            trade = _PACK.sub("", _txt(r.get("trade")))
-            if not (technical or brand or trade or dose):    # the empty form of the next advisory has the method already
-                empty.append(r["row"])
-                continue
-            if not (technical or brand or trade):
-                problems.append(f"Row {r['row']} has no product name.")
-                continue
-            on = _day(r.get("day"))
-            technical = _PACK.sub("", technical)              # '19:19:19 25Kg': heard as 25 kg to apply, and amounts are for the FPO
-            step = {"technical": technical, "product": brand, "dose": tidy_dose(r.get("dose")), "method": method,
-                    "timing": f"on {on.day} {on:%B %Y}" if on else ""}
-            if trade:                                        # a column of its own since 26 Dec 2026: the name the farmer hears
-                step.update(technical=f"{trade} ({technical})" if technical else trade, packet=trade)
-            elif technical and "trade" in t["cols"]:         # really a technical name: never said to the farmer (user, 26 Dec 2026)
-                step["no_trade"] = True
-            last_on = max(on, last_on or on) if on else last_on
-            number = bool(re.fullmatch(r"[\d.]+", dose))
-            if (not dose or number) and (words := as_in_script(step, script)):
-                step["dose"] = words
-                shown.append(f"{product_name(step)}: " + (f"the table has {dose}, without saying for how much. " if number else "")
-                             + f'The call says "{words}", as in the script.')
-            elif not dose:
-                no_dose.append(step)
-            elif _TWICE.fullmatch(dose) and "(" in step["dose"]:
-                problems.append(f"{product_name(step)} has two doses that do not agree: {dose}.")
-            elif number:
-                problems.append(f"{product_name(step)} has only the number {dose} as its dose. Of what, and for how much?")
-            # sprays under each other are one tank, in the order of the table (Chetan, 21 Dec 2026)
-            if steps and re.search(r"spray", method, re.I) and method.lower() == steps[-1]["method"].lower() and step["timing"] == steps[-1]["timing"]:
-                step["same_tank"] = True
-            steps.append(step)
-        if shown and no_dose:                                # the script goes for this table, and it does not have this product
-            not_said = [product_name(s) for s in no_dose]
-            steps = [s for s in steps if s not in no_dose]
-            shown += [f"{n} is not said: it has no dose and the script does not name it." for n in not_said]
-        else:
-            problems += [f"{product_name(s)} has no dose." for s in no_dose]
-        if empty and steps:
-            shown.append(f"Row {', '.join(map(str, empty))} has no product and is left out.")
-        if not steps and not problems:                       # shown, or the farmer would be missing without a word (26 Dec 2026)
-            problems.append(f"{t['title'] or 'The newest advisory'}{f' of {day.day} {day:%B}' if day else ''} has no products yet. Fill in the table in the sheet.")
-        differs, said = script_check(script, steps) if steps else ([], "")
-        out.append({"tab": title.strip(), "sl_no": p["sl_no"], "name": p["name"], "village": p["village"], "plot": p["plot"],
-                    "sheet_phone": p["phone"], "title": t["title"], "date": day.isoformat() if day else "",
-                    "advised_for": last_on.isoformat() if last_on else "", "steps": steps,
-                    "script": script, "script_check": said, "problems": problems + differs, "notes": shown, "not_said": not_said})
+        found = sorted((t for t in tables if t["rows"]), key=lambda t: (t["day"] or date.min, t["first"]), reverse=True)
+        if found:
+            out.append({**_advisory_of(ws, p, title, found[0]), "older": [_advisory_of(ws, p, title, t) for t in found[1:]]})
     return sorted(out, key=lambda a: (a["date"], -a["sl_no"]), reverse=True)
+
+
+def _advisory_of(ws, p: dict, title: str, t: dict) -> dict:
+    """One product table of a plot, as advisories_in returns it."""
+    day = t["day"]
+    written = [_PHONE.sub("(number left out)", c.comment.text).strip() for r in range(t["first"], t["last"] + 1)
+             if _kind(_txt(ws.cell(r, 1).value)) == "message" for c in (ws.cell(r, 1), ws.cell(r, 2)) if c.comment and c.comment.text]
+    script = "\n".join(written)
+    problems, shown, no_dose, not_said = [], [], [], []
+    steps, last_on, empty = [], None, []
+    for r in t["rows"]:
+        technical, brand, method, dose = (_txt(r.get(k)) for k in ("technical", "product", "method", "dose"))
+        trade = _PACK.sub("", _txt(r.get("trade")))
+        if not (technical or brand or trade or dose):    # the empty form of the next advisory has the method already
+            empty.append(r["row"])
+            continue
+        if not (technical or brand or trade):
+            problems.append(f"Row {r['row']} has no product name.")
+            continue
+        on = _day(r.get("day"))
+        technical = _PACK.sub("", technical)              # '19:19:19 25Kg': heard as 25 kg to apply, and amounts are for the FPO
+        step = {"technical": technical, "product": brand, "dose": tidy_dose(r.get("dose")), "method": method,
+                "timing": f"on {on.day} {on:%B %Y}" if on else ""}
+        if trade:                                        # a column of its own since 26 Dec 2026: the name the farmer hears
+            step.update(technical=f"{trade} ({technical})" if technical else trade, packet=trade)
+        elif technical and "trade" in t["cols"]:         # really a technical name: never said to the farmer (user, 26 Dec 2026)
+            step["no_trade"] = True
+        last_on = max(on, last_on or on) if on else last_on
+        number = bool(re.fullmatch(r"[\d.]+", dose))
+        if (not dose or number) and (words := as_in_script(step, script)):
+            step["dose"] = words
+            shown.append(f"{product_name(step)}: " + (f"the table has {dose}, without saying for how much. " if number else "")
+                         + f'The call says "{words}", as in the script.')
+        elif not dose:
+            no_dose.append(step)
+        elif _TWICE.fullmatch(dose) and "(" in step["dose"]:
+            problems.append(f"{product_name(step)} has two doses that do not agree: {dose}.")
+        elif number:
+            problems.append(f"{product_name(step)} has only the number {dose} as its dose. Of what, and for how much?")
+        # sprays under each other are one tank, in the order of the table (Chetan, 21 Dec 2026)
+        if steps and re.search(r"spray", method, re.I) and method.lower() == steps[-1]["method"].lower() and step["timing"] == steps[-1]["timing"]:
+            step["same_tank"] = True
+        steps.append(step)
+    if shown and no_dose:                                # the script goes for this table, and it does not have this product
+        not_said = [product_name(s) for s in no_dose]
+        steps = [s for s in steps if s not in no_dose]
+        shown += [f"{n} is not said: it has no dose and the script does not name it." for n in not_said]
+    else:
+        problems += [f"{product_name(s)} has no dose." for s in no_dose]
+    if empty and steps:
+        shown.append(f"Row {', '.join(map(str, empty))} has no product and is left out.")
+    if not steps and not problems:                       # shown, or the farmer would be missing without a word (26 Dec 2026)
+        problems.append(f"{t['title'] or 'The newest advisory'}{f' of {day.day} {day:%B}' if day else ''} has no products yet. Fill in the table in the sheet.")
+    differs, said = script_check(script, steps) if steps else ([], "")
+    return {"tab": title.strip(), "sl_no": p["sl_no"], "name": p["name"], "village": p["village"], "plot": p["plot"],
+                "sheet_phone": p["phone"], "title": t["title"], "date": day.isoformat() if day else "",
+                "advised_for": last_on.isoformat() if last_on else "", "steps": steps,
+                "script": script, "script_check": said, "problems": problems + differs, "notes": shown, "not_said": not_said}

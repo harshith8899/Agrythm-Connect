@@ -48,15 +48,17 @@ Say: "Which advisories are new in the sheet?" and then "Prepare the one for <far
 - What the farmer hears is made from the table, not from the script. Names are searched only as written in English letters.
 - Spray rows next to each other count as one tank, in the order of the table. Check this in the draft.
 
-## Fetch and Trigger (23 Dec 2026)
-Trust AI page, Admin. Both read the live Google Sheet once the set-up above is done; until then choose the downloaded workbook (.xlsx).
-1. New farmers first: **Import from Excel** (without a file it also reads the live sheet).
-2. **Fetch:** the newest observations and products of each plot. Nothing is saved. **Show** chooses observations, advisories or both.
-3. Check the list and the ticks. What cannot be called says why. An older visit, or a row that would replace a draft, is not ticked.
-4. **Trigger**, then **Yes, call them**. The calls start about a minute later, or when the calling hours begin.
+## Fetch and Trigger (since 26 Dec 2026)
 
-Four calls run at the same time (`GATE0_CALL_LINES`), the others follow. A farmer with observations and an advisory, or with two plots,
-gets one call. A visit older than 7 days is not called. In the chat: "Call all advisories of the sheet" (advisories only).
+1. **Fetch all** (top of the page, Admin and agronomist) or **Fetch** in one farmer's Advisory box. The newest advisory and visit observations of the sheet go into the farmer's own box as a draft, with the name, for example "4th Advisory, 26 December". Nothing is approved and nobody is called. An agronomist gets only their own farmers.
+2. The farmer list shows how each box stands: New advisory, Needs a check, Corrected here, Different in the sheet, Approved, Sheet is empty. What was written or corrected in the box is never replaced by itself: **Use the sheet's** does that.
+3. The list beside the advisory's name has the older advisories of the sheet too. A chosen one stays until the sheet has a newer one, and is marked as older before a call. The Visit box has the same: Fetch, and a list of the visits of the last 14 days. One already sent, or older than 7 days, cannot be chosen.
+4. Open a farmer, read the script, correct it if needed, then **Approve and call**.
+5. Many together (Admin): **Trigger**, choose, **Trigger**, then **Yes, call them**. Each farmer is called with what is in the box. The calls start about a minute later, or when the calling hours begin.
+
+New farmers first: **Import from Excel** (without a file it also reads the live sheet). Four calls run at the same time (`GATE0_CALL_LINES`),
+the others follow. A farmer with observations and an advisory, or with two plots, gets one call. A visit older than 7 days is not called.
+In the chat: "Call all advisories of the sheet" (advisories only).
 
 ## The tab "Agrythm calls" (23 Dec 2026)
 Made by itself with the first answer. One line per advisory, updated after every call:
@@ -75,5 +77,5 @@ Call no., Farmer, Village, Plot, Advice given on, Understood, Will do it on, Don
 
 ## For developers
 `trust_ai_demo/sheet_notes.py`, `mock_trust_ai.py` (`field_notes`, `visit_date`), `GET /api/field-notes`, `mock-trust-ai/mcp_server.py`
-(`read_field_notes`). Advisories: `sheet_advisories.py`, `GET /api/sheet-advisories`, `POST /api/sheet/fetch`, `POST /api/sheet/trigger`, `read_sheet_advisories`, `draft_sheet_advisory`.
+(`read_field_notes`). Advisories: `sheet_advisories.py`, `sheet_boxes.py`, `GET /api/sheet-advisories`, `POST /api/sheet/fetch`, `POST /api/sheet/take`, `GET /api/sheet/boxes`, `POST /api/sheet/trigger`, `read_sheet_advisories`, `draft_sheet_advisory`.
 Tests: `test_sheet_notes.py`, `test_sheet_advisories.py` in `mock-trust-ai/tests`.
